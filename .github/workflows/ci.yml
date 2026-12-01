@@ -189,8 +189,10 @@ jobs:
           python-version: '3.11'
 
       # pyyaml is for a test that checks the probes' default timings match the agent's config defaults, and gpiozero
-      # is for its mock pin factory, which the button and mmWave tests use in place of a real GPIO.
-      - run: pip install pytest ruff==0.17.3 pyyaml gpiozero
+      # is for its mock pin factory, which the button and mmWave tests use in place of a real GPIO. numpy and
+      # opencv-python-headless are for the camera probe's motion detector, tested with synthetic frames (on the Pi they
+      # come from apt). No person-detection model is downloaded: the tests that would run one are skipped.
+      - run: pip install pytest ruff==0.17.3 pyyaml gpiozero numpy opencv-python-headless
       - run: ruff check .
       - run: ruff format --check .
       # One test opens the benchmark page in headless Chrome, which the GitHub-hosted Ubuntu runners have.

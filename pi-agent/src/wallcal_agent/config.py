@@ -12,6 +12,9 @@ from typing import Any
 
 import yaml
 
+# One list of modes, kept with the code that runs them. fusion.py needs no PyYAML, so this import is cheap.
+from .fusion import FUSION_MODES
+
 DEFAULT_CONFIG_PATH = Path("/etc/wallcal-agent/config.yaml")
 
 _DISPLAY_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -32,6 +35,12 @@ MIN_SCREEN_POLL_SECONDS = 5
 PRESENCE_SOURCES = ("gpio", "uart")
 # The speeds the LD2410 can be set to. 256000 is how it leaves the factory.
 UART_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 256000, 460800)
+# The kinds of input `presence.inputs` can list. The LD2420, the camera and other sensors over MQTT come later.
+PRESENCE_INPUT_TYPES = ("gpio", "ld2410_uart")
+# The id the one input of the old single-sensor form goes by.
+LEGACY_PRESENCE_INPUT_ID = "presence"
+PRESENCE_INPUT_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
+MAX_PRESENCE_INPUTS = 8
 
 LIGHT_CHIPS = ("veml7700", "bh1750")
 # The I2C addresses each chip can answer on. The VEML7700 has just the one. The BH1750 has two, picked by its ADDR pin
@@ -131,6 +140,52 @@ class PresenceConfig:
     # sensor flickering, doesn't make the screen flap. Milliseconds.
     hold_ms: int = 500
     uart: UartConfig = field(default_factory=UartConfig)
+    # The multi-input form. Empty for the old form above (`source`, `pin`, `uart`), which means one LD2410. A config
+    # uses one form or the other: with `inputs`, `source`, `pin` and `uart` are left at their defaults and unused.
+    inputs: tuple["PresenceInputConfig", ...] = ()
+    fusion: "FusionConfig" = field(default_factory=lambda: FusionConfig())
+
+    def effective_inputs(self) -> tuple["PresenceInputConfig", ...]:
+        """The inputs to read: `inputs`, or for the old form the one LD2410 it describes."""
+        if self.inputs:
+            return self.inputs
+        return (
+            PresenceInputConfig(
+                id=LEGACY_PRESENCE_INPUT_ID,
+                type="gpio" if self.source == "gpio" else "ld2410_uart",
+                hold_ms=self.hold_ms,
+                pin=self.pin,
+                uart=self.uart,
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class PresenceInputConfig:
+    """One entry under `presence.inputs`: a sensor the agent reads, debounced on its own."""
+
+    # 1 to 32 letters, digits, - and _. Used in logs, and later in topics and Home Assistant entity names.
+    id: str
+    # One of PRESENCE_INPUT_TYPES.
+    type: str
+    # This input's own hold. Left out of the config, it is `presence.hold_ms`. Milliseconds.
+    hold_ms: int = 500
+    # BCM number. Used by the gpio type.
+    pin: int = 27
+    # Used by the ld2410_uart type.
+    uart: UartConfig = field(default_factory=UartConfig)
+
+    def where(self) -> str:
+        """Where the sensor is, for the log: `GPIO27` or `/dev/serial0 (UART)`."""
+        return f"GPIO{self.pin}" if self.type == "gpio" else f"{self.uart.device} (UART)"
+
+
+@dataclass(frozen=True)
+class FusionConfig:
+    """How the inputs' answers are combined into the one `pi/presence`."""
+
+    # One of FUSION_MODES.
+    mode: str = "any"
 
 
 @dataclass(frozen=True)
@@ -412,25 +467,135 @@ def _parse_uart(data: Any) -> UartConfig:
     section = _mapping(data, "presence.uart")
     _check_keys(section, "presence.uart", ("device", "baud"))
 
-    device = _text(section, "device", "presence.uart.device")
+    return UartConfig(
+        device=_serial_device(section, "presence.uart.device"),
+        baud=_serial_baud(section, "presence.uart.baud"),
+    )
+
+
+def _serial_device(data: dict[Any, Any], path: str) -> str:
+    device = _text(data, "device", path)
     if device is None:
         device = "/dev/serial0"
     # The path is opened as it stands, so it must be one plain absolute path to a device.
     if not PurePosixPath(device).is_absolute() or device.endswith("/") or "\0" in device:
-        raise ConfigError("presence.uart.device: must be the absolute path of the serial port, such as /dev/serial0")
+        raise ConfigError(f"{path}: must be the absolute path of the serial port, such as /dev/serial0")
+    return device
 
-    baud_message = f"must be one of {', '.join(str(baud) for baud in UART_BAUDS)}"
-    baud = _whole_number(section, "baud", "presence.uart.baud", 256000, baud_message)
+
+def _serial_baud(data: dict[Any, Any], path: str) -> int:
+    message = f"must be one of {', '.join(str(baud) for baud in UART_BAUDS)}"
+    baud = _whole_number(data, "baud", path, 256000, message)
     if baud not in UART_BAUDS:
-        raise ConfigError(f"presence.uart.baud: {baud_message}")
-    return UartConfig(device=device, baud=baud)
+        raise ConfigError(f"{path}: {message}")
+    return baud
+
+
+def _gpio_pin(data: dict[Any, Any], path: str) -> int:
+    pin = _whole_number(data, "pin", path, 27, "must be a BCM GPIO number, 0 to 27")
+    if not 0 <= pin <= 27:
+        raise ConfigError(f"{path}: must be a BCM GPIO number, 0 to 27")
+    return pin
+
+
+def _presence_hold(data: dict[Any, Any], path: str, default: int) -> int:
+    message = "must be a whole number of milliseconds, 0 to 10000"
+    hold = _whole_number(data, "hold_ms", path, default, message)
+    if not 0 <= hold <= 10000:
+        raise ConfigError(f"{path}: {message}")
+    return hold
+
+
+def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceInputConfig:
+    path = f"presence.inputs[{index}]"
+    section = _mapping(data, path)
+
+    input_id = _text(section, "id", f"{path}.id")
+    if input_id is None:
+        raise ConfigError(f"{path}.id: is required")
+    if not PRESENCE_INPUT_ID.fullmatch(input_id):
+        raise ConfigError(f"{path}.id: must be 1 to 32 letters, digits, - and _")
+
+    kind = _text(section, "type", f"{path}.type")
+    if kind is None:
+        raise ConfigError(f"{path}.type: is required")
+    if kind not in PRESENCE_INPUT_TYPES:
+        raise ConfigError(f"{path}.type: must be one of {', '.join(PRESENCE_INPUT_TYPES)}")
+
+    # Each type has its own settings, so a pin on a serial input is a mistake worth naming rather than ignoring.
+    type_keys = ("pin",) if kind == "gpio" else ("device", "baud")
+    _check_keys(section, path, ("id", "type", "hold_ms", *type_keys))
+
+    hold = _presence_hold(section, f"{path}.hold_ms", default_hold)
+    if kind == "gpio":
+        return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, pin=_gpio_pin(section, f"{path}.pin"))
+    uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))
+    return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, uart=uart)
+
+
+def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputConfig, ...]:
+    if not isinstance(data, list) or not 1 <= len(data) <= MAX_PRESENCE_INPUTS:
+        raise ConfigError(f"presence.inputs: must be a list of 1 to {MAX_PRESENCE_INPUTS} inputs")
+    inputs = tuple(_parse_presence_input(item, index, default_hold) for index, item in enumerate(data))
+
+    # Two inputs can't share an id, a pin or a serial port: the id names the input in logs and later in topics, and
+    # one wire or port can only be read by one input.
+    ids: dict[str, int] = {}
+    pins: dict[int, int] = {}
+    devices: dict[str, int] = {}
+    for index, item in enumerate(inputs):
+        if item.id in ids:
+            raise ConfigError(
+                f"presence.inputs[{index}].id: {item.id} is already the id of presence.inputs[{ids[item.id]}]"
+            )
+        ids[item.id] = index
+        if item.type == "gpio":
+            if item.pin in pins:
+                raise ConfigError(
+                    f"presence.inputs[{index}].pin: GPIO{item.pin} is already used by presence.inputs[{pins[item.pin]}]"
+                )
+            pins[item.pin] = index
+        else:
+            device = item.uart.device
+            if device in devices:
+                raise ConfigError(
+                    f"presence.inputs[{index}].device: {device} is already used by presence.inputs[{devices[device]}]"
+                )
+            devices[device] = index
+    return inputs
+
+
+def _parse_fusion(data: Any) -> FusionConfig:
+    section = _mapping(data, "presence.fusion")
+    _check_keys(section, "presence.fusion", ("mode",))
+    mode = _text(section, "mode", "presence.fusion.mode")
+    if mode is None:
+        mode = "any"
+    if mode not in FUSION_MODES:
+        raise ConfigError(f"presence.fusion.mode: must be one of {', '.join(FUSION_MODES)}")
+    return FusionConfig(mode=mode)
 
 
 def _parse_presence(data: Any) -> PresenceConfig:
     if data is None:
         return PresenceConfig()
     section = _mapping(data, "presence")
-    _check_keys(section, "presence", ("source", "pin", "hold_ms", "uart"))
+    _check_keys(section, "presence", ("source", "pin", "hold_ms", "uart", "inputs", "fusion"))
+
+    if section.get("inputs") is not None:
+        # A config uses the old single-sensor form or the list of inputs, never a mix: a `pin` next to the list
+        # would leave the reader wondering which sensor it belongs to.
+        for key in ("source", "pin", "uart"):
+            if key in section:
+                raise ConfigError(
+                    f"presence.{key}: can't be used with presence.inputs (give each input its own settings)"
+                )
+        hold = _presence_hold(section, "presence.hold_ms", 500)
+        fusion = _parse_fusion(section["fusion"]) if section.get("fusion") is not None else FusionConfig()
+        return PresenceConfig(hold_ms=hold, inputs=_parse_presence_inputs(section["inputs"], hold), fusion=fusion)
+
+    if section.get("fusion") is not None:
+        raise ConfigError("presence.fusion: only goes with presence.inputs")
 
     source = _text(section, "source", "presence.source")
     if source is None:
@@ -438,14 +603,8 @@ def _parse_presence(data: Any) -> PresenceConfig:
     if source not in PRESENCE_SOURCES:
         raise ConfigError(f"presence.source: must be one of {', '.join(PRESENCE_SOURCES)}")
 
-    pin = _whole_number(section, "pin", "presence.pin", 27, "must be a BCM GPIO number, 0 to 27")
-    if not 0 <= pin <= 27:
-        raise ConfigError("presence.pin: must be a BCM GPIO number, 0 to 27")
-
-    hold_message = "must be a whole number of milliseconds, 0 to 10000"
-    hold = _whole_number(section, "hold_ms", "presence.hold_ms", 500, hold_message)
-    if not 0 <= hold <= 10000:
-        raise ConfigError(f"presence.hold_ms: {hold_message}")
+    pin = _gpio_pin(section, "presence.pin")
+    hold = _presence_hold(section, "presence.hold_ms", 500)
 
     # The uart block is checked whichever source is chosen, like the settings of a screen back end that isn't.
     return PresenceConfig(source=source, pin=pin, hold_ms=hold, uart=_parse_uart(section.get("uart")))
@@ -588,6 +747,12 @@ def parse_config(data: Any) -> Config:
     # One wire can't be two inputs. Only when both sensors are on: with either off nothing opens the pin.
     if sensors.button and sensors.presence and presence.source == "gpio" and presence.pin == button.pin:
         raise ConfigError(f"presence.pin: GPIO{presence.pin} is already the button's pin (button.pin)")
+    if sensors.button and sensors.presence:
+        for index, item in enumerate(presence.inputs):
+            if item.type == "gpio" and item.pin == button.pin:
+                raise ConfigError(
+                    f"presence.inputs[{index}].pin: GPIO{item.pin} is already the button's pin (button.pin)"
+                )
 
     return Config(
         display_id=display_id,

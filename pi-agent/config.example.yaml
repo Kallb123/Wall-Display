@@ -45,6 +45,22 @@ presence:
     device: /dev/serial0     # default /dev/serial0; the serial port, an absolute path
     baud: 256000             # default 256000, the sensor's factory rate; or 9600 19200 38400 57600 115200 230400 460800
 
+# Several presence sensors. This replaces source, pin and uart above (a config uses one form or the other): list the
+# inputs instead, each with its own id and settings. Each input is debounced on its own with its hold_ms (which
+# defaults to presence.hold_ms), and with several inputs someone is there if any of them says so. A broken or silent
+# input is left out, so it never turns the screen off. Leave the old form above for a single sensor: it counts as one
+# input called "presence".
+# presence:
+#   inputs:
+#     - id: radar              # 1 to 32 letters, digits, - and _; unique
+#       type: ld2410_uart      # or gpio
+#       device: /dev/serial0   # default /dev/serial0; baud works too (default 256000)
+#     - id: door
+#       type: gpio
+#       pin: 22                # default 27; hold_ms works on either type
+#   fusion:
+#     mode: any                # the only mode for now
+
 # The ambient light sensor (a VEML7700 or a BH1750 on the I2C bus), used when sensors.light is true. The agent publishes
 # the room's brightness in lux to pi/illuminance, and the app's auto brightness policy can dim the display with it.
 # These are checked even while the sensor is off.

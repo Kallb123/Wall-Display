@@ -18,6 +18,7 @@ from wallcal_agent.config import (
     FallbackConfig,
     LightConfig,
     PresenceConfig,
+    PresenceInputConfig,
     ScreenConfig,
     SensorsConfig,
     UartConfig,
@@ -27,7 +28,7 @@ from wallcal_agent.fallback import FallbackPolicy
 from wallcal_agent.hardware import Hardware
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
 
-from .conftest import PASSWORD, AgentRig, FakeMessageInfo, FakeMqttClient, Published
+from .conftest import PASSWORD, AgentRig, FakeClock, FakeMessageInfo, FakeMqttClient, Published
 
 AVAILABILITY = "wallcal/hallway/pi/availability"
 CPU = "wallcal/hallway/pi/cpu_temperature"
@@ -3351,3 +3352,187 @@ def test_the_worker_thread_takes_over_and_the_screen_worker_switches_the_panel(
     assert rig.threads == ["wallcal-screen"]
     assert "looking after the screen" in caplog.text
     assert "nobody for 1 minutes, turning the panel off" in caplog.text
+
+
+# Several presence sensors (`presence.inputs`). The rig is built by hand because `make_agent` only knows the one sensor
+# of the old form. Both fake sensors report nothing until a test sets them, and each has its own hold.
+
+TWO_INPUTS = (
+    PresenceInputConfig(id="a", type="gpio", hold_ms=500, pin=22),
+    PresenceInputConfig(id="b", type="ld2410_uart", hold_ms=2000, uart=UartConfig(device="/dev/ttyAMA0")),
+)
+
+
+class MultiRig:
+    def __init__(self, config: Config, system: FakeSystemInfo, screen: FakeScreen) -> None:
+        self.client = FakeMqttClient()
+        self.screen = screen
+        self.clock = FakeClock()
+        self.a = FakePresence()
+        self.b = FakePresence()
+        presence = PresenceConfig(inputs=TWO_INPUTS)
+        self.config = replace(config, sensors=SensorsConfig(presence=True), presence=presence)
+        self.agent = Agent(
+            self.config,
+            Hardware(system=system, screen=screen, presence_inputs={"a": self.a, "b": self.b}),
+            client_factory=self._factory,
+            clock=self.clock,
+            screen_worker=False,
+            button_worker=False,
+            presence_worker=False,
+            light_worker=False,
+            fallback_worker=False,
+        )
+
+    def _factory(self, client_id: str) -> FakeMqttClient:
+        self.client.client_id = client_id
+        return self.client
+
+    def wait(self, seconds: float) -> list[str]:
+        """Lets time pass, lets the worker have its turn, and returns every presence payload published so far."""
+        self.clock.advance(seconds)
+        self.agent.run_presence_work()
+        return [p.payload or "" for p in presence_publishes(self.client)]
+
+
+@pytest.fixture
+def multi(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> MultiRig:
+    built = MultiRig(config, system, screen)
+    built.agent.start()
+    built.client.broker_accepts()
+    return built
+
+
+def test_with_several_inputs_either_one_saying_someone_is_there_publishes_on(multi: MultiRig) -> None:
+    multi.a.set(False)
+    multi.b.set(False)
+    assert multi.wait(2.0) == ["OFF"]
+
+    multi.b.set(True)
+    # b's own hold is 2 s, and a still says nobody.
+    assert multi.wait(1.9) == ["OFF"]
+    assert multi.wait(0.1) == ["OFF", "ON"]
+
+
+def test_with_several_inputs_off_waits_until_every_input_says_nobody(multi: MultiRig) -> None:
+    multi.a.set(True)
+    multi.b.set(True)
+    assert multi.wait(2.0) == ["ON"]
+
+    multi.a.set(False)
+    assert multi.wait(1.0) == ["ON"]
+    multi.b.set(False)
+    assert multi.wait(1.9) == ["ON"]
+    assert multi.wait(0.1) == ["ON", "OFF"]
+
+
+def test_each_input_has_its_own_hold(multi: MultiRig) -> None:
+    multi.a.set(True)
+    assert multi.wait(0.4) == []
+    assert multi.wait(0.1) == ["ON"]
+
+
+def test_an_input_that_does_not_know_yet_does_not_hold_back_the_other(multi: MultiRig) -> None:
+    multi.a.set(False)
+    assert multi.wait(0.5) == ["OFF"]
+
+
+def test_start_logs_each_input_by_id_and_says_how_they_are_combined(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        MultiRig(config, system, screen).agent.start()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert "Watching presence input a on GPIO22" in messages
+    assert "Watching presence input b on /dev/ttyAMA0 (UART)" in messages
+    assert messages.count("Presence: any of 2 inputs") == 1
+
+
+def test_each_input_change_is_logged_at_debug_when_there_are_several(
+    multi: MultiRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    multi.a.set(True)
+    with caplog.at_level(logging.DEBUG, logger="wallcal_agent.agent"):
+        multi.wait(1.0)
+
+    assert "Presence input a: someone is there" in caplog.text
+
+
+def test_an_input_that_cannot_be_opened_is_skipped_and_the_other_carries_on(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = MultiRig(config, system, screen)
+    rig.a.start_error = "the pin is busy"
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.agent.start()
+    rig.client.broker_accepts()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert "Could not open presence input a on GPIO22: the pin is busy; carrying on without it" in messages
+    assert "Watching presence input b on /dev/ttyAMA0 (UART)" in messages
+    assert not any(m.startswith("Presence: any of") for m in messages)
+    rig.b.set(True)
+    assert rig.wait(2.0) == ["ON"]
+
+
+def test_when_no_input_opens_there_is_no_presence_and_no_fallback(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = MultiRig(config, system, screen)
+    rig.a.start_error = "no access"
+    rig.b.start_error = "no access"
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.agent.start()
+
+    assert rig.agent._presence_thread is None
+    assert rig.agent._presence_fusion is None
+    assert rig.agent._fallback is None
+    assert "Offline fallback: off (needs sensors.presence)" in caplog.text
+    rig.agent.run_presence_work()
+    rig.agent.stop()
+
+
+def test_stop_closes_every_input_that_opened_and_only_those(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    rig = MultiRig(config, system, screen)
+    rig.b.start_error = "no access"
+    rig.agent.start()
+
+    rig.agent.stop()
+
+    assert rig.a.closed is True
+    assert rig.b.closed is False
+
+
+def test_stop_closes_both_inputs(multi: MultiRig) -> None:
+    multi.agent.stop()
+
+    assert multi.a.closed is True
+    assert multi.b.closed is True
+
+
+def test_the_offline_fallback_follows_the_combined_state(multi: MultiRig) -> None:
+    multi.a.set(True)
+    multi.b.set(True)
+    multi.wait(2.0)
+    multi.clock.advance(5 * MINUTE)
+    multi.agent.run_fallback_work()
+    assert multi.agent._fallback_in_charge() is True
+
+    # One input going quiet changes nothing for the fallback: someone is still there.
+    multi.a.set(False)
+    multi.wait(1.0)
+    multi.clock.advance(15 * MINUTE)
+    multi.agent.run_fallback_work()
+    multi.agent.run_screen_work()
+    assert multi.agent._fallback_in_charge() is True
+    assert multi.screen.set_calls == []
+
+    multi.b.set(False)
+    multi.wait(2.0)
+    multi.clock.advance(10 * MINUTE)
+    multi.agent.run_fallback_work()
+    multi.agent.run_screen_work()
+    assert multi.screen.set_calls == [False]

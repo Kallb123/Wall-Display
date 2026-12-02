@@ -12,9 +12,11 @@ from wallcal_agent.config import (
     Config,
     ConfigError,
     FallbackConfig,
+    FusionConfig,
     LightConfig,
     OutputConfig,
     PresenceConfig,
+    PresenceInputConfig,
     ScreenConfig,
     UartConfig,
     load_config,
@@ -955,3 +957,285 @@ def test_load_config_bad_yaml_gives_the_line_but_not_the_text(tmp_path: Path) ->
         load_config(path)
 
     assert "hunter2-secret" not in str(error.value)
+
+
+def _with_inputs(*inputs: Any, **presence: Any) -> dict[str, Any]:
+    data = minimal()
+    data["presence"] = {"inputs": list(inputs), **presence}
+    return data
+
+
+def _refused(data: dict[str, Any]) -> str:
+    with pytest.raises(ConfigError) as error:
+        parse_config(data)
+    return str(error.value)
+
+
+def test_the_old_presence_form_has_no_inputs_and_reads_as_one() -> None:
+    config = parse_config(with_change(["presence", "source"], "uart"))
+
+    assert config.presence.inputs == ()
+    assert config.presence.fusion == FusionConfig(mode="any")
+    assert config.presence.effective_inputs() == (
+        PresenceInputConfig(id="presence", type="ld2410_uart", hold_ms=500, pin=27, uart=UartConfig()),
+    )
+
+
+def test_the_old_gpio_form_reads_as_one_gpio_input() -> None:
+    data = minimal()
+    data["presence"] = {"pin": 4, "hold_ms": 1500}
+
+    assert parse_config(data).presence.effective_inputs() == (
+        PresenceInputConfig(id="presence", type="gpio", hold_ms=1500, pin=4),
+    )
+
+
+def test_the_new_form_gets_its_defaults() -> None:
+    config = parse_config(_with_inputs({"id": "radar", "type": "ld2410_uart"}, {"id": "door", "type": "gpio"}))
+
+    assert config.presence.inputs == (
+        PresenceInputConfig(id="radar", type="ld2410_uart", hold_ms=500, uart=UartConfig()),
+        PresenceInputConfig(id="door", type="gpio", hold_ms=500, pin=27),
+    )
+    assert config.presence.fusion == FusionConfig(mode="any")
+    assert config.presence.effective_inputs() == config.presence.inputs
+
+
+def test_the_new_form_takes_each_inputs_own_settings() -> None:
+    config = parse_config(
+        _with_inputs(
+            {"id": "radar", "type": "ld2410_uart", "device": "/dev/ttyUSB0", "baud": 115200, "hold_ms": 2000},
+            {"id": "door", "type": "gpio", "pin": 22, "hold_ms": 0},
+        )
+    )
+
+    assert config.presence.inputs == (
+        PresenceInputConfig(
+            id="radar", type="ld2410_uart", hold_ms=2000, uart=UartConfig(device="/dev/ttyUSB0", baud=115200)
+        ),
+        PresenceInputConfig(id="door", type="gpio", hold_ms=0, pin=22),
+    )
+
+
+def test_an_inputs_hold_defaults_to_the_top_level_hold() -> None:
+    config = parse_config(
+        _with_inputs(
+            {"id": "a", "type": "gpio", "pin": 4}, {"id": "b", "type": "gpio", "pin": 5, "hold_ms": 100}, hold_ms=3000
+        )
+    )
+
+    assert [item.hold_ms for item in config.presence.inputs] == [3000, 100]
+    assert config.presence.hold_ms == 3000
+
+
+def test_the_top_level_hold_is_checked_in_the_new_form() -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio"}, hold_ms=20000))
+
+    assert message.startswith("presence.hold_ms: ")
+
+
+@pytest.mark.parametrize("key", ["source", "pin", "uart"])
+def test_the_old_keys_cannot_go_with_inputs(key: str) -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio"}, **{key: None}))
+
+    assert message == f"presence.{key}: can't be used with presence.inputs (give each input its own settings)"
+
+
+def test_the_first_old_key_is_the_one_named() -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio"}, uart={}, pin=4))
+
+    assert message.startswith("presence.pin: can't be used")
+
+
+@pytest.mark.parametrize(
+    "inputs", [[], "radar", {"id": "a"}, 3, [{"id": f"i{n}", "type": "gpio", "pin": n} for n in range(9)]]
+)
+def test_inputs_must_be_a_list_of_one_to_eight(inputs: Any) -> None:
+    data = minimal()
+    data["presence"] = {"inputs": inputs}
+
+    assert _refused(data) == "presence.inputs: must be a list of 1 to 8 inputs"
+
+
+def test_eight_inputs_are_accepted() -> None:
+    inputs = [{"id": f"i{n}", "type": "gpio", "pin": n} for n in range(8)]
+
+    assert len(parse_config(_with_inputs(*inputs)).presence.inputs) == 8
+
+
+def test_inputs_left_null_is_the_old_form() -> None:
+    data = minimal()
+    data["presence"] = {"inputs": None, "pin": 4}
+
+    assert parse_config(data).presence == PresenceConfig(pin=4)
+
+
+def test_an_input_must_be_a_mapping() -> None:
+    assert _refused(_with_inputs("radar")) == "presence.inputs[0]: must be a mapping of settings"
+
+
+def test_an_input_needs_an_id_and_a_type() -> None:
+    assert _refused(_with_inputs({"type": "gpio"})) == "presence.inputs[0].id: is required"
+    assert _refused(_with_inputs({"id": "a", "type": "gpio"}, {"id": "b"})) == "presence.inputs[1].type: is required"
+
+
+@pytest.mark.parametrize("bad", ["", "has space", "dot.dot", "x" * 33, "caf\u00e9"])
+def test_an_inputs_id_must_be_short_and_plain(bad: str) -> None:
+    message = _refused(_with_inputs({"id": bad, "type": "gpio"}))
+
+    assert message == "presence.inputs[0].id: must be 1 to 32 letters, digits, - and _"
+
+
+def test_an_inputs_id_may_use_every_allowed_character() -> None:
+    config = parse_config(_with_inputs({"id": "Az09_-" + "x" * 26, "type": "gpio"}))
+
+    assert len(config.presence.inputs[0].id) == 32
+
+
+def test_an_inputs_id_must_be_text() -> None:
+    assert _refused(_with_inputs({"id": 5, "type": "gpio"})).startswith("presence.inputs[0].id: must be text")
+
+
+def test_an_inputs_type_must_be_known() -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "camera"}))
+
+    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart"
+
+
+def test_an_input_refuses_keys_that_belong_to_the_other_type() -> None:
+    gpio_with_device = _refused(_with_inputs({"id": "a", "type": "gpio", "device": "/dev/serial0"}))
+    uart_with_pin = _refused(_with_inputs({"id": "a", "type": "ld2410_uart", "pin": 4}))
+    stray = _refused(_with_inputs({"id": "a", "type": "gpio", "colour": "red"}))
+
+    assert gpio_with_device.startswith("presence.inputs[0].device: unknown key")
+    assert uart_with_pin.startswith("presence.inputs[0].pin: unknown key")
+    assert "allowed here: id, type, hold_ms, device, baud" in uart_with_pin
+    assert stray.startswith("presence.inputs[0].colour: unknown key")
+
+
+@pytest.mark.parametrize("bad", [-1, 28, "4", True, 1.5])
+def test_an_inputs_pin_is_checked_with_its_path(bad: Any) -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio", "pin": 4}, {"id": "b", "type": "gpio", "pin": bad}))
+
+    assert message == "presence.inputs[1].pin: must be a BCM GPIO number, 0 to 27"
+
+
+@pytest.mark.parametrize("bad", [-1, 10001, "500", 1.5])
+def test_an_inputs_hold_is_checked_with_its_path(bad: Any) -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio", "hold_ms": bad}))
+
+    assert message == "presence.inputs[0].hold_ms: must be a whole number of milliseconds, 0 to 10000"
+
+
+@pytest.mark.parametrize("bad", ["serial0", "/dev/serial0/", ""])
+def test_an_inputs_device_is_checked_with_its_path(bad: str) -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "ld2410_uart", "device": bad}))
+
+    assert message == "presence.inputs[0].device: must be the absolute path of the serial port, such as /dev/serial0"
+
+
+def test_an_inputs_baud_is_checked_with_its_path() -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "ld2410_uart", "baud": 1234}))
+
+    assert message.startswith("presence.inputs[0].baud: must be one of 9600, ")
+
+
+def test_two_inputs_may_not_share_an_id() -> None:
+    message = _refused(
+        _with_inputs({"id": "radar", "type": "gpio", "pin": 4}, {"id": "radar", "type": "gpio", "pin": 5})
+    )
+
+    assert message == "presence.inputs[1].id: radar is already the id of presence.inputs[0]"
+
+
+def test_two_gpio_inputs_may_not_share_a_pin() -> None:
+    message = _refused(
+        _with_inputs(
+            {"id": "a", "type": "gpio", "pin": 4},
+            {"id": "b", "type": "gpio", "pin": 5},
+            {"id": "c", "type": "gpio", "pin": 4},
+        )
+    )
+
+    assert message == "presence.inputs[2].pin: GPIO4 is already used by presence.inputs[0]"
+
+
+def test_two_serial_inputs_may_not_share_a_device() -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "ld2410_uart"}, {"id": "b", "type": "ld2410_uart"}))
+
+    assert message == "presence.inputs[1].device: /dev/serial0 is already used by presence.inputs[0]"
+
+
+def test_a_gpio_input_and_a_serial_input_may_use_what_looks_alike() -> None:
+    config = parse_config(
+        _with_inputs(
+            {"id": "a", "type": "gpio", "pin": 27}, {"id": "b", "type": "ld2410_uart", "device": "/dev/ttyAMA0"}
+        )
+    )
+
+    assert [item.id for item in config.presence.inputs] == ["a", "b"]
+
+
+def test_a_gpio_input_may_not_use_the_buttons_pin() -> None:
+    data = _with_inputs({"id": "a", "type": "gpio", "pin": 4}, {"id": "b", "type": "gpio", "pin": 17})
+    data["sensors"] = {"button": True, "presence": True}
+
+    assert _refused(data) == "presence.inputs[1].pin: GPIO17 is already the button's pin (button.pin)"
+
+
+def test_the_buttons_pin_is_fine_for_inputs_when_either_sensor_is_off_or_the_input_is_serial() -> None:
+    gpio = _with_inputs({"id": "a", "type": "gpio", "pin": 17})
+    for sensors in ({"presence": True}, {"button": True}, {}):
+        assert parse_config({**gpio, "sensors": sensors}).presence.inputs[0].pin == 17
+
+    serial = _with_inputs({"id": "a", "type": "ld2410_uart"})
+    assert parse_config({**serial, "sensors": {"button": True, "presence": True}}).presence.inputs[0].pin == 27
+
+
+def test_the_inputs_are_checked_even_when_the_sensor_is_off() -> None:
+    data = _with_inputs({"id": "a", "type": "gpio", "pin": 99})
+    data["sensors"] = {"presence": False}
+
+    assert _refused(data).startswith("presence.inputs[0].pin: ")
+
+
+def test_fusion_defaults_to_any_and_may_be_given() -> None:
+    inputs = ({"id": "a", "type": "gpio"},)
+
+    assert parse_config(_with_inputs(*inputs, fusion=None)).presence.fusion == FusionConfig(mode="any")
+    assert parse_config(_with_inputs(*inputs, fusion={})).presence.fusion == FusionConfig(mode="any")
+    assert parse_config(_with_inputs(*inputs, fusion={"mode": "any"})).presence.fusion == FusionConfig(mode="any")
+
+
+def test_fusion_mode_must_be_known() -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio"}, fusion={"mode": "all"}))
+
+    assert message == "presence.fusion.mode: must be one of any"
+
+
+def test_fusion_refuses_unknown_keys_and_non_mappings() -> None:
+    inputs = ({"id": "a", "type": "gpio"},)
+
+    assert _refused(_with_inputs(*inputs, fusion={"weight": 1})).startswith("presence.fusion.weight: unknown key")
+    assert _refused(_with_inputs(*inputs, fusion="any")) == "presence.fusion: must be a mapping of settings"
+
+
+def test_fusion_only_goes_with_inputs() -> None:
+    data = minimal()
+    data["presence"] = {"fusion": {"mode": "any"}}
+
+    assert _refused(data) == "presence.fusion: only goes with presence.inputs"
+
+
+def test_the_example_file_documents_the_multi_input_form_too() -> None:
+    text = EXAMPLE_PATH.read_text()
+    start = text.index("# presence:\n#   inputs:")
+    block = "\n".join(line[2:] if line.startswith("# ") else line for line in text[start:].splitlines()[:11])
+    data = yaml.safe_load(block)
+
+    config = parse_config({**minimal(), "presence": data["presence"]})
+    assert [(item.id, item.type, item.pin, item.uart.device) for item in config.presence.inputs] == [
+        ("radar", "ld2410_uart", 27, "/dev/serial0"),
+        ("door", "gpio", 22, "/dev/serial0"),
+    ]
+    assert config.presence.fusion == FusionConfig(mode="any")

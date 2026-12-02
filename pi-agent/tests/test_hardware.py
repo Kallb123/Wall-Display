@@ -13,6 +13,7 @@ from wallcal_agent.config import (
     MqttConfig,
     OutputConfig,
     PresenceConfig,
+    PresenceInputConfig,
     ScreenConfig,
     SensorsConfig,
     UartConfig,
@@ -468,6 +469,60 @@ def test_building_the_real_hardware_does_not_open_the_serial_port() -> None:
     )
 
     assert build_hardware(fake=False, config=config).presence is not None
+
+
+def two_inputs() -> PresenceConfig:
+    return PresenceConfig(
+        inputs=(
+            PresenceInputConfig(id="radar", type="ld2410_uart", uart=UartConfig(device="/dev/ttyAMA0", baud=115200)),
+            PresenceInputConfig(id="door", type="gpio", pin=22),
+        )
+    )
+
+
+def test_the_old_presence_form_leaves_presence_inputs_empty() -> None:
+    config = make_config(sensors=SensorsConfig(presence=True))
+
+    assert build_hardware(fake=True, config=config).presence_inputs == {}
+    assert build_hardware(fake=False, config=config).presence_inputs == {}
+
+
+def test_presence_inputs_are_only_built_when_sensors_presence_is_on() -> None:
+    config = make_config(sensors=SensorsConfig(presence=False), presence=two_inputs())
+
+    for fake in (True, False):
+        hardware = build_hardware(fake=fake, config=config)
+        assert hardware.presence is None
+        assert hardware.presence_inputs == {}
+
+
+def test_real_presence_inputs_are_built_one_per_input_in_config_order() -> None:
+    config = make_config(sensors=SensorsConfig(presence=True), presence=two_inputs())
+
+    hardware = build_hardware(fake=False, config=config)
+
+    assert hardware.presence is None
+    assert list(hardware.presence_inputs) == ["radar", "door"]
+    radar, door = hardware.presence_inputs.values()
+    assert isinstance(radar, Ld2410Uart)
+    assert (radar._device, radar._baud) == ("/dev/ttyAMA0", 115200)
+    assert isinstance(door, GpioPresence)
+    assert door._pin == 22
+
+
+def test_fake_presence_inputs_are_separate_sensors_that_see_nobody() -> None:
+    config = make_config(sensors=SensorsConfig(presence=True), presence=two_inputs())
+
+    hardware = build_hardware(fake=True, config=config)
+
+    assert hardware.presence is None
+    assert list(hardware.presence_inputs) == ["radar", "door"]
+    radar, door = hardware.presence_inputs.values()
+    assert isinstance(radar, FakePresence) and isinstance(door, FakePresence)
+    assert radar is not door
+    seen: list[bool] = []
+    radar.start(seen.append)
+    assert seen == [False]
 
 
 def test_fake_presence_reports_readings_to_whoever_started_it() -> None:

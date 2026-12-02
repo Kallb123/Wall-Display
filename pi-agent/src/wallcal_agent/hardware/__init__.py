@@ -4,7 +4,7 @@ Each has a real implementation for the Pi and a fake one for tests and for `--fa
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 # Only for the annotation below. Imported at run time it would pull in the config loader, and so PyYAML, into every
@@ -109,6 +109,10 @@ class Hardware:
     button: ButtonInput | None = None
     # None when `sensors.presence` is off.
     presence: PresenceInput | None = None
+    # The sensors for `presence.inputs`, by id. Empty unless `sensors.presence` is on and the config gives its inputs
+    # that way. For the old form `presence` is the one sensor and this stays empty, and for the new form it is the
+    # other way round.
+    presence_inputs: dict[str, PresenceInput] = field(default_factory=dict)
     # None when `sensors.light` is off.
     light: LightSensor | None = None
 
@@ -126,13 +130,15 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
 
         from .fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
 
+        fake_inputs = config.presence.inputs if config.sensors.presence else ()
         return Hardware(
             system=FakeSystemInfo(clock=time.monotonic),
             screen=FakeScreen(power=True),
             # Never pressed: there is no finger to press it.
             button=FakeButton() if config.sensors.button else None,
             # Nobody is there: there is no one to walk in front of it.
-            presence=FakePresence(initial=False) if config.sensors.presence else None,
+            presence=FakePresence(initial=False) if config.sensors.presence and not fake_inputs else None,
+            presence_inputs={item.id: FakePresence(initial=False) for item in fake_inputs},
             # A lit room, as it might be on a wall in the daytime.
             light=FakeLight(lux=150.0) if config.sensors.light else None,
         )
@@ -146,9 +152,20 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
 
         button = GpioButton(config.button.pin)
     presence: PresenceInput | None = None
+    presence_inputs: dict[str, PresenceInput] = {}
     if config.sensors.presence:
         settings = config.presence
-        if settings.source == "uart":
+        if settings.inputs:
+            for item in settings.inputs:
+                if item.type == "ld2410_uart":
+                    from .ld2410 import Ld2410Uart
+
+                    presence_inputs[item.id] = Ld2410Uart(item.uart.device, item.uart.baud)
+                else:
+                    from .gpio import GpioPresence
+
+                    presence_inputs[item.id] = GpioPresence(item.pin)
+        elif settings.source == "uart":
             from .ld2410 import Ld2410Uart
 
             presence = Ld2410Uart(settings.uart.device, settings.uart.baud)
@@ -163,5 +180,10 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
         wiring = config.light
         light = Bh1750(wiring.bus, wiring.address) if wiring.chip == "bh1750" else Veml7700(wiring.bus, wiring.address)
     return Hardware(
-        system=LinuxSystemInfo(), screen=build_screen(config.screen), button=button, presence=presence, light=light
+        system=LinuxSystemInfo(),
+        screen=build_screen(config.screen),
+        button=button,
+        presence=presence,
+        presence_inputs=presence_inputs,
+        light=light,
     )

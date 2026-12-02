@@ -21,10 +21,12 @@ detector's next deadline, then publishes whatever gestures are due (see `run_but
 is away is dropped, not saved: a "long press" arriving minutes late would do something nobody asked for.
 
 Presence has the same shape, with a third worker thread and a filter (presence.py) that only believes a reading once
-it has held for a moment. Where it differs is what happens while the broker is away. Presence is a state, not an
-event, so nothing is dropped: the latest confirmed state is remembered and published, retained, when the connection
-is back. The retained message is also how the app learns the current state when it starts. A clean stop leaves it
-alone, so the last known state stays on the broker (the sensor's availability is the agent's own `online`/`offline`).
+it has held for a moment. There can be several sensors: each is debounced on its own, and fusion.py combines them
+(someone is there if any working sensor says so). Where it differs is what happens while the broker is away. Presence
+is a state, not an event, so nothing is dropped: the latest confirmed state is remembered and published, retained,
+when the connection is back. The retained message is also how the app learns the current state when it starts. A clean
+stop leaves it alone, so the last known state stays on the broker (the sensor's availability is the agent's own
+`online`/`offline`).
 
 The light sensor is read, not watched, so its worker thread (a fourth) simply reads it every `light.sample_ms`. A
 reading is a measurement, not a state: a stale one replayed to a late subscriber is worse than none, so it is never
@@ -53,11 +55,11 @@ from paho.mqtt.reasoncodes import ReasonCode
 
 from . import __version__, discovery, topics
 from .button import GestureDetector
-from .config import Config
+from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
+from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, ScreenError
 from .light import LightReporter
-from .presence import PresenceFilter
 
 logger = logging.getLogger(__name__)
 
@@ -156,15 +158,17 @@ class Agent:
         # Only set while the button is open: it stays None when there is no button, or it could not be opened.
         self._detector: GestureDetector | None = None
 
-        # Presence. `_presence_cond` guards the filter, the stop flag and the confirmed state, and wakes the worker
+        # Presence. `_presence_cond` guards the fusion, the stop flag and the confirmed state, and wakes the worker
         # when a reading changes its deadline. Tests turn the worker off (`presence_worker`), set the fake sensor,
         # move their clock and call `run_presence_work` themselves.
         self._use_presence_worker = presence_worker
         self._presence_thread: threading.Thread | None = None
         self._presence_cond = threading.Condition()
         self._presence_stop = False
-        # Only set while the sensor is open: it stays None when there is none, or it could not be opened.
-        self._presence_filter: PresenceFilter | None = None
+        # Only set while a sensor is open: it stays None when there is none, or none could be opened.
+        self._presence_fusion: PresenceFusion | None = None
+        # The inputs that opened, with their settings, so a stop closes only those.
+        self._presence_inputs: list[tuple[PresenceInputConfig, EvidenceInput]] = []
         # The latest confirmed state, kept for the next connect. None until a reading has held.
         self._presence_state: bool | None = None
         # Taken around reading `_presence_state` and publishing it, so an older state can never be published after
@@ -640,42 +644,85 @@ class Agent:
             button.close()
 
     def _start_presence(self) -> None:
-        """Opens the presence sensor, if there is one, and starts the thread that watches its deadlines.
+        """Opens the presence sensors, if there are any, and starts the thread that watches their deadlines.
 
         A sensor that can't be opened (the pin is busy, no access to the GPIO or the serial port) is a warning and
-        not a reason to stop, for the reason the button's isn't.
+        not a reason to stop, for the reason the button's isn't. With several, the ones that open carry on without it.
         """
-        sensor = self._hardware.presence
-        if sensor is None:
-            return
         settings = self._config.presence
-        where = f"GPIO{settings.pin}" if settings.source == "gpio" else f"{settings.uart.device} (UART)"
-        self._presence_filter = PresenceFilter(hold=settings.hold_ms / 1000)
-        try:
-            sensor.start(self._on_presence_reading)
-        except PresenceError as error:
-            self._presence_filter = None
-            logger.warning("Could not open the presence sensor on %s: %s; carrying on without it", where, error)
+        legacy = not settings.inputs
+        if legacy:
+            sensor = self._hardware.presence
+            wanted = [(settings.effective_inputs()[0], sensor)] if sensor is not None else []
+        else:
+            wanted = [
+                (item, self._hardware.presence_inputs[item.id])
+                for item in settings.inputs
+                if item.id in self._hardware.presence_inputs
+            ]
+        if not wanted:
             return
-        logger.info("Watching presence on %s", where)
+        # Made before any sensor is started, because a sensor reports the level it finds from inside `start`.
+        fusion = PresenceFusion({item.id: item.hold_ms / 1000 for item, _ in wanted}, settings.fusion.mode)
+        with self._presence_cond:
+            self._presence_fusion = fusion
+        opened: list[tuple[PresenceInputConfig, EvidenceInput]] = []
+        for item, sensor in wanted:
+            source = SwitchInput(sensor, self._clock)
+            try:
+                source.start(lambda evidence, input_id=item.id: self._on_presence_evidence(input_id, evidence))
+            except PresenceError as error:
+                if legacy:
+                    logger.warning(
+                        "Could not open the presence sensor on %s: %s; carrying on without it", item.where(), error
+                    )
+                else:
+                    logger.warning(
+                        "Could not open presence input %s on %s: %s; carrying on without it",
+                        item.id,
+                        item.where(),
+                        error,
+                    )
+                continue
+            opened.append((item, source))
+            if legacy:
+                logger.info("Watching presence on %s", item.where())
+            else:
+                logger.info("Watching presence input %s on %s", item.id, item.where())
+        if not opened:
+            with self._presence_cond:
+                self._presence_fusion = None
+            return
+        self._presence_inputs = opened
+        if len(opened) > 1:
+            logger.info("Presence: any of %d inputs", len(opened))
         if self._use_presence_worker:
             self._presence_thread = threading.Thread(target=self._presence_loop, name="wallcal-presence", daemon=True)
             self._presence_thread.start()
 
-    def _on_presence_reading(self, present: bool) -> None:
-        """Runs on the sensor's thread (the GPIO library's, or the serial reader's), so it only passes the reading on.
+    def _on_presence_evidence(self, input_id: str, evidence: Evidence) -> None:
+        """Runs on a sensor's thread (the GPIO library's, or the serial reader's), so it only passes the reading on.
 
         The serial reader reports ten times a second, so the worker is only woken when the reading changes what it
         is waiting for."""
         with self._presence_cond:
-            presence_filter = self._presence_filter
-            if presence_filter is None or self._presence_stop:
+            fusion = self._presence_fusion
+            if fusion is None or self._presence_stop:
                 return
-            before = presence_filter.next_deadline()
-            # Stamped under the lock so readings reach the filter in the order they happened.
-            presence_filter.update(present, self._clock())
-            if presence_filter.next_deadline() != before:
+            before = fusion.next_deadline()
+            # Stamped by the input before it takes the lock, so a reading that waited here still counts from when it
+            # happened.
+            fusion.update(input_id, evidence)
+            if fusion.next_deadline() != before:
                 self._presence_cond.notify_all()
+
+    def _on_presence_reading(self, present: bool) -> None:
+        """A bare yes or no from the first input, stamped with the clock now."""
+        fusion = self._presence_fusion
+        if fusion is None:
+            return
+        evidence = Evidence(present=present, confidence=1.0, healthy=True, at=self._clock())
+        self._on_presence_evidence(fusion.input_ids[0], evidence)
 
     def run_presence_work(self, now: float | None = None) -> None:
         """Publishes the presence change that is confirmed by `now` (by default, the clock's time now), if any.
@@ -684,13 +731,18 @@ class Agent:
         (`presence_worker=False`) tests call it themselves, with the time they want.
         """
         with self._presence_cond:
-            presence_filter = self._presence_filter
-            if presence_filter is None or self._presence_stop:
+            fusion = self._presence_fusion
+            if fusion is None or self._presence_stop:
                 return
-            changed = presence_filter.tick(self._clock() if now is None else now)
-            if changed is None:
-                return
-            self._presence_state = changed
+            changed, input_changes = fusion.tick(self._clock() if now is None else now)
+            if changed is not None:
+                self._presence_state = changed
+        # With one input the line below would say the same thing twice, so it is only for several.
+        if len(fusion.input_ids) > 1:
+            for input_id, state in input_changes:
+                logger.debug("Presence input %s: %s", input_id, "someone is there" if state else "nobody")
+        if changed is None:
+            return
         logger.info("Presence: %s", "someone is there" if changed else "nobody")
         self._publish_presence()
         # After the presence lock is let go: the agent never holds two of its locks at once.
@@ -715,12 +767,12 @@ class Agent:
                 logger.debug("Could not publish presence: %s", error)
 
     def _presence_loop(self) -> None:
-        """The worker thread: sleeps until the filter's next deadline or a new reading, and stops when asked."""
+        """The worker thread: sleeps until the fusion's next deadline or a new reading, and stops when asked."""
         while True:
             with self._presence_cond:
                 while not self._presence_stop:
-                    presence_filter = self._presence_filter
-                    deadline = presence_filter.next_deadline() if presence_filter is not None else None
+                    fusion = self._presence_fusion
+                    deadline = fusion.next_deadline() if fusion is not None else None
                     if deadline is None:
                         self._presence_cond.wait()
                         continue
@@ -733,16 +785,15 @@ class Agent:
             self.run_presence_work()
 
     def _stop_presence(self) -> None:
-        """Stops the worker, then closes the sensor, so nothing more is heard from it."""
+        """Stops the worker, then closes the sensors that opened, so nothing more is heard from them."""
         with self._presence_cond:
             self._presence_stop = True
             self._presence_cond.notify_all()
         thread = self._presence_thread
         if thread is not None:
             thread.join(timeout=PRESENCE_STOP_TIMEOUT)
-        sensor = self._hardware.presence
-        if sensor is not None and self._presence_filter is not None:
-            sensor.close()
+        for _, source in self._presence_inputs:
+            source.stop()
 
     def _start_light(self) -> None:
         """Starts the thread that reads the light sensor, if there is one.
@@ -863,7 +914,7 @@ class Agent:
         if not settings.enabled:
             logger.info("Offline fallback: off")
             return
-        if self._presence_filter is None:
+        if self._presence_fusion is None:
             logger.info("Offline fallback: off (needs sensors.presence)")
             return
         # The app counts as down from now, so a Pi that boots while the server is away still takes over in time.

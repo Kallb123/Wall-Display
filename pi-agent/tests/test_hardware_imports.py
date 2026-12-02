@@ -12,6 +12,7 @@ import wallcal_agent.hardware.ld2410
 import wallcal_agent.hardware.light
 import wallcal_agent.button
 import wallcal_agent.presence
+import wallcal_agent.fusion
 import wallcal_agent.light
 """
 

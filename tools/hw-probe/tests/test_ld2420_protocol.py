@@ -307,3 +307,63 @@ def test_the_protocol_module_imports_nothing_from_the_probe():
         elif isinstance(node, ast.ImportFrom):
             imported.append(("." * node.level) + (node.module or ""))
     assert sorted(imported) == ["dataclasses", "re"]
+
+
+# --- The agent's copy ---
+
+
+def test_the_agents_parser_is_a_verbatim_lift_of_this_one() -> None:
+    # The agent's hardware/ld2420.py lifts this file, and nothing else keeps the two together. They must give equal
+    # results for the same bytes, and share every constant and command.
+    from wallcal_agent.hardware import ld2420 as agent
+
+    for name in (
+        "ACK_HEADER",
+        "ACK_FOOTER",
+        "ENERGY_HEADER",
+        "ENERGY_FOOTER",
+        "CMD_READ_VERSION",
+        "CMD_READ_ABD",
+        "CMD_WRITE_SYSTEM",
+        "CMD_READ_SYSTEM",
+        "CMD_END_CONFIG",
+        "CMD_ENABLE_CONFIG",
+        "PROTOCOL_VERSION",
+        "ACK_BIT",
+        "PARAM_MODE",
+        "MODE_DEBUG",
+        "MODE_ENERGY",
+        "MODE_NORMAL",
+        "GATES",
+        "DEFAULT_GATE_METRES",
+        "MAX_FRAME_DATA",
+        "MAX_TEXT_LINE",
+    ):
+        assert getattr(agent, name) == getattr(proto, name), name
+    assert agent.GATE_METRES == proto.DEFAULT_GATE_METRES
+    assert agent.enable_config() == proto.enable_config()
+    assert agent.end_config() == proto.end_config()
+    assert agent.read_version() == proto.read_version()
+    assert agent.set_mode(proto.MODE_ENERGY) == proto.set_mode(proto.MODE_ENERGY)
+
+    streams = [
+        energy_frame() + ack_frame(proto.CMD_ENABLE_CONFIG, 0, u16(2) + u16(64)) + b"ON\r\nRange 120\r\nhello\r\n",
+        b"\x00\xff" + proto.ENERGY_HEADER + b"\xff\xff" + energy_frame(energy_data(0, 5)),
+        energy_frame(bytes((1,)) + u16(90)) + ack_frame(proto.CMD_READ_VERSION, 0, u16(6) + b"v1.5.4"),
+        b"x" * 300 + proto.ACK_HEADER[:3],
+    ]
+    for stream in streams:
+        for chunk in (None, 1, 7):
+            ours, theirs = Ld2420Parser(), agent.Ld2420Parser()
+            if chunk is None:
+                pieces = [stream]
+            else:
+                pieces = [stream[index : index + chunk] for index in range(0, len(stream), chunk)]
+            assert [_as_tuple(i) for p in pieces for i in theirs.feed(p)] == [
+                _as_tuple(i) for p in pieces for i in ours.feed(p)
+            ]
+
+
+def _as_tuple(item: object) -> tuple:
+    """An item's type name and fields, so an item of the agent's class and one of the probe's can be compared."""
+    return (type(item).__name__, *vars(item).values())

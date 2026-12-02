@@ -1,4 +1,4 @@
-"""The hardware modules and the three sensor modules load without PyYAML, so `hw-probe` can use them on the Pi's apt
+"""The hardware modules and the sensor modules load without PyYAML, so `hw-probe` can use them on the Pi's apt
 packages alone."""
 
 import subprocess
@@ -9,6 +9,7 @@ import sys
 sys.modules["yaml"] = None  # makes `import yaml` raise ImportError
 import wallcal_agent.hardware.gpio
 import wallcal_agent.hardware.ld2410
+import wallcal_agent.hardware.ld2420
 import wallcal_agent.hardware.light
 import wallcal_agent.button
 import wallcal_agent.presence

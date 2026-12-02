@@ -23,7 +23,9 @@ PROBES: dict[str, str] = {
     "render": "hw_probe.render",
     "button": "hw_probe.button",
     "mmwave": "hw_probe.mmwave",
+    "ld2420": "hw_probe.ld2420",
     "light": "hw_probe.light",
+    "camera": "hw_probe.camera",
 }
 
 DEFAULT_REPORT = "hardware-findings.md"
@@ -33,7 +35,9 @@ HELP_SUMMARIES = {
     "render": "measure how smoothly Chromium draws the calendar and photo pages",
     "button": "tune the button's single, double and long press timings",
     "mmwave": "watch the mmWave presence sensor (OUT pin and, optionally, its gate energies over UART)",
+    "ld2420": "read the LD2420 radar over UART: firmware, frame layouts, live distance and gate energies",
     "light": "log the light sensor's lux readings to choose thresholds",
+    "camera": "time a USB webcam's modes, its motion detector and the person detector, optionally under render load",
 }
 
 

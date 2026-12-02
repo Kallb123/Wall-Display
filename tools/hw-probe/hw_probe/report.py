@@ -54,7 +54,7 @@ class Section:
 REPORT_HEADER = (
     "# Hardware findings\n"
     "\n"
-    "What `tools/hw-probe` found on the real hardware (architecture §12, implementation plan H.1 and H.2). "
+    "What `tools/hw-probe` found on the real hardware (architecture §12, implementation plan H.1 to H.4). "
     "Each run of a probe adds a section at the end, so the newest is last. "
     "Commit this file as `docs/hardware-findings.md`.\n"
 )

@@ -8,7 +8,9 @@
 | `hw-probe render` | How smoothly Chromium draws a dense month grid and a crossfading photo pair at 2560×1440 with the kiosk's own flags, how much memory it uses, and whether the Organic fonts and OKLCH `color-mix()` colours render. Run it on a Pi 4 and a Pi 5 to compare them. |
 | `hw-probe button` | Whether the push button on GPIO17 reads single, double and long presses as you mean them, with live output as you press. It measures contact bounce, press lengths and double-press gaps, and suggests the agent's button timings. |
 | `hw-probe mmwave` | What the LD2410 presence sensor's OUT pin says as you leave, walk in, sit still and leave again, and with `--uart` the energy in each of its distance gates. It shows noisy gates and the useful range for placing and tuning the sensor, and suggests the agent's `presence.hold_ms`. |
+| `hw-probe ld2420` | The LD2420 radar over its serial port: the baud rate and firmware it has, the frame layouts it sends in energy mode, the live distance and a bar for each of its 16 gates as you walk about, and an empty-room baseline. It suggests per-gate arrive and stay thresholds for the agent's zones, and checks the size of a gate. |
 | `hw-probe light` | The VEML7700 or BH1750's lux readings: its noise, whether it responds to light, the levels in your room by day, evening and night, and how many readings the agent would publish. It suggests a darkness threshold for auto brightness, and can log readings over a whole night to a CSV file. |
+| `hw-probe camera` | What a USB webcam costs the Pi for the presence camera: the camera's modes and the frame rate and CPU of each, what the motion detector costs per frame, whether it triggers falsely in an empty view and its lighting guard and blindness work, and how long a person detector model takes with onnxruntime and OpenCV. With `--with-render` it repeats the timings while Chromium draws the photo frame, the display's real load. |
 
 ## Getting it onto the Pi
 
@@ -239,6 +241,46 @@ The **Gate energies** table (with `--uart`) has one row per distance gate, each 
 
 The sensor is tuned in the maker's HLKRadarTool app (over Bluetooth or a USB-serial adapter), not by this probe or the agent. Change a setting there, then run the probe again to see the effect.
 
+## LD2420 probe
+
+```sh
+./hw-probe ld2420
+./hw-probe ld2420 --baud 115200 --gate-metres 0.7
+```
+
+The LD2420 is read over its serial port, in energy mode, where it sends the distance to whoever it sees and the energy in each of its 16 distance gates, several times a second. The agent's LD2420 input will use those (presence plan §3), so this probe is where the real sensor's frames are checked before that parser is finished. What it finds goes in `docs/hardware-findings.md`.
+
+**Before you start.** Wire the sensor: its **3V3 pin to the Pi's 3.3 V (pin 1 or 17), not 5 V** (unlike the LD2410, the LD2420 is a 3.3 V part, and 5 V can destroy it), GND to GND, OT2 (its TX) to GPIO15 (pin 10) and RX to GPIO14 (pin 8). The probe asks you to confirm the 3.3 V wiring first, and stops without opening the port if you say no. Then, in `sudo raspi-config` (Interface Options, Serial Port), turn the serial port on but the login console off, and make sure your user is in the `dialout` group. Stop the Pi agent first if it is running: it uses the same port. The probe uses the agent's serial code (`pi-agent/src`), and the frame parser in `hw_probe/ld2420_protocol.py`, which has no dependency on the probe so that the agent can lift it as it is.
+
+What it does, in order:
+
+1. **Baud rate.** With `--baud auto` (the default) it opens the port at 115200, 256000, 57600, 230400, 460800 and 9600 in turn, sends "enable configuration" twice at each, and takes the first rate at which the sensor answers (or sends an energy frame or a line of text, which also shows the rate is right). A rate that gives only noise is let go.
+2. **Firmware and settings.** It reads the firmware version, the output mode the sensor was in, and the sensor's own gate range, timeout and thresholds. A command that gets no answer is a failed check and the probe carries on.
+3. **Energy mode.** It switches the sensor to energy mode and waits up to 3 seconds for energy frames. If none arrive but the sensor sends text lines (`ON`, `OFF`, `Range 123`), it carries on with those, without gate energies.
+4. **Guided steps** (each after you press Enter, skipped when no one is at the terminal): **Empty room** (`--baseline-seconds`: leave the sensor's view and stay out; the first few seconds are not counted), **Walking** (`--step-seconds`: walk slowly towards the sensor and away again; it reports the nearest and farthest distance seen) and **Still** (`--step-seconds`: sit or stand where you usually would; it counts the dropouts).
+5. **Free watch.** Until Enter or `--seconds`, a line a second such as `ON   2.10 m   ▁▂[▅█▇]▃▁  3 gates over`: whether it sees someone, the distance, and a character for each gate on a log scale (blank for no energy up to a full block at 65535). A run of gates in square brackets has reached the sensor's own move threshold.
+
+When it ends, even on Ctrl-C, it puts the sensor's output mode back to what it was (to normal, the factory setting, if it could not be read). **It never writes the sensor's thresholds**: the command that does is not in the code. While the sensor is in configuration mode it sends no frames, which is expected.
+
+| Option | Meaning |
+|---|---|
+| `--device PATH` | The serial port. Default `/dev/serial0`. |
+| `--baud auto\|N` | The serial speed, or `auto` to try the likely ones. Default `auto`. |
+| `--baseline-seconds N` | How long the empty-room step lasts. Default 30. |
+| `--step-seconds N` | How long the walking and sitting steps last. Default 20. |
+| `--seconds N` | How long the free watch lasts. Default 120. |
+| `--gate-metres M` | How deep one gate is, to label the tables. Default 0.7. |
+| `--margin X` | How far above the empty-room peak the suggested stay threshold is. Default 1.25. |
+
+**Reading the results.**
+
+- **Frames seen** has a row for each kind of frame that arrived: its kind (an energy frame, a reply to a command named by its command word, a text line, or an unknown frame), its header, its data length, how many there were and the first one's data in hex. This is the layout to put in `docs/hardware-findings.md`: the datasheet gives an energy frame 35 bytes of data (presence, distance, 16 gates), and a different length means different firmware.
+- **Gate energies** has a row for each gate: the distance it covers (from `--gate-metres`), the sensor's own move and still thresholds, the empty-room peak and 95th percentile, the peak while walking and while sitting, and the suggested arrive and stay thresholds. The energies are raw numbers and can reach the tens of thousands. The notes list the gates whose empty-room peak reached the sensor's own move threshold: something there (a fan, a curtain, a reflection) can make the sensor see someone.
+- **Gate size.** The probe takes each frame with someone there and one clearly strongest gate, and divides the reported distance by the middle of that gate (gate + 0.5). The median is the metres per gate the sensor's readings imply. If it does not agree with `--gate-metres` (within a quarter), a note says so and gives the figure; run again with it so that the table's distances are right, and give the agent's zones the same.
+- **Suggested thresholds.** For each gate, stay is the empty-room peak times `--margin`, rounded up to two significant figures and at least one above the peak (so an empty room never holds a gate on). Arrive is 1.5 times stay, rounded up the same way. The gap is the hysteresis that keeps someone sitting still from flickering out: they arrive on a strong reading and stay on a weaker one. The sensor's own thresholds are not used, because the agent applies these instead of them. A note gives them as a line for the agent's config, under the radar input (`thresholds: {arrive: [...], stay: [...]}`). The agent does not read it yet: that is implementation plan P.2 and P.3. Take the empty-room step in the room as it is when it is quiet and as it is when the fan is on, and take the higher of the two.
+
+The sensor's own thresholds are tuned in the maker's app, not by this probe or the agent.
+
 ## Light probe
 
 ```sh
@@ -290,6 +332,69 @@ That is twelve hours of readings every second, saved as they are taken, so the f
 - On the Pi, the sensor and the change settings belong in `/etc/wallcal-agent/config.yaml`, under `light:`. The probe prints the block to copy, with the chip, bus, address, your interval as `sample_ms` (the agent reads no faster than every 200 ms) and the change settings. The `chip`, `bus` and `address` keys, the sensor's own, are in [pi-agent/config.example.yaml](../../pi-agent/config.example.yaml), and `sensors.light: true` turns it on.
 - The darkness threshold goes in the app's `config.yaml` as `policies.auto_brightness.night_below_lux` (see [config.example.yaml](../../config.example.yaml)). Below it the room counts as dark and `night_action` applies. If you also set `night_above_lux` (where the room counts as light again), it must be above `night_below_lux`; left out, it is twice that. The `curve` in the same block is separate: it maps lux to brightness. The levels you measured for evening and bright light are a good guide for its points.
 
+## Camera probe
+
+```sh
+./hw-probe camera
+./hw-probe camera --model ~/models/yolov8n-320.onnx --with-render
+```
+
+Measures what the presence camera (see [docs/presence-sensing-plan.md](../../docs/presence-sensing-plan.md) section 4) would cost on this Pi, and whether its motion detector copes with your room. It uses the motion detector and the person detector helpers in `hw_probe/motion.py` and `hw_probe/detector.py`, which PRs P.7 and P.9 lift into the agent, so the numbers are the agent's own. It needs nothing from `pi-agent/src`.
+
+**Set-up.** Plug in a UVC webcam and put your user in the `video` group (`sudo adduser $USER video`, then log in again). Install the tools from apt:
+
+```sh
+sudo apt install v4l-utils python3-opencv python3-numpy
+```
+
+Without OpenCV and numpy the probe lists the camera and its modes, fails the "OpenCV" check with that apt line, and stops. `--help` needs neither. A Pi camera module on the CSI connector is not a V4L2 webcam and is not found. The Pi's own codec and ISP devices (`bcm2835-codec`, `rpivid`, `pispbe`), which also show up as `/dev/video*`, are skipped.
+
+**Privacy.** The probe never logs, sends or saves a frame. Frames live in memory only for as long as they are needed (to time the motion detector, and as the picture for the person detector). The one exception is `--snapshot FILE`, which writes a single frame with your `--mask` areas drawn on it so you can check where they fall.
+
+**What it does**, in order:
+
+1. **Finds the camera** with `v4l2-ctl --list-devices` (or `/dev/video*` if that is missing), takes the first webcam that can capture video (or `--device`), and lists its modes with `v4l2-ctl --list-formats-ext` ("Camera modes").
+2. **Times each mode** for `--mode-seconds`: a choice of cheap ones (the smallest YUYV at or above 320×240, then 640×480 YUYV, 640×480 MJPG and 1280×720 MJPG, at up to 30 fps), or your `--modes`. The "Capture" table has the size it really got, the frame rate, the time a read takes, the probe's CPU use as a percentage of one core, the time the motion detector takes per frame at that size, and what that costs at `--fps`.
+3. **Watches for motion** in the smallest mode that worked, processing `--fps` frames a second. With someone at the terminal there are four guided steps (`--step-seconds` each, started by pressing Enter): **Empty view** (step out of view: it passes if nothing counts as motion), **Walk past** (it passes if motion is seen, and says how soon), **Light** (switch the room light off and on, or open a curtain: it passes if the lighting guard fired) and **Cover** (cover the lens: it passes if the camera is reported blind). Then a free watch for `--motion-seconds`, or until you press Enter, prints a line a second, such as `motion 0.023  moving  luma 112`. Without anyone there the steps are skipped and only the free watch runs. The "Motion" table has each step's frames, peak motion, frames counted as motion, light-guard frames, blind frames and mean brightness.
+4. **Times the person detector** for each `--model` (an ONNX file in the YOLOv8 layout), on each runtime (`--runtimes`, default each of onnxruntime and OpenCV that is installed) and size. A model with a fixed input size is timed at that size only; a dynamic one at each of `--sizes`. After three warm-up runs it times `--runs` runs on a real frame, including the letterbox step. The "Person detector" table has the median and 90th percentile, the letterbox time and the best person score on the frame.
+5. **With `--with-render`**, starts the render probe as a child (`hw-probe render --no-report --no-prompt`, plus `--render-args`), waits up to `--render-warmup` seconds until it is drawing the photo frame, then repeats steps 2 and 4 (tables marked "render") and samples the whole system's CPU use idle and under render. It stops the child when done, or if you press Ctrl-C, and kills it if it will not stop. If it exits early the probe says so, with the end of its log. Run it as the user that can run the render probe (see [Render probe](#render-probe)).
+6. **Snapshot**, if `--snapshot FILE` was given: one frame from the largest mode timed.
+
+| Option | Meaning |
+|---|---|
+| `--device PATH` | The camera. Default: the first webcam that can capture. |
+| `--modes LIST` | Modes to time, such as `640x480@30:YUYV,1280x720@30:MJPG` (`WIDTHxHEIGHT`, then optional `@FPS` and `:FOURCC`). Default: the choice above. |
+| `--mode-seconds N` | How long each mode is timed. Default 5. |
+| `--motion-seconds N` | How long the free motion watch lasts. Default 60. 0 skips it. |
+| `--step-seconds N` | How long each guided step lasts. Default 10. |
+| `--fps N` | The motion detector's processing rate. Default 5, the plan's `motion.fps`. |
+| `--mask POLYGON` | An area to ignore, as fractions of the frame from the top left: `"0.7,0 1,0 1,0.45 0.7,0.45"`. Repeat it for more areas. |
+| `--model PATH` | An ONNX person detector to time. Repeat it for more models. |
+| `--runtimes LIST` | `onnxruntime`, `opencv` or both. Default: each that is installed. |
+| `--sizes LIST` | Input sizes to time dynamic models at. Default `256,320`. |
+| `--runs N` | Timed detector runs, after three warm-up runs. Default 20. |
+| `--threads N` | Threads for the person detector. Default 2. OpenCV's thread count is global, so it also applies to the motion detector in that run. |
+| `--with-render` | Repeat the timings under the render probe's load. |
+| `--render-args STR` | Extra options for the render probe, such as `'--photos ~/photos'`. |
+| `--render-warmup N` | How long to wait for the render probe to start measuring. Default 90. |
+| `--snapshot FILE` | Write one frame, with the mask drawn on it, to this file. |
+
+**Person detector models.** The repo ships none and the probe never downloads one. Export YOLOv8n or YOLO11n to ONNX at 320 (Ultralytics: the code and weights are AGPL-3.0, so whether that suits you is your call) or use YOLOX-Nano (Apache-2.0). Only the YOLOv8 output layout (`[1, 4 + classes, N]`) is read for the best person score; other models are timed and show "n/a". onnxruntime is not in apt for Bookworm. To use it without touching the system Python, in a virtual environment that can still see the apt packages:
+
+```sh
+python3 -m venv --system-site-packages ~/hwp-venv
+~/hwp-venv/bin/pip install onnxruntime
+~/hwp-venv/bin/python hw-probe camera --model ~/models/yolov8n-320.onnx
+```
+
+**Reading the results.**
+
+- Capture CPU includes OpenCV turning the camera's format into BGR, which the agent may avoid, so read it as an upper bound. The plan expects the motion detector to cost well under 5 % of one Pi 4 core at 5 fps, and the first note of each pass says whether it did.
+- A camera that gives 15 fps in a mode where it lists 30 usually has too little light (it lengthens the exposure) or a USB bandwidth limit. YUYV at 640×480 is the cheapest to process; MJPG costs a JPEG decode per frame.
+- Detector runs: the notes work out how many runs a minute fit in 10 % of a core (the plan's gate allows at most 30 a minute), for the fastest model and runtime. Compare a Pi 4 with a Pi 5, and idle with under render.
+- A failing **Empty view** step means something in view moves (a window, a screen, a curtain, a fan). Use `--snapshot` to see the view, hide it with `--mask`, and run again. The mask goes into the agent's config later, and a note gives the `motion:` block (`fps` and the mask) as it will be written.
+- A failing **Light** step usually means the change was too small or too slow. A failing **Cover** step can mean the camera's auto exposure brightens the dark scene, or the lens was not fully covered: it needs the picture below a mean brightness of 25 (of 255) for 3 seconds.
+
 ## The report
 
 Each run adds a section at the end of `hardware-findings.md` in the current folder (change it with `--report PATH`, or leave it out with `--no-report`). A section holds the Pi's model, OS, kernel and memory, then each check and its result, then any tables. Copy the file to `docs/hardware-findings.md` in the repo and commit it. Or, from a clone on the Pi, write to it directly:
@@ -304,15 +409,15 @@ The exit status is 0 when no check failed, 1 when one did, 2 for a bad option, a
 
 ## Development
 
-The screen and render probes use only the standard library. The sensor probes import the Pi agent's code from `../../pi-agent/src` (see `hw_probe/agent_code.py`), which loads its hardware libraries only when a sensor is opened. The tests need pytest, PyYAML (to check that the probes' default timings match the agent's config defaults) and gpiozero (one button test drives gpiozero's mock pins through the agent's real GPIO code). Lint uses Ruff (the version pinned in CI):
+The screen and render probes use only the standard library. The sensor probes import the Pi agent's code from `../../pi-agent/src` (see `hw_probe/agent_code.py`), which loads its hardware libraries only when a sensor is opened. The camera probe also needs numpy and OpenCV (apt `python3-numpy` and `python3-opencv`, or pip `numpy` and `opencv-python-headless`), which it imports only when it runs, so the other probes and `hw-probe camera --help` work without them. The tests need pytest, PyYAML (to check that the probes' default timings match the agent's config defaults), gpiozero (one button test drives gpiozero's mock pins through the agent's real GPIO code), and numpy and OpenCV for the camera tests, which are skipped without them. The tests that run the person detector on a real ONNX model are skipped unless onnxruntime and onnx are installed. Lint uses Ruff (the version pinned in CI):
 
 ```sh
 cd tools/hw-probe
-pip install pytest ruff==0.17.3 pyyaml gpiozero
+pip install pytest ruff==0.17.3 pyyaml gpiozero numpy opencv-python-headless
 ruff check . && ruff format --check .
 pytest
 ```
 
-The tests fake every command, GPIO pin, serial port and light sensor, so they run anywhere. One test opens the benchmark page in headless Chromium and checks what it posts back. It looks for a browser in `$HW_PROBE_TEST_CHROMIUM`, Playwright's download folder, `google-chrome` or `chromium`, and is skipped if none is found.
+The tests fake every command, GPIO pin, serial port, light sensor, camera and render child, so they run anywhere. One test opens the benchmark page in headless Chromium and checks what it posts back. It looks for a browser in `$HW_PROBE_TEST_CHROMIUM`, Playwright's download folder, `google-chrome` or `chromium`, and is skipped if none is found.
 
 The fonts in `hw_probe/render/fonts/` are the Latin subsets from `@fontsource/caprasimo` and `@fontsource/figtree` (the packages the app bundles), under the SIL Open Font License (`OFL-*.txt` beside them). The page's colours are copied from `calendar-app/app/assets/tokens.css` and the light theme in `calendar-app/app/utils/themes.ts`. If those change, update the page too.

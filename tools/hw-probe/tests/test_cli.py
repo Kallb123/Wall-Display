@@ -62,7 +62,9 @@ def test_registry_names_the_probes():
         "render": "hw_probe.render",
         "button": "hw_probe.button",
         "mmwave": "hw_probe.mmwave",
+        "ld2420": "hw_probe.ld2420",
         "light": "hw_probe.light",
+        "camera": "hw_probe.camera",
     }
     assert set(cli.HELP_SUMMARIES) == set(cli.PROBES)
 

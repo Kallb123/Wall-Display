@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 # module under here, which the `hw-probe` sensor probes (they run on the Pi's apt packages alone) must not need.
 if TYPE_CHECKING:
     from ..config import Config
+    from ..fusion import EvidenceInput
 
 
 class ScreenError(Exception):
@@ -112,7 +113,8 @@ class Hardware:
     # The sensors for `presence.inputs`, by id. Empty unless `sensors.presence` is on and the config gives its inputs
     # that way. For the old form `presence` is the one sensor and this stays empty, and for the new form it is the
     # other way round.
-    presence_inputs: dict[str, PresenceInput] = field(default_factory=dict)
+    # An input is a bare yes/no `PresenceInput`, or one that already hands in evidence (the LD2420).
+    presence_inputs: "dict[str, PresenceInput | EvidenceInput]" = field(default_factory=dict)
     # None when `sensors.light` is off.
     light: LightSensor | None = None
 
@@ -152,7 +154,7 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
 
         button = GpioButton(config.button.pin)
     presence: PresenceInput | None = None
-    presence_inputs: dict[str, PresenceInput] = {}
+    presence_inputs: dict[str, PresenceInput | EvidenceInput] = {}
     if config.sensors.presence:
         settings = config.presence
         if settings.inputs:
@@ -161,6 +163,14 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
                     from .ld2410 import Ld2410Uart
 
                     presence_inputs[item.id] = Ld2410Uart(item.uart.device, item.uart.baud)
+                elif item.type == "ld2420_uart":
+                    from .ld2420 import FACTORY_ARRIVE, FACTORY_STAY, Ld2420Uart, Ld2420Zone
+
+                    wiring = item.ld2420
+                    zone = Ld2420Zone(
+                        wiring.min_m, wiring.max_m, wiring.arrive or FACTORY_ARRIVE, wiring.stay or FACTORY_STAY
+                    )
+                    presence_inputs[item.id] = Ld2420Uart(wiring.device, wiring.baud, zone)
                 else:
                     from .gpio import GpioPresence
 

@@ -53,13 +53,29 @@ presence:
 # presence:
 #   inputs:
 #     - id: radar              # 1 to 32 letters, digits, - and _; unique
-#       type: ld2410_uart      # or gpio
+#       type: ld2410_uart      # or ld2420_uart (below), or gpio
 #       device: /dev/serial0   # default /dev/serial0; baud works too (default 256000)
 #     - id: door
 #       type: gpio
 #       pin: 22                # default 27; hold_ms works on either type
 #   fusion:
 #     mode: any                # the only mode for now
+
+# An LD2420 (an input of type ld2420_uart) reads its serial data in energy mode and decides presence itself, so it can
+# have a zone and its own levels. It is a 3.3 V part: wire its 3V3 to the Pi's 3.3 V (pin 1), never 5 V. GND to GND,
+# OT2 (its TX) to GPIO15 (pin 10) and RX to GPIO14 (pin 8), with the serial port on as for the LD2410. Two inputs
+# can't use the same device. To get your own thresholds, run hw-probe ld2420 with the room empty.
+# presence:
+#   inputs:
+#     - id: radar
+#       type: ld2420_uart
+#       device: /dev/serial0   # default /dev/serial0
+#       baud: auto             # default auto (tries the likely speeds); or 9600 19200 38400 57600 115200 230400 256000 460800
+#       min_m: 0.3             # default 0; only someone between min_m and max_m counts, 0 to 11.2 (16 gates of 0.7 m)
+#       max_m: 3.5             # default 11.2
+#       thresholds:            # optional, both lists or neither; the default is the maker's factory values
+#         arrive: [60000, 30000, 400, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250]  # 16 gates, 0 to 65535
+#         stay:   [40000, 20000, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]  # each at most its arrive
 
 # The ambient light sensor (a VEML7700 or a BH1750 on the I2C bus), used when sensors.light is true. The agent publishes
 # the room's brightness in lux to pi/illuminance, and the app's auto brightness policy can dim the display with it.

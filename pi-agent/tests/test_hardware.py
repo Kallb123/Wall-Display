@@ -10,6 +10,7 @@ from wallcal_agent.config import (
     ButtonConfig,
     CecConfig,
     Config,
+    Ld2420Config,
     MqttConfig,
     OutputConfig,
     PresenceConfig,
@@ -715,3 +716,40 @@ def test_a_very_long_library_message_is_cut_short_for_presence_too() -> None:
 
     assert len(str(error.value)) < 250
     assert str(error.value).endswith("...")
+
+
+def ld2420_inputs(**settings: Any) -> PresenceConfig:
+    return PresenceConfig(
+        inputs=(PresenceInputConfig(id="radar", type="ld2420_uart", ld2420=Ld2420Config(**settings)),)
+    )
+
+
+def test_a_fake_ld2420_input_is_a_fake_presence_that_sees_nobody() -> None:
+    config = make_config(sensors=SensorsConfig(presence=True), presence=ld2420_inputs())
+
+    hardware = build_hardware(fake=True, config=config)
+
+    assert list(hardware.presence_inputs) == ["radar"]
+    radar = hardware.presence_inputs["radar"]
+    assert isinstance(radar, FakePresence)
+    seen: list[bool] = []
+    radar.start(seen.append)
+    assert seen == [False]
+
+
+def test_a_real_ld2420_input_is_built_but_not_opened() -> None:
+    ld2420 = pytest.importorskip("wallcal_agent.hardware.ld2420")
+    from wallcal_agent.fusion import EvidenceInput
+
+    arrive = tuple(range(100, 116))
+    stay = tuple(range(50, 66))
+    config = make_config(
+        sensors=SensorsConfig(presence=True),
+        presence=ld2420_inputs(device="/dev/nope", baud=115200, min_m=0.3, max_m=3.5, arrive=arrive, stay=stay),
+    )
+
+    radar = build_hardware(fake=False, config=config).presence_inputs["radar"]
+
+    assert isinstance(radar, ld2420.Ld2420Uart)
+    assert isinstance(radar, EvidenceInput)
+    # Built, not opened: the port is only touched by `start`.

@@ -16,6 +16,7 @@ from wallcal_agent.config import (
     ButtonConfig,
     Config,
     FallbackConfig,
+    Ld2420Config,
     LightConfig,
     PresenceConfig,
     PresenceInputConfig,
@@ -25,7 +26,8 @@ from wallcal_agent.config import (
 )
 from wallcal_agent.discovery import discovery_messages
 from wallcal_agent.fallback import FallbackPolicy
-from wallcal_agent.hardware import Hardware
+from wallcal_agent.fusion import Evidence
+from wallcal_agent.hardware import Hardware, PresenceError
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
 
 from .conftest import PASSWORD, AgentRig, FakeClock, FakeMessageInfo, FakeMqttClient, Published
@@ -3536,3 +3538,188 @@ def test_the_offline_fallback_follows_the_combined_state(multi: MultiRig) -> Non
     multi.agent.run_fallback_work()
     multi.agent.run_screen_work()
     assert multi.screen.set_calls == [False]
+
+
+# An input that already hands in evidence (the LD2420). The agent uses it as it is, where a bare yes or no is wrapped.
+
+
+class FakeEvidenceInput:
+    """Has `start` and `stop`, so the agent treats it as an `EvidenceInput`. `push` stands in for the reader thread."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        self._clock = clock
+        self._on_evidence: Callable[[Evidence], None] | None = None
+        self.started = False
+        self.stopped = False
+        self.start_error: str | None = None
+
+    def start(self, on_evidence: Callable[[Evidence], None]) -> None:
+        if self.start_error is not None:
+            raise PresenceError(self.start_error)
+        self.started = True
+        self._on_evidence = on_evidence
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def push(
+        self, present: bool | None, *, healthy: bool = True, distance_m: float | None = None, confidence: float = 1.0
+    ) -> None:
+        assert self._on_evidence is not None
+        self._on_evidence(
+            Evidence(
+                present=present,
+                confidence=confidence,
+                healthy=healthy,
+                distance_m=distance_m,
+                at=self._clock.now,
+            )
+        )
+
+
+class RadarRig:
+    """A gpio input (`door`) beside an `ld2420_uart` one (`radar`), both with a 500 ms hold."""
+
+    def __init__(self, config: Config, system: FakeSystemInfo, screen: FakeScreen) -> None:
+        self.client = FakeMqttClient()
+        self.clock = FakeClock()
+        self.door = FakePresence()
+        self.radar = FakeEvidenceInput(self.clock)
+        inputs = (
+            PresenceInputConfig(id="radar", type="ld2420_uart", ld2420=Ld2420Config()),
+            PresenceInputConfig(id="door", type="gpio", pin=22),
+        )
+        self.config = replace(config, sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs))
+        self.agent = Agent(
+            self.config,
+            Hardware(system=system, screen=screen, presence_inputs={"radar": self.radar, "door": self.door}),
+            client_factory=self._factory,
+            clock=self.clock,
+            screen_worker=False,
+            button_worker=False,
+            presence_worker=False,
+            light_worker=False,
+            fallback_worker=False,
+        )
+        self.agent.start()
+        self.client.broker_accepts()
+
+    def _factory(self, client_id: str) -> FakeMqttClient:
+        self.client.client_id = client_id
+        return self.client
+
+    def wait(self, seconds: float) -> list[str]:
+        self.clock.advance(seconds)
+        self.agent.run_presence_work()
+        return [p.payload or "" for p in presence_publishes(self.client)]
+
+
+@pytest.fixture
+def radar_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> RadarRig:
+    return RadarRig(config, system, screen)
+
+
+def test_an_evidence_input_is_used_as_it_is_and_not_wrapped(radar_rig: RadarRig) -> None:
+    assert radar_rig.radar.started is True
+    inputs = dict((item.id, source) for item, source in radar_rig.agent._presence_inputs)
+    assert inputs["radar"] is radar_rig.radar
+    # A bare yes or no, on the other hand, is wrapped.
+    assert inputs["door"] is not radar_rig.door
+
+
+def test_evidence_with_a_distance_flows_through_to_the_presence_state(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=1.4, confidence=0.8)
+
+    assert radar_rig.wait(0.25) == []
+    assert radar_rig.wait(0.25) == ["ON"]
+    fusion = radar_rig.agent._presence_fusion
+    assert fusion is not None
+    assert fusion.state is True
+
+
+def test_an_evidence_input_that_says_nobody_publishes_off_after_its_hold(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(False, distance_m=None)
+
+    assert radar_rig.wait(0.5) == ["OFF"]
+
+
+def test_an_unhealthy_ld2420_is_left_out_so_the_other_input_decides(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(False)
+    radar_rig.door.set(True)
+    assert radar_rig.wait(0.5) == ["ON"]
+
+    # The radar had said nobody. Once it is unhealthy it takes no part, and the door alone says someone is there.
+    radar_rig.radar.push(None, healthy=False)
+    assert radar_rig.wait(5.0) == ["ON"]
+
+    radar_rig.door.set(False)
+    assert radar_rig.wait(0.5) == ["ON", "OFF"]
+
+
+def test_a_dead_ld2420_never_means_nobody(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True)
+    assert radar_rig.wait(0.5) == ["ON"]
+
+    radar_rig.radar.push(None, healthy=False)
+
+    # Nothing left that knows anything (the door has not reported), so the last answer stands.
+    assert radar_rig.wait(60.0) == ["ON"]
+
+
+def test_a_healthy_ld2420_counts_again_when_frames_return(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True)
+    radar_rig.wait(0.5)
+    radar_rig.radar.push(None, healthy=False)
+    radar_rig.door.set(False)
+    assert radar_rig.wait(0.5) == ["ON", "OFF"]
+
+    radar_rig.radar.push(True, distance_m=0.9)
+
+    assert radar_rig.wait(0.5) == ["ON", "OFF", "ON"]
+
+
+def test_an_ld2420_that_cannot_be_opened_is_skipped_and_logged_with_its_serial_port(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = FakeClock()
+    radar = FakeEvidenceInput(clock)
+    radar.start_error = "no such port"
+    inputs = (PresenceInputConfig(id="radar", type="ld2420_uart", ld2420=Ld2420Config(device="/dev/ttyUSB0")),)
+    agent = Agent(
+        replace(config, sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs)),
+        Hardware(system=system, screen=screen, presence_inputs={"radar": radar}),
+        client_factory=lambda client_id: FakeMqttClient(),
+        clock=clock,
+        screen_worker=False,
+        button_worker=False,
+        presence_worker=False,
+        light_worker=False,
+        fallback_worker=False,
+    )
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        agent.start()
+
+    assert (
+        "Could not open presence input radar on /dev/ttyUSB0 (UART): no such port; carrying on without it"
+        in caplog.text
+    )
+    assert agent._presence_fusion is None
+
+
+def test_start_logs_an_ld2420_input_by_id_and_serial_port(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        RadarRig(config, system, screen)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert "Watching presence input radar on /dev/serial0 (UART)" in messages
+    assert "Watching presence input door on GPIO22" in messages
+    assert "Presence: any of 2 inputs" in messages
+
+
+def test_stop_stops_an_evidence_input_and_closes_a_bare_one(radar_rig: RadarRig) -> None:
+    radar_rig.agent.stop()
+
+    assert radar_rig.radar.stopped is True
+    assert radar_rig.door.closed is True

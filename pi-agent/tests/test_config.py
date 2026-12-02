@@ -13,6 +13,7 @@ from wallcal_agent.config import (
     ConfigError,
     FallbackConfig,
     FusionConfig,
+    Ld2420Config,
     LightConfig,
     OutputConfig,
     PresenceConfig,
@@ -1099,7 +1100,7 @@ def test_an_inputs_id_must_be_text() -> None:
 def test_an_inputs_type_must_be_known() -> None:
     message = _refused(_with_inputs({"id": "a", "type": "camera"}))
 
-    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart"
+    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart"
 
 
 def test_an_input_refuses_keys_that_belong_to_the_other_type() -> None:
@@ -1239,3 +1240,220 @@ def test_the_example_file_documents_the_multi_input_form_too() -> None:
         ("door", "gpio", 22, "/dev/serial0"),
     ]
     assert config.presence.fusion == FusionConfig(mode="any")
+
+
+# The LD2420 input.
+
+
+def _ld2420(**settings: Any) -> dict[str, Any]:
+    return _with_inputs({"id": "radar", "type": "ld2420_uart", **settings})
+
+
+def _ld2420_config(**settings: Any) -> Ld2420Config:
+    return parse_config(_ld2420(**settings)).presence.inputs[0].ld2420
+
+
+GATES_16 = list(range(100, 116))
+
+
+def test_an_ld2420_input_gets_its_defaults() -> None:
+    config = parse_config(_ld2420())
+
+    assert config.presence.inputs == (
+        PresenceInputConfig(id="radar", type="ld2420_uart", hold_ms=500, ld2420=Ld2420Config()),
+    )
+    assert Ld2420Config() == Ld2420Config(device="/dev/serial0", baud=None, min_m=0, max_m=11.2, arrive=None, stay=None)
+    assert config.presence.inputs[0].where() == "/dev/serial0 (UART)"
+
+
+def test_an_ld2420_input_takes_its_own_settings() -> None:
+    arrive = [300] * 16
+    stay = [200] * 16
+    config = parse_config(
+        _ld2420(
+            device="/dev/ttyUSB0",
+            baud=115200,
+            hold_ms=250,
+            min_m=0.3,
+            max_m=3.5,
+            thresholds={"arrive": arrive, "stay": stay},
+        )
+    )
+
+    assert config.presence.inputs[0] == PresenceInputConfig(
+        id="radar",
+        type="ld2420_uart",
+        hold_ms=250,
+        ld2420=Ld2420Config(
+            device="/dev/ttyUSB0", baud=115200, min_m=0.3, max_m=3.5, arrive=tuple(arrive), stay=tuple(stay)
+        ),
+    )
+    assert config.presence.inputs[0].where() == "/dev/ttyUSB0 (UART)"
+
+
+def test_the_ld2420_baud_may_be_auto_or_a_known_speed() -> None:
+    assert _ld2420_config().baud is None
+    assert _ld2420_config(baud="auto").baud is None
+    assert _ld2420_config(baud=None).baud is None
+    assert _ld2420_config(baud=256000).baud == 256000
+
+
+@pytest.mark.parametrize("bad", [1234, "fast", "115200", True, 1.5])
+def test_the_ld2420_baud_is_checked_with_its_path(bad: Any) -> None:
+    assert _refused(_ld2420(baud=bad)).startswith("presence.inputs[0].baud: must be one of 9600, ")
+
+
+def test_an_ld2420_inputs_device_is_checked_with_its_path() -> None:
+    message = _refused(_ld2420(device="serial0"))
+
+    assert message == "presence.inputs[0].device: must be the absolute path of the serial port, such as /dev/serial0"
+
+
+def test_the_ld2420_zone_accepts_both_ends_of_the_range_and_fractions() -> None:
+    config = _ld2420_config(min_m=0, max_m=11.2)
+    assert (config.min_m, config.max_m) == (0, 11.2)
+
+    config = _ld2420_config(min_m=11, max_m=11.2)
+    assert (config.min_m, config.max_m) == (11, 11.2)
+
+    assert _ld2420_config(min_m=1, max_m=2).max_m == 2
+
+
+@pytest.mark.parametrize("key", ["min_m", "max_m"])
+@pytest.mark.parametrize("bad", [-0.1, 11.3, 20, "3", True, [1]])
+def test_the_ld2420_zone_ends_are_checked_with_their_path(key: str, bad: Any) -> None:
+    message = _refused(_ld2420(**{key: bad}))
+
+    assert message == f"presence.inputs[0].{key}: must be a number of metres, 0 to 11.2"
+
+
+def test_the_ld2420_zone_must_have_room_in_it() -> None:
+    assert _refused(_ld2420(min_m=3, max_m=3)) == "presence.inputs[0].min_m: must be less than max_m (3)"
+    assert _refused(_ld2420(min_m=4, max_m=3.5)) == "presence.inputs[0].min_m: must be less than max_m (3.5)"
+    assert _refused(_ld2420(min_m=11.2)) == "presence.inputs[0].min_m: must be less than max_m (11.2)"
+
+
+def test_ld2420_thresholds_are_optional_but_come_as_a_pair() -> None:
+    assert _ld2420_config(thresholds=None).arrive is None
+
+    both = _ld2420_config(thresholds={"arrive": GATES_16, "stay": GATES_16})
+    assert both.arrive == both.stay == tuple(GATES_16)
+
+    assert _refused(_ld2420(thresholds={"arrive": GATES_16})).startswith(
+        "presence.inputs[0].thresholds.stay: is required"
+    )
+    assert _refused(_ld2420(thresholds={"stay": GATES_16})).startswith(
+        "presence.inputs[0].thresholds.arrive: is required"
+    )
+
+
+def test_ld2420_thresholds_refuse_unknown_keys_and_non_mappings() -> None:
+    assert _refused(_ld2420(thresholds={"arrive": GATES_16, "stay": GATES_16, "move": 1})).startswith(
+        "presence.inputs[0].thresholds.move: unknown key"
+    )
+    assert _refused(_ld2420(thresholds=[1, 2])) == "presence.inputs[0].thresholds: must be a mapping of settings"
+
+
+@pytest.mark.parametrize("bad", [[1] * 15, [1] * 17, [], 250, "250", {"0": 1}])
+def test_ld2420_thresholds_must_be_a_list_of_sixteen(bad: Any) -> None:
+    message = _refused(_ld2420(thresholds={"arrive": bad, "stay": GATES_16}))
+
+    assert message == "presence.inputs[0].thresholds.arrive: must be a list of 16 whole numbers, 0 to 65535"
+
+
+@pytest.mark.parametrize("bad", [-1, 65536, 1.5, "250", True, None])
+def test_each_ld2420_threshold_is_checked_with_its_gate(bad: Any) -> None:
+    levels = [100] * 16
+    levels[5] = bad
+
+    message = _refused(_ld2420(thresholds={"arrive": GATES_16, "stay": levels}))
+
+    assert message == "presence.inputs[0].thresholds.stay[5]: must be a whole number, 0 to 65535"
+
+
+def test_ld2420_thresholds_accept_both_ends_of_their_range() -> None:
+    config = _ld2420_config(thresholds={"arrive": [65535] * 16, "stay": [0] * 16})
+
+    assert config.arrive == (65535,) * 16
+    assert config.stay == (0,) * 16
+
+
+def test_ld2420_stay_may_equal_arrive_but_not_exceed_it() -> None:
+    assert _ld2420_config(thresholds={"arrive": GATES_16, "stay": GATES_16}).stay == tuple(GATES_16)
+
+    stay = [250] * 16
+    arrive = [250] * 16
+    arrive[3] = 249
+    message = _refused(_ld2420(thresholds={"arrive": arrive, "stay": stay}))
+
+    assert message == "presence.inputs[0].thresholds.stay[3]: must not be more than arrive[3] (249)"
+
+
+def test_an_ld2420_input_refuses_keys_that_belong_to_other_types() -> None:
+    with_pin = _refused(_ld2420(pin=4))
+    gpio_with_zone = _refused(_with_inputs({"id": "a", "type": "gpio", "min_m": 1}))
+    ld2410_with_zone = _refused(_with_inputs({"id": "a", "type": "ld2410_uart", "thresholds": {}}))
+
+    assert with_pin.startswith("presence.inputs[0].pin: unknown key")
+    assert "allowed here: id, type, hold_ms, device, baud, min_m, max_m, thresholds" in with_pin
+    assert gpio_with_zone.startswith("presence.inputs[0].min_m: unknown key")
+    assert ld2410_with_zone.startswith("presence.inputs[0].thresholds: unknown key")
+
+
+def test_the_ld2420_has_no_keys_for_what_comes_later() -> None:
+    for key in ("trust_within_m", "distance_report_m"):
+        assert _refused(_ld2420(**{key: 1})).startswith(f"presence.inputs[0].{key}: unknown key")
+
+
+def test_an_ld2420_input_and_an_ld2410_input_may_not_share_a_device() -> None:
+    both = _with_inputs({"id": "a", "type": "ld2410_uart"}, {"id": "b", "type": "ld2420_uart"})
+    twice = _with_inputs({"id": "a", "type": "ld2420_uart"}, {"id": "b", "type": "ld2420_uart"})
+    apart = _with_inputs(
+        {"id": "a", "type": "ld2420_uart"}, {"id": "b", "type": "ld2420_uart", "device": "/dev/ttyUSB0"}
+    )
+
+    assert _refused(both) == "presence.inputs[1].device: /dev/serial0 is already used by presence.inputs[0]"
+    assert _refused(twice) == "presence.inputs[1].device: /dev/serial0 is already used by presence.inputs[0]"
+    assert [item.id for item in parse_config(apart).presence.inputs] == ["a", "b"]
+
+
+def test_an_ld2420_input_may_use_the_buttons_pin_number_since_it_has_no_pin() -> None:
+    data = {**_ld2420(), "sensors": {"button": True, "presence": True}}
+
+    assert parse_config(data).presence.inputs[0].type == "ld2420_uart"
+
+
+def test_the_ld2420_inputs_are_checked_even_when_the_sensor_is_off() -> None:
+    data = {**_ld2420(min_m=5, max_m=1), "sensors": {"presence": False}}
+
+    assert _refused(data).startswith("presence.inputs[0].min_m: ")
+
+
+def test_the_ld2420_numbers_here_match_the_hardware_module() -> None:
+    ld2420 = pytest.importorskip("wallcal_agent.hardware.ld2420")
+    from wallcal_agent import config
+
+    assert config.LD2420_GATES == ld2420.GATES
+    assert abs(ld2420.RANGE_METRES - config.LD2420_RANGE_M) < 1e-9
+    assert len(ld2420.FACTORY_ARRIVE) == len(ld2420.FACTORY_STAY) == config.LD2420_GATES
+
+
+def test_the_example_file_documents_the_ld2420_input() -> None:
+    text = EXAMPLE_PATH.read_text()
+    start = text.index("# presence:\n#   inputs:\n#     - id: radar\n#       type: ld2420_uart")
+    lines = []
+    for line in text[start:].splitlines():
+        if not line.startswith("#"):
+            break
+        lines.append(line[2:])
+    data = yaml.safe_load("\n".join(lines))
+
+    item = parse_config({**minimal(), "presence": data["presence"]}).presence.inputs[0]
+    assert item.type == "ld2420_uart"
+    assert (item.ld2420.device, item.ld2420.baud, item.ld2420.min_m, item.ld2420.max_m) == (
+        "/dev/serial0",
+        None,
+        0.3,
+        3.5,
+    )
+    assert item.ld2420.arrive is not None and item.ld2420.stay is not None

@@ -58,7 +58,7 @@ from .button import GestureDetector
 from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
 from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
-from .hardware import ButtonError, Hardware, LightError, PresenceError, ScreenError
+from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .light import LightReporter
 
 logger = logging.getLogger(__name__)
@@ -651,6 +651,7 @@ class Agent:
         """
         settings = self._config.presence
         legacy = not settings.inputs
+        wanted: list[tuple[PresenceInputConfig, PresenceInput | EvidenceInput]]
         if legacy:
             sensor = self._hardware.presence
             wanted = [(settings.effective_inputs()[0], sensor)] if sensor is not None else []
@@ -667,8 +668,13 @@ class Agent:
         with self._presence_cond:
             self._presence_fusion = fusion
         opened: list[tuple[PresenceInputConfig, EvidenceInput]] = []
-        for item, sensor in wanted:
-            source = SwitchInput(sensor, self._clock)
+        for item, hardware_input in wanted:
+            # An input that already hands in evidence (the LD2420) is used as it is. A bare yes or no is wrapped.
+            source = (
+                hardware_input
+                if isinstance(hardware_input, EvidenceInput)
+                else SwitchInput(hardware_input, self._clock)
+            )
             try:
                 source.start(lambda evidence, input_id=item.id: self._on_presence_evidence(input_id, evidence))
             except PresenceError as error:

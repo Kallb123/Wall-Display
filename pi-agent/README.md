@@ -53,7 +53,7 @@ The file is `/etc/wallcal-agent/config.yaml`. [`config.example.yaml`](config.exa
 | `mqtt.discovery_prefix` | `homeassistant` | Change it if Home Assistant's MQTT integration uses another prefix. |
 | `diagnostics_interval_seconds` | `60` | How often CPU temperature and uptime are published. At least 5. |
 | `sensors.button` | `false` | `true` if a push button is wired to this Pi. See [Button](#button). |
-| `sensors.presence` | `false` | `true` if an LD2410 mmWave sensor is wired to this Pi. See [Presence](#presence). |
+| `sensors.presence` | `false` | `true` if an LD2410 or LD2420 mmWave sensor is wired to this Pi. See [Presence](#presence). |
 | `sensors.light` | `false` | `true` if a VEML7700 or BH1750 light sensor is wired to this Pi. See [Light sensor](#light-sensor). |
 | `button.pin` | `17` | The button's BCM GPIO number (not the pin's place on the header), a whole number from 0 to 27. |
 | `button.bounce_ms` | `30` | A change on the input only counts once it has stayed that way this long, so contact bounce isn't read as presses. 0 to 200. |
@@ -66,11 +66,13 @@ The file is `/etc/wallcal-agent/config.yaml`. [`config.example.yaml`](config.exa
 | `presence.uart.baud` | `256000` | The sensor's speed, for the `uart` source: one of 9600, 19200, 38400, 57600, 115200, 230400, 256000 (the factory setting) or 460800. |
 | `presence.inputs` | none | Several sensors instead of one, as a list of 1 to 8. Replaces `presence.source`, `pin` and `uart`, which can't be used with it. See [Several sensors](#several-sensors). |
 | `presence.inputs[].id` | none | A name for the sensor (1 to 32 letters, digits, `-` and `_`), used in the log. Required, and different for each input. |
-| `presence.inputs[].type` | none | `gpio` (the OUT pin) or `ld2410_uart` (the serial data frames). Required. |
+| `presence.inputs[].type` | none | `gpio` (the OUT pin), `ld2410_uart` (the LD2410's serial data frames) or `ld2420_uart` (the LD2420's, see [LD2420](#ld2420)). Required. |
 | `presence.inputs[].hold_ms` | `presence.hold_ms` | This input's own hold, 0 to 10000. |
 | `presence.inputs[].pin` | `27` | For a `gpio` input: the OUT pin's BCM GPIO number, 0 to 27. Two inputs can't share a pin, and it can't be the button's. |
-| `presence.inputs[].device` | `/dev/serial0` | For an `ld2410_uart` input: the serial port, as an absolute path. Two inputs can't share a port. |
-| `presence.inputs[].baud` | `256000` | For an `ld2410_uart` input: the sensor's speed, as for `presence.uart.baud`. |
+| `presence.inputs[].device` | `/dev/serial0` | For an `ld2410_uart` or `ld2420_uart` input: the serial port, as an absolute path. Two inputs can't share a port, whatever their types. |
+| `presence.inputs[].baud` | `256000` (`auto` for `ld2420_uart`) | For an `ld2410_uart` input: the sensor's speed, as for `presence.uart.baud`. For an `ld2420_uart` input: `auto` (try 115200, 256000, 57600, 230400, 460800 and 9600 until the sensor answers) or one of the speeds above. |
+| `presence.inputs[].min_m`, `max_m` | `0`, `11.2` | For an `ld2420_uart` input: only someone between these two distances, in metres, counts. 0 to 11.2, and `min_m` must be less than `max_m`. |
+| `presence.inputs[].thresholds.arrive`, `.stay` | the maker's factory values | For an `ld2420_uart` input: the energy at each of the 16 gates above which someone arrives, and above which they stay, each a list of 16 whole numbers from 0 to 65535. Give both or neither, and each `stay` can't be more than its `arrive`. |
 | `presence.fusion.mode` | `any` | How several inputs are combined. Only `any` for now. Only goes with `presence.inputs`. |
 | `light.chip` | `veml7700` | Which sensor: `veml7700` or `bh1750`. |
 | `light.bus` | `1` | The I²C bus, so `/dev/i2c-<bus>`, a whole number from 0 to 31. Bus 1 is the one on the header's pins 3 and 5. |
@@ -210,6 +212,49 @@ Watch it with the Mosquitto tools while you walk up to the wall:
 mosquitto_sub -h <broker> -t 'wallcal/<display id>/pi/presence' -v
 ```
 
+### LD2420
+
+The LD2420 is a smaller, cheaper 24 GHz radar. Over its serial port the agent reads the energy at each of its 16 distance gates and decides for itself whether someone is there, so you can draw a zone (only count someone between 0.3 m and 3.5 m, say) and set the levels in the config instead of with the maker's app. It is an `ld2420_uart` input under `presence.inputs`; there is no old-style `source` for it.
+
+```yaml
+presence:
+  inputs:
+    - id: radar
+      type: ld2420_uart
+      device: /dev/serial0
+      baud: auto
+      min_m: 0.3
+      max_m: 3.5
+      thresholds:              # optional; leave it out for the maker's factory values
+        arrive: [60000, 30000, 400, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250]
+        stay:   [40000, 20000, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+```
+
+Wire it. **The LD2420 is a 3.3 V part, unlike the LD2410. Powering it from 5 V can destroy it**, so check your module's datasheet first:
+
+| LD2420 | Pi |
+|---|---|
+| 3V3 | 3.3 V (pin 1 or 17) |
+| GND | GND (pin 6) |
+| OT2 (UART TX) | GPIO15 (RXD, pin 10) |
+| RX | GPIO14 (TXD, pin 8) |
+| OT1 | not used (optionally a spare GPIO, as a `gpio` input, to compare the two) |
+
+OT2 doubles as the serial TX pin. The RX wire is needed, because the agent has to send the sensor a few commands. Switch the serial port on as for the LD2410 above. The service user is already in `dialout`.
+
+How it works:
+
+- **Energy mode.** When the port is opened the agent sends four commands and nothing else: enable configuration, read the firmware version, set the output mode to energy mode, and end configuration. In energy mode the sensor streams whether it sees someone, how far away, and the energy at each gate. The agent never writes the sensor's own thresholds (that command is not in the code), and it does not put the output mode back when it stops. If the sensor doesn't acknowledge energy mode the agent logs one warning (`... did not accept energy mode ...`) and carries on with what it hears.
+- **Speed.** `baud: auto` (the default) tries 115200, 256000, 57600, 230400, 460800 and 9600 in that order, and stays at the first that the sensor answers at. A number uses that speed only. The sensor is heard when it acknowledges a command or sends a frame or a known text line. The agent logs the result, such as `LD2420 on /dev/serial0 at 115200 baud, firmware v1.5.4` (or `firmware unknown`), and if none answers, a warning that names the speeds tried, and it tries again every few seconds. All of this happens on the sensor's own thread, so a slow or missing sensor never holds up the rest of the agent.
+- **Zones.** The 16 gates are 0.7 m deep each, so gate 0 covers 0 to 0.7 m and gate 15 covers 10.5 to 11.2 m. A gate counts if any part of it overlaps `min_m` to `max_m`. Gates outside the zone are ignored, so a corridor behind a stud wall doesn't wake the screen. The sensor's own distance is only used when it is inside the zone.
+- **Arrive and stay.** Someone arrives when any counted gate is above its `arrive` level, and stays while any counted gate is above its (lower) `stay` level. The gap is what keeps a person sitting still from flickering out. Without `thresholds` the agent uses the maker's factory values (the ones ESPHome lists): `arrive` is 60000, 30000, 400 and then 250 for the rest of the gates, `stay` is 40000, 20000 and then 200. Those are a starting point, not tuned to your room.
+- **Getting your own levels.** Run `hw-probe ld2420` with the room empty (see [tools/hw-probe](../tools/hw-probe/README.md)). It watches each gate's energy, then suggests `arrive` and `stay` lists to paste into `thresholds`. Stop the agent first, because it uses the same port.
+- **Text-mode fallback.** Some firmware refuses energy mode and sends plain `ON`, `OFF` and `Range 123` lines instead. The agent reads those too, with one warning per connection: there are no gate energies, so `thresholds` aren't used and the zone applies to the distance only. Presence still works.
+- **Health.** If no frame or known line arrives for 10 seconds the agent warns once (`No frames from the LD2420 ...`, which means the wiring or the speed is wrong) and the input is left out of the answer, as for any broken input, until frames come back (logged). A port that fails later is closed and opened again every few seconds with the full set-up. A dead sensor never counts as "nobody".
+- **One sensor per port.** Two inputs can't use the same `device`, whatever their types, and the config check refuses it. To run an LD2410 and an LD2420 on UART together, give the second a USB serial adapter (`/dev/ttyUSB0`), or on a Pi 4 or 5 another UART with a `dtoverlay` such as `uart2`.
+
+The distance is carried along with the presence evidence inside the agent, but it isn't published anywhere yet; MQTT topics and Home Assistant entities for it, a `calibrate` command and a "trust a very close reading" setting come later.
+
 ### Several sensors
 
 With two sensors you can cover more of the room, or mix a radar on the serial port with one on a pin. List them under `presence.inputs` instead of `presence.source`, `pin` and `uart`:
@@ -342,7 +387,7 @@ The tests use a fake MQTT client and fake hardware, and a fake command runner fo
 
 The button is tested in layers. `button.py` is the gesture classifier: it has no threads and no clock of its own, so `tests/test_button.py` plays presses at exact times (noise, bounce, doubles, a long press, a triple press). The agent tests use a `FakeButton` whose `press()` and `release()` stand in for the GPIO library's callback, an injected clock, and no worker thread: a test presses the button, moves the clock and calls `run_button_work()`, as the screen tests call `run_screen_work()`. A few tests run the real worker thread with the shortest timings the config allows. `hardware/gpio.py` is tested against gpiozero's own `MockFactory`, driving a mock pin low and high, so that part needs no Pi either.
 
-Presence is tested the same way, in layers. `presence.py` is the filter: pure, with no clock of its own, so `tests/test_presence.py` plays readings at exact times (flickers, a late tick, a zero hold). `fusion.py` is pure in the same way, and `tests/test_fusion.py` checks that one input behaves exactly like its filter alone and plays several inputs with their own holds and health. `hardware/ld2410.py` has a pure frame parser, tested in `tests/test_ld2410.py` with byte strings (frames split at every place, garbage, a false header, command replies, a capped buffer), and a reader thread, tested against a fake serial port handed in through a port factory, so no serial device is needed. The agent tests use a `FakePresence` and `run_presence_work()`, as for the button (with two inputs configured, one `FakePresence` for each), and `hardware/gpio.py`'s `GpioPresence` runs on gpiozero's mock pins.
+Presence is tested the same way, in layers. `presence.py` is the filter: pure, with no clock of its own, so `tests/test_presence.py` plays readings at exact times (flickers, a late tick, a zero hold). `fusion.py` is pure in the same way, and `tests/test_fusion.py` checks that one input behaves exactly like its filter alone and plays several inputs with their own holds and health. `hardware/ld2410.py` has a pure frame parser, tested in `tests/test_ld2410.py` with byte strings (frames split at every place, garbage, a false header, command replies, a capped buffer), and a reader thread, tested against a fake serial port handed in through a port factory, so no serial device is needed. `hardware/ld2420.py` is built the same way and tested in `tests/test_ld2420.py`: the parser with byte strings, the zone logic as plain tables of energies and the expected answers, and the reader against a scripted fake serial port that answers commands (baud auto-detection, a sensor that ignores commands or refuses energy mode, text-only firmware, silence and recovery, a failing port). The agent tests use a `FakePresence` and `run_presence_work()`, as for the button (with two inputs configured, one `FakePresence` for each, or for an LD2420 a small fake input that hands in evidence directly), and `hardware/gpio.py`'s `GpioPresence` runs on gpiozero's mock pins.
 
 The light sensor is tested the same way. `light.py` is the reporter that decides which readings are published: pure, with no clock of its own, so `tests/test_light.py` plays readings at exact times (changes just under, at and over each threshold, the heartbeat, a reset, a clock that steps back). `hardware/light.py` has the VEML7700's and the BH1750's conversions as pure functions, and the two chips run against a fake I²C bus handed in through a bus factory, so `tests/test_light_hardware.py` checks the registers written, the auto-range up and down, the error messages, and the bus being opened again after a failure with no Pi and no sleeping. The agent tests use a `FakeLight` and `run_light_work()`, as for the others.
 
@@ -355,4 +400,4 @@ cp config.example.yaml /tmp/wallcal-agent.yaml   # set mqtt.host to localhost
 
 `--fake-hardware` reports made-up readings (the uptime counts up from when the agent started) and uses a pretend panel that starts on and follows `pi/screen/set`, whatever `screen.backend` says. With `sensors.button` on it uses a button that is never pressed, with `sensors.presence` on a presence sensor that sees nobody, and with `sensors.light` on a light sensor that always reads 150 lux. To try presence without a sensor, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/presence' -r -q 1 -m ON`. To try the light without a sensor, publish a reading yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/illuminance' -q 1 -m 12.5`. To try a gesture without wiring anything, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/button' -q 1 -m double`. `python -m wallcal_agent` does the same as the `wallcal-agent` command, and `--version` prints the version.
 
-The code is in `src/wallcal_agent/`. The hardware sits behind small interfaces in `hardware/`, with a real Linux implementation and a fake one, so that new sensors can be added the same way. The screen back ends are in `hardware/screen.py`, the button's and the presence pin's GPIO are in `hardware/gpio.py`, the LD2410's serial reader and frame parser are in `hardware/ld2410.py`, the light sensor chips are in `hardware/light.py`, the gesture classifier is `button.py`, the presence filter is `presence.py`, the code that combines several presence inputs is `fusion.py` and the light reporter is `light.py`. `tools/hw-probe`'s sensor probes import the hardware classes, the gesture detector, the presence filter, the fusion and the light reporter straight from here, so keep them importable without PyYAML or the hardware libraries (`tests/test_hardware_imports.py` checks this).
+The code is in `src/wallcal_agent/`. The hardware sits behind small interfaces in `hardware/`, with a real Linux implementation and a fake one, so that new sensors can be added the same way. The screen back ends are in `hardware/screen.py`, the button's and the presence pin's GPIO are in `hardware/gpio.py`, the LD2410's serial reader and frame parser are in `hardware/ld2410.py`, the LD2420's reader, frame parser and zone logic are in `hardware/ld2420.py`, the light sensor chips are in `hardware/light.py`, the gesture classifier is `button.py`, the presence filter is `presence.py`, the code that combines several presence inputs is `fusion.py` and the light reporter is `light.py`. `tools/hw-probe`'s sensor probes import the hardware classes, the gesture detector, the presence filter, the fusion and the light reporter straight from here, so keep them importable without PyYAML or the hardware libraries (`tests/test_hardware_imports.py` checks this).

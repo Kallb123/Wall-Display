@@ -229,7 +229,9 @@ class PhasePrompter(ScriptedPrompter):
         self.sim.phase = self.phases[len(self.pauses) - 1]
 
 
-def scenario_stream(sim: Sim, metres: float = 0.7, noisy_gate: int | None = None) -> Callable[[float], bytes]:
+def scenario_stream(
+    sim: Sim, metres: float = 0.7, noisy_gate: int | None = None, noisy_energy: int | None = None
+) -> Callable[[float], bytes]:
     """Energy frames for an empty room, then someone walking, then sitting with one short dropout."""
     counter = {"walking": 0, "still": 0}
 
@@ -244,7 +246,7 @@ def scenario_stream(sim: Sim, metres: float = 0.7, noisy_gate: int | None = None
             return person_at(2, 6000, metres)
         gates = list(QUIET)
         if noisy_gate is not None:
-            gates[noisy_gate] = 900 + 10 * (int(t) % 3)
+            gates[noisy_gate] = noisy_energy if noisy_energy is not None else 900 + 10 * (int(t) % 3)
         return energy_frame(energy_data(0, 0, tuple(gates)))
 
     return stream
@@ -338,17 +340,6 @@ def test_a_live_line_shows_state_distance_bar_and_how_many_gates_are_over():
     assert ld2420.format_live_line(Sample(0.0, True, 45, (900,)), [10]).endswith("1 gate over")
 
 
-def test_peaks_and_percentiles_per_gate():
-    samples = [Sample(0, False, 0, (1, 50, 3)), Sample(1, False, 0, (9, 20, 3)), Sample(2, False, 0, ())]
-    assert ld2420.peak_gates(samples) == [9, 50, 3]
-    assert ld2420.peak_gates([]) == []
-    spikes = [Sample(i, False, 0, (1 if i != 7 else 1000,)) for i in range(20)]
-    assert ld2420.peak_gates(spikes) == [1000]
-    assert ld2420.percentile_gates(spikes, 95) == [1]
-    assert ld2420.percentile_gates(spikes, 100) == [1000]
-    assert ld2420.percentile_gates([], 95) == []
-
-
 def test_the_nearest_and_farthest_distance_with_someone_there():
     samples = [
         Sample(0, False, 300, ()),
@@ -378,33 +369,10 @@ def test_frame_rate_needs_two_frames():
     assert ld2420.frame_rate([2.0, 2.0]) is None
 
 
-@pytest.mark.parametrize(
-    ("peaks", "margin", "arrive", "stay"),
-    [
-        ([0], 1.25, [2], [1]),
-        ([10], 1.25, [20], [13]),
-        ([80], 1.25, [150], [100]),
-        ([12345], 1.25, [24000], [16000]),
-        ([20000], 1.25, [38000], [25000]),
-        ([65535], 1.25, [130000], [82000]),
-        ([100], 1.0, [160], [101]),
-        ([1000, 0, 5], 1.5, [2300, 2, 12], [1500, 1, 8]),
-    ],
-)
-def test_suggested_thresholds(peaks, margin, arrive, stay):
-    assert ld2420.suggest_thresholds(peaks, margin) == (arrive, stay)
+def test_the_default_margin_is_the_agents():
+    from wallcal_agent import ld2420_thresholds
 
-
-def test_a_suggested_threshold_is_always_above_the_peak_and_arrive_above_stay():
-    peaks = [*range(0, 300), 999, 1000, 4999, 5000, 12345, 65535]
-    for margin in (1.0, 1.25, 2.0):
-        arrive, stay = ld2420.suggest_thresholds(peaks, margin)
-        assert all(level > peak for level, peak in zip(stay, peaks, strict=True))
-        assert all(top > level for top, level in zip(arrive, stay, strict=True))
-
-
-def test_no_peaks_give_no_thresholds():
-    assert ld2420.suggest_thresholds([]) == ([], [])
+    assert ld2420.DEFAULT_MARGIN == ld2420_thresholds.DEFAULT_MARGIN
 
 
 def sized(gate: int, metres: float, strong: int = 5000, weak: int = 100) -> Sample:
@@ -773,7 +741,8 @@ def test_a_whole_guided_run(ctx, clock, out):
     assert "No gate reached the sensor's own move threshold in the empty room." in notes
     assert "thresholds: {arrive: [200, 200, 200, 1800, 200," in notes
     assert "stay: [130, 130, 130, 1200, 130" in notes
-    assert "P.2 and P.3" in notes
+    assert "wallcal-agent calibrate ld2420" in notes
+    assert "can never make someone arrive" not in notes
     assert "never writes the sensor's own thresholds" in notes
     assert "The sensor was put back in normal (0x64) mode." in notes
     assert checks(section)["Frame rate"][0] is Status.INFO
@@ -795,6 +764,23 @@ def test_a_noisy_gate_is_listed_with_the_sensors_threshold(ctx, clock):
     notes = " ".join(section.notes)
     assert "gate 3 (2.10-2.80 m): peak 920 against 850" in notes
     assert "gate 4" not in notes.split("These gates reached")[1].split("Suggested")[0]
+
+
+def test_a_gate_saturated_in_the_empty_room_gets_a_capped_suggestion_and_a_deaf_gate_note(ctx, clock):
+    sim = Sim(clock)
+    port = sim.port(streams={MODE_ENERGY: scenario_stream(sim, noisy_gate=3, noisy_energy=65535)})
+    sim.stream(port)
+    ctx.prompter = PhasePrompter(sim, PHASES, yes_no=[True])
+    section, _ = run_probe(ctx, *FAST, sim=sim, ports={115200: port})
+    gates = table(section, "Gate energies")
+    assert gates.rows[3][4] == "65535"
+    assert gates.rows[3][8] == "65535 / 65535"
+    assert gates.rows[0][8] == "200 / 130"
+    notes = " ".join(section.notes)
+    assert "arrive: [200, 200, 200, 65535, 200" in notes
+    assert (
+        "can never make someone arrive: gate 3 (2.10-2.80 m). Leave them out of the zone with min_m and max_m" in notes
+    )
 
 
 def test_a_gate_size_that_does_not_fit_is_reported_with_the_figure_to_use(ctx, clock):

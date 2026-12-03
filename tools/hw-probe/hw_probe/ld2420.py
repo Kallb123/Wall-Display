@@ -17,10 +17,10 @@ The probe never writes the sensor's thresholds. The one setting it changes is th
 in a `finally`, even on Ctrl-C. While the sensor is in configuration mode it stops sending frames, so the setup is
 quick and the guided steps run after it has left that mode.
 
-It reuses the agent's serial code (`_default_port`) and `ld2420_protocol.py`, the pure parser that the agent will lift.
-Frames arrive on a reader thread, stamped with the clock at once and put on a queue; the main loop waits on that queue
-and looks for Enter between waits. The analysis is in plain functions over the recorded readings, so it is tested with
-made-up ones.
+It reuses the agent's serial code (`_default_port`), its threshold maths (`ld2420_thresholds.py`, shared with
+`wallcal-agent calibrate ld2420`) and `ld2420_protocol.py`, the pure parser that the agent will lift. Frames arrive on a
+reader thread, stamped with the clock at once and put on a queue; the main loop waits on that queue and looks for Enter
+between waits. The analysis is in plain functions over the recorded readings, so it is tested with made-up ones.
 """
 
 import argparse
@@ -75,6 +75,8 @@ from .report import Section, Status, Table
 DEFAULT_DEVICE = "/dev/serial0"
 # The speeds tried when `--baud` is auto, most likely first: the current firmware's, then the LD2410's, then others.
 BAUD_CANDIDATES = (115200, 256000, 57600, 230400, 460800, 9600)
+# The agent's `ld2420_thresholds.DEFAULT_MARGIN`, repeated here because the option defaults are built before the
+# agent's code is found (a test checks they are equal).
 DEFAULT_MARGIN = 1.25
 
 # How long to wait for the reply to a command (it is sent twice at most), and for it while putting the sensor back.
@@ -93,8 +95,6 @@ POLL_SECONDS = 0.25
 # The first seconds of the empty-room step are for the person to get out of view: they are not part of the baseline.
 BASELINE_LEAD_SECONDS = 5.0
 
-# The suggested thresholds: "stay" is the empty-room peak times the margin, and "arrive" is this much above "stay".
-ARRIVE_RATIO = 1.5
 # For the gate-size check: a gate is "clearly the strongest" at this many times the next one, and at least this many
 # such frames are needed, and the estimate agrees with the assumed size within this share of it.
 CLEAR_RATIO = 1.5
@@ -260,29 +260,6 @@ def format_live_line(sample: Sample, thresholds: Sequence[int] | None) -> str:
     return line
 
 
-def peak_gates(samples: Sequence[Sample]) -> list[int]:
-    """The highest energy each gate reached in these samples, gate 0 first. Samples without gates are ignored."""
-    peaks: list[int] = []
-    for sample in samples:
-        for gate, energy in enumerate(sample.gates):
-            if gate >= len(peaks):
-                peaks.append(energy)
-            elif energy > peaks[gate]:
-                peaks[gate] = energy
-    return peaks
-
-
-def percentile_gates(samples: Sequence[Sample], percent: float) -> list[int]:
-    """The `percent`th percentile of each gate's energy (nearest rank), gate 0 first."""
-    width = max((len(sample.gates) for sample in samples), default=0)
-    result = []
-    for gate in range(width):
-        values = sorted(sample.gates[gate] for sample in samples if len(sample.gates) > gate)
-        rank = max(math.ceil(percent / 100 * len(values)) - 1, 0)
-        result.append(values[min(rank, len(values) - 1)])
-    return result
-
-
 def distance_range(samples: Sequence[Sample]) -> tuple[int, int] | None:
     """The nearest and farthest distance (cm) seen with someone there, or None if there was none."""
     distances = [sample.distance_cm for sample in samples if sample.present and sample.distance_cm]
@@ -314,31 +291,6 @@ def frame_rate(times: Sequence[float]) -> float | None:
     if len(times) < 2 or times[-1] <= times[0]:
         return None
     return (len(times) - 1) / (times[-1] - times[0])
-
-
-def _round_up_2sf(value: float) -> int:
-    """The next whole number up, then up to two significant figures: 15432 becomes 16000, 87 stays 87."""
-    whole = max(math.ceil(value - 1e-9), 1)
-    if whole < 100:
-        return whole
-    step = 10 ** (len(str(whole)) - 2)
-    return -(-whole // step) * step
-
-
-def suggest_thresholds(baseline_peaks: Sequence[int], margin: float = DEFAULT_MARGIN) -> tuple[list[int], list[int]]:
-    """Per-gate (arrive, stay) thresholds from each gate's highest energy in an empty room.
-
-    - stay is the empty-room peak times `margin`, rounded up to two significant figures, and at least one above the
-      peak, so an empty room never holds a gate on (a gate that read 0 gets 1).
-    - arrive is 1.5 times stay, rounded up the same way, and always above stay. The gap is the hysteresis that keeps
-      someone sitting still from flickering out: they arrive on a strong reading and stay on a weaker one.
-
-    The sensor's own thresholds are not used: the agent applies these instead of them (plan §3.4), and they are
-    chosen from this room's noise, not from the factory settings.
-    """
-    stay = [max(_round_up_2sf(peak * margin), peak + 1) for peak in baseline_peaks]
-    arrive = [max(_round_up_2sf(level * ARRIVE_RATIO), level + 1) for level in stay]
-    return arrive, stay
 
 
 def estimate_gate_size(samples: Sequence[Sample]) -> GateSize:
@@ -924,10 +876,14 @@ class Ld2420Probe:
         baseline = self._between(*self.windows["baseline"]) if "baseline" in self.windows else []
         walking = self._between(*self.windows["walking"]) if "walking" in self.windows else []
         sitting = self._between(*self.windows["still"]) if "still" in self.windows else []
-        empty_peaks = peak_gates([sample for sample in baseline if sample.gates])
-        empty_p95 = percentile_gates([sample for sample in baseline if sample.gates], 95)
-        walking_peaks = peak_gates(walking)
-        still_peaks = peak_gates(sitting)
+        # The agent's code is on the path by now: `run` found it before any of this.
+        from wallcal_agent.ld2420_thresholds import peak_gates, percentile_gates, suggest_thresholds
+
+        empty_frames = [sample.gates for sample in baseline if sample.gates]
+        empty_peaks = peak_gates(empty_frames)
+        empty_p95 = percentile_gates(empty_frames, 95)
+        walking_peaks = peak_gates(sample.gates for sample in walking)
+        still_peaks = peak_gates(sample.gates for sample in sitting)
         arrive, stay = suggest_thresholds(empty_peaks, self.args.margin) if empty_peaks else ([], [])
         count = max(len(sample.gates) for sample in self.samples)
 
@@ -994,6 +950,8 @@ class Ld2420Probe:
     def _threshold_notes(
         self, empty_peaks: list[int], move: tuple[int, ...] | None, arrive: list[int], stay: list[int]
     ) -> None:
+        from wallcal_agent.ld2420_thresholds import deaf_gates
+
         notes = self.section.notes
         metres = self.args.gate_metres
         if move is None:
@@ -1013,10 +971,18 @@ class Ld2420Probe:
                 notes.append("No gate reached the sensor's own move threshold in the empty room.")
         notes.append(
             f"Suggested thresholds: stay is each gate's empty-room peak times {self.args.margin:g}, rounded up to two "
-            "significant figures, and arrive is 1.5 times stay. For the agent's config (implementation plan P.2 and "
-            "P.3; the agent does not read it yet), under the radar input: "
-            f"thresholds: {{arrive: {arrive}, stay: {stay}}}"
+            "significant figures, and arrive is 1.5 times stay, both at most 65535. For the agent's config, under the "
+            "radar input (`wallcal-agent calibrate ld2420` does this same empty-room step with the agent's own "
+            f"set-up): thresholds: {{arrive: {arrive}, stay: {stay}}}"
         )
+        deaf = deaf_gates(arrive)
+        if deaf:
+            notes.append(
+                "These gates were as loud in the empty room as the sensor can report, so no reading can pass their "
+                "arrive threshold of 65535 and they can never make someone arrive: "
+                + ", ".join(f"gate {gate} ({gate_label(gate, metres)})" for gate in deaf)
+                + ". Leave them out of the zone with min_m and max_m, or find what in the room is that loud."
+            )
 
 
 def run(

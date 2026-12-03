@@ -11,6 +11,7 @@ import wallcal_agent.hardware.gpio
 import wallcal_agent.hardware.ld2410
 import wallcal_agent.hardware.ld2420
 import wallcal_agent.hardware.light
+import wallcal_agent.ld2420_thresholds
 import wallcal_agent.button
 import wallcal_agent.presence
 import wallcal_agent.fusion

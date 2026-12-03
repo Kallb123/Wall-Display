@@ -322,3 +322,41 @@ def test_python_dash_m_works(tmp_path: Path) -> None:
 
     assert result.returncode == 0
     assert result.stdout.strip() == f"wallcal-agent {__version__}"
+
+
+def test_calibrate_hands_the_rest_of_the_arguments_to_that_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    received: list[list[str]] = []
+
+    def fake_main(argv: list[str]) -> int:
+        received.append(argv)
+        return 130
+
+    monkeypatch.setattr(cli.calibrate, "main", fake_main)
+
+    assert cli.main(["calibrate", "ld2420", "--input", "radar", "--seconds", "5"]) == 130
+    assert received == [["ld2420", "--input", "radar", "--seconds", "5"]]
+
+
+def test_calibrate_without_a_sensor_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["calibrate"])
+
+    assert exit_info.value.code == 2
+    assert "ld2420" in capsys.readouterr().err
+
+
+def test_calibrate_only_counts_as_the_first_argument(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli.calibrate, "main", lambda argv: pytest.fail("calibrate must not run"))
+
+    assert cli.main(["--config", "calibrate"]) == 2
+
+    assert "file not found" in capsys.readouterr().err
+
+
+def test_the_agent_help_mentions_the_calibrate_command(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+
+    assert "calibrate ld2420" in capsys.readouterr().out

@@ -8,7 +8,7 @@ import threading
 from collections.abc import Sequence
 from types import FrameType
 
-from . import __version__
+from . import __version__, calibrate
 from .agent import Agent, default_client_factory
 from .config import DEFAULT_CONFIG_PATH, ConfigError, load_config
 from .hardware import build_hardware
@@ -23,6 +23,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="wallcal-agent",
         description="The Wall Display agent for the Raspberry Pi: MQTT availability, Home Assistant discovery, "
         "diagnostics, panel power, the button, the mmWave presence sensor and the ambient light sensor.",
+        epilog="Other command: `wallcal-agent calibrate ld2420 --help` works out the LD2420's thresholds from an empty "
+        "room.",
     )
     parser.add_argument(
         "--config",
@@ -49,8 +51,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Runs the agent. Returns 0 after a clean stop, and 2 if the config can't be used."""
-    args = _parser().parse_args(argv)
+    """Runs the agent. Returns 0 after a clean stop, and 2 if the config can't be used. `calibrate ...` runs that
+    command instead, and returns its code."""
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if arguments[:1] == ["calibrate"]:
+        return calibrate.main(arguments[1:])
+    args = _parser().parse_args(arguments)
     # No timestamp: systemd's journal adds its own.
     logging.basicConfig(level=args.log_level, format="%(levelname)s %(name)s: %(message)s")
 

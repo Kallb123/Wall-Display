@@ -415,6 +415,11 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def gate_in_zone(gate: int, min_m: float, max_m: float) -> bool:
+    """Whether a gate counts for the zone `[min_m, max_m]`: any of the gate's slice of distance overlaps it."""
+    return gate * GATE_METRES <= max_m and (gate + 1) * GATE_METRES > min_m
+
+
 class Ld2420Zone:
     """Decides from a frame whether someone is in the part of the room that counts. Pure: no I/O, no clock.
 
@@ -439,9 +444,7 @@ class Ld2420Zone:
         self._max_m = max_m
         self._arrive = tuple(arrive)
         self._stay = tuple(stay)
-        self._counted = tuple(
-            gate for gate in range(GATES) if gate * GATE_METRES <= max_m and (gate + 1) * GATE_METRES > min_m
-        )
+        self._counted = tuple(gate for gate in range(GATES) if gate_in_zone(gate, min_m, max_m))
         self.reset()
 
     def reset(self) -> None:
@@ -561,6 +564,10 @@ class Ld2420Uart:
 
     The agent does not put the sensor back in normal mode when it stops.
 
+    `on_frame`, when given, is called on the reader thread with every energy frame and the time it was read (the same
+    clock stamp as the evidence), before the zone sees it: for `wallcal-agent calibrate`, which needs the raw gate
+    energies. An error in it is logged and the thread carries on.
+
     `port_factory`, the times and `clock` are there for tests: a fake port, and times short enough to wait for.
     """
 
@@ -570,6 +577,7 @@ class Ld2420Uart:
         baud: int | None,
         zone: Ld2420Zone,
         *,
+        on_frame: Callable[[Ld2420Energy, float], None] | None = None,
         port_factory: PortFactory = _default_port,
         retry: float = RETRY_SECONDS,
         silence: float = SILENCE_SECONDS,
@@ -580,6 +588,7 @@ class Ld2420Uart:
         self._device = device
         self._bauds = BAUD_CANDIDATES if baud is None else (baud,)
         self._zone = zone
+        self._on_frame = on_frame
         self._port_factory = port_factory
         self._retry = retry
         self._silence = silence
@@ -630,6 +639,14 @@ class Ld2420Uart:
             self._on_evidence(evidence)
         except Exception:
             logger.exception("The LD2420 evidence handler failed")
+
+    def _report_frame(self, frame: Ld2420Energy, at: float) -> None:
+        if self._on_frame is None:
+            return
+        try:
+            self._on_frame(frame, at)
+        except Exception:
+            logger.exception("The LD2420 frame handler failed")
 
     def _go_unhealthy(self) -> None:
         """Says once that the sensor can't be relied on, until it next sends a frame."""
@@ -759,6 +776,8 @@ class Ld2420Uart:
                 reading: Reading | None
                 if isinstance(item, Ld2420Energy):
                     energy_seen = True
+                    last_data = self._clock()
+                    self._report_frame(item, last_data)
                     reading = self._zone.from_energy(item)
                 elif isinstance(item, Ld2420Text) and item.known:
                     if item.present is not None and not energy_seen and not text_warned:
@@ -768,10 +787,10 @@ class Ld2420Uart:
                             "not used and the zone applies to the distance only",
                             self._device,
                         )
+                    last_data = self._clock()
                     reading = self._zone.from_text(item)
                 else:
                     continue
-                last_data = self._clock()
                 if silent:
                     logger.info("Frames are coming from the LD2420 again")
                     silent = False

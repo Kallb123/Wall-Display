@@ -162,7 +162,7 @@ From each energy frame the input works out its own "someone is there":
 - The distance published is the sensor's own reported distance when it is inside the zone, otherwise none.
 - `confidence` rises with how far above its threshold the strongest gate is, capped at 1, so the `score` fusion mode (§5.2) can weigh a strong reading above a marginal one.
 
-**Calibration** (`wallcal-agent calibrate ld2420 --input radar --seconds 60`, with the room empty) records the peak and spread of each gate's energy and prints a `thresholds:` block to paste into the config: `stay` at the empty-room peak plus a margin, `arrive` above that. Without calibration, the defaults are the maker's factory thresholds, so it works out of the box.
+**Calibration** (`wallcal-agent calibrate ld2420 --input radar --seconds 60`, with the agent stopped and the room empty; `--wait` seconds, 10 by default, give you time to leave) records each gate's median, 95th percentile and peak energy and prints a table and a `thresholds:` block to paste into the config: `stay` at the empty-room peak times a margin (1.25) rounded up to two significant figures, `arrive` at 1.5 times `stay`, both capped at 65535. It warns about gates that can never fire. Without calibration, the defaults are the maker's factory thresholds, so it works out of the box.
 
 ```yaml
     - id: radar

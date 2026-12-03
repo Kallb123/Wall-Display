@@ -889,3 +889,51 @@ def test_it_can_be_started_again_after_stop() -> None:
         uart.stop()
 
     assert len(sensor.ports) == 2
+
+
+# The raw-frame hook
+
+
+def test_every_energy_frame_reaches_the_frame_hook_with_its_gates_on_the_reader_thread() -> None:
+    first, second = at_gate(3, 700), at_gate(9, 55)
+    sensor = FakeSensor(after_config=energy_frame(1, 210, first) + energy_frame(0, 0, second) + b"ON\r\n")
+    frames: list[tuple[Ld2420Energy, float, str]] = []
+
+    def on_frame(frame: Ld2420Energy, at: float) -> None:
+        frames.append((frame, at, threading.current_thread().name))
+
+    uart, _, seen = make_reader(sensor, on_frame=on_frame, clock=lambda: 42.0)
+
+    uart.start(seen)
+    try:
+        assert wait_until(lambda: len(frames) >= 2 and len(seen.evidence) >= 3)
+    finally:
+        uart.stop()
+
+    assert [frame.gates for frame, _, _ in frames[:2]] == [first, second]
+    assert [(frame.present, frame.distance_cm) for frame, _, _ in frames[:2]] == [(True, 210), (False, 0)]
+    assert {at for _, at, _ in frames} == {42.0}
+    assert {name for _, _, name in frames} == {"wallcal-ld2420"}
+    assert {e.at for e in seen.evidence} == {42.0}
+
+
+def test_a_failing_frame_hook_is_logged_and_does_not_stop_the_evidence(caplog: pytest.LogCaptureFixture) -> None:
+    calls: list[int] = []
+
+    def on_frame(frame: Ld2420Energy, at: float) -> None:
+        calls.append(1)
+        raise RuntimeError("hook broke")
+
+    sensor = FakeSensor(after_config=LOUD + LOUD + LOUD)
+    uart, _, seen = make_reader(sensor, on_frame=on_frame)
+
+    uart.start(seen)
+    try:
+        assert wait_until(lambda: len(seen.evidence) >= 3)
+    finally:
+        uart.stop()
+
+    assert len(calls) >= 3
+    assert caplog.text.count("The LD2420 frame handler failed") >= 3
+    assert "hook broke" in caplog.text
+    assert all(e.present for e in seen.evidence)

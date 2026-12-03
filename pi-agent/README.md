@@ -331,7 +331,7 @@ The rules:
 
 A trigger that nothing confirms is counted as a possible ghost against its input, and a veto counts too.
 
-**`score`**: each working input adds its `weight` times its confidence while it says someone is there. Its yes then fades out over `decay_s` seconds after it stops, instead of cutting off. Presence goes on when the total reaches `fusion.on_score` and off when it falls below `fusion.off_score`, which is lower so that it doesn't flap. It is for weighing sensors of different quality against each other. The default weights are 1.0 for the radars and 0.8 for `gpio` (0.6 for MQTT, 1.0 for the camera, later), and a yes from motion alone counts half. With `on_score: 1.0` one radar is enough, and a `gpio` input at 0.8 is not until something else agrees.
+**`score`**: each working input adds its `weight` times its confidence while it says someone is there. Its yes then fades out over `decay_s` seconds after it stops, instead of cutting off. Presence goes on when the total reaches `fusion.on_score` and off when it falls below `fusion.off_score`, which is lower so that it doesn't flap. It is for weighing sensors of different quality against each other. The default weights are 1.0 for the radars and 0.8 for `gpio` (0.6 for MQTT, 1.0 for the camera, later), and a yes from motion alone counts half. The confidence is 1 for a pin and for an LD2410 on UART, and for an LD2420 it runs from 0.5 to 1 with how far its strongest gate is past its level. So with `on_score: 1.0` an LD2410 on UART is enough on its own, a `gpio` input at 0.8 is not until something else agrees, and neither is an LD2420 with a weak reading.
 
 What gets logged. With several inputs, each change says why: `Presence: someone is there (radar at 2.1 m, confirmed by door)`, or `Presence: nobody (radar and door clear)`. With one input it is as before, `Presence: someone is there` and `Presence: nobody`. A possible ghost is logged at debug level, such as `Presence input radar: possible ghost (nothing confirmed it), 3 so far`. When every input has failed there is one warning, `Presence: every input has failed; keeping the last state`, and then `Presence: inputs are working again` when one returns. Nothing turns the screen off because the sensors broke.
 
@@ -339,7 +339,7 @@ Some set-ups that are possible today:
 
 | Set-up | Mode | What to set |
 |---|---|---|
-| One LD2410 or LD2420 | any | Nothing: a single input passes its answer on. |
+| One LD2410 or LD2420 | (pass-through) | Nothing: a single input passes its answer on. |
 | An LD2410 on a pin and an LD2420 on UART | `any` | Two radars covering different areas, or the same area while you compare them. |
 | A radar and a door sensor on a pin | `any` | Someone is there if either says so. |
 | Two radars that tend to ghost, one close to the wall | `confirm` | Give one `roles: [confirm, hold]` and the other the defaults, and `trust_within_m` on the LD2420 so that a person right at the wall wakes the screen at once. The first confirms the second, and a fan that only one sees doesn't. |

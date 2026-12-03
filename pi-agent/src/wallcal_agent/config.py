@@ -35,8 +35,15 @@ MIN_SCREEN_POLL_SECONDS = 5
 PRESENCE_SOURCES = ("gpio", "uart")
 # The speeds the LD2410 can be set to. 256000 is how it leaves the factory.
 UART_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 256000, 460800)
-# The kinds of input `presence.inputs` can list. The LD2420, the camera and other sensors over MQTT come later.
-PRESENCE_INPUT_TYPES = ("gpio", "ld2410_uart")
+# The kinds of input `presence.inputs` can list. The camera and other sensors over MQTT come later.
+PRESENCE_INPUT_TYPES = ("gpio", "ld2410_uart", "ld2420_uart")
+# The LD2420 has 16 distance gates of 0.7 m each, so it sees out to 11.2 m. These are the same numbers as GATES and
+# RANGE_METRES in hardware/ld2420.py, which this module does not import (the hardware package must stay free of the
+# config loader and the other way round); a test checks that they match.
+LD2420_GATES = 16
+LD2420_RANGE_M = 11.2
+# The most a gate's energy or threshold can be: the sensor's own values are 16-bit.
+LD2420_MAX_THRESHOLD = 65535
 # The id the one input of the old single-sensor form goes by.
 LEGACY_PRESENCE_INPUT_ID = "presence"
 PRESENCE_INPUT_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
@@ -128,6 +135,22 @@ class UartConfig:
 
 
 @dataclass(frozen=True)
+class Ld2420Config:
+    """The `ld2420_uart` input: which serial port the LD2420 is on, and the zone and thresholds that decide presence."""
+
+    device: str = "/dev/serial0"
+    # None: try the likely speeds until the sensor answers.
+    baud: int | None = None
+    # Only someone between these two distances counts. Metres.
+    min_m: float = 0
+    max_m: float = LD2420_RANGE_M
+    # Energy above which someone arrives, and below which they are gone, for each of the 16 gates. None: the maker's
+    # factory values, which hardware/ld2420.py holds.
+    arrive: tuple[int, ...] | None = None
+    stay: tuple[int, ...] | None = None
+
+
+@dataclass(frozen=True)
 class PresenceConfig:
     """The mmWave presence sensor: how the agent reads it, and how long a change must last to count."""
 
@@ -174,10 +197,15 @@ class PresenceInputConfig:
     pin: int = 27
     # Used by the ld2410_uart type.
     uart: UartConfig = field(default_factory=UartConfig)
+    # Used by the ld2420_uart type.
+    ld2420: Ld2420Config = field(default_factory=Ld2420Config)
 
     def where(self) -> str:
         """Where the sensor is, for the log: `GPIO27` or `/dev/serial0 (UART)`."""
-        return f"GPIO{self.pin}" if self.type == "gpio" else f"{self.uart.device} (UART)"
+        if self.type == "gpio":
+            return f"GPIO{self.pin}"
+        device = self.ld2420.device if self.type == "ld2420_uart" else self.uart.device
+        return f"{device} (UART)"
 
 
 @dataclass(frozen=True)
@@ -523,14 +551,68 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         raise ConfigError(f"{path}.type: must be one of {', '.join(PRESENCE_INPUT_TYPES)}")
 
     # Each type has its own settings, so a pin on a serial input is a mistake worth naming rather than ignoring.
-    type_keys = ("pin",) if kind == "gpio" else ("device", "baud")
+    type_keys = {
+        "gpio": ("pin",),
+        "ld2410_uart": ("device", "baud"),
+        "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds"),
+    }[kind]
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys))
 
     hold = _presence_hold(section, f"{path}.hold_ms", default_hold)
     if kind == "gpio":
         return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, pin=_gpio_pin(section, f"{path}.pin"))
+    if kind == "ld2420_uart":
+        return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, ld2420=_parse_ld2420(section, path))
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))
     return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, uart=uart)
+
+
+def _parse_ld2420(section: dict[Any, Any], path: str) -> Ld2420Config:
+    device = _serial_device(section, f"{path}.device")
+
+    # `auto` is the default, and the only way to say "try the likely speeds" (a number is one speed).
+    baud: int | None = None
+    if section.get("baud") is not None and section["baud"] != "auto":
+        baud = _serial_baud(section, f"{path}.baud")
+
+    range_message = f"must be a number of metres, 0 to {LD2420_RANGE_M}"
+    min_m = _number(section, "min_m", f"{path}.min_m", 0, range_message)
+    max_m = _number(section, "max_m", f"{path}.max_m", LD2420_RANGE_M, range_message)
+    for key, value in (("min_m", min_m), ("max_m", max_m)):
+        if not 0 <= value <= LD2420_RANGE_M:
+            raise ConfigError(f"{path}.{key}: {range_message}")
+    if min_m >= max_m:
+        raise ConfigError(f"{path}.min_m: must be less than max_m ({max_m})")
+
+    arrive, stay = _parse_ld2420_thresholds(section.get("thresholds"), f"{path}.thresholds")
+    return Ld2420Config(device=device, baud=baud, min_m=min_m, max_m=max_m, arrive=arrive, stay=stay)
+
+
+def _parse_ld2420_thresholds(data: Any, path: str) -> tuple[tuple[int, ...] | None, tuple[int, ...] | None]:
+    if data is None:
+        return None, None
+    section = _mapping(data, path)
+    _check_keys(section, path, ("arrive", "stay"))
+    levels: dict[str, tuple[int, ...]] = {}
+    for key in ("arrive", "stay"):
+        if section.get(key) is None:
+            raise ConfigError(f"{path}.{key}: is required when thresholds is given (both arrive and stay)")
+        levels[key] = _threshold_list(section[key], f"{path}.{key}")
+    arrive, stay = levels["arrive"], levels["stay"]
+    for gate in range(LD2420_GATES):
+        # Someone who has arrived must not be lost at once by a level higher than the one that brought them in.
+        if stay[gate] > arrive[gate]:
+            raise ConfigError(f"{path}.stay[{gate}]: must not be more than arrive[{gate}] ({arrive[gate]})")
+    return arrive, stay
+
+
+def _threshold_list(value: Any, path: str) -> tuple[int, ...]:
+    if not isinstance(value, list) or len(value) != LD2420_GATES:
+        raise ConfigError(f"{path}: must be a list of {LD2420_GATES} whole numbers, 0 to {LD2420_MAX_THRESHOLD}")
+    for gate, item in enumerate(value):
+        if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item <= LD2420_MAX_THRESHOLD:
+            raise ConfigError(f"{path}[{gate}]: must be a whole number, 0 to {LD2420_MAX_THRESHOLD}")
+    return tuple(value)
 
 
 def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputConfig, ...]:
@@ -556,7 +638,7 @@ def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputC
                 )
             pins[item.pin] = index
         else:
-            device = item.uart.device
+            device = item.ld2420.device if item.type == "ld2420_uart" else item.uart.device
             if device in devices:
                 raise ConfigError(
                     f"presence.inputs[{index}].device: {device} is already used by presence.inputs[{devices[device]}]"

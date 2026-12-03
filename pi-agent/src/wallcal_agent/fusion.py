@@ -15,7 +15,7 @@ no part in the answer, and when no input is left that knows anything, the last a
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from .hardware import PresenceInput
 from .presence import PresenceFilter
@@ -41,8 +41,13 @@ class Evidence:
     at: float = 0.0
 
 
+@runtime_checkable
 class EvidenceInput(Protocol):
-    """A source of evidence. It does no debouncing: the fusion does that."""
+    """A source of evidence. It does no debouncing: the fusion does that.
+
+    Runtime-checkable so the agent can tell an input that already speaks evidence (it has `start` and `stop`) from a
+    bare yes/no `PresenceInput` (it has `start` and `close`), which it wraps in a `SwitchInput`.
+    """
 
     def start(self, on_evidence: Callable[[Evidence], None]) -> None:
         """Starts watching. `on_evidence` may be called from any thread, so it must be quick. Raises

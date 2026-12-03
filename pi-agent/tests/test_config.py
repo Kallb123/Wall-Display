@@ -1211,7 +1211,261 @@ def test_fusion_defaults_to_any_and_may_be_given() -> None:
 def test_fusion_mode_must_be_known() -> None:
     message = _refused(_with_inputs({"id": "a", "type": "gpio"}, fusion={"mode": "all"}))
 
-    assert message == "presence.fusion.mode: must be one of any"
+    assert message == "presence.fusion.mode: must be one of any, confirm, score"
+
+
+def test_fusion_gets_its_defaults() -> None:
+    fusion = parse_config(_with_inputs({"id": "a", "type": "gpio"}, fusion={})).presence.fusion
+
+    assert fusion == FusionConfig(
+        mode="any",
+        hold_ms=0,
+        confirm_window_s=5.0,
+        unconfirmable="trust_trigger",
+        veto_after_s=None,
+        on_score=1.0,
+        off_score=0.4,
+    )
+
+
+def test_fusion_takes_every_setting() -> None:
+    data = _with_inputs(
+        {"id": "radar", "type": "ld2410_uart", "roles": ["trigger", "hold"]},
+        {"id": "cam", "type": "gpio", "pin": 5, "roles": ["confirm", "veto"]},
+        fusion={
+            "mode": "confirm",
+            "hold_ms": 1500,
+            "confirm_window_s": 3,
+            "unconfirmable": "wait",
+            "veto_after_s": 60,
+            "on_score": 2.5,
+            "off_score": 1,
+        },
+    )
+
+    assert parse_config(data).presence.fusion == FusionConfig(
+        mode="confirm",
+        hold_ms=1500,
+        confirm_window_s=3,
+        unconfirmable="wait",
+        veto_after_s=60,
+        on_score=2.5,
+        off_score=1,
+    )
+
+
+def test_fusion_ranges_may_be_met_at_the_edges() -> None:
+    data = _with_inputs(
+        {"id": "a", "type": "gpio", "roles": ["trigger", "confirm", "hold", "veto"]},
+        fusion={"hold_ms": 10000, "confirm_window_s": 0, "veto_after_s": 3600, "on_score": 100, "off_score": 0},
+    )
+
+    fusion = parse_config(data).presence.fusion
+    assert (fusion.hold_ms, fusion.confirm_window_s, fusion.veto_after_s, fusion.on_score, fusion.off_score) == (
+        10000,
+        0,
+        3600,
+        100,
+        0,
+    )
+
+
+def _fusion_refused(**fusion: Any) -> str:
+    return _refused(_with_inputs({"id": "a", "type": "gpio", "roles": ["veto", "trigger"]}, fusion=fusion))
+
+
+@pytest.mark.parametrize(
+    ("key", "bad", "message"),
+    [
+        ("mode", "all", "must be one of any, confirm, score"),
+        ("mode", 1, "must be text"),
+        ("hold_ms", -1, "must be a whole number of milliseconds, 0 to 10000"),
+        ("hold_ms", 10001, "must be a whole number of milliseconds, 0 to 10000"),
+        ("hold_ms", 1.5, "must be a whole number of milliseconds, 0 to 10000"),
+        ("hold_ms", "500", "must be a whole number of milliseconds, 0 to 10000"),
+        ("confirm_window_s", -1, "must be a number of seconds, 0 to 60"),
+        ("confirm_window_s", 61, "must be a number of seconds, 0 to 60"),
+        ("confirm_window_s", "5", "must be a number of seconds, 0 to 60"),
+        ("confirm_window_s", True, "must be a number of seconds, 0 to 60"),
+        ("confirm_window_s", float("nan"), "must be a number of seconds, 0 to 60"),
+        ("unconfirmable", "ignore", "must be one of trust_trigger, wait"),
+        ("veto_after_s", 0.5, "must be a number of seconds, 1 to 3600"),
+        ("veto_after_s", 3601, "must be a number of seconds, 1 to 3600"),
+        ("veto_after_s", "60", "must be a number of seconds, 1 to 3600"),
+        ("on_score", 0, "must be a number, more than 0 and at most 100"),
+        ("on_score", 101, "must be a number, more than 0 and at most 100"),
+        ("on_score", "1", "must be a number, more than 0 and at most 100"),
+        ("off_score", -0.1, "must be a number, 0 or more and less than on_score (1)"),
+        ("off_score", 1, "must be a number, 0 or more and less than on_score (1)"),
+        ("off_score", "0.4", "must be a number, 0 or more and less than on_score (1)"),
+    ],
+)
+def test_fusion_settings_are_checked_with_their_paths(key: str, bad: Any, message: str) -> None:
+    assert _fusion_refused(**{key: bad}).startswith(f"presence.fusion.{key}: ")
+    if message != "must be text":
+        assert _fusion_refused(**{key: bad}) == f"presence.fusion.{key}: {message}"
+
+
+def test_off_score_is_compared_with_the_on_score_given() -> None:
+    assert (
+        _fusion_refused(on_score=0.3)
+        == "presence.fusion.off_score: must be a number, 0 or more and less than on_score (0.3)"
+    )
+    assert _fusion_refused(on_score=3, off_score=3).endswith("less than on_score (3)")
+
+
+def test_the_veto_must_wait_longer_than_the_confirm_window() -> None:
+    assert _fusion_refused(veto_after_s=5) == "presence.fusion.veto_after_s: must be more than confirm_window_s (5)"
+    assert _fusion_refused(veto_after_s=10, confirm_window_s=20).endswith("confirm_window_s (20)")
+
+
+def test_fusion_settings_are_checked_whatever_the_mode() -> None:
+    assert _fusion_refused(mode="any", confirm_window_s=99).startswith("presence.fusion.confirm_window_s: ")
+    assert _fusion_refused(mode="score", unconfirmable="no").startswith("presence.fusion.unconfirmable: ")
+
+
+def test_confirm_with_several_inputs_needs_the_roles_to_work_with() -> None:
+    two = ({"id": "a", "type": "gpio", "pin": 4}, {"id": "b", "type": "gpio", "pin": 5})
+
+    # Today's input types are trigger and hold by default, and none can confirm.
+    assert _refused(_with_inputs(*two, fusion={"mode": "confirm"})) == (
+        "presence.fusion.mode: confirm needs an input with the confirm role "
+        "(add roles: [...] to one, such as the camera)"
+    )
+    no_trigger = ({**two[0], "roles": ["confirm", "hold"]}, {**two[1], "roles": ["hold"]})
+    assert _refused(_with_inputs(*no_trigger, fusion={"mode": "confirm"})) == (
+        "presence.fusion.mode: confirm needs an input with the trigger role (add roles: [...] to one)"
+    )
+    no_hold = ({**two[0], "roles": ["trigger"]}, {**two[1], "roles": ["confirm"]})
+    assert _refused(_with_inputs(*no_hold, fusion={"mode": "confirm"})) == (
+        "presence.fusion.mode: confirm needs an input with the hold role (add roles: [...] to one)"
+    )
+
+
+def test_confirm_works_when_the_roles_are_there() -> None:
+    inputs = (
+        {"id": "a", "type": "gpio", "pin": 4},
+        {"id": "b", "type": "gpio", "pin": 5, "roles": ["confirm", "hold"]},
+    )
+
+    assert parse_config(_with_inputs(*inputs, fusion={"mode": "confirm"})).presence.fusion.mode == "confirm"
+    # One input with all three roles is enough, as a camera seeing a person will be.
+    one = ({"id": "a", "type": "gpio", "roles": ["trigger", "confirm", "hold"]}, {"id": "b", "type": "gpio", "pin": 5})
+    assert parse_config(_with_inputs(*one, fusion={"mode": "confirm"})).presence.fusion.mode == "confirm"
+
+
+def test_confirm_with_one_input_passes_its_answer_through() -> None:
+    config = parse_config(_with_inputs({"id": "a", "type": "gpio"}, fusion={"mode": "confirm"}))
+
+    assert config.presence.fusion.mode == "confirm"
+
+
+def test_the_veto_role_and_veto_after_s_go_together() -> None:
+    radar = {"id": "a", "type": "ld2410_uart"}
+    cam = {"id": "b", "type": "gpio", "pin": 5, "roles": ["confirm", "hold", "veto"]}
+
+    assert _refused(_with_inputs(radar, cam, fusion={"mode": "any"})) == (
+        "presence.inputs[1].roles: veto needs presence.fusion.veto_after_s"
+    )
+    assert _refused(_with_inputs(radar, {**cam, "roles": ["confirm", "hold"]}, fusion={"veto_after_s": 60})) == (
+        "presence.fusion.veto_after_s: needs an input with the veto role (add roles: [...] to one)"
+    )
+    assert _refused(_with_inputs(radar, fusion={"veto_after_s": 60})).startswith("presence.fusion.veto_after_s: needs")
+    config = parse_config(_with_inputs(radar, cam, fusion={"mode": "confirm", "veto_after_s": 60}))
+    assert config.presence.fusion.veto_after_s == 60
+
+
+def test_an_input_gets_its_fusion_defaults() -> None:
+    item = parse_config(_with_inputs({"id": "a", "type": "gpio"})).presence.inputs[0]
+
+    assert (item.roles, item.weight, item.decay_s, item.trust_within_m) == (None, None, 5.0, None)
+    assert item.effective_roles() == ("trigger", "hold")
+
+
+def test_an_inputs_roles_weight_and_decay_may_be_given() -> None:
+    item = parse_config(
+        _with_inputs({"id": "a", "type": "ld2410_uart", "roles": ["hold", "trigger"], "weight": 2, "decay_s": 0})
+    ).presence.inputs[0]
+
+    assert item.roles == ("hold", "trigger")
+    assert item.effective_roles() == ("hold", "trigger")
+    assert (item.weight, item.decay_s) == (2, 0)
+
+
+def test_every_input_type_has_default_roles() -> None:
+    for kind in ("gpio", "ld2410_uart", "ld2420_uart"):
+        assert PresenceInputConfig(id="a", type=kind).effective_roles() == ("trigger", "hold")
+
+
+@pytest.mark.parametrize("kind", ["gpio", "ld2410_uart", "ld2420_uart"])
+def test_every_input_type_takes_roles_weight_and_decay(kind: str) -> None:
+    item = parse_config(_with_inputs({"id": "a", "type": kind, "roles": ["trigger"], "weight": 1.5, "decay_s": 2.5}))
+    assert item.presence.inputs[0].roles == ("trigger",)
+    assert (item.presence.inputs[0].weight, item.presence.inputs[0].decay_s) == (1.5, 2.5)
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ([], "must be a list of 1 to 4 different roles from trigger, confirm, hold, veto"),
+        ("trigger", "must be a list of 1 to 4 different roles from trigger, confirm, hold, veto"),
+        (
+            ["trigger", "confirm", "hold", "veto", "hold"],
+            "must be a list of 1 to 4 different roles from trigger, confirm, hold, veto",
+        ),
+    ],
+)
+def test_an_inputs_roles_must_be_a_short_list(bad: Any, message: str) -> None:
+    assert _refused(_with_inputs({"id": "a", "type": "gpio", "roles": bad})) == f"presence.inputs[0].roles: {message}"
+
+
+def test_an_inputs_roles_must_be_known_and_different() -> None:
+    assert _refused(_with_inputs({"id": "a", "type": "gpio", "roles": ["trigger", "boss"]})) == (
+        "presence.inputs[0].roles[1]: must be one of trigger, confirm, hold, veto"
+    )
+    assert _refused(_with_inputs({"id": "a", "type": "gpio", "roles": ["trigger", 3]})).startswith(
+        "presence.inputs[0].roles[1]: must be one of"
+    )
+    assert _refused(_with_inputs({"id": "a", "type": "gpio", "roles": ["hold", "hold"]})) == (
+        "presence.inputs[0].roles[1]: hold is listed twice"
+    )
+
+
+@pytest.mark.parametrize("bad", [-0.1, 10.1, "1", True, float("nan")])
+def test_an_inputs_weight_is_checked_with_its_path(bad: Any) -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio"}, {"id": "b", "type": "gpio", "pin": 5, "weight": bad}))
+
+    assert message == "presence.inputs[1].weight: must be a number, 0 to 10"
+
+
+@pytest.mark.parametrize("bad", [-1, 601, "5", False])
+def test_an_inputs_decay_is_checked_with_its_path(bad: Any) -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio", "decay_s": bad}))
+
+    assert message == "presence.inputs[0].decay_s: must be a number of seconds, 0 to 600"
+
+
+def test_trust_within_m_goes_with_the_ld2420_only() -> None:
+    assert parse_config(_ld2420(trust_within_m=1.2)).presence.inputs[0].trust_within_m == 1.2
+    assert parse_config(_ld2420(trust_within_m=11.2)).presence.inputs[0].trust_within_m == 11.2
+    assert parse_config(_ld2420()).presence.inputs[0].trust_within_m is None
+    for kind in ("gpio", "ld2410_uart"):
+        message = _refused(_with_inputs({"id": "a", "type": kind, "trust_within_m": 1}))
+        assert message.startswith("presence.inputs[0].trust_within_m: unknown key")
+
+
+@pytest.mark.parametrize("bad", [0, -1, 11.3, "1", True])
+def test_trust_within_m_is_checked_with_its_path(bad: Any) -> None:
+    message = _refused(_ld2420(trust_within_m=bad))
+
+    assert message == "presence.inputs[0].trust_within_m: must be a number of metres, more than 0 and at most 11.2"
+
+
+def test_the_inputs_fusion_settings_are_checked_even_when_the_sensor_is_off() -> None:
+    data = _with_inputs({"id": "a", "type": "gpio", "weight": 99})
+    data["sensors"] = {"presence": False}
+
+    assert _refused(data).startswith("presence.inputs[0].weight: ")
 
 
 def test_fusion_refuses_unknown_keys_and_non_mappings() -> None:
@@ -1401,7 +1655,7 @@ def test_an_ld2420_input_refuses_keys_that_belong_to_other_types() -> None:
 
 
 def test_the_ld2420_has_no_keys_for_what_comes_later() -> None:
-    for key in ("trust_within_m", "distance_report_m"):
+    for key in ("distance_report_m",):
         assert _refused(_ld2420(**{key: 1})).startswith(f"presence.inputs[0].{key}: unknown key")
 
 

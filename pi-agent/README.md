@@ -73,7 +73,17 @@ The file is `/etc/wallcal-agent/config.yaml`. [`config.example.yaml`](config.exa
 | `presence.inputs[].baud` | `256000` (`auto` for `ld2420_uart`) | For an `ld2410_uart` input: the sensor's speed, as for `presence.uart.baud`. For an `ld2420_uart` input: `auto` (try 115200, 256000, 57600, 230400, 460800 and 9600 until the sensor answers) or one of the speeds above. |
 | `presence.inputs[].min_m`, `max_m` | `0`, `11.2` | For an `ld2420_uart` input: only someone between these two distances, in metres, counts. 0 to 11.2, and `min_m` must be less than `max_m`. |
 | `presence.inputs[].thresholds.arrive`, `.stay` | the maker's factory values | For an `ld2420_uart` input: the energy at each of the 16 gates above which someone arrives, and above which they stay, each a list of 16 whole numbers from 0 to 65535. Give both or neither, and each `stay` can't be more than its `arrive`. |
-| `presence.fusion.mode` | `any` | How several inputs are combined. Only `any` for now. Only goes with `presence.inputs`. |
+| `presence.inputs[].roles` | by type | What the input does in `confirm` mode: a list of 1 to 4 different names from `trigger`, `confirm`, `hold` and `veto`. Left out, a `gpio`, `ld2410_uart` or `ld2420_uart` input is `trigger` and `hold`. |
+| `presence.inputs[].weight` | by type | For `score` mode: how much the input's yes counts. 0 to 10. `1.0` for the radars, `0.8` for `gpio`. |
+| `presence.inputs[].decay_s` | `5` | For `score` mode: how long the input's yes takes to fade out once it stops. Seconds, 0 to 600. `0` is no fade. |
+| `presence.inputs[].trust_within_m` | none | For an `ld2420_uart` input in `confirm` mode: someone nearer than this, in metres, needs no confirming. More than 0, at most 11.2. |
+| `presence.fusion.mode` | `any` | How several inputs are combined: `any`, `confirm` or `score`. Only goes with `presence.inputs`, and as everything under `fusion` it is checked whatever the mode. With one input every mode just passes its answer on. |
+| `presence.fusion.hold_ms` | `0` | One more hold on the combined answer, after each input's own. 0 to 10000. |
+| `presence.fusion.confirm_window_s` | `5` | For `confirm`: how far apart, either way, a trigger and a confirmation may be. Seconds, 0 to 60. |
+| `presence.fusion.unconfirmable` | `trust_trigger` | For `confirm`: what to do when nothing that can confirm is able to see. `trust_trigger` lets a trigger on its own count, `wait` keeps presence off until something can confirm. |
+| `presence.fusion.veto_after_s` | off | For `confirm`: how long an input with the `veto` role must have seen nobody before it ends presence. Seconds, 1 to 3600, and more than `confirm_window_s`. Needs an input with the `veto` role, and an input with that role needs this. |
+| `presence.fusion.on_score` | `1.0` | For `score`: presence goes on when the total reaches this. More than 0, at most 100. |
+| `presence.fusion.off_score` | `0.4` | For `score`: presence goes off when the total falls below this. 0 or more, and less than `on_score`. |
 | `light.chip` | `veml7700` | Which sensor: `veml7700` or `bh1750`. |
 | `light.bus` | `1` | The I²C bus, so `/dev/i2c-<bus>`, a whole number from 0 to 31. Bus 1 is the one on the header's pins 3 and 5. |
 | `light.address` | the chip's own | The chip's I²C address. The VEML7700 only has `0x10`. The BH1750 is `0x23`, or `0x5c` with its ADDR pin wired high. Written as in the datasheet, `0x23`. |
@@ -275,7 +285,7 @@ How it works:
 - **Health.** If no frame or known line arrives for 10 seconds the agent warns once (`No frames from the LD2420 ...`, which means the wiring or the speed is wrong) and the input is left out of the answer, as for any broken input, until frames come back (logged). A port that fails later is closed and opened again every few seconds with the full set-up. A dead sensor never counts as "nobody".
 - **One sensor per port.** Two inputs can't use the same `device`, whatever their types, and the config check refuses it. To run an LD2410 and an LD2420 on UART together, give the second a USB serial adapter (`/dev/ttyUSB0`), or on a Pi 4 or 5 another UART with a `dtoverlay` such as `uart2`.
 
-The distance is carried along with the presence evidence inside the agent, but it isn't published anywhere yet; MQTT topics and Home Assistant entities for it and a "trust a very close reading" setting come later.
+The distance is carried along with the presence evidence inside the agent. It isn't published anywhere yet (MQTT topics and Home Assistant entities for it come later), but `trust_within_m` uses it: see [Several sensors](#several-sensors).
 
 ### Several sensors
 
@@ -295,7 +305,47 @@ presence:
     mode: any
 ```
 
-Someone is there if **any** input says so, and nobody is there only when every input that is working says nobody. Each input has its own hold (`hold_ms` on the input, or the top-level `presence.hold_ms` if it has none), so a slow sensor doesn't slow a fast one. An input that couldn't be opened, or that has no reading yet, takes no part, and if none of them knows anything the last answer stands, so a broken sensor never turns the screen off. You use one form or the other: the old `source`, `pin` and `uart` settings are just one input, and with a single input the answer is exactly that input's. At start the agent logs `Watching presence input radar on /dev/serial0 (UART)` for each input that opened and, with more than one, `Presence: any of 2 inputs`. An input that can't be opened is a warning (`Could not open presence input doorway on GPIO22: ...; carrying on without it`) and the others carry on. With debug logging on, each input's own changes are logged too.
+By default (`mode: any`) someone is there if **any** input says so, and nobody is there only when every input that is working says nobody. Each input has its own hold (`hold_ms` on the input, or the top-level `presence.hold_ms` if it has none), so a slow sensor doesn't slow a fast one. An input that couldn't be opened, or that has no reading yet, takes no part, and if none of them knows anything the last answer stands, so a broken sensor never turns the screen off. You use one form or the other: the old `source`, `pin` and `uart` settings are just one input, and with a single input the answer is exactly that input's, whatever the mode. At start the agent logs `Watching presence input radar on /dev/serial0 (UART)` for each input that opened and, with more than one, `Presence: any of 2 inputs`, `Presence: confirm with 2 inputs` or `Presence: score of 2 inputs`. An input that can't be opened is a warning (`Could not open presence input doorway on GPIO22: ...; carrying on without it`) and the others carry on. With debug logging on, each input's own changes are logged too.
+
+`presence.fusion.mode` picks how the inputs are combined. Whatever it is, the combined answer goes through one more hold, `presence.fusion.hold_ms` (0 by default, so none).
+
+**`any`** is the one above. It is the most sensitive and the easiest to predict: good for two radars, or a radar and a door sensor.
+
+**`confirm`**: arriving needs two inputs to agree, and staying needs only one. It is for a radar that sometimes sees things that aren't there (a fan, a curtain, the cat) once there is a second kind of sensor to ask. Each input has **roles**, set with `roles: [...]` on the input:
+
+- `trigger`: its yes can start an arrival.
+- `confirm`: its yes agrees with a trigger.
+- `hold`: while it says someone is there, presence stays on.
+- `veto`: it can end presence early (below). It is never a default.
+
+A `gpio`, `ld2410_uart` or `ld2420_uart` input is `trigger` and `hold` unless you say otherwise. The camera and MQTT inputs, which come in later releases, will be `trigger`, `confirm` and `hold` (the camera) and `trigger` and `hold` (MQTT), and a camera that has only seen movement will be able to trigger but never to confirm or hold. Until then, give the input that should confirm `roles: [confirm, hold]`, or `[trigger, confirm, hold]` for one that can do all three. With several inputs, `confirm` needs one input with each of `trigger`, `confirm` and `hold` among them, and the config check says which is missing.
+
+The rules:
+
+1. **Arriving.** Presence goes on when a trigger says someone is there and a confirm input agrees within `confirm_window_s` (5 seconds) of it, whichever came first. One input with both roles confirms itself.
+2. **Trusted alone.** An `ld2420_uart` input with `trust_within_m` set (say `1.2`) needs no confirming when it puts someone nearer than that. Someone standing at the wall is real.
+3. **Nothing can confirm.** If every confirm input has failed, is blind (a dark camera) or has no reading, `fusion.unconfirmable` decides. `trust_trigger` (the default) lets a trigger count on its own, so a dark room still wakes the screen; `wait` keeps presence off until something can confirm.
+4. **Staying.** While presence is on, it stays on as long as any working `hold` input says someone is there.
+5. **Leaving.** Presence goes off once every working `hold` input that knows has said nobody, each for its own `hold_ms`.
+6. **Veto (off unless you ask for it).** Set `fusion.veto_after_s` and give an input the `veto` role (normally the camera), and when that input is working and able to see, and has seen nobody for that long, presence goes off even though a radar still sees something. That is for a radar that picks up the next room. It is off by default because someone just out of the camera's view would be turned off. Someone trusted by `trust_within_m` still counts. The two settings go together: the config check refuses either without the other, and `veto_after_s` must be more than `confirm_window_s`.
+
+A trigger that nothing confirms is counted as a possible ghost against its input, and a veto counts too.
+
+**`score`**: each working input adds its `weight` times its confidence while it says someone is there. Its yes then fades out over `decay_s` seconds after it stops, instead of cutting off. Presence goes on when the total reaches `fusion.on_score` and off when it falls below `fusion.off_score`, which is lower so that it doesn't flap. It is for weighing sensors of different quality against each other. The default weights are 1.0 for the radars and 0.8 for `gpio` (0.6 for MQTT, 1.0 for the camera, later), and a yes from motion alone counts half. With `on_score: 1.0` one radar is enough, and a `gpio` input at 0.8 is not until something else agrees.
+
+What gets logged. With several inputs, each change says why: `Presence: someone is there (radar at 2.1 m, confirmed by door)`, or `Presence: nobody (radar and door clear)`. With one input it is as before, `Presence: someone is there` and `Presence: nobody`. A possible ghost is logged at debug level, such as `Presence input radar: possible ghost (nothing confirmed it), 3 so far`. When every input has failed there is one warning, `Presence: every input has failed; keeping the last state`, and then `Presence: inputs are working again` when one returns. Nothing turns the screen off because the sensors broke.
+
+Some set-ups that are possible today:
+
+| Set-up | Mode | What to set |
+|---|---|---|
+| One LD2410 or LD2420 | any | Nothing: a single input passes its answer on. |
+| An LD2410 on a pin and an LD2420 on UART | `any` | Two radars covering different areas, or the same area while you compare them. |
+| A radar and a door sensor on a pin | `any` | Someone is there if either says so. |
+| Two radars that tend to ghost, one close to the wall | `confirm` | Give one `roles: [confirm, hold]` and the other the defaults, and `trust_within_m` on the LD2420 so that a person right at the wall wakes the screen at once. The first confirms the second, and a fan that only one sees doesn't. |
+| Sensors of different quality | `score` | Set each `weight`, and keep `on_score` above any one weak input. |
+
+The camera and MQTT inputs come later; the best fit for `confirm`, a radar plus a camera's person check, will arrive with the camera input.
 
 ## Light sensor
 
@@ -409,7 +459,7 @@ The tests use a fake MQTT client and fake hardware, and a fake command runner fo
 
 The button is tested in layers. `button.py` is the gesture classifier: it has no threads and no clock of its own, so `tests/test_button.py` plays presses at exact times (noise, bounce, doubles, a long press, a triple press). The agent tests use a `FakeButton` whose `press()` and `release()` stand in for the GPIO library's callback, an injected clock, and no worker thread: a test presses the button, moves the clock and calls `run_button_work()`, as the screen tests call `run_screen_work()`. A few tests run the real worker thread with the shortest timings the config allows. `hardware/gpio.py` is tested against gpiozero's own `MockFactory`, driving a mock pin low and high, so that part needs no Pi either.
 
-Presence is tested the same way, in layers. `presence.py` is the filter: pure, with no clock of its own, so `tests/test_presence.py` plays readings at exact times (flickers, a late tick, a zero hold). `fusion.py` is pure in the same way, and `tests/test_fusion.py` checks that one input behaves exactly like its filter alone and plays several inputs with their own holds and health. `hardware/ld2410.py` has a pure frame parser, tested in `tests/test_ld2410.py` with byte strings (frames split at every place, garbage, a false header, command replies, a capped buffer), and a reader thread, tested against a fake serial port handed in through a port factory, so no serial device is needed. `hardware/ld2420.py` is built the same way and tested in `tests/test_ld2420.py`: the parser with byte strings, the zone logic as plain tables of energies and the expected answers, and the reader against a scripted fake serial port that answers commands (baud auto-detection, a sensor that ignores commands or refuses energy mode, text-only firmware, silence and recovery, a failing port, and the raw-frame hook `calibrate` listens on). `tests/test_calibrate.py` tests the calibration analysis with plain tables, how an input is chosen, and the whole command against a fake port that keeps streaming frames (a bad port, a silent or text-only sensor, Ctrl-C), and checks that the printed block is accepted by the config parser. The agent tests use a `FakePresence` and `run_presence_work()`, as for the button (with two inputs configured, one `FakePresence` for each, or for an LD2420 a small fake input that hands in evidence directly), and `hardware/gpio.py`'s `GpioPresence` runs on gpiozero's mock pins.
+Presence is tested the same way, in layers. `presence.py` is the filter: pure, with no clock of its own, so `tests/test_presence.py` plays readings at exact times (flickers, a late tick, a zero hold). `fusion.py` is pure in the same way, and `tests/test_fusion.py` checks that one input behaves exactly like its filter alone and plays several inputs through scenario tables (a fan, a cat, a still reader, a dark room, a camera unplugged mid-evening, every input failing) for each mode, with their own holds and health. `hardware/ld2410.py` has a pure frame parser, tested in `tests/test_ld2410.py` with byte strings (frames split at every place, garbage, a false header, command replies, a capped buffer), and a reader thread, tested against a fake serial port handed in through a port factory, so no serial device is needed. `hardware/ld2420.py` is built the same way and tested in `tests/test_ld2420.py`: the parser with byte strings, the zone logic as plain tables of energies and the expected answers, and the reader against a scripted fake serial port that answers commands (baud auto-detection, a sensor that ignores commands or refuses energy mode, text-only firmware, silence and recovery, a failing port, and the raw-frame hook `calibrate` listens on). `tests/test_calibrate.py` tests the calibration analysis with plain tables, how an input is chosen, and the whole command against a fake port that keeps streaming frames (a bad port, a silent or text-only sensor, Ctrl-C), and checks that the printed block is accepted by the config parser. The agent tests use a `FakePresence` and `run_presence_work()`, as for the button (with two inputs configured, one `FakePresence` for each, or for an LD2420 a small fake input that hands in evidence directly), and `hardware/gpio.py`'s `GpioPresence` runs on gpiozero's mock pins.
 
 The light sensor is tested the same way. `light.py` is the reporter that decides which readings are published: pure, with no clock of its own, so `tests/test_light.py` plays readings at exact times (changes just under, at and over each threshold, the heartbeat, a reset, a clock that steps back). `hardware/light.py` has the VEML7700's and the BH1750's conversions as pure functions, and the two chips run against a fake I²C bus handed in through a bus factory, so `tests/test_light_hardware.py` checks the registers written, the auto-range up and down, the error messages, and the bus being opened again after a failure with no Pi and no sleeping. The agent tests use a `FakeLight` and `run_light_work()`, as for the others.
 

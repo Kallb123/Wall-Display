@@ -57,7 +57,7 @@ from . import __version__, discovery, topics
 from .button import GestureDetector
 from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
-from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
+from .fusion import Evidence, EvidenceInput, FusionSettings, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .light import LightReporter
 
@@ -664,7 +664,9 @@ class Agent:
         if not wanted:
             return
         # Made before any sensor is started, because a sensor reports the level it finds from inside `start`.
-        fusion = PresenceFusion({item.id: item.hold_ms / 1000 for item, _ in wanted}, settings.fusion.mode)
+        fusion = PresenceFusion(
+            {item.id: item.hold_ms / 1000 for item, _ in wanted}, FusionSettings(mode=settings.fusion.mode)
+        )
         with self._presence_cond:
             self._presence_fusion = fusion
         opened: list[tuple[PresenceInputConfig, EvidenceInput]] = []

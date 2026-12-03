@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 # One list of modes, kept with the code that runs them. fusion.py needs no PyYAML, so this import is cheap.
-from .fusion import FUSION_MODES
+from .fusion import DEFAULT_DECAY_S, DEFAULT_ROLES, FUSION_MODES, ROLES, UNCONFIRMABLE
 
 DEFAULT_CONFIG_PATH = Path("/etc/wallcal-agent/config.yaml")
 
@@ -199,6 +199,18 @@ class PresenceInputConfig:
     uart: UartConfig = field(default_factory=UartConfig)
     # Used by the ld2420_uart type.
     ld2420: Ld2420Config = field(default_factory=Ld2420Config)
+    # What this input does in `confirm` mode, from ROLES. None: the type's usual roles (DEFAULT_ROLES).
+    roles: tuple[str, ...] | None = None
+    # For `score` mode. None: the type's usual weight (fusion.DEFAULT_WEIGHTS). 0 to 10.
+    weight: float | None = None
+    # For `score` mode: how long its yes takes to fade out once it stops. Seconds.
+    decay_s: float = DEFAULT_DECAY_S
+    # The ld2420_uart type, in `confirm` mode: someone this close, in metres, needs no one to confirm them.
+    trust_within_m: float | None = None
+
+    def effective_roles(self) -> tuple[str, ...]:
+        """The roles this input plays: the ones in the config, or the usual ones for its type."""
+        return self.roles or DEFAULT_ROLES[self.type]
 
     def where(self) -> str:
         """Where the sensor is, for the log: `GPIO27` or `/dev/serial0 (UART)`."""
@@ -214,6 +226,17 @@ class FusionConfig:
 
     # One of FUSION_MODES.
     mode: str = "any"
+    # One more hold on the combined answer, after each input's own. Milliseconds.
+    hold_ms: int = 0
+    # `confirm`: how far apart, either way, a trigger and a confirmation may be. Seconds.
+    confirm_window_s: float = 5.0
+    # `confirm`: one of UNCONFIRMABLE, what to do when nothing that can confirm is able to see.
+    unconfirmable: str = "trust_trigger"
+    # `confirm`: how long an input with the veto role must have seen nobody to end presence. None: no veto. Seconds.
+    veto_after_s: float | None = None
+    # `score`: on at or above `on_score`, off below `off_score`, which is lower so it doesn't flap.
+    on_score: float = 1.0
+    off_score: float = 0.4
 
 
 @dataclass(frozen=True)
@@ -554,17 +577,55 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
     type_keys = {
         "gpio": ("pin",),
         "ld2410_uart": ("device", "baud"),
-        "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds"),
+        "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
     }[kind]
-    _check_keys(section, path, ("id", "type", "hold_ms", *type_keys))
+    fusion_keys = ("roles", "weight", "decay_s")
+    _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
 
     hold = _presence_hold(section, f"{path}.hold_ms", default_hold)
+    fusion = {
+        "roles": _parse_roles(section.get("roles"), f"{path}.roles"),
+        "weight": _optional_number(section, "weight", f"{path}.weight", 0, 10, "must be a number, 0 to 10"),
+        "decay_s": _number_between(
+            section, "decay_s", f"{path}.decay_s", DEFAULT_DECAY_S, 0, 600, "must be a number of seconds, 0 to 600"
+        ),
+    }
     if kind == "gpio":
-        return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, pin=_gpio_pin(section, f"{path}.pin"))
+        return PresenceInputConfig(
+            id=input_id, type=kind, hold_ms=hold, pin=_gpio_pin(section, f"{path}.pin"), **fusion
+        )
     if kind == "ld2420_uart":
-        return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, ld2420=_parse_ld2420(section, path))
+        return PresenceInputConfig(
+            id=input_id,
+            type=kind,
+            hold_ms=hold,
+            ld2420=_parse_ld2420(section, path),
+            trust_within_m=_parse_trust_within(section, path),
+            **fusion,
+        )
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))
-    return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, uart=uart)
+    return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, uart=uart, **fusion)
+
+
+def _parse_roles(value: Any, path: str) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not 1 <= len(value) <= len(ROLES):
+        raise ConfigError(f"{path}: must be a list of 1 to {len(ROLES)} different roles from {', '.join(ROLES)}")
+    for index, role in enumerate(value):
+        if not isinstance(role, str) or role not in ROLES:
+            raise ConfigError(f"{path}[{index}]: must be one of {', '.join(ROLES)}")
+        if role in value[:index]:
+            raise ConfigError(f"{path}[{index}]: {role} is listed twice")
+    return tuple(value)
+
+
+def _parse_trust_within(section: dict[Any, Any], path: str) -> float | None:
+    message = f"must be a number of metres, more than 0 and at most {LD2420_RANGE_M}"
+    distance = _optional_number(section, "trust_within_m", f"{path}.trust_within_m", 0, LD2420_RANGE_M, message)
+    if distance == 0:
+        raise ConfigError(f"{path}.trust_within_m: {message}")
+    return distance
 
 
 def _parse_ld2420(section: dict[Any, Any], path: str) -> Ld2420Config:
@@ -649,13 +710,84 @@ def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputC
 
 def _parse_fusion(data: Any) -> FusionConfig:
     section = _mapping(data, "presence.fusion")
-    _check_keys(section, "presence.fusion", ("mode",))
+    _check_keys(
+        section,
+        "presence.fusion",
+        ("mode", "hold_ms", "confirm_window_s", "unconfirmable", "veto_after_s", "on_score", "off_score"),
+    )
     mode = _text(section, "mode", "presence.fusion.mode")
     if mode is None:
         mode = "any"
     if mode not in FUSION_MODES:
         raise ConfigError(f"presence.fusion.mode: must be one of {', '.join(FUSION_MODES)}")
-    return FusionConfig(mode=mode)
+
+    hold = _presence_hold(section, "presence.fusion.hold_ms", 0)
+    window = _number_between(
+        section,
+        "confirm_window_s",
+        "presence.fusion.confirm_window_s",
+        5,
+        0,
+        60,
+        "must be a number of seconds, 0 to 60",
+    )
+    unconfirmable = _text(section, "unconfirmable", "presence.fusion.unconfirmable")
+    if unconfirmable is None:
+        unconfirmable = "trust_trigger"
+    if unconfirmable not in UNCONFIRMABLE:
+        raise ConfigError(f"presence.fusion.unconfirmable: must be one of {', '.join(UNCONFIRMABLE)}")
+
+    veto_after = _optional_number(
+        section, "veto_after_s", "presence.fusion.veto_after_s", 1, 3600, "must be a number of seconds, 1 to 3600"
+    )
+    # The veto must not beat the confirmation it overrules: someone confirmed at the wall would be vetoed in the
+    # same breath.
+    if veto_after is not None and veto_after <= window:
+        raise ConfigError(f"presence.fusion.veto_after_s: must be more than confirm_window_s ({window:g})")
+
+    on_score = _number_between(
+        section,
+        "on_score",
+        "presence.fusion.on_score",
+        1,
+        0,
+        100,
+        "must be a number, more than 0 and at most 100",
+    )
+    if on_score == 0:
+        raise ConfigError("presence.fusion.on_score: must be a number, more than 0 and at most 100")
+    off_message = f"must be a number, 0 or more and less than on_score ({on_score:g})"
+    off_score = _number_between(section, "off_score", "presence.fusion.off_score", 0.4, 0, 100, off_message)
+    if off_score >= on_score:
+        raise ConfigError(f"presence.fusion.off_score: {off_message}")
+
+    return FusionConfig(
+        mode=mode,
+        hold_ms=hold,
+        confirm_window_s=window,
+        unconfirmable=unconfirmable,
+        veto_after_s=veto_after,
+        on_score=on_score,
+        off_score=off_score,
+    )
+
+
+def _check_fusion_roles(inputs: tuple[PresenceInputConfig, ...], fusion: FusionConfig) -> None:
+    """Settings that only make sense together: the roles the inputs play and what `fusion` asks of them."""
+    roles = [item.effective_roles() for item in inputs]
+    # With one input, every mode passes its answer through, so there is nothing to confirm with.
+    if fusion.mode == "confirm" and len(inputs) > 1:
+        for role in ("trigger", "confirm", "hold"):
+            if not any(role in each for each in roles):
+                hint = ", such as the camera" if role == "confirm" else ""
+                raise ConfigError(
+                    f"presence.fusion.mode: confirm needs an input with the {role} role (add roles: [...] to one{hint})"
+                )
+    for index, each in enumerate(roles):
+        if "veto" in each and fusion.veto_after_s is None:
+            raise ConfigError(f"presence.inputs[{index}].roles: veto needs presence.fusion.veto_after_s")
+    if fusion.veto_after_s is not None and not any("veto" in each for each in roles):
+        raise ConfigError("presence.fusion.veto_after_s: needs an input with the veto role (add roles: [...] to one)")
 
 
 def _parse_presence(data: Any) -> PresenceConfig:
@@ -674,7 +806,9 @@ def _parse_presence(data: Any) -> PresenceConfig:
                 )
         hold = _presence_hold(section, "presence.hold_ms", 500)
         fusion = _parse_fusion(section["fusion"]) if section.get("fusion") is not None else FusionConfig()
-        return PresenceConfig(hold_ms=hold, inputs=_parse_presence_inputs(section["inputs"], hold), fusion=fusion)
+        inputs = _parse_presence_inputs(section["inputs"], hold)
+        _check_fusion_roles(inputs, fusion)
+        return PresenceConfig(hold_ms=hold, inputs=inputs, fusion=fusion)
 
     if section.get("fusion") is not None:
         raise ConfigError("presence.fusion: only goes with presence.inputs")
@@ -700,6 +834,23 @@ def _number(data: dict[Any, Any], key: str, path: str, default: float, message: 
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ConfigError(f"{path}: {message}")
     return value
+
+
+def _number_between(
+    data: dict[Any, Any], key: str, path: str, default: float, low: float, high: float, message: str
+) -> float:
+    """A number setting that must lie from `low` to `high`. Written so that a NaN fails too."""
+    value = _number(data, key, path, default, message)
+    if not low <= value <= high:
+        raise ConfigError(f"{path}: {message}")
+    return value
+
+
+def _optional_number(data: dict[Any, Any], key: str, path: str, low: float, high: float, message: str) -> float | None:
+    """Like `_number_between`, but a setting that is left out stays None."""
+    if data.get(key) is None:
+        return None
+    return _number_between(data, key, path, low, low, high, message)
 
 
 def _parse_light(data: Any) -> LightConfig:

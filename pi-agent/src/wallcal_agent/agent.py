@@ -29,6 +29,13 @@ when the connection is back. The retained message is also how the app learns the
 stop leaves it alone, so the last known state stays on the broker (the sensor's availability is the agent's own
 `online`/`offline`).
 
+An input can also be another sensor's MQTT topic (mqtt_input.py): a Zigbee PIR through zigbee2mqtt, say. It has no
+hardware. The agent subscribes to its topic on the one broker connection, on every connect, and hands each message to
+the input, which turns it into evidence for the fusion. While the broker is away nothing can be heard from it, so on a
+disconnect it is taken out of the answer at once (`forget`), and it stays out until a good message arrives (a retained
+one comes straight after a connect). An input that has a `stale_after_s` also fails by itself after that long without
+a message that gives a yes or a no, and the worker logs that and its recovery once.
+
 The same worker also says more about presence (presence_report.py decides when, and this module only publishes what
 it is told is due). With several inputs each one's own state goes to `pi/presence/<id>`, retained, as soon as it
 changes. With an LD2420 the distance to the nearest person goes to `pi/presence/distance` when it moves enough, at most
@@ -72,6 +79,7 @@ from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolic
 from .fusion import Evidence, EvidenceInput, FusionInput, FusionSettings, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .light import LightReporter
+from .mqtt_input import MqttPresenceInput
 from .presence_report import DISTANCE_TYPES, PresenceReporter
 from .presence_report import MIN_INTERVAL as PRESENCE_REPORT_INTERVAL
 
@@ -195,6 +203,10 @@ class Agent:
         self._presence_state: bool | None = None
         # Whether every input had failed at the last tick, so the warning comes once and the recovery once.
         self._presence_failed = False
+        # The mqtt inputs that opened, by id, and the inputs the fusion called stale at the last tick, so each is
+        # logged once. The first is set before connecting and then only read; the second is the worker's own.
+        self._mqtt_inputs: dict[str, MqttPresenceInput] = {}
+        self._presence_stale: tuple[str, ...] = ()
         # Taken around reading `_presence_state` and publishing it, so an older state can never be published after
         # a newer one when a connect and a change happen together.
         self._presence_publish_lock = threading.Lock()
@@ -374,6 +386,10 @@ class Agent:
                 client.subscribe(self._topic(name), qos=1)
         # Retained, so the last request arrives straight away: an agent that starts late still obeys it.
         client.subscribe(self._topic(topics.SCREEN_SET), qos=1)
+        # Each topic once, even when two inputs read different fields of it. The inputs are failed until a message
+        # arrives, and a retained one arrives at once.
+        for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
+            client.subscribe(topic, qos=1)
         self.publish_diagnostics()
         self._announce_on_connect()
         self._restart_light_reports()
@@ -404,6 +420,7 @@ class Agent:
             self._failure_logged = True
         # Without the broker there is no way to hear the app. Repeats are fine: down stays dated from the first.
         self._feed_app(False)
+        self._forget_mqtt_inputs()
 
     def _on_message(self, client: MqttClient, userdata: Any, message: MQTTMessage) -> None:
         text = message.payload.decode("utf-8", errors="replace")
@@ -417,6 +434,26 @@ class Agent:
         ):
             logger.info("Home Assistant has started; publishing discovery again")
             self.publish_discovery()
+        else:
+            for source in self._mqtt_inputs.values():
+                if source.topic == message.topic:
+                    source.handle(message.payload)
+
+    def _forget_mqtt_inputs(self) -> None:
+        """The broker is lost, so the mqtt inputs can't be heard: they fail now, and come back with a good message.
+
+        Otherwise a sensor that last said "someone is there" would hold the screen on until its `stale_after_s`, or for
+        ever. Runs on paho's thread, so it only tells the fusion and wakes the worker."""
+        if not self._mqtt_inputs:
+            return
+        with self._presence_cond:
+            fusion = self._presence_fusion
+            if fusion is None or self._presence_stop:
+                return
+            now = self._clock()
+            for input_id in self._mqtt_inputs:
+                fusion.forget(input_id, now)
+            self._presence_cond.notify_all()
 
     def _on_app_availability(self, topic: str, text: str) -> None:
         """Runs on paho's thread. Only "online" means the app is up: anything else is down, and a bad one is logged."""
@@ -684,16 +721,18 @@ class Agent:
         """
         settings = self._config.presence
         legacy = not settings.inputs
-        wanted: list[tuple[PresenceInputConfig, PresenceInput | EvidenceInput]]
+        wanted: list[tuple[PresenceInputConfig, PresenceInput | EvidenceInput]] = []
         if legacy:
             sensor = self._hardware.presence
             wanted = [(settings.effective_inputs()[0], sensor)] if sensor is not None else []
         else:
-            wanted = [
-                (item, self._hardware.presence_inputs[item.id])
-                for item in settings.inputs
-                if item.id in self._hardware.presence_inputs
-            ]
+            for item in settings.inputs:
+                if item.type == "mqtt":
+                    # No hardware to open, so it is built here. Like every sensor it is off with `sensors.presence`.
+                    if self._config.sensors.presence:
+                        wanted.append((item, self._build_mqtt_input(item)))
+                elif item.id in self._hardware.presence_inputs:
+                    wanted.append((item, self._hardware.presence_inputs[item.id]))
         if not wanted:
             return
         # Made before any sensor is started, because a sensor reports the level it finds from inside `start`.
@@ -708,6 +747,7 @@ class Agent:
                     item.weight,
                     item.decay_s,
                     item.trust_within_m,
+                    item.mqtt.stale_after_s,
                 )
                 for item, _ in wanted
             ],
@@ -766,12 +806,17 @@ class Agent:
                 self._presence_reporter = None
             return
         self._presence_inputs = opened
+        self._mqtt_inputs = {item.id: source for item, source in opened if isinstance(source, MqttPresenceInput)}
         if len(opened) > 1:
             joined = {"any": "any of", "confirm": "confirm with", "score": "score of"}[fusion.mode]
             logger.info("Presence: %s %d inputs", joined, len(opened))
         if self._use_presence_worker:
             self._presence_thread = threading.Thread(target=self._presence_loop, name="wallcal-presence", daemon=True)
             self._presence_thread.start()
+
+    def _build_mqtt_input(self, item: PresenceInputConfig) -> MqttPresenceInput:
+        wiring = item.mqtt
+        return MqttPresenceInput(item.id, wiring.topic, wiring.json_path, wiring.on, wiring.off, self._clock)
 
     def _on_presence_evidence(self, input_id: str, evidence: Evidence) -> None:
         """Runs on a sensor's thread (the GPIO library's, or the serial reader's), so it only passes the reading on.
@@ -844,6 +889,9 @@ class Agent:
             ghosts_after = fusion.ghosts
             failed = fusion.failed
             failed_before, self._presence_failed = self._presence_failed, failed
+            stale = fusion.stale
+            stale_before, self._presence_stale = self._presence_stale, stale
+            heard_again = {item.id for item in fusion.snapshot().inputs if item.healthy} if stale_before else set()
         # With one input the line below would say the same thing twice, so it is only for several.
         if len(fusion.input_ids) > 1:
             for input_id, state in input_changes:
@@ -851,6 +899,7 @@ class Agent:
             for input_id, count in ghosts_after.items():
                 if count > ghosts_before.get(input_id, 0):
                     logger.debug("Presence input %s: possible ghost (nothing confirmed it), %d so far", input_id, count)
+        self._log_stale_changes(stale_before, stale, heard_again)
         if failed and not failed_before:
             logger.warning("Presence: every input has failed; keeping the last state")
         elif failed_before and not failed:
@@ -867,6 +916,25 @@ class Agent:
         self._publish_presence()
         # After the presence lock is let go: the agent never holds two of its locks at once.
         self._feed_presence(changed, now)
+
+    def _log_stale_changes(self, before: tuple[str, ...], after: tuple[str, ...], healthy: set[str]) -> None:
+        """Says when an mqtt input has gone quiet for its `stale_after_s`, and when it is heard from again.
+
+        `stale` clears as soon as the input reports, so this compares with what the last tick saw. An input that
+        stopped being stale because it was forgotten (the broker was lost) is not "heard from again"; it is not
+        healthy."""
+        limits = {item.id: item.mqtt.stale_after_s for item, _ in self._presence_inputs}
+        for input_id in after:
+            if input_id not in before and input_id in self._mqtt_inputs:
+                logger.warning(
+                    "Presence input %s: nothing heard on %s for %g s; leaving it out until it reports again",
+                    input_id,
+                    self._mqtt_inputs[input_id].topic,
+                    limits[input_id] or 0,
+                )
+        for input_id in before:
+            if input_id not in after and input_id in healthy:
+                logger.info("Presence input %s: heard from again", input_id)
 
     def _publish_presence_reports(self, now: float) -> None:
         """Publishes what the reporter says is due: each input's state, the distance and the detail.

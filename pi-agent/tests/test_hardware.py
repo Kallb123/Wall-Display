@@ -12,6 +12,7 @@ from wallcal_agent.config import (
     Config,
     Ld2420Config,
     MqttConfig,
+    MqttInputConfig,
     OutputConfig,
     PresenceConfig,
     PresenceInputConfig,
@@ -753,3 +754,30 @@ def test_a_real_ld2420_input_is_built_but_not_opened() -> None:
     assert isinstance(radar, ld2420.Ld2420Uart)
     assert isinstance(radar, EvidenceInput)
     # Built, not opened: the port is only touched by `start`.
+
+
+def test_fake_hardware_builds_nothing_for_an_mqtt_input() -> None:
+    inputs = (
+        PresenceInputConfig(id="hall_pir", type="mqtt", mqtt=MqttInputConfig(topic="zigbee2mqtt/hall_motion")),
+        PresenceInputConfig(id="door", type="gpio", pin=22),
+    )
+    config = make_config(sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs))
+
+    hardware = build_hardware(fake=True, config=config)
+
+    assert list(hardware.presence_inputs) == ["door"]
+    assert hardware.presence is None
+    # Only mqtt inputs: nothing at all, and not the single fake sensor of the old form either.
+    only_mqtt = make_config(sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs[:1]))
+    assert build_hardware(fake=True, config=only_mqtt).presence_inputs == {}
+    assert build_hardware(fake=True, config=only_mqtt).presence is None
+
+
+def test_real_hardware_builds_nothing_for_an_mqtt_input() -> None:
+    inputs = (PresenceInputConfig(id="hall_pir", type="mqtt", mqtt=MqttInputConfig(topic="zigbee2mqtt/hall_motion")),)
+    config = make_config(sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs))
+
+    hardware = build_hardware(fake=False, config=config)
+
+    assert hardware.presence_inputs == {}
+    assert hardware.presence is None

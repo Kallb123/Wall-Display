@@ -376,7 +376,7 @@ An `mqtt` input only reads topics on the agent's own broker connection, and neve
 | An input fails (port gone, no frames, camera unplugged, vision service stopped, an `mqtt` input gone stale) | It is left out, and the rest decide. A warning is logged once, and its HA entity goes unavailable. |
 | The camera is blind (dark) or switched off | Its evidence is "unknown". In `confirm` mode, `unconfirmable` applies. |
 | Every input has failed | The last confirmed state stands (as today when the LD2410's port fails), a warning is logged, and `pi/presence/detail` says so. Nothing turns the screen off because sensors broke. |
-| The broker goes away | Local inputs carry on, and the fused state is published on reconnect, as `pi/presence` is today. `mqtt` inputs go stale after `stale_after_s`. |
+| The broker goes away | Local inputs carry on, and the fused state is published on reconnect, as `pi/presence` is today. `mqtt` inputs fail at once, because nothing can be heard from them, and come back with the next message they receive (a retained one arrives straight after a reconnect). While the broker is up, an `mqtt` input with `stale_after_s` also fails when nothing has been heard for that long. |
 | The server goes away | The offline fallback (architecture §10) runs on the fused state, so a camera-plus-radar wall keeps its robustness while the app is down. |
 
 ### 5.5 Explaining and tuning

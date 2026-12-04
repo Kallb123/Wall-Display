@@ -140,7 +140,8 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
             button=FakeButton() if config.sensors.button else None,
             # Nobody is there: there is no one to walk in front of it.
             presence=FakePresence(initial=False) if config.sensors.presence and not fake_inputs else None,
-            presence_inputs={item.id: FakePresence(initial=False) for item in fake_inputs},
+            # An mqtt input has no hardware: the agent builds it, from its own connection.
+            presence_inputs={item.id: FakePresence(initial=False) for item in fake_inputs if item.type != "mqtt"},
             # A lit room, as it might be on a wall in the daytime.
             light=FakeLight(lux=150.0) if config.sensors.light else None,
         )
@@ -159,6 +160,9 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
         settings = config.presence
         if settings.inputs:
             for item in settings.inputs:
+                if item.type == "mqtt":
+                    # No hardware: the agent builds it, from its own connection.
+                    continue
                 if item.type == "ld2410_uart":
                     from .ld2410 import Ld2410Uart
 

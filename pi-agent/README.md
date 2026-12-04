@@ -9,7 +9,7 @@ What it does so far:
 - Publishes the CPU temperature and uptime every minute.
 - Turns the panel on and off when the app asks (`pi/screen/set`), and publishes what the panel is doing (`pi/screen/state`). See [Screen power](#screen-power).
 - Reads a push button on a GPIO pin, tells single, double and long presses apart, and publishes each one to `pi/button`. See [Button](#button).
-- Reads an LD2410 mmWave sensor, either from its OUT pin on a GPIO or from its serial data, and publishes whether someone is there to `pi/presence` (retained). See [Presence](#presence).
+- Reads an LD2410 or LD2420 mmWave sensor, from a GPIO pin or its serial data, and can add other sensors (a door sensor on a pin, a Zigbee PIR through MQTT). It publishes whether someone is there to `pi/presence` (retained). See [Presence](#presence).
 - Reads a VEML7700 or BH1750 ambient light sensor over I²C and publishes the room's brightness in lux to `pi/illuminance`, when it changes meaningfully and at least every 30 seconds. See [Light sensor](#light-sensor).
 - If the app goes away, turns the screen off when nobody is there and on again when someone comes, until the app is back. See [Offline fallback](#offline-fallback).
 
@@ -66,16 +66,20 @@ The file is `/etc/wallcal-agent/config.yaml`. [`config.example.yaml`](config.exa
 | `presence.uart.baud` | `256000` | The sensor's speed, for the `uart` source: one of 9600, 19200, 38400, 57600, 115200, 230400, 256000 (the factory setting) or 460800. |
 | `presence.inputs` | none | Several sensors instead of one, as a list of 1 to 8. Replaces `presence.source`, `pin` and `uart`, which can't be used with it. See [Several sensors](#several-sensors). |
 | `presence.inputs[].id` | none | A name for the sensor (1 to 32 letters, digits, `-` and `_`), used in the log, in `pi/presence/<id>` and in the Home Assistant entity. Required, and different for each input. `detail`, `distance` and `people` are taken by other topics, so they can't be used. |
-| `presence.inputs[].type` | none | `gpio` (the OUT pin), `ld2410_uart` (the LD2410's serial data frames) or `ld2420_uart` (the LD2420's, see [LD2420](#ld2420)). Required. |
+| `presence.inputs[].type` | none | `gpio` (the OUT pin), `ld2410_uart` (the LD2410's serial data frames), `ld2420_uart` (the LD2420's, see [LD2420](#ld2420)) or `mqtt` (another sensor's MQTT topic, see [MQTT input](#mqtt-input)). Required. |
 | `presence.inputs[].hold_ms` | `presence.hold_ms` | This input's own hold, 0 to 10000. |
 | `presence.inputs[].pin` | `27` | For a `gpio` input: the OUT pin's BCM GPIO number, 0 to 27. Two inputs can't share a pin, and it can't be the button's. |
 | `presence.inputs[].device` | `/dev/serial0` | For an `ld2410_uart` or `ld2420_uart` input: the serial port, as an absolute path. Two inputs can't share a port, whatever their types. |
 | `presence.inputs[].baud` | `256000` (`auto` for `ld2420_uart`) | For an `ld2410_uart` input: the sensor's speed, as for `presence.uart.baud`. For an `ld2420_uart` input: `auto` (try 115200, 256000, 57600, 230400, 460800 and 9600 until the sensor answers) or one of the speeds above. |
 | `presence.inputs[].min_m`, `max_m` | `0`, `11.2` | For an `ld2420_uart` input: only someone between these two distances, in metres, counts. 0 to 11.2, and `min_m` must be less than `max_m`. |
 | `presence.inputs[].thresholds.arrive`, `.stay` | the maker's factory values | For an `ld2420_uart` input: the energy at each of the 16 gates above which someone arrives, and above which they stay, each a list of 16 whole numbers from 0 to 65535. Give both or neither, and each `stay` can't be more than its `arrive`. |
-| `presence.inputs[].roles` | by type | What the input does in `confirm` mode: a list of 1 to 4 different names from `trigger`, `confirm`, `hold` and `veto`. Left out, a `gpio`, `ld2410_uart` or `ld2420_uart` input is `trigger` and `hold`. |
-| `presence.inputs[].weight` | by type | For `score` mode: how much the input's yes counts. 0 to 10. `1.0` for the radars, `0.8` for `gpio`. |
+| `presence.inputs[].roles` | by type | What the input does in `confirm` mode: a list of 1 to 4 different names from `trigger`, `confirm`, `hold` and `veto`. Left out, a `gpio`, `ld2410_uart`, `ld2420_uart` or `mqtt` input is `trigger` and `hold`. |
+| `presence.inputs[].weight` | by type | For `score` mode: how much the input's yes counts. 0 to 10. `1.0` for the radars, `0.8` for `gpio`, `0.6` for `mqtt`. |
 | `presence.inputs[].decay_s` | `5` | For `score` mode: how long the input's yes takes to fade out once it stops. Seconds, 0 to 600. `0` is no fade. |
+| `presence.inputs[].topic` | none | For an `mqtt` input: the topic to read, such as `zigbee2mqtt/hall_motion`. Required. One topic, with no `+` or `#`, not starting with `$`, at most 256 characters, and not one of the agent's own (see [MQTT input](#mqtt-input)). |
+| `presence.inputs[].json_path` | none | For an `mqtt` input: the one field to read from a JSON object payload, as keys joined by dots (`occupancy`, or `state.occupied`; at most 8 keys). Left out, the whole payload is the value. |
+| `presence.inputs[].on`, `.off` | `[true, "ON"]`, `[false, "OFF"]` | For an `mqtt` input: the values that mean someone is there, and that nobody is. Each is a list of 1 to 16 text values (at most 64 characters), `true` or `false`, or numbers. No value can be in both lists. |
+| `presence.inputs[].stale_after_s` | none | For an `mqtt` input: if no message that says yes or no arrives for this many seconds, the input counts as failed until one does. 1 to 86400. Left out, never. |
 | `presence.inputs[].trust_within_m` | none | For an `ld2420_uart` input in `confirm` mode: someone nearer than this, in metres, needs no confirming. More than 0, at most 11.2. |
 | `presence.distance_report_m` | `0.1` | With an `ld2420_uart` input: how far, in metres, the nearest distance has to move from the last one published before `pi/presence/distance` is sent again. More than 0. See [Distance and detail](#distance-and-detail). |
 | `presence.fusion.mode` | `any` | How several inputs are combined: `any`, `confirm` or `score`. Only goes with `presence.inputs`, and as everything under `fusion` it is checked whatever the mode. With one input every mode just passes its answer on. |
@@ -319,7 +323,7 @@ By default (`mode: any`) someone is there if **any** input says so, and nobody i
 - `hold`: while it says someone is there, presence stays on.
 - `veto`: it can end presence early (below). It is never a default.
 
-A `gpio`, `ld2410_uart` or `ld2420_uart` input is `trigger` and `hold` unless you say otherwise. The camera and MQTT inputs, which come in later releases, will be `trigger`, `confirm` and `hold` (the camera) and `trigger` and `hold` (MQTT), and a camera that has only seen movement will be able to trigger but never to confirm or hold. Until then, give the input that should confirm `roles: [confirm, hold]`, or `[trigger, confirm, hold]` for one that can do all three. With several inputs, `confirm` needs one input with each of `trigger`, `confirm` and `hold` among them, and the config check says which is missing.
+A `gpio`, `ld2410_uart`, `ld2420_uart` or `mqtt` input is `trigger` and `hold` unless you say otherwise. The camera input, which comes in a later release, will be `trigger`, `confirm` and `hold`, and a camera that has only seen movement will be able to trigger but never to confirm or hold. Until then, give the input that should confirm `roles: [confirm, hold]`, or `[trigger, confirm, hold]` for one that can do all three. With several inputs, `confirm` needs one input with each of `trigger`, `confirm` and `hold` among them, and the config check says which is missing.
 
 The rules:
 
@@ -332,7 +336,7 @@ The rules:
 
 A trigger that nothing confirms is counted as a possible ghost against its input, and a veto counts too.
 
-**`score`**: each working input adds its `weight` times its confidence while it says someone is there. Its yes then fades out over `decay_s` seconds after it stops, instead of cutting off. Presence goes on when the total reaches `fusion.on_score` and off when it falls below `fusion.off_score`, which is lower so that it doesn't flap. It is for weighing sensors of different quality against each other. The default weights are 1.0 for the radars and 0.8 for `gpio` (0.6 for MQTT, 1.0 for the camera, later), and a yes from motion alone counts half. The confidence is 1 for a pin and for an LD2410 on UART, and for an LD2420 it runs from 0.5 to 1 with how far its strongest gate is past its level. So with `on_score: 1.0` an LD2410 on UART is enough on its own, a `gpio` input at 0.8 is not until something else agrees, and neither is an LD2420 with a weak reading.
+**`score`**: each working input adds its `weight` times its confidence while it says someone is there. Its yes then fades out over `decay_s` seconds after it stops, instead of cutting off. Presence goes on when the total reaches `fusion.on_score` and off when it falls below `fusion.off_score`, which is lower so that it doesn't flap. It is for weighing sensors of different quality against each other. The default weights are 1.0 for the radars and 0.8 for `gpio`, 0.6 for `mqtt` (1.0 for the camera, later), and a yes from motion alone counts half. The confidence is 1 for a pin, for an `mqtt` input and for an LD2410 on UART, and for an LD2420 it runs from 0.5 to 1 with how far its strongest gate is past its level. So with `on_score: 1.0` an LD2410 on UART is enough on its own, a `gpio` input at 0.8 is not until something else agrees, and neither is an LD2420 with a weak reading.
 
 What gets logged. With several inputs, each change says why: `Presence: someone is there (radar at 2.1 m, confirmed by door)`, or `Presence: nobody (radar and door clear)`. With one input it is as before, `Presence: someone is there` and `Presence: nobody`. A possible ghost is logged at debug level, such as `Presence input radar: possible ghost (nothing confirmed it), 3 so far`. When every input has failed there is one warning, `Presence: every input has failed; keeping the last state`, and then `Presence: inputs are working again` when one returns. Nothing turns the screen off because the sensors broke.
 
@@ -344,9 +348,48 @@ Some set-ups that are possible today:
 | An LD2410 on a pin and an LD2420 on UART | `any` | Two radars covering different areas, or the same area while you compare them. |
 | A radar and a door sensor on a pin | `any` | Someone is there if either says so. |
 | Two radars that tend to ghost, one close to the wall | `confirm` | Give one `roles: [confirm, hold]` and the other the defaults, and `trust_within_m` on the LD2420 so that a person right at the wall wakes the screen at once. The first confirms the second, and a fan that only one sees doesn't. |
+| A radar and a Zigbee PIR via `mqtt` | `any` | Someone is there if either says so. See [MQTT input](#mqtt-input). |
 | Sensors of different quality | `score` | Set each `weight`, and keep `on_score` above any one weak input. |
 
-The camera and MQTT inputs come later; the best fit for `confirm`, a radar plus a camera's person check, will arrive with the camera input.
+The camera input comes later; the best fit for `confirm`, a radar plus a camera's person check, will arrive with it.
+
+#### MQTT input
+
+An `mqtt` input reads another sensor's topic on the broker the agent is already connected to: a Zigbee PIR through zigbee2mqtt, an ESPHome radar, a door contact. It needs no wiring on the Pi. Say which topic, and how to read a yes or a no from it:
+
+```yaml
+presence:
+  inputs:
+    - id: radar
+      type: ld2420_uart
+    - id: hall_pir
+      type: mqtt
+      topic: zigbee2mqtt/hall_motion
+      json_path: occupancy     # optional: one field of a JSON object payload
+      on: [true, "ON"]         # optional; these are the defaults
+      off: [false, "OFF"]      # optional; these are the defaults
+      stale_after_s: 600       # optional: nothing heard for this long means it has failed
+  fusion:
+    mode: any
+```
+
+(YAML reads a bare `on:` or `off:` as `true` or `false`. The config check puts them back for an `mqtt` input, so the example works as written.)
+
+**How a payload is read.** The agent subscribes to the topic, QoS 1, on every connect. A retained message counts like any other: it is the sensor's last state. Each message is read as one value, and that value is compared with `on` and `off`:
+
+- Without `json_path`, the payload is the value. Text that is a JSON string, `true`/`false` or a number is read as that (so `true` is a yes in `[true, "ON"]`, `1` is the number 1, and `"ON"` in quotes is the text ON). Anything else is read as its text, so a bare `ON` is the text ON.
+- With `json_path`, the payload must be a JSON object, and the value is the field the path leads to (`a.b` is the field `b` inside `a`). It must be text, `true` or `false`, or a number. zigbee2mqtt's `{"occupancy": true, "battery": 97}` is read with `json_path: occupancy`.
+- Matching is exact about kinds. `true` and `1` are different, `1` and `1.0` are the same, and text is case-sensitive, so `on` does not match `ON`. A value in neither list is not a guess: it is ignored. Surrounding whitespace is dropped, and a payload must be UTF-8 and at most 16384 bytes.
+
+Only a message that says yes or no counts as hearing from the sensor. An empty payload (a retained topic that was cleared) is ignored, and so is one that can't be read: the first is a warning in the log, such as `Presence input hall_pir: ignoring a message on zigbee2mqtt/hall_motion: no field occupancy`, and the ones after it are at debug level until a good message arrives. A battery report is therefore not a sign that the sensor still sees you.
+
+**When it goes quiet.** Many PIRs only publish when something changes, so by default an input is never stale: a quiet room is not a failed sensor. Set `stale_after_s` to treat silence as failure. When that long has passed with nothing that says yes or no, the input fails and is left out like any broken input (`any` and `score` go by the others, and if every input has failed the last answer stands). The log says `Presence input hall_pir: nothing heard on zigbee2mqtt/hall_motion for 600 s; leaving it out until it reports again`, once, and `Presence input hall_pir: heard from again` when it reports. Its first reading after that has to hold for the input's `hold_ms` like a first reading, so an old yes never comes back for a moment.
+
+**When the broker is lost.** The agent can't hear the sensor then, so an `mqtt` input fails at once, whether or not it has a `stale_after_s`. Otherwise a sensor whose last message was `ON` would keep the screen on through the offline fallback. After the broker is back the input stays failed until a good message arrives, and a retained one arrives straight away.
+
+**Topics that are refused.** To keep the agent from hearing itself, the config check refuses: wildcards (`+`, `#`), a topic starting with `$`, an empty or over-long topic, anything under this Pi's own `wallcal/<display_id>/pi` topics, the app's availability topic that the agent watches, Home Assistant's `<discovery_prefix>/status`, and this Pi's Home Assistant discovery topics. Other displays' topics are allowed. Two `mqtt` inputs can read the same topic only with different `json_path`s. The check applies even when `sensors.presence` is off, like every setting.
+
+The input's own state is in `pi/presence/<id>` and in the detail, like any input's.
 
 ### Distance and detail
 
@@ -488,4 +531,4 @@ cp config.example.yaml /tmp/wallcal-agent.yaml   # set mqtt.host to localhost
 
 `--fake-hardware` reports made-up readings (the uptime counts up from when the agent started) and uses a pretend panel that starts on and follows `pi/screen/set`, whatever `screen.backend` says. With `sensors.button` on it uses a button that is never pressed, with `sensors.presence` on a presence sensor that sees nobody, and with `sensors.light` on a light sensor that always reads 150 lux. To try presence without a sensor, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/presence' -r -q 1 -m ON`. To try the light without a sensor, publish a reading yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/illuminance' -q 1 -m 12.5`. To try a gesture without wiring anything, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/button' -q 1 -m double`. `python -m wallcal_agent` does the same as the `wallcal-agent` command, and `--version` prints the version.
 
-The code is in `src/wallcal_agent/`. The hardware sits behind small interfaces in `hardware/`, with a real Linux implementation and a fake one, so that new sensors can be added the same way. The screen back ends are in `hardware/screen.py`, the button's and the presence pin's GPIO are in `hardware/gpio.py`, the LD2410's serial reader and frame parser are in `hardware/ld2410.py`, the LD2420's reader, frame parser and zone logic are in `hardware/ld2420.py`, the pure threshold maths it shares with `hw-probe ld2420` is `ld2420_thresholds.py`, the `wallcal-agent calibrate` command is `calibrate.py`, the light sensor chips are in `hardware/light.py`, the gesture classifier is `button.py`, the presence filter is `presence.py`, the code that combines several presence inputs is `fusion.py` and the light reporter is `light.py`. `tools/hw-probe`'s sensor probes import the hardware classes, the gesture detector, the presence filter, the fusion and the light reporter straight from here, so keep them importable without PyYAML or the hardware libraries (`tests/test_hardware_imports.py` checks this).
+The code is in `src/wallcal_agent/`. The hardware sits behind small interfaces in `hardware/`, with a real Linux implementation and a fake one, so that new sensors can be added the same way. The screen back ends are in `hardware/screen.py`, the button's and the presence pin's GPIO are in `hardware/gpio.py`, the LD2410's serial reader and frame parser are in `hardware/ld2410.py`, the LD2420's reader, frame parser and zone logic are in `hardware/ld2420.py`, the pure threshold maths it shares with `hw-probe ld2420` is `ld2420_thresholds.py`, the `wallcal-agent calibrate` command is `calibrate.py`, the light sensor chips are in `hardware/light.py`, the gesture classifier is `button.py`, the presence filter is `presence.py`, the code that combines several presence inputs is `fusion.py`, the `mqtt` presence input (payload reading, pure) is `mqtt_input.py` and the light reporter is `light.py`. `tools/hw-probe`'s sensor probes import the hardware classes, the gesture detector, the presence filter, the fusion and the light reporter straight from here, so keep them importable without PyYAML or the hardware libraries (`tests/test_hardware_imports.py` checks this).

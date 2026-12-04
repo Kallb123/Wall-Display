@@ -113,6 +113,28 @@ presence:
 #     on_score: 1.0            # default 1, more than 0 and at most 100; score: on at or above this
 #     off_score: 0.4           # default 0.4, 0 or more and less than on_score; score: off below this
 
+# Another sensor's MQTT topic as an input (type mqtt): a Zigbee PIR through zigbee2mqtt, an ESPHome radar, anything that
+# publishes whether someone is there. The agent subscribes to the topic on its own broker connection. By default the
+# payload is read as ON or true (someone is there) and OFF or false (nobody); json_path picks one field out of a JSON
+# object (dots go into nested objects, such as state.motion). Text is matched exactly, case and all, and true is not the
+# same as 1. A message that isn't one of the values is ignored (and logged once), so it never counts as hearing from the
+# sensor. With stale_after_s, no yes or no for that long means the input has failed and is left out until it reports
+# again. Leave it out for a sensor that only speaks when something changes: a PIR in a quiet room must not fail. If the
+# broker connection is lost, every mqtt input has failed until a message arrives again. The topic may not have wildcards,
+# and can't be one of this agent's own (wallcal/<display_id>/pi/..., the app's availability, Home Assistant's status and
+# this Pi's discovery topics). Its usual roles are [trigger, hold] and its weight 0.6, set with roles and weight as above.
+# presence:
+#   inputs:
+#     - id: radar
+#       type: ld2420_uart
+#     - id: hall_pir
+#       type: mqtt
+#       topic: zigbee2mqtt/hall_motion
+#       json_path: occupancy   # optional; one field of a JSON object payload. Default: the whole payload is the value
+#       on: [true, "ON"]       # optional, these are the defaults; 1 to 16 values (text, true/false or numbers)
+#       off: [false, "OFF"]    # optional, these are the defaults
+#       stale_after_s: 600     # optional, 1 to 86400; default none, never stale
+
 # The ambient light sensor (a VEML7700 or a BH1750 on the I2C bus), used when sensors.light is true. The agent publishes
 # the room's brightness in lux to pi/illuminance, and the app's auto brightness policy can dim the display with it.
 # These are checked even while the sensor is off.

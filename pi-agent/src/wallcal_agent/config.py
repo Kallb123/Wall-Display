@@ -17,6 +17,7 @@ import yaml
 from . import discovery, topics
 from .fusion import DEFAULT_DECAY_S, DEFAULT_ROLES, FUSION_MODES, ROLES, UNCONFIRMABLE
 from .mqtt_input import MqttValue, values_match
+from .off_hours import OffHours, parse_clock
 from .vision.protocol import (
     DARK_LUMA_RANGE,
     DARK_LUX_RANGE,
@@ -254,6 +255,8 @@ class PresenceInputConfig:
     mqtt: MqttInputConfig = field(default_factory=MqttInputConfig)
     # Used by the camera type. The same object goes to `wallcal-vision` over its socket.
     camera: CameraSettings = field(default_factory=CameraSettings)
+    # Used by the camera type: the hours in which the camera is off whatever its switch says. None: no such hours.
+    off_hours: OffHours | None = None
     # What this input does in `confirm` mode, from ROLES. None: the type's usual roles (DEFAULT_ROLES).
     roles: tuple[str, ...] | None = None
     # For `score` mode. None: the type's usual weight (fusion.DEFAULT_WEIGHTS). 0 to 10.
@@ -649,7 +652,7 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         "ld2410_uart": ("device", "baud"),
         "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
         "mqtt": ("topic", "json_path", "on", "off", "stale_after_s"),
-        "camera": ("device", "dark_luma", "dark_lux", "motion"),
+        "camera": ("device", "dark_luma", "dark_lux", "motion", "off_hours"),
     }[kind]
     fusion_keys = ("roles", "weight", "decay_s")
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
@@ -680,7 +683,14 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
             id=input_id, type=kind, hold_ms=hold, mqtt=_parse_mqtt_input(section, path), **fusion
         )
     if kind == "camera":
-        return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, camera=_parse_camera(section, path), **fusion)
+        return PresenceInputConfig(
+            id=input_id,
+            type=kind,
+            hold_ms=hold,
+            camera=_parse_camera(section, path),
+            off_hours=_parse_off_hours(section.get("off_hours"), f"{path}.off_hours"),
+            **fusion,
+        )
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))
     return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, uart=uart, **fusion)
 
@@ -718,6 +728,29 @@ def _parse_camera(section: dict[Any, Any], path: str) -> CameraSettings:
     except ProtocolError as error:
         raise ConfigError(f"{path}: {error}") from None
     return camera
+
+
+def _parse_off_hours(data: Any, path: str) -> OffHours | None:
+    """`off_hours: {from: "23:00", to: "06:30"}`: both times, as quoted `HH:MM` text, which may cross midnight."""
+    if data is None:
+        return None
+    section = _mapping(data, path)
+    _check_keys(section, path, ("from", "to"))
+    minutes = {}
+    for key in ("from", "to"):
+        if section.get(key) is None:
+            raise ConfigError(f"{path}.{key}: is required")
+        value = section[key]
+        if not isinstance(value, str):
+            # PyYAML reads an unquoted 23:00 as a base 60 number (1380), so the time never arrives as text.
+            raise ConfigError(f'{path}.{key}: must be text, so put the time in quotes, such as "23:00"')
+        try:
+            minutes[key] = parse_clock(value.strip())
+        except ValueError as error:
+            raise ConfigError(f"{path}.{key}: {error}") from None
+    if minutes["from"] == minutes["to"]:
+        raise ConfigError(f"{path}: from and to must be different times (the same time would be none of the day or all)")
+    return OffHours(start=minutes["from"], end=minutes["to"])
 
 
 def _bounded(

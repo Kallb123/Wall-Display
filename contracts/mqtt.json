@@ -1,5 +1,5 @@
 {
-  "$comment": "The wire contract for the Wall Display MQTT topics (architecture section 7.3). Nothing reads this file at run time. The app's Vitest suite (calendar-app/test/unit/mqtt/contract.test.ts) and the pi agent's pytest suite both check their code against it, so a topic or payload cannot change in one place without the other noticing. Each payload schema is JSON Schema draft 2020-12. It applies to the payload as UTF-8 text, or, when encoding is \"json\", to the parsed JSON. Match \"pattern\" as a whole-string match. direction says who publishes: to_app (Home Assistant or anything else, to the app), from_app (the app, to anyone), to_pi (the app, to the pi agent) or from_pi (the pi agent, to anyone). Every topic sits under base, so wallcal/hallway/view/set is the topic view/set for the display with id hallway.",
+  "$comment": "The wire contract for the Wall Display MQTT topics (architecture section 7.3). Nothing reads this file at run time. The app's Vitest suite (calendar-app/test/unit/mqtt/contract.test.ts) and the pi agent's pytest suite both check their code against it, so a topic or payload cannot change in one place without the other noticing. Each payload schema is JSON Schema draft 2020-12. It applies to the payload as UTF-8 text, or, when encoding is \"json\", to the parsed JSON. Match \"pattern\" as a whole-string match. direction says who publishes: to_app (Home Assistant or anything else, to the app), from_app (the app, to anyone), to_pi (the app or Home Assistant, to the pi agent) or from_pi (the pi agent, to anyone). Every topic sits under base, so wallcal/hallway/view/set is the topic view/set for the display with id hallway.",
   "version": 1,
   "base": "wallcal/{display_id}",
   "topics": {
@@ -697,7 +697,7 @@
     "pi/presence/detail": {
       "direction": "from_pi",
       "retained": false,
-      "description": "Why presence is what it is, as JSON: the fused answer (state, ON or OFF, or null before there has been one), the mode the inputs are combined in (any, confirm or score; one input is always any), the reason in words (never empty), whether every input has failed (the last state then stands), and each input in config order under its id. An input has present (its own confirmed state, null when it has no reading, has failed or is blind: what pi/presence/{input_id} carries), healthy, blind and ghosts (readings nothing confirmed, 0 or more). An LD2420 input also has distance_m (metres, two decimals, or null). A camera input also has motion (the share of the watched area that moved, three decimals, or null), and will have people later. Published when anything but a distance changes, at most once a second, and at least every 30 seconds so a subscriber is never more than that out of date. Not retained, because a stale reading is worse than none.",
+      "description": "Why presence is what it is, as JSON: the fused answer (state, ON or OFF, or null before there has been one), the mode the inputs are combined in (any, confirm or score; one input is always any), the reason in words (never empty), whether every input has failed (the last state then stands), and each input in config order under its id. An input has present (its own confirmed state, null when it has no reading, has failed or is blind: what pi/presence/{input_id} carries), healthy, blind and ghosts (readings nothing confirmed, 0 or more). An LD2420 input also has distance_m (metres, two decimals, or null). A camera input also has motion (the share of the watched area that moved, three decimals, or null), off (true while the camera is switched off with pi/camera/set or inside its off_hours; it is then also blind and has no state, which means don't know, never nobody), and will have people later. Published when anything but a distance changes, at most once a second, and at least every 30 seconds so a subscriber is never more than that out of date. Not retained, because a stale reading is worse than none.",
       "payload": {
         "encoding": "json",
         "schema": {
@@ -796,6 +796,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "off": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -821,6 +824,7 @@
       "examples": [
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"presence\",\"failed\":false,\"inputs\":{\"presence\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0}}}",
         "{\"state\":\"ON\",\"mode\":\"confirm\",\"reason\":\"radar at 2.1 m, confirmed by camera: 1 person\",\"failed\":false,\"inputs\":{\"radar\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0,\"distance_m\":2.1},\"camera\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0,\"people\":1,\"motion\":0.25}}}",
+        "{\"state\":\"ON\",\"mode\":\"confirm\",\"reason\":\"radar at 2.1 m, camera switched off\",\"failed\":false,\"inputs\":{\"radar\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0,\"distance_m\":2.1},\"camera\":{\"present\":null,\"healthy\":true,\"blind\":true,\"ghosts\":0,\"motion\":null,\"off\":true}}}",
         "{\"state\":\"OFF\",\"mode\":\"score\",\"reason\":\"score 0.2, under 1\",\"failed\":false,\"inputs\":{\"radar\":{\"present\":false,\"healthy\":true,\"blind\":false,\"ghosts\":3,\"distance_m\":null},\"pin\":{\"present\":false,\"healthy\":true,\"blind\":false,\"ghosts\":0}}}",
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"radar at 0.8 m\",\"failed\":true,\"inputs\":{\"radar\":{\"present\":null,\"healthy\":false,\"blind\":false,\"ghosts\":0,\"distance_m\":null}}}",
         "{\"state\":null,\"mode\":\"any\",\"reason\":\"no reading yet\",\"failed\":false,\"inputs\":{\"presence\":{\"present\":null,\"healthy\":true,\"blind\":false,\"ghosts\":0}}}"
@@ -842,6 +846,7 @@
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"x\",\"failed\":false,\"inputs\":{\"a\":{\"present\":\"yes\",\"healthy\":true,\"blind\":false,\"ghosts\":0}}}",
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"x\",\"failed\":false,\"inputs\":{\"a\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0,\"distance_m\":-1}}}",
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"x\",\"failed\":false,\"inputs\":{\"a\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0,\"motion\":1.5}}}",
+        "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"x\",\"failed\":false,\"inputs\":{\"a\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0,\"off\":\"yes\"}}}",
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"x\",\"failed\":false,\"inputs\":{\"a\":{\"present\":true,\"healthy\":true,\"blind\":false}}}",
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"x\",\"failed\":false,\"inputs\":{\"a\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0,\"colour\":\"red\"}}}",
         "{\"state\":\"ON\",\"mode\":\"any\",\"reason\":\"x\",\"failed\":false,\"inputs\":{\"not an id\":{\"present\":true,\"healthy\":true,\"blind\":false,\"ghosts\":0}}}"
@@ -954,6 +959,54 @@
         "12,5",
         ".5",
         "1e3"
+      ]
+    },
+    "pi/camera/set": {
+      "direction": "to_pi",
+      "retained": false,
+      "description": "Switches the camera on or off: the pi agent saves the choice, so it survives a restart, and tells the camera's vision service, which closes the device when it is off. Sent by Home Assistant's Camera switch (and later by the app). Not retained, because a replayed request after a restart of the agent or the broker would undo what someone chose at the wall. The agent ignores a retained one. Only acted on when a camera input is configured. The camera is also off during the input's off_hours whatever this says.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "ON",
+            "OFF"
+          ]
+        }
+      },
+      "examples": [
+        "ON",
+        "OFF"
+      ],
+      "invalid_examples": [
+        "on",
+        "true",
+        ""
+      ]
+    },
+    "pi/camera/state": {
+      "direction": "from_pi",
+      "retained": true,
+      "description": "The camera switch: ON when the camera is allowed to run, OFF when it has been switched off. This is the saved choice and not whether the device is open right now, so it stays ON during the camera input's off_hours (the detail's camera input says off then). Published on every connect and whenever pi/camera/set is handled. Retained, so a late subscriber learns it at once. Only published when a camera input is configured.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "ON",
+            "OFF"
+          ]
+        }
+      },
+      "examples": [
+        "ON",
+        "OFF"
+      ],
+      "invalid_examples": [
+        "on",
+        "true",
+        ""
       ]
     },
     "pi/screen/set": {

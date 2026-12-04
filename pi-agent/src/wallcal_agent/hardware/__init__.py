@@ -170,7 +170,7 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
 
                     from ..camera_input import CameraInput
 
-                    presence_inputs[item.id] = CameraInput(item.id, item.camera, time.monotonic)
+                    presence_inputs[item.id] = CameraInput(item.id, item.camera, time.monotonic, off_hours=item.off_hours)
                 elif item.type == "ld2410_uart":
                     from .ld2410 import Ld2410Uart
 

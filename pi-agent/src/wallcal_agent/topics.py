@@ -25,6 +25,11 @@ UPTIME = "pi/uptime"
 # The request to turn the panel on or off (the agent subscribes to it) and what the panel is actually doing.
 SCREEN_SET = "pi/screen/set"
 SCREEN_STATE = "pi/screen/state"
+# The camera switch: the request to turn the camera on or off (from Home Assistant, and later the app; the agent
+# subscribes to it) and the switch's own state. The state is the switch, the saved choice, not whether the camera is
+# open at this moment: during the camera's `off_hours` the switch stays ON and the input's detail says `off`.
+CAMERA_SET = "pi/camera/set"
+CAMERA_STATE = "pi/camera/state"
 # A press of the physical button, already told apart as single, double or long.
 BUTTON = "pi/button"
 # Whether the mmWave sensor sees someone: a state, so it is retained and a late subscriber learns it at once.
@@ -51,6 +56,10 @@ BUTTON_GESTURES = (SINGLE, DOUBLE, LONG)
 PRESENCE_ON = "ON"
 PRESENCE_OFF = "OFF"
 
+# What the camera switch carries, as the contract has it. Upper case, as Home Assistant's switch expects by default.
+CAMERA_ON = "ON"
+CAMERA_OFF = "OFF"
+
 # The app's own availability for this display. The app publishes it, retained, with a last will, so it reads
 # `offline` when the app dies. Not to be confused with AVAILABILITY, which is the Pi's.
 APP_AVAILABILITY = "availability"
@@ -66,12 +75,14 @@ OFFLINE = "offline"
 # A light reading is a measurement, like the diagnostics: replayed to a subscriber that connects later it would be
 # a stale one, which is worse than none, so it is not retained. The agent publishes it again every few seconds anyway.
 # The same goes for the presence detail and distance. One input's own state is a state like PRESENCE, so it is retained.
+# The camera switch's state is a state like the panel's: it only changes when someone asks, so it is retained.
 # `people` is published from P.9, so it is not here yet (the contract has it, and test_contract.py lists it as later).
 PUBLISHED: dict[str, bool] = {
     AVAILABILITY: True,
     CPU_TEMPERATURE: False,
     UPTIME: False,
     SCREEN_STATE: True,
+    CAMERA_STATE: True,
     BUTTON: False,
     PRESENCE: True,
     ILLUMINANCE: False,
@@ -80,8 +91,9 @@ PUBLISHED: dict[str, bool] = {
     PRESENCE_INPUT: True,
 }
 
-# Each topic the agent listens to. The contract's `to_pi` topics are exactly these.
-SUBSCRIBED: tuple[str, ...] = (SCREEN_SET,)
+# Each topic the agent listens to. The contract's `to_pi` topics are exactly these. The agent only subscribes to
+# CAMERA_SET when a camera is configured.
+SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, CAMERA_SET)
 
 # Each topic from the app that the agent listens to. Unlike SUBSCRIBED (requests to the Pi), these are the app's own
 # state, read only by the offline fallback to tell whether the app is there.
@@ -121,6 +133,15 @@ def parse_screen_payload(text: str) -> bool | None:
     return None
 
 
+def parse_camera_payload(text: str) -> bool | None:
+    """True for "ON", False for "OFF", and None for anything else. Exact: "on" and " ON" are not valid."""
+    if text == CAMERA_ON:
+        return True
+    if text == CAMERA_OFF:
+        return False
+    return None
+
+
 def parse_availability_payload(text: str) -> bool | None:
     """True for "online", False for "offline", and None for anything else (including an empty, cleared message)."""
     if text == ONLINE:
@@ -133,6 +154,11 @@ def parse_availability_payload(text: str) -> bool | None:
 def screen_payload(on: bool) -> str:
     """The payload for a panel that is on or off."""
     return "on" if on else "off"
+
+
+def camera_payload(on: bool) -> str:
+    """The payload for the camera switch: "ON" or "OFF"."""
+    return CAMERA_ON if on else CAMERA_OFF
 
 
 def button_payload(gesture: str) -> str:
@@ -218,6 +244,7 @@ def presence_detail_payload(snapshot: "FusionSnapshot") -> str:
             entry["distance_m"] = _rounded_distance(item.distance_m)
         elif item.type in _MOTION_TYPES:
             entry["motion"] = None if item.motion is None else round(item.motion, 3)
+            entry["off"] = item.off
         inputs[item.id] = entry
     detail = {
         "state": None if snapshot.state is None else presence_payload(snapshot.state),

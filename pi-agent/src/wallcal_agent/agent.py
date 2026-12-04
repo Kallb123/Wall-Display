@@ -29,6 +29,17 @@ when the connection is back. The retained message is also how the app learns the
 stop leaves it alone, so the last known state stays on the broker (the sensor's availability is the agent's own
 `online`/`offline`).
 
+The same worker also says more about presence (presence_report.py decides when, and this module only publishes what
+it is told is due). With several inputs each one's own state goes to `pi/presence/<id>`, retained, as soon as it
+changes. With an LD2420 the distance to the nearest person goes to `pi/presence/distance` when it moves enough, at most
+once a second. `pi/presence/detail` has everything in one JSON (the fused answer, its reason and every input's state
+and health), when anything but a distance changes, at most once a second, and at least every 30 seconds. The detail
+and the distance are not retained, so nothing is saved while the broker is away: a connect makes whatever is current
+due again, and the worker publishes it. The worker's wait includes these reporters' deadlines, but only while
+connected (they would be due at once, for ever, with nobody to tell). The LD2420 reports ten times a second and a
+distance change does not move the fusion's deadline, so a reading wakes the worker only when it makes something due
+sooner than the worker is sleeping for.
+
 The light sensor is read, not watched, so its worker thread (a fourth) simply reads it every `light.sample_ms`. A
 reading is a measurement, not a state: a stale one replayed to a late subscriber is worse than none, so it is never
 retained and nothing is saved while the broker is away. Most readings are the same room again, so they are published
@@ -61,6 +72,8 @@ from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolic
 from .fusion import Evidence, EvidenceInput, FusionInput, FusionSettings, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .light import LightReporter
+from .presence_report import DISTANCE_TYPES, PresenceReporter
+from .presence_report import MIN_INTERVAL as PRESENCE_REPORT_INTERVAL
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +181,14 @@ class Agent:
         self._presence_stop = False
         # Only set while a sensor is open: it stays None when there is none, or none could be opened.
         self._presence_fusion: PresenceFusion | None = None
+        # When each message about presence may be published (presence_report.py). Guarded by `_presence_cond` too.
+        self._presence_reporter: PresenceReporter | None = None
+        # What the worker is sleeping until (the clock's time), or None when it is not asleep. Guarded by
+        # `_presence_cond`. A reading compares it with when the reporter says something is due.
+        self._presence_sleep_until: float | None = None
+        # After a publish that failed, the report is not tried again before this time, so a broken client does not
+        # make the worker spin. Guarded by `_presence_cond`.
+        self._presence_retry_at = 0.0
         # The inputs that opened, with their settings, so a stop closes only those.
         self._presence_inputs: list[tuple[PresenceInputConfig, EvidenceInput]] = []
         # The latest confirmed state, kept for the next connect. None until a reading has held.
@@ -306,6 +327,10 @@ class Agent:
         client = self._client
         if client is None:
             return
+        sensors = self._config.sensors
+        # The configured inputs, not the ones that opened: an input that is there in the config but cannot be opened
+        # shows as unknown in Home Assistant, and `_start_presence` makes the reporter from the same list.
+        inputs = self._config.presence.effective_inputs()
         messages = discovery.discovery_messages(
             self._config.mqtt.discovery_prefix,
             self._config.display_id,
@@ -315,6 +340,8 @@ class Agent:
             presence=self._config.sensors.presence,
             light=self._config.sensors.light,
             light_report_seconds=self._config.light.report_seconds,
+            presence_inputs=[item.id for item in inputs] if sensors.presence and len(inputs) > 1 else (),
+            presence_distance=sensors.presence and any(item.type in DISTANCE_TYPES for item in inputs),
         )
         for message in messages:
             client.publish(message.topic, message.payload, qos=1, retain=True)
@@ -350,7 +377,10 @@ class Agent:
         self.publish_diagnostics()
         self._announce_on_connect()
         self._restart_light_reports()
-        # Last, so everything else is there when a subscriber sees the retained state.
+        self._restart_presence_reports()
+        # Last, so everything else is there when a subscriber sees the retained state. The inputs' own states and the
+        # detail go just before it, for the same reason.
+        self._publish_presence_reports(self._clock())
         self._publish_presence()
 
     def _on_connect_fail(self, client: MqttClient, userdata: Any) -> None:
@@ -691,8 +721,17 @@ class Agent:
                 off_score=mixing.off_score,
             ),
         )
+        # From the configured inputs, like the discovery configs, so that an input that does not open (and so stays
+        # unknown in the fusion) is still reported.
+        configured = settings.effective_inputs()
+        reporter = PresenceReporter(
+            distance_report_m=settings.distance_report_m,
+            report_inputs=len(configured) > 1,
+            report_distance=any(item.type in DISTANCE_TYPES for item in configured),
+        )
         with self._presence_cond:
             self._presence_fusion = fusion
+            self._presence_reporter = reporter
         opened: list[tuple[PresenceInputConfig, EvidenceInput]] = []
         for item, hardware_input in wanted:
             # An input that already hands in evidence (the LD2420) is used as it is. A bare yes or no is wrapped.
@@ -724,6 +763,7 @@ class Agent:
         if not opened:
             with self._presence_cond:
                 self._presence_fusion = None
+                self._presence_reporter = None
             return
         self._presence_inputs = opened
         if len(opened) > 1:
@@ -746,8 +786,36 @@ class Agent:
             # Stamped by the input before it takes the lock, so a reading that waited here still counts from when it
             # happened.
             fusion.update(input_id, evidence)
-            if fusion.next_deadline() != before:
+            if fusion.next_deadline() != before or self._report_due_sooner(fusion):
                 self._presence_cond.notify_all()
+
+    def _report_due_sooner(self, fusion: PresenceFusion) -> bool:
+        """Whether the reporter has something due before the time the worker is sleeping until. Under the lock.
+
+        A change of the distance alone does not move the fusion's deadline, and nor does a change of what an input
+        reports (a new `pi/presence/<id>`), so this is the other reason to wake the worker. Not while disconnected:
+        nothing can be published, and a connect wakes the worker itself.
+        """
+        reporter = self._presence_reporter
+        sleeping = self._presence_sleep_until
+        if reporter is None or sleeping is None or not self._connected.is_set():
+            return False
+        return self._report_deadline(fusion, reporter) < sleeping
+
+    def _report_deadline(self, fusion: PresenceFusion, reporter: PresenceReporter) -> float:
+        """When the reporter wants the worker, never before a failed publish may be tried again. Under the lock."""
+        now = self._clock()
+        return max(reporter.next_due(fusion.snapshot(), now), self._presence_retry_at)
+
+    def _restart_presence_reports(self) -> None:
+        """A connect: everything about presence that is current is due again, and the worker is told."""
+        with self._presence_cond:
+            reporter = self._presence_reporter
+            if reporter is None:
+                return
+            reporter.reset()
+            self._presence_retry_at = 0.0
+            self._presence_cond.notify_all()
 
     def _on_presence_reading(self, present: bool) -> None:
         """A bare yes or no from the first input, stamped with the clock now."""
@@ -763,12 +831,13 @@ class Agent:
         The worker thread calls this when a deadline arrives or a reading changes one. Without the worker
         (`presence_worker=False`) tests call it themselves, with the time they want.
         """
+        now = self._clock() if now is None else now
         with self._presence_cond:
             fusion = self._presence_fusion
             if fusion is None or self._presence_stop:
                 return
             ghosts_before = fusion.ghosts
-            changed, input_changes = fusion.tick(self._clock() if now is None else now)
+            changed, input_changes = fusion.tick(now)
             if changed is not None:
                 self._presence_state = changed
             reason = fusion.reason
@@ -787,15 +856,63 @@ class Agent:
         elif failed_before and not failed:
             logger.info("Presence: inputs are working again")
         if changed is None:
+            self._publish_presence_reports(now)
             return
         words = "someone is there" if changed else "nobody"
         if len(fusion.input_ids) > 1 and reason:
             logger.info("Presence: %s (%s)", words, reason)
         else:
             logger.info("Presence: %s", words)
+        self._publish_presence_reports(now)
         self._publish_presence()
         # After the presence lock is let go: the agent never holds two of its locks at once.
-        self._feed_presence(changed, self._clock() if now is None else now)
+        self._feed_presence(changed, now)
+
+    def _publish_presence_reports(self, now: float) -> None:
+        """Publishes what the reporter says is due: each input's state, the distance and the detail.
+
+        Called after every turn of the worker and on every connect. Nothing is published while disconnected, and
+        the reporter is only told about what was published, so the next call asks again for the rest. Under the
+        publish lock (like `_publish_presence`) so that an older snapshot is never published after a newer one.
+        """
+        client = self._client
+        with self._presence_publish_lock:
+            with self._presence_cond:
+                fusion = self._presence_fusion
+                reporter = self._presence_reporter
+                if fusion is None or reporter is None or self._presence_stop:
+                    return
+                if client is None or not self._connected.is_set():
+                    return
+                snapshot = fusion.snapshot()
+                due = reporter.due(snapshot, now)
+            if not due:
+                return
+            try:
+                for input_id, state in due.inputs:
+                    client.publish(
+                        self._topic(topics.presence_input_topic(input_id)),
+                        topics.presence_input_payload(state),
+                        qos=1,
+                        retain=True,
+                    )
+                    with self._presence_cond:
+                        reporter.mark_input(input_id, state)
+                if due.distance is not None:
+                    metres = due.distance.metres
+                    client.publish(
+                        self._topic(topics.PRESENCE_DISTANCE), topics.presence_distance_payload(metres), qos=1
+                    )
+                    with self._presence_cond:
+                        reporter.mark_distance(metres, now)
+                if due.detail:
+                    client.publish(self._topic(topics.PRESENCE_DETAIL), topics.presence_detail_payload(snapshot), qos=1)
+                    with self._presence_cond:
+                        reporter.mark_detail(snapshot, now)
+            except (RuntimeError, ValueError) as error:
+                logger.debug("Could not publish the presence detail: %s", error)
+                with self._presence_cond:
+                    self._presence_retry_at = now + PRESENCE_REPORT_INTERVAL
 
     def _publish_presence(self) -> None:
         """Publishes the latest confirmed state, retained, if there is one and the broker is there.
@@ -816,19 +933,26 @@ class Agent:
                 logger.debug("Could not publish presence: %s", error)
 
     def _presence_loop(self) -> None:
-        """The worker thread: sleeps until the fusion's next deadline or a new reading, and stops when asked."""
+        """The worker thread: sleeps until a deadline (the fusion's or the reporters') or a reading, until stopped."""
         while True:
             with self._presence_cond:
                 while not self._presence_stop:
                     fusion = self._presence_fusion
                     deadline = fusion.next_deadline() if fusion is not None else None
+                    reporter = self._presence_reporter
+                    if fusion is not None and reporter is not None and self._connected.is_set():
+                        reports = self._report_deadline(fusion, reporter)
+                        deadline = reports if deadline is None else min(deadline, reports)
                     if deadline is None:
+                        self._presence_sleep_until = None
                         self._presence_cond.wait()
                         continue
                     remaining = deadline - self._clock()
                     if remaining <= 0:
                         break
+                    self._presence_sleep_until = deadline
                     self._presence_cond.wait(remaining)
+                self._presence_sleep_until = None
                 if self._presence_stop:
                     return
             self.run_presence_work()

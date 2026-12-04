@@ -412,6 +412,18 @@ def test_default_client_factory_makes_a_paho_2_client() -> None:
     assert client._client_id == b"wallcal-pi-test"  # type: ignore[attr-defined]
 
 
+def topic_name(topic: str) -> str:
+    """The contract's name for a topic: `pi/presence/radar` is its `pi/presence/{input_id}`."""
+    name = topic.removeprefix("wallcal/hallway/")
+    if name.startswith(topics.PRESENCE + "/") and name not in (
+        topics.PRESENCE_DETAIL,
+        topics.PRESENCE_DISTANCE,
+        topics.PRESENCE_PEOPLE,
+    ):
+        return topics.PRESENCE_INPUT
+    return name
+
+
 def test_topics_published_are_the_ones_declared(config: Config, make_agent: Callable[[Config], AgentRig]) -> None:
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.agent.start()
@@ -425,7 +437,14 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     rig.agent.run_presence_work()
     rig.agent.run_light_work()
 
-    names = {p.topic.removeprefix("wallcal/hallway/") for p in rig.client.publishes if p.topic.startswith("wallcal/")}
+    # The inputs' own states are only published with several inputs, and the distance only with an LD2420.
+    radar = RadarRig(config, rig.system, rig.screen)
+    radar.radar.push(True, distance_m=1.5)
+    radar.wait(1.0)
+
+    names = {
+        topic_name(p.topic) for p in rig.client.publishes + radar.client.publishes if p.topic.startswith("wallcal/")
+    }
     assert names == set(topics.PUBLISHED)
 
 
@@ -3579,9 +3598,17 @@ class FakeEvidenceInput:
 
 
 class RadarRig:
-    """A gpio input (`door`) beside an `ld2420_uart` one (`radar`), both with a 500 ms hold."""
+    """A gpio input (`door`) beside an `ld2420_uart` one (`radar`), both with a 500 ms hold. Without the door, the
+    radar is the only input."""
 
-    def __init__(self, config: Config, system: FakeSystemInfo, screen: FakeScreen) -> None:
+    def __init__(
+        self,
+        config: Config,
+        system: FakeSystemInfo,
+        screen: FakeScreen,
+        with_door: bool = True,
+        distance_report_m: float = 0.1,
+    ) -> None:
         self.client = FakeMqttClient()
         self.clock = FakeClock()
         self.door = FakePresence()
@@ -3590,10 +3617,18 @@ class RadarRig:
             PresenceInputConfig(id="radar", type="ld2420_uart", ld2420=Ld2420Config()),
             PresenceInputConfig(id="door", type="gpio", pin=22),
         )
-        self.config = replace(config, sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs))
+        sources: dict[str, FakePresence | FakeEvidenceInput] = {"radar": self.radar, "door": self.door}
+        if not with_door:
+            inputs = inputs[:1]
+            sources = {"radar": self.radar}
+        self.config = replace(
+            config,
+            sensors=SensorsConfig(presence=True),
+            presence=PresenceConfig(inputs=inputs, distance_report_m=distance_report_m),
+        )
         self.agent = Agent(
             self.config,
-            Hardware(system=system, screen=screen, presence_inputs={"radar": self.radar, "door": self.door}),
+            Hardware(system=system, screen=screen, presence_inputs=sources),
             client_factory=self._factory,
             clock=self.clock,
             screen_worker=False,
@@ -3981,3 +4016,494 @@ def test_the_offline_fallback_is_fed_the_fused_answer(
     rig.agent.run_fallback_work()
     assert [p.payload for p in presence_publishes(rig.client)] == ["OFF", "ON"]
     assert panel() == [True]
+
+
+# What the agent says about presence beyond `pi/presence`: each input's state, the distance and the detail. The rules
+# are presence_report.py's (tested there with exact times); these check that the agent publishes what it is told is due,
+# only when connected, and marks only what it published. `RadarRig` starts connected, with an `ld2420_uart` input
+# (`radar`) and a gpio one (`door`).
+
+RADAR = "wallcal/hallway/pi/presence/radar"
+DOOR = "wallcal/hallway/pi/presence/door"
+DISTANCE = "wallcal/hallway/pi/presence/distance"
+DETAIL = "wallcal/hallway/pi/presence/detail"
+
+
+def sent(client: FakeMqttClient, topic: str) -> list[Published]:
+    return [p for p in client.publishes if p.topic == topic]
+
+
+def payloads(client: FakeMqttClient, topic: str) -> list[str]:
+    return [p.payload or "" for p in sent(client, topic)]
+
+
+def details(client: FakeMqttClient) -> list[dict]:
+    return [json.loads(p.payload or "") for p in sent(client, DETAIL)]
+
+
+def test_every_input_publishes_its_state_when_connecting_as_unknown_until_it_has_one(radar_rig: RadarRig) -> None:
+    assert sent(radar_rig.client, RADAR) == [Published(RADAR, "", 1, True)]
+    assert sent(radar_rig.client, DOOR) == [Published(DOOR, "", 1, True)]
+
+
+def test_an_input_publishes_when_its_own_state_changes_retained_at_qos_1(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.wait(0.5)
+
+    assert sent(radar_rig.client, RADAR)[-1] == Published(RADAR, "ON", 1, True)
+    assert payloads(radar_rig.client, DOOR) == [""]
+
+    radar_rig.door.set(False)
+    radar_rig.wait(0.5)
+
+    assert sent(radar_rig.client, DOOR)[-1] == Published(DOOR, "OFF", 1, True)
+    assert payloads(radar_rig.client, RADAR) == ["", "ON"]
+
+
+def test_an_input_is_not_published_again_while_its_state_stays(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.wait(0.5)
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(5.0)
+
+    assert payloads(radar_rig.client, RADAR) == ["", "ON"]
+
+
+def test_a_failed_input_is_published_as_unknown_not_off(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True)
+    radar_rig.wait(0.5)
+
+    radar_rig.radar.push(None, healthy=False)
+    radar_rig.wait(0.5)
+
+    assert payloads(radar_rig.client, RADAR) == ["", "ON", ""]
+
+
+def test_every_connect_publishes_every_input_again(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True)
+    radar_rig.door.set(False)
+    radar_rig.wait(0.5)
+    radar_rig.client.clear()
+
+    radar_rig.client.connection_drops()
+    radar_rig.client.broker_accepts()
+
+    assert sent(radar_rig.client, RADAR) == [Published(RADAR, "ON", 1, True)]
+    assert sent(radar_rig.client, DOOR) == [Published(DOOR, "OFF", 1, True)]
+
+
+def test_the_inputs_are_published_just_before_the_fused_state_on_connect(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True)
+    radar_rig.wait(0.5)
+    radar_rig.client.calls.clear()
+
+    radar_rig.client.connection_drops()
+    radar_rig.client.broker_accepts()
+
+    calls = radar_rig.client.calls
+    assert calls.index(f"publish {RADAR}") < calls.index(f"publish {PRESENCE}")
+    assert calls.index(f"publish {DOOR}") < calls.index(f"publish {PRESENCE}")
+    assert calls[-1] == f"publish {PRESENCE}"
+
+
+def test_with_one_input_nothing_is_published_per_input(presence_rig: AgentRig, system: FakeSystemInfo) -> None:
+    presence_rig.client.broker_accepts()
+    fake_presence(presence_rig).set(True)
+    presence_after(presence_rig, 1.0)
+    one_radar = RadarRig(presence_rig.agent._config, system, presence_rig.screen, with_door=False)
+    one_radar.radar.push(True, distance_m=1.0)
+    one_radar.wait(1.0)
+
+    for client in (presence_rig.client, one_radar.client):
+        names = {p.topic for p in client.publishes if p.topic.startswith("wallcal/hallway/pi/presence/")}
+        assert names <= {DETAIL, DISTANCE}
+        assert not names & {RADAR, DOOR}
+
+
+def test_a_distance_is_published_when_the_radar_first_reports_not_retained_at_qos_1(radar_rig: RadarRig) -> None:
+    assert sent(radar_rig.client, DISTANCE) == []
+
+    radar_rig.radar.push(True, distance_m=2.1)
+    radar_rig.wait(0.0)
+
+    assert sent(radar_rig.client, DISTANCE) == [Published(DISTANCE, "2.10", 1, False)]
+
+
+def test_a_distance_is_published_when_it_moves_by_the_threshold_and_not_for_less(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(0.0)
+
+    radar_rig.radar.push(True, distance_m=2.09)
+    radar_rig.wait(1.0)
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00"]
+
+    radar_rig.radar.push(True, distance_m=1.9)
+    radar_rig.wait(1.0)
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00", "1.90"]
+
+
+def test_the_threshold_is_the_configured_distance_report(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    rig = RadarRig(config, system, screen, distance_report_m=0.5)
+    rig.radar.push(True, distance_m=2.0)
+    rig.wait(0.0)
+    rig.radar.push(True, distance_m=1.7)
+    rig.wait(1.0)
+    rig.radar.push(True, distance_m=1.5)
+    rig.wait(1.0)
+
+    assert payloads(rig.client, DISTANCE) == ["2.00", "1.50"]
+
+
+def test_the_distance_is_published_at_most_once_a_second_with_the_value_at_that_time(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=3.0)
+    radar_rig.wait(0.0)
+
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(0.4)
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.wait(0.4)
+    assert payloads(radar_rig.client, DISTANCE) == ["3.00"]
+
+    radar_rig.wait(0.2)
+    assert payloads(radar_rig.client, DISTANCE) == ["3.00", "1.00"]
+
+
+def test_the_distance_is_empty_when_nobody_is_in_a_zone(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(1.0)
+
+    radar_rig.radar.push(False, distance_m=None)
+    radar_rig.wait(1.0)
+
+    assert sent(radar_rig.client, DISTANCE)[-1] == Published(DISTANCE, "", 1, False)
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00", ""]
+
+
+def test_the_distance_is_empty_when_the_radar_fails(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(1.0)
+
+    radar_rig.radar.push(None, healthy=False, distance_m=2.0)
+    radar_rig.wait(1.0)
+
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00", ""]
+
+
+def test_the_distance_is_published_again_on_connect_once_there_has_been_evidence(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(1.0)
+    radar_rig.client.clear()
+
+    radar_rig.client.connection_drops()
+    # Past the second since the last distance, so it can go at once.
+    radar_rig.clock.advance(1.0)
+    radar_rig.client.broker_accepts()
+
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00"]
+
+
+def test_no_distance_is_published_without_an_ld2420_input(multi: MultiRig) -> None:
+    multi.a.set(True)
+    multi.wait(2.0)
+
+    assert sent(multi.client, DISTANCE) == []
+    # The inputs' states and the detail are published all the same.
+    assert payloads(multi.client, "wallcal/hallway/pi/presence/a") == ["", "ON"]
+    assert sent(multi.client, DETAIL)
+
+
+def test_the_detail_is_published_on_connect_not_retained_at_qos_1(radar_rig: RadarRig) -> None:
+    [first] = sent(radar_rig.client, DETAIL)
+
+    assert (first.qos, first.retain) == (1, False)
+    detail = json.loads(first.payload or "")
+    assert detail["state"] is None
+    assert detail["reason"] == "no reading yet"
+    assert list(detail["inputs"]) == ["radar", "door"]
+
+
+def test_the_detail_is_published_when_something_changes_but_at_most_once_a_second(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.wait(0.5)
+    # The radar and the fused state turned on at once, half a second after the connect's detail.
+    assert len(details(radar_rig.client)) == 1
+
+    radar_rig.wait(0.5)
+    assert [d["state"] for d in details(radar_rig.client)] == [None, "ON"]
+    assert details(radar_rig.client)[-1]["inputs"]["radar"] == {
+        "present": True,
+        "healthy": True,
+        "blind": False,
+        "ghosts": 0,
+        "distance_m": 1.0,
+    }
+
+
+def test_a_moving_distance_alone_does_not_publish_the_detail(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.wait(1.0)
+    before = len(details(radar_rig.client))
+
+    for metres in (1.5, 2.0, 2.5, 3.0):
+        radar_rig.radar.push(True, distance_m=metres)
+        radar_rig.wait(1.0)
+
+    assert len(details(radar_rig.client)) == before
+    assert payloads(radar_rig.client, DISTANCE) == ["1.00", "1.50", "2.00", "2.50", "3.00"]
+
+
+def test_the_detail_is_published_at_least_every_30_seconds(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.wait(1.0)
+    before = len(details(radar_rig.client))
+
+    radar_rig.wait(29.0)
+    assert len(details(radar_rig.client)) == before
+    radar_rig.wait(1.0)
+    assert len(details(radar_rig.client)) == before + 1
+    radar_rig.wait(30.0)
+    assert len(details(radar_rig.client)) == before + 2
+
+
+def test_every_connect_publishes_the_detail_again(radar_rig: RadarRig) -> None:
+    radar_rig.wait(1.0)
+    radar_rig.client.clear()
+
+    radar_rig.client.connection_drops()
+    radar_rig.client.broker_accepts()
+
+    assert len(details(radar_rig.client)) == 1
+
+
+def test_a_reconnect_within_a_second_publishes_the_detail_when_the_second_is_up(radar_rig: RadarRig) -> None:
+    radar_rig.client.clear()
+
+    radar_rig.client.connection_drops()
+    radar_rig.client.broker_accepts()
+    assert details(radar_rig.client) == []
+
+    radar_rig.wait(1.0)
+    assert len(details(radar_rig.client)) == 1
+
+
+def test_the_detail_is_published_for_a_single_plain_input_too(presence_rig: AgentRig) -> None:
+    presence_rig.client.broker_accepts()
+    fake_presence(presence_rig).set(True)
+    presence_after(presence_rig, 1.0)
+
+    assert details(presence_rig.client)[-1]["state"] == "ON"
+    assert list(details(presence_rig.client)[-1]["inputs"]) == ["presence"]
+
+
+def test_nothing_about_presence_is_published_while_disconnected(radar_rig: RadarRig) -> None:
+    radar_rig.wait(1.0)
+    radar_rig.client.connection_drops()
+    radar_rig.client.clear()
+
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.door.set(True)
+    radar_rig.wait(1.0)
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(60.0)
+
+    assert radar_rig.client.publishes == []
+
+
+def test_the_latest_values_are_published_when_the_connection_is_back(radar_rig: RadarRig) -> None:
+    radar_rig.wait(1.0)
+    radar_rig.client.connection_drops()
+    radar_rig.client.clear()
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.door.set(True)
+    radar_rig.wait(1.0)
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(5.0)
+
+    radar_rig.client.broker_accepts()
+    radar_rig.wait(0.0)
+
+    assert payloads(radar_rig.client, RADAR) == ["ON"]
+    assert payloads(radar_rig.client, DOOR) == ["ON"]
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00"]
+    assert [d["state"] for d in details(radar_rig.client)] == ["ON"]
+    assert payloads(radar_rig.client, PRESENCE) == ["ON"]
+
+
+def test_a_publish_that_fails_is_not_marked_as_published_and_is_tried_again(radar_rig: RadarRig) -> None:
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(1.0)
+    real_publish = radar_rig.client.publish
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("queue full")
+
+    radar_rig.client.publish = refuse  # type: ignore[method-assign,assignment]
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.wait(1.0)
+    radar_rig.client.publish = real_publish  # type: ignore[method-assign]
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00"]
+
+    radar_rig.wait(1.0)
+
+    assert payloads(radar_rig.client, DISTANCE) == ["2.00", "1.00"]
+
+
+def test_the_worker_waits_for_the_reporters_deadline_while_connected(radar_rig: RadarRig) -> None:
+    agent = radar_rig.agent
+    fusion = agent._presence_fusion
+    reporter = agent._presence_reporter
+    assert fusion is not None and reporter is not None
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(0.0)
+    published_at = radar_rig.clock.now
+
+    # A new distance has to wait out the second since the last one, and nothing else is due for 30 s.
+    radar_rig.radar.push(True, distance_m=1.0)
+    assert agent._report_deadline(fusion, reporter) == published_at + 1.0
+    radar_rig.wait(1.0)
+    assert agent._report_deadline(fusion, reporter) == published_at + 1.0 + 30.0
+
+
+def test_a_reading_wakes_the_worker_only_when_something_is_due_before_it_wakes_itself(radar_rig: RadarRig) -> None:
+    agent = radar_rig.agent
+    wakes = []
+    agent._presence_cond.notify_all = lambda: wakes.append(1)  # type: ignore[method-assign]
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.wait(0.0)
+    wakes.clear()
+
+    # The worker is asleep until the detail's keep-alive.
+    agent._presence_sleep_until = radar_rig.clock.now + 30.0
+    radar_rig.radar.push(True, distance_m=2.01)
+    assert wakes == []
+    # A distance that is worth publishing is due in a second, which is before that.
+    radar_rig.radar.push(True, distance_m=1.0)
+    assert wakes == [1]
+
+    # Asleep until then already: the next reading changes nothing.
+    wakes.clear()
+    agent._presence_sleep_until = radar_rig.clock.now + 1.0
+    for metres in (0.5, 0.2, 0.9):
+        radar_rig.radar.push(True, distance_m=metres)
+    assert wakes == []
+
+
+def test_a_reading_does_not_wake_the_worker_for_the_reporters_while_disconnected(radar_rig: RadarRig) -> None:
+    agent = radar_rig.agent
+    wakes = []
+    # The first reading starts the radar's hold, which moves the fusion's deadline and so wakes the worker.
+    radar_rig.radar.push(True, distance_m=2.0)
+    radar_rig.client.connection_drops()
+    agent._presence_cond.notify_all = lambda: wakes.append(1)  # type: ignore[method-assign]
+    agent._presence_sleep_until = radar_rig.clock.now + 30.0
+
+    # Nothing can be published, so a distance worth publishing is no reason to wake it.
+    radar_rig.radar.push(True, distance_m=1.0)
+    radar_rig.radar.push(True, distance_m=3.0)
+
+    assert wakes == []
+
+
+def test_a_connect_resets_the_reporter_and_wakes_the_worker(radar_rig: RadarRig) -> None:
+    wakes = []
+    radar_rig.agent._presence_cond.notify_all = lambda: wakes.append(1)  # type: ignore[method-assign]
+
+    radar_rig.client.connection_drops()
+    radar_rig.client.broker_accepts()
+
+    assert wakes
+
+
+class RealClock:
+    """Stands in for a `FakeClock` where the agent runs on the real one: `now` is the time now."""
+
+    @property
+    def now(self) -> float:
+        return time.monotonic()
+
+
+class ThreadedReports:
+    """An agent with its own presence worker and an LD2420-style input, on the real clock."""
+
+    def __init__(self, config: Config) -> None:
+        self.client = FakeMqttClient()
+        self.radar = FakeEvidenceInput(RealClock())  # type: ignore[arg-type]
+        inputs = (PresenceInputConfig(id="radar", type="ld2420_uart"),)
+        self.agent = Agent(
+            replace(config, sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs)),
+            Hardware(system=FakeSystemInfo(), screen=FakeScreen(power=True), presence_inputs={"radar": self.radar}),
+            client_factory=lambda _: self.client,
+            screen_worker=False,
+        )
+        self.agent.start()
+
+
+def test_the_worker_thread_publishes_a_distance_that_arrives_after_it_went_to_sleep(config: Config) -> None:
+    rig = ThreadedReports(config)
+    try:
+        rig.client.broker_accepts()
+        assert wait_until(lambda: len(sent(rig.client, DETAIL)) == 1)
+
+        rig.radar.push(True, distance_m=2.0)
+        assert wait_until(lambda: payloads(rig.client, DISTANCE) == ["2.00"])
+    finally:
+        rig.agent.stop()
+
+
+def discovery_objects(client: FakeMqttClient) -> set[str]:
+    """The object ids of every discovery config published that is not empty."""
+    return {p.topic.split("/")[-2] for p in client.publishes if p.topic.startswith("homeassistant/") and p.payload}
+
+
+def test_discovery_has_the_input_entities_and_the_distance_with_several_inputs_and_an_ld2420(
+    radar_rig: RadarRig,
+) -> None:
+    objects = discovery_objects(radar_rig.client)
+
+    assert {"presence_detail", "presence_distance", "presence_input_radar", "presence_input_door"} <= objects
+    expected = discovery_messages(
+        "homeassistant",
+        "hallway",
+        __version__,
+        radar_rig.config.diagnostics_interval_seconds,
+        button=False,
+        presence=True,
+        light=False,
+        light_report_seconds=radar_rig.config.light.report_seconds,
+        presence_inputs=["radar", "door"],
+        presence_distance=True,
+    )
+    assert [p for p in radar_rig.client.publishes if p.topic.startswith("homeassistant/")] == [
+        Published(m.topic, m.payload, 1, True) for m in expected
+    ]
+
+
+def test_discovery_has_no_input_entities_with_one_input(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, presence_rig: AgentRig
+) -> None:
+    one_radar = RadarRig(config, system, screen, with_door=False)
+    presence_rig.client.broker_accepts()
+
+    radar_objects = discovery_objects(one_radar.client)
+    pin_objects = discovery_objects(presence_rig.client)
+
+    assert "presence_distance" in radar_objects
+    assert not {o for o in radar_objects | pin_objects if o.startswith("presence_input_")}
+    # One plain input has no distance to report: its entity is the empty config that removes it.
+    assert "presence_distance" not in pin_objects
+    assert "presence_detail" in pin_objects
+
+
+def test_discovery_has_no_distance_without_an_ld2420(multi: MultiRig) -> None:
+    objects = discovery_objects(multi.client)
+
+    assert {"presence_input_a", "presence_input_b"} <= objects
+    assert "presence_distance" not in objects
+
+
+def test_discovery_has_none_of_it_when_presence_is_off(rig: AgentRig) -> None:
+    rig.client.broker_accepts()
+
+    assert not {o for o in discovery_objects(rig.client) if o.startswith("presence")}

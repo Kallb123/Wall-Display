@@ -14,14 +14,16 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from wallcal_agent import topics
-from wallcal_agent.config import Config, SensorsConfig
+from wallcal_agent.config import RESERVED_PRESENCE_INPUT_IDS, Config, SensorsConfig
 from wallcal_agent.discovery import discovery_messages
+from wallcal_agent.fusion import Evidence, FusionInput, FusionSettings, FusionSnapshot, PresenceFusion
 
 from .conftest import AgentRig
+from .test_agent import RadarRig
 
 # Contract topics the agent does not handle yet, with the pull request that will. Listed so that a new pi/ topic in
 # the contract fails these tests until someone decides what the agent does with it.
-FROM_PI_LATER: dict[str, str] = {}
+FROM_PI_LATER: dict[str, str] = {topics.PRESENCE_PEOPLE: "P.9"}
 TO_PI_LATER: dict[str, str] = {}
 
 TEMPERATURES = [-20.04, -0.04, 0, 0.05, 48.25, 48.35, 99.99, 105, -5.5, 0.0, 12.0, 1234.56]
@@ -68,6 +70,18 @@ def play_presence(rig: AgentRig) -> None:
     after(1.0)
     rig.presence.set(False)
     after(1.0)
+
+
+def play_radar(rig: RadarRig) -> None:
+    """Moves someone in front of the radar and away again, so the inputs, the distance and the detail are published."""
+    rig.radar.push(True, distance_m=2.1)
+    rig.door.set(True)
+    rig.wait(1.0)
+    rig.radar.push(True, distance_m=0.35)
+    rig.wait(1.0)
+    rig.radar.push(False)
+    rig.door.set(False)
+    rig.wait(1.0)
 
 
 def play_light(rig: AgentRig) -> None:
@@ -164,6 +178,45 @@ def test_the_illuminance_topic_is_described(contract: dict[str, Any]) -> None:
     assert topic["retained"] is False
     assert topic["payload"]["encoding"] == "text"
     assert topics.PUBLISHED[topics.ILLUMINANCE] is False
+
+
+def test_the_presence_detail_topics_are_described(contract: dict[str, Any]) -> None:
+    for name, retained in (
+        (topics.PRESENCE_DETAIL, False),
+        (topics.PRESENCE_DISTANCE, False),
+        (topics.PRESENCE_PEOPLE, False),
+        (topics.PRESENCE_INPUT, True),
+    ):
+        topic = contract["topics"][name]
+        assert topic["direction"] == "from_pi", name
+        assert topic["retained"] is retained, name
+        assert len(topic["description"]) > 40, name
+        assert len(topic["examples"]) >= 2, name
+        assert len(topic["invalid_examples"]) >= 4, name
+        assert "empty" not in topic["payload"], name
+    assert contract["topics"][topics.PRESENCE_DETAIL]["payload"]["encoding"] == "json"
+    for name in (topics.PRESENCE_DISTANCE, topics.PRESENCE_PEOPLE, topics.PRESENCE_INPUT):
+        assert contract["topics"][name]["payload"]["encoding"] == "text"
+    # The agent publishes these three; the people count waits for person detection.
+    assert topics.PUBLISHED[topics.PRESENCE_DETAIL] is False
+    assert topics.PUBLISHED[topics.PRESENCE_DISTANCE] is False
+    assert topics.PUBLISHED[topics.PRESENCE_INPUT] is True
+    assert topics.PRESENCE_PEOPLE not in topics.PUBLISHED
+    assert FROM_PI_LATER[topics.PRESENCE_PEOPLE] == "P.9"
+
+
+def test_the_presence_topic_says_it_is_the_fused_answer(contract: dict[str, Any]) -> None:
+    assert "fused" in contract["topics"][topics.PRESENCE]["description"]
+
+
+def test_the_input_topic_template_and_the_reserved_ids_agree_with_the_contract(contract: dict[str, Any]) -> None:
+    assert topics.presence_input_topic("radar") == "pi/presence/radar"
+    assert contract["topics"][topics.PRESENCE_INPUT]["payload"]["schema"]["enum"] == ["ON", "OFF", ""]
+    # The ids the config refuses are the other topics under pi/presence/.
+    for reserved in RESERVED_PRESENCE_INPUT_IDS:
+        assert f"pi/presence/{reserved}" in contract["topics"], reserved
+    others = {name.removeprefix("pi/presence/") for name in contract["topics"] if name.startswith("pi/presence/")}
+    assert others - {"{input_id}"} == set(RESERVED_PRESENCE_INPUT_IDS)
 
 
 def test_the_agent_publishes_topics_that_are_from_pi_with_the_same_retain_flag(contract: dict[str, Any]) -> None:
@@ -391,11 +444,20 @@ def test_online_and_offline_pass_the_availability_schema(contract: dict[str, Any
 
 def test_discovery_topics_are_contract_topics_for_this_display(contract: dict[str, Any]) -> None:
     for message in discovery_messages(
-        "homeassistant", "hallway", "0.0.0", 60, button=True, presence=True, light=True, light_report_seconds=30
+        "homeassistant",
+        "hallway",
+        "0.0.0",
+        60,
+        button=True,
+        presence=True,
+        light=True,
+        light_report_seconds=30,
+        presence_inputs=["radar", "pin"],
+        presence_distance=True,
     ):
         config = json.loads(message.payload)
         for key in ("state_topic", "availability_topic"):
-            name = name_of(config[key])
+            name = contract_name_of(config[key])
             assert name in contract["topics"], f"{key} {config[key]}"
             assert contract["topics"][name]["direction"] == "from_pi"
         assert config["payload_available"] == topics.ONLINE
@@ -404,7 +466,85 @@ def test_discovery_topics_are_contract_topics_for_this_display(contract: dict[st
         assert accepts(contract, name_of(config["availability_topic"]), config["payload_not_available"])
 
 
-def test_the_presence_entity_is_on_the_contracts_topic_with_the_contracts_payloads(contract: dict[str, Any]) -> None:
+def contract_name_of(topic: str, display_id: str = "hallway") -> str:
+    """Like `name_of`, and `pi/presence/radar` is the contract's `pi/presence/{input_id}`."""
+    name = name_of(topic, display_id)
+    if name.startswith("pi/presence/") and name not in (
+        topics.PRESENCE_DETAIL,
+        topics.PRESENCE_DISTANCE,
+        topics.PRESENCE_PEOPLE,
+    ):
+        return topics.PRESENCE_INPUT
+    return name
+
+
+def presence_detail_configs() -> dict[str, dict[str, Any]]:
+    """The presence detail, distance and per-input entities, keyed by their object id."""
+    found = {}
+    for message in discovery_messages(
+        "homeassistant",
+        "hallway",
+        "0.0.0",
+        60,
+        button=False,
+        presence=True,
+        light=False,
+        light_report_seconds=30,
+        presence_inputs=["radar", "pin"],
+        presence_distance=True,
+    ):
+        object_id = message.topic.split("/")[-2]
+        if object_id.startswith("presence_"):
+            found[object_id] = json.loads(message.payload)
+    return found
+
+
+def test_the_presence_detail_entity_is_on_the_contracts_topic_and_reads_the_contracts_fields(
+    contract: dict[str, Any],
+) -> None:
+    config = presence_detail_configs()["presence_detail"]
+    schema = contract["topics"][topics.PRESENCE_DETAIL]["payload"]["schema"]
+
+    assert name_of(config["state_topic"]) == topics.PRESENCE_DETAIL
+    assert name_of(config["json_attributes_topic"]) == topics.PRESENCE_DETAIL
+    assert contract["topics"][topics.PRESENCE_DETAIL]["direction"] == "from_pi"
+    # The state template reads a field the schema has, and its longest value is cut to Home Assistant's limit.
+    assert "reason" in schema["properties"]
+    assert config["value_template"] == "{{ value_json.reason[:255] }}"
+    for example in contract["topics"][topics.PRESENCE_DETAIL]["examples"]:
+        assert json.loads(example)["reason"]
+
+
+def test_the_presence_distance_entity_is_on_the_contracts_topic_and_turns_empty_into_unknown(
+    contract: dict[str, Any],
+) -> None:
+    config = presence_detail_configs()["presence_distance"]
+
+    assert name_of(config["state_topic"]) == topics.PRESENCE_DISTANCE
+    assert config["unit_of_measurement"] == "m"
+    assert "''" not in config["value_template"]
+    assert "'None'" in config["value_template"]
+    for example in contract["topics"][topics.PRESENCE_DISTANCE]["examples"]:
+        assert accepts(contract, topics.PRESENCE_DISTANCE, example)
+
+
+def test_the_input_entities_are_on_the_contracts_input_topic_with_the_contracts_payloads(
+    contract: dict[str, Any],
+) -> None:
+    found = presence_detail_configs()
+
+    for input_id in ("radar", "pin"):
+        config = found[f"presence_input_{input_id}"]
+        assert config["state_topic"] == f"wallcal/hallway/pi/presence/{input_id}"
+        assert contract_name_of(config["state_topic"]) == topics.PRESENCE_INPUT
+        assert accepts(contract, topics.PRESENCE_INPUT, config["payload_on"])
+        assert accepts(contract, topics.PRESENCE_INPUT, config["payload_off"])
+        assert [config["payload_on"], config["payload_off"]] == contract["topics"][topics.PRESENCE_INPUT]["examples"][
+            :2
+        ]
+
+
+def test_the_presence_entity_with_the_contracts_payloads(contract: dict[str, Any]) -> None:
     messages = discovery_messages(
         "homeassistant", "hallway", "0.0.0", 60, button=False, presence=True, light=False, light_report_seconds=30
     )
@@ -457,10 +597,15 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     rig.client.message_arrives("homeassistant/status", "online")
     rig.agent.stop()
 
-    under_wallcal = [p for p in rig.client.publishes if p.topic.startswith("wallcal/")]
-    assert {name_of(p.topic) for p in under_wallcal} == set(topics.PUBLISHED)
+    # Several inputs, one of them an LD2420: the inputs' own states and the distance (the detail is in both runs).
+    radar = RadarRig(config, rig.system, rig.screen)
+    play_radar(radar)
+    radar.agent.stop()
+
+    under_wallcal = [p for p in rig.client.publishes + radar.client.publishes if p.topic.startswith("wallcal/")]
+    assert {contract_name_of(p.topic) for p in under_wallcal} == set(topics.PUBLISHED)
     for published in under_wallcal:
-        name = name_of(published.topic)
+        name = contract_name_of(published.topic)
         assert published.payload is not None
         assert accepts(contract, name, published.payload), f"{name}: {published.payload!r}"
         assert published.retain is contract["topics"][name]["retained"], name
@@ -482,3 +627,173 @@ def test_the_last_will_is_the_contracts_offline(contract: dict[str, Any], rig: A
     assert accepts(contract, topics.AVAILABILITY, will.payload)
     assert will.retain is contract["topics"][topics.AVAILABILITY]["retained"]
     assert will.qos == 1
+
+
+# The presence detail payloads, made by the agent's own formatters from real fusion snapshots
+
+
+def _evidence(
+    present: bool | None, at: float, *, healthy: bool = True, blind: bool = False, distance: float | None = None
+) -> Evidence:
+    return Evidence(present=present, confidence=1.0, healthy=healthy, blind=blind, distance_m=distance, at=at)
+
+
+def _snapshots() -> dict[str, FusionSnapshot]:
+    """Fusion snapshots in the situations the detail has to describe, each made by playing evidence into a fusion."""
+    found = {}
+
+    one = PresenceFusion({"presence": 0.0})
+    found["no answer yet"] = one.snapshot()
+    one.update("presence", _evidence(True, 1.0))
+    one.tick(1.0)
+    found["one input"] = one.snapshot()
+
+    two = PresenceFusion(
+        [FusionInput(id="radar", hold=0.0, type="ld2420_uart"), FusionInput(id="pin", hold=0.0)],
+        FusionSettings(mode="score"),
+    )
+    two.update("radar", _evidence(True, 1.0, distance=2.1))
+    two.update("pin", _evidence(False, 1.0))
+    two.tick(1.0)
+    found["ld2420 with a distance"] = two.snapshot()
+    two.update("radar", _evidence(False, 2.0))
+    two.tick(2.0)
+    found["ld2420 seeing nobody"] = two.snapshot()
+    two.update("radar", _evidence(None, 3.0, blind=True))
+    two.tick(3.0)
+    found["an input blind"] = two.snapshot()
+
+    confirm = PresenceFusion(
+        [FusionInput(id="radar", hold=0.0, type="ld2420_uart"), FusionInput(id="camera", hold=0.0, type="camera")],
+        FusionSettings(mode="confirm", confirm_window_s=5.0),
+    )
+    confirm.update("camera", _evidence(False, 0.0))
+    confirm.update("radar", _evidence(True, 1.0, distance=0.35))
+    confirm.tick(1.0)
+    confirm.tick(7.0)
+    found["confirm with a ghost"] = confirm.snapshot()
+
+    failed = PresenceFusion([FusionInput(id="radar", hold=0.0, type="ld2420_uart")])
+    failed.update("radar", _evidence(True, 1.0, distance=1.5))
+    failed.tick(1.0)
+    failed.update("radar", _evidence(None, 2.0, healthy=False, distance=1.5))
+    failed.tick(2.0)
+    found["failed"] = failed.snapshot()
+
+    unusual = PresenceFusion({"stue-é": 0.0})
+    unusual.update("stue-é", _evidence(True, 1.0))
+    unusual.tick(1.0)
+    found["an id that is not ascii"] = unusual.snapshot()
+    return found
+
+
+@pytest.mark.parametrize("situation", list(_snapshots()))
+def test_the_detail_the_agent_makes_passes_the_schema(contract: dict[str, Any], situation: str) -> None:
+    payload = topics.presence_detail_payload(_snapshots()[situation])
+
+    # The id that is not ASCII is the one the contract's pattern refuses: the config would never allow it.
+    assert accepts(contract, topics.PRESENCE_DETAIL, payload) is (situation != "an id that is not ascii")
+
+
+def test_the_detail_says_what_the_snapshots_say() -> None:
+    snapshots = _snapshots()
+    parsed = {name: json.loads(topics.presence_detail_payload(snap)) for name, snap in snapshots.items()}
+
+    assert parsed["no answer yet"]["state"] is None
+    assert parsed["no answer yet"]["reason"] == "no reading yet"
+    assert parsed["ld2420 with a distance"]["inputs"]["radar"]["distance_m"] == 2.1
+    assert parsed["ld2420 with a distance"]["mode"] == "score"
+    assert parsed["ld2420 seeing nobody"]["inputs"]["radar"]["distance_m"] is None
+    assert parsed["an input blind"]["inputs"]["radar"]["present"] is None
+    assert parsed["an input blind"]["inputs"]["radar"]["blind"] is True
+    assert parsed["confirm with a ghost"]["inputs"]["radar"]["ghosts"] == 1
+    assert parsed["failed"]["failed"] is True
+    assert parsed["failed"]["inputs"]["radar"]["healthy"] is False
+    assert all(reason["reason"] for reason in parsed.values())
+
+
+def test_every_valid_detail_example_in_the_contract_has_the_keys_the_agent_writes(contract: dict[str, Any]) -> None:
+    topic = contract["topics"][topics.PRESENCE_DETAIL]
+    made = json.loads(topics.presence_detail_payload(_snapshots()["ld2420 with a distance"]))
+
+    for example in topic["examples"]:
+        parsed = json.loads(example)
+        assert list(parsed) == list(made)
+        # Compact, in the agent's key order, so the example is what the agent could publish for it.
+        assert json.dumps(parsed, separators=(",", ":"), ensure_ascii=False) == example
+    for payload in topic["invalid_examples"]:
+        assert not accepts(contract, topics.PRESENCE_DETAIL, payload)
+
+
+@pytest.mark.parametrize(
+    "metres",
+    [
+        0,
+        0.004,
+        0.005,
+        0.006,
+        0.01,
+        0.094,
+        0.095,
+        0.1,
+        0.35,
+        0.995,
+        1.005,
+        2.1,
+        2.104,
+        2.105,
+        9.999,
+        10,
+        11.2,
+        11.999,
+        100,
+    ],
+)
+def test_distance_payloads_pass_the_schema(contract: dict[str, Any], metres: float) -> None:
+    payload = topics.presence_distance_payload(metres)
+
+    assert accepts(contract, topics.PRESENCE_DISTANCE, payload), payload
+    assert re.fullmatch(r"\d+\.\d\d", payload)
+    assert abs(float(payload) - metres) <= 0.005 + 1e-9
+
+
+def test_every_distance_over_a_sweep_passes_the_schema(contract: dict[str, Any]) -> None:
+    for hundredths in range(0, 1200):
+        for offset in (0.0, 0.0004, 0.005, 0.0049):
+            metres = hundredths / 100 + offset
+            assert accepts(contract, topics.PRESENCE_DISTANCE, topics.presence_distance_payload(metres)), metres
+
+
+def test_nobody_in_a_zone_is_the_empty_distance_and_the_contract_allows_it(contract: dict[str, Any]) -> None:
+    assert topics.presence_distance_payload(None) == ""
+    assert accepts(contract, topics.PRESENCE_DISTANCE, "")
+
+
+def test_every_valid_distance_example_in_the_contract_is_one_the_agent_can_make(contract: dict[str, Any]) -> None:
+    topic = contract["topics"][topics.PRESENCE_DISTANCE]
+
+    for payload in topic["examples"]:
+        assert topics.presence_distance_payload(float(payload) if payload else None) == payload
+    for payload in topic["invalid_examples"]:
+        assert not accepts(contract, topics.PRESENCE_DISTANCE, payload)
+
+
+def test_input_payloads_pass_the_schema_and_are_the_contracts_examples(contract: dict[str, Any]) -> None:
+    topic = contract["topics"][topics.PRESENCE_INPUT]
+    made = [topics.presence_input_payload(state) for state in (True, False, None)]
+
+    assert made == topic["examples"]
+    for payload in made:
+        assert accepts(contract, topics.PRESENCE_INPUT, payload)
+    for payload in topic["invalid_examples"]:
+        assert not accepts(contract, topics.PRESENCE_INPUT, payload)
+
+
+def test_the_people_examples_are_whole_numbers_and_the_invalid_ones_are_not(contract: dict[str, Any]) -> None:
+    topic = contract["topics"][topics.PRESENCE_PEOPLE]
+
+    for payload in topic["examples"]:
+        assert accepts(contract, topics.PRESENCE_PEOPLE, payload)
+        assert str(int(payload)) == payload
+    for payload in topic["invalid_examples"]:
+        assert not accepts(contract, topics.PRESENCE_PEOPLE, payload)

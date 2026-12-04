@@ -13,7 +13,8 @@ is a diagnostic sensor whose state is the fused answer's reason and whose attrib
 health of every input), expiring after three of the detail's 30 s keep-alives. "Presence distance" is the metres to the
 nearest person an LD2420 sees, and goes unknown (not 0) when nobody is in a zone. "Presence <id>" is a diagnostic
 binary sensor for each input, only when there are several, with unknown for an input that has no reading, has failed
-or is blind. An input removed from the config leaves its entity behind in Home Assistant until someone deletes it
+or is blind. A "Camera" switch comes after "Presence distance", when there is a camera input: Home Assistant's way to
+turn the camera off (and back on), with the agent's own retained state, so it neither expires nor is diagnostic. An input removed from the config leaves its entity behind in Home Assistant until someone deletes it
 there, because the agent no longer knows its id to clear it. Pure: no I/O. agent.py publishes these on every
 connect, and again when Home Assistant says it has restarted.
 """
@@ -67,6 +68,7 @@ def discovery_messages(
     light_report_seconds: int,
     presence_inputs: Sequence[str] = (),
     presence_distance: bool = False,
+    camera: bool = False,
 ) -> list[DiscoveryMessage]:
     """Every discovery message for one Pi, in a fixed order, at `<prefix>/<kind>/wallcal_pi_<id>/<object>/config`.
 
@@ -76,9 +78,9 @@ def discovery_messages(
     the least, which is what its entity's expiry is counted in.
 
     After the illuminance come "Presence detail" (present whenever `presence` is), "Presence distance" (when
-    `presence` and `presence_distance` are) and one "Presence <id>" for each id in `presence_inputs` (the ids of the
+    `presence` and `presence_distance` are), "Camera" (a switch, when `presence` and `camera` are) and one "Presence <id>" for each id in `presence_inputs` (the ids of the
     inputs, given only when there is more than one; ignored without `presence`). With `presence` false the first two
-    are empty messages as above. The per-input ones are only emitted for the ids given: nothing names the ones that
+    are empty messages as above, and so is the camera switch without a camera input. The per-input ones are only emitted for the ids given: nothing names the ones that
     have gone from the config.
     """
     node = f"wallcal_pi_{display_id}"
@@ -234,6 +236,27 @@ def discovery_messages(
                 "value_template": EMPTY_IS_UNKNOWN,
             }
             if presence and presence_distance
+            else None,
+        )
+    )
+    # The switch for the camera: a command topic and its own retained state, so Home Assistant shows what the agent says
+    # and not what it last sent. No expiry (the state is retained and can stay put for months), and not diagnostic: it is
+    # the one control a person would put on a dashboard. Empty config without a camera input.
+    entities.append(
+        (
+            "switch",
+            "camera",
+            "Camera",
+            None,
+            False,
+            {
+                "command_topic": topics.topic_for(display_id, topics.CAMERA_SET),
+                "state_topic": topics.topic_for(display_id, topics.CAMERA_STATE),
+                "payload_on": topics.camera_payload(True),
+                "payload_off": topics.camera_payload(False),
+                "icon": "mdi:cctv",
+            }
+            if presence and camera
             else None,
         )
     )

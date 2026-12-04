@@ -66,6 +66,16 @@ there for `fallback.off_after_minutes`, on again when someone comes. The policy 
 until its next deadline and hands the result to the screen worker, so the panel is only ever switched in one place.
 While the agent is in charge the app's retained screen request is ignored (it is the app's last word from before it went
 away, and the broker replays it on every connect); it hands back the moment the app says it is online again.
+
+The camera has a switch, for the person who does not want it watching: `pi/camera/set` (ON or OFF, from Home Assistant)
+and `pi/camera/state`, retained, which says what the switch is. Both exist only when a camera input is configured. The
+choice is saved in a small file (state.py), so a restart or a power cut does not quietly switch the camera back on, and
+it is loaded before the camera input starts, so the camera never opens for a moment against a saved OFF. The input is
+told the switch (`set_switch`, from paho's thread, which only notes it: the input does its own socket work on its own
+thread) and tells the vision service, which closes the device. The switch is not the whole story, because the input has
+`off_hours` as well: the state topic carries the switch, and the detail says when the camera is off for either reason.
+A retained `pi/camera/set` is ignored, as a request replayed by the broker after a restart must not undo what someone
+chose at the wall. A save that fails is a warning and not an error: the switch still applies until the agent restarts.
 """
 
 import logging
@@ -89,6 +99,7 @@ from .light import LightReporter
 from .mqtt_input import MqttPresenceInput
 from .presence_report import DISTANCE_TYPES, PresenceReporter
 from .presence_report import MIN_INTERVAL as PRESENCE_REPORT_INTERVAL
+from .state import STATE_PATH, load_camera_switch, save_camera_switch
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +161,7 @@ class Agent:
         presence_worker: bool = True,
         light_worker: bool = True,
         fallback_worker: bool = True,
+        state_path: str | None = None,
     ) -> None:
         self._config = config
         self._hardware = hardware
@@ -160,6 +172,19 @@ class Agent:
         # Whether the current outage has been logged yet, so a broker that stays down doesn't fill the journal.
         self._failure_logged = False
         self._stopped = False
+
+        # The camera switch. A camera is configured when presence is on and one of its inputs is a camera: only then is
+        # there a switch to subscribe to and publish. `_camera_on` is the saved choice (loaded in `start`, before the
+        # camera input starts). `_camera_lock` guards it and the save. `state_path` None means the default path, looked
+        # up here and not in the signature, so that tests can point the default somewhere safe.
+        self._state_path = STATE_PATH if state_path is None else state_path
+        self._camera_configured = config.sensors.presence and any(
+            item.type == "camera" for item in config.presence.inputs
+        )
+        self._camera_on = True
+        self._camera_lock = threading.Lock()
+        # The inputs that take the switch (the camera's `set_switch`), found when presence starts.
+        self._switch_listeners: list[Any] = []
 
         # The panel. `_screen_cond` guards everything in this block, and wakes the worker thread when there is
         # something for it to do. The worker is what runs the screen commands; tests turn it off (`screen_worker`)
@@ -278,6 +303,10 @@ class Agent:
         logger.info("Panel power back end: %s", self._config.screen.backend)
         # Before connecting: the fallback must be there for the first connect to subscribe to the app's availability,
         # or the agent would take over from an app that is there all along. It needs to know whether presence opened.
+        # The camera switch is loaded first, because the camera input is given it before it starts.
+        if self._camera_configured:
+            self._camera_on = load_camera_switch(self._state_path)
+            logger.info("Camera switch: %s", topics.camera_payload(self._camera_on))
         self._start_presence()
         self._start_fallback()
         client.connect_async(mqtt_config.host, mqtt_config.port, keepalive=KEEPALIVE_SECONDS)
@@ -363,6 +392,7 @@ class Agent:
             light_report_seconds=self._config.light.report_seconds,
             presence_inputs=[item.id for item in inputs] if sensors.presence and len(inputs) > 1 else (),
             presence_distance=sensors.presence and any(item.type in DISTANCE_TYPES for item in inputs),
+            camera=self._camera_configured,
         )
         for message in messages:
             client.publish(message.topic, message.payload, qos=1, retain=True)
@@ -395,6 +425,9 @@ class Agent:
                 client.subscribe(self._topic(name), qos=1)
         # Retained, so the last request arrives straight away: an agent that starts late still obeys it.
         client.subscribe(self._topic(topics.SCREEN_SET), qos=1)
+        if self._camera_configured:
+            # Not retained, so nothing arrives at once: the saved choice is the agent's own, and it publishes it below.
+            client.subscribe(self._topic(topics.CAMERA_SET), qos=1)
         # Each topic once, even when two inputs read different fields of it. The inputs are failed until a message
         # arrives, and a retained one arrives at once.
         for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
@@ -407,6 +440,7 @@ class Agent:
         # detail go just before it, for the same reason.
         self._publish_presence_reports(self._clock())
         self._publish_presence()
+        self._publish_camera_state()
 
     def _on_connect_fail(self, client: MqttClient, userdata: Any) -> None:
         """paho couldn't reach the broker at all (nothing listening, no route). It keeps retrying."""
@@ -435,6 +469,8 @@ class Agent:
         text = message.payload.decode("utf-8", errors="replace")
         if message.topic == self._topic(topics.SCREEN_SET):
             self._on_screen_request(message.topic, text, message.retain)
+        elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SET):
+            self._on_camera_request(message.topic, text, message.retain)
         elif message.topic in {self._topic(name) for name in topics.WATCHED}:
             self._on_app_availability(message.topic, text)
         elif (
@@ -493,6 +529,56 @@ class Agent:
         if wanted and not retained:
             self._feed_screen_turned_on()
         self._request_panel(wanted)
+
+    def _on_camera_request(self, topic: str, text: str, retained: bool) -> None:
+        """Runs on paho's thread. Saves a changed switch, tells the camera input, and publishes the state again.
+
+        Nothing here waits on the camera: `set_switch` only notes the wish, and the input does the socket work on its
+        own thread. Writing the small file takes a moment, which is fine.
+        """
+        if text == "":
+            # Someone cleared a retained request, or sent nothing. Nothing to do, and nothing wrong.
+            return
+        if retained:
+            # Not meant to be retained (the contract says so), and a retained one is what an old request looks like when
+            # the broker replays it. Obeying it would undo what someone chose at the wall since.
+            logger.info("Ignoring the retained pi/camera/set")
+            return
+        wanted = topics.parse_camera_payload(text)
+        if wanted is None:
+            shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
+            logger.warning('Ignoring %s: expected "ON" or "OFF", got %r', topic, shown)
+            return
+        with self._camera_lock:
+            changed = wanted != self._camera_on
+            self._camera_on = wanted
+            if changed:
+                try:
+                    save_camera_switch(self._state_path, wanted)
+                except OSError as error:
+                    logger.warning(
+                        "Could not save the camera switch to %s (%s); it applies until the agent restarts",
+                        self._state_path,
+                        error,
+                    )
+        if changed:
+            logger.info("Camera switched %s from MQTT", "on" if wanted else "off")
+            for source in self._switch_listeners:
+                try:
+                    source.set_switch(wanted)
+                except Exception:
+                    logger.exception("Camera input failed to take the switch")
+        # Always, so a switch in Home Assistant that was already in this position is confirmed all the same.
+        self._publish_camera_state()
+
+    def _publish_camera_state(self) -> None:
+        """Publishes the camera switch, retained, when there is a camera and the broker is there."""
+        client = self._client
+        if client is None or not self._camera_configured or not self._connected.is_set():
+            return
+        with self._camera_lock:
+            payload = topics.camera_payload(self._camera_on)
+        client.publish(self._topic(topics.CAMERA_STATE), payload, qos=1, retain=True)
 
     def _request_panel(self, on: bool) -> None:
         """Notes what the panel should be, for the screen worker to apply. The newest request wins."""
@@ -789,6 +875,10 @@ class Agent:
                 if isinstance(hardware_input, EvidenceInput)
                 else SwitchInput(hardware_input, self._clock)
             )
+            # Before it starts, so a camera that is switched off never opens even for a moment.
+            switch = getattr(source, "set_switch", None)
+            if callable(switch):
+                switch(self._camera_on)
             try:
                 source.start(lambda evidence, input_id=item.id: self._on_presence_evidence(input_id, evidence))
             except PresenceError as error:
@@ -816,6 +906,7 @@ class Agent:
             return
         self._presence_inputs = opened
         self._lux_listeners = [source for _, source in opened if callable(getattr(source, "note_lux", None))]
+        self._switch_listeners = [source for _, source in opened if callable(getattr(source, "set_switch", None))]
         self._mqtt_inputs = {item.id: source for item, source in opened if isinstance(source, MqttPresenceInput)}
         if len(opened) > 1:
             joined = {"any": "any of", "confirm": "confirm with", "score": "score of"}[fusion.mode]

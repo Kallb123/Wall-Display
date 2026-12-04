@@ -1,4 +1,5 @@
 import copy
+import re
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -1694,7 +1695,14 @@ def test_the_ld2420_numbers_here_match_the_hardware_module() -> None:
 
 def test_the_example_file_documents_the_ld2420_input() -> None:
     text = EXAMPLE_PATH.read_text()
-    start = text.index("# presence:\n#   inputs:\n#     - id: radar\n#       type: ld2420_uart")
+    # The block that has the radar's own settings, with or without presence.distance_report_m above the inputs.
+    found = re.search(
+        r"# presence:\n(#   distance_report_m:[^\n]*\n)?#   inputs:\n"
+        r"#     - id: radar\n#       type: ld2420_uart\n#       device:",
+        text,
+    )
+    assert found is not None
+    start = found.start()
     lines = []
     for line in text[start:].splitlines():
         if not line.startswith("#"):
@@ -1711,3 +1719,42 @@ def test_the_example_file_documents_the_ld2420_input() -> None:
         3.5,
     )
     assert item.ld2420.arrive is not None and item.ld2420.stay is not None
+    assert parse_config({**minimal(), "presence": data["presence"]}).presence.distance_report_m == 0.1
+
+
+# presence.distance_report_m and the reserved input ids
+
+
+def test_distance_report_m_defaults_to_a_tenth_of_a_metre_in_both_forms() -> None:
+    assert parse_config(minimal()).presence.distance_report_m == 0.1
+    assert parse_config(_ld2420()).presence.distance_report_m == 0.1
+    assert PresenceConfig().distance_report_m == 0.1
+
+
+def _radar_with(distance_report_m: Any) -> dict[str, Any]:
+    return _with_inputs({"id": "radar", "type": "ld2420_uart"}, distance_report_m=distance_report_m)
+
+
+@pytest.mark.parametrize("value", [0.05, 0.1, 1, 0.5, 11.2])
+def test_distance_report_m_is_read_in_the_inputs_form_and_the_old_form(value: float) -> None:
+    assert parse_config(_radar_with(value)).presence.distance_report_m == value
+    assert parse_config(with_change(["presence", "distance_report_m"], value)).presence.distance_report_m == value
+
+
+@pytest.mark.parametrize("bad", [0, -0.1, 11.3, "0.1", True, float("nan"), float("inf")])
+def test_a_bad_distance_report_m_is_refused_with_its_path(bad: Any) -> None:
+    message = "presence.distance_report_m: must be a number of metres, more than 0 and at most 11.2"
+    assert _refused(_radar_with(bad)) == message
+    assert _refused(with_change(["presence", "distance_report_m"], bad)) == message
+
+
+@pytest.mark.parametrize("reserved", ["detail", "distance", "people"])
+def test_an_input_cannot_have_the_id_of_a_presence_topic(reserved: str) -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "gpio"}, {"id": reserved, "type": "gpio", "pin": 5}))
+    assert message.startswith(f"presence.inputs[1].id: {reserved} is the name of a presence topic")
+    assert f"pi/presence/{reserved}" in message
+
+
+def test_ids_that_only_look_like_a_presence_topic_are_fine() -> None:
+    config = parse_config(_with_inputs({"id": "details", "type": "gpio"}, {"id": "Distance", "type": "gpio", "pin": 5}))
+    assert [item.id for item in config.presence.inputs] == ["details", "Distance"]

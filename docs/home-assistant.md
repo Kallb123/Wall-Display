@@ -136,9 +136,14 @@ The Pi agent (see [`pi-agent/`](../pi-agent/README.md)) publishes a second devic
 | CPU temperature | `sensor.wall_calendar_pi_cpu_temperature` | The Pi's CPU temperature in °C. Diagnostic. |
 | Uptime | `sensor.wall_calendar_pi_uptime` | Seconds since the Pi booted. Diagnostic. |
 | Button | `event.wall_calendar_pi_button` | Fires `single`, `double` or `long` for every press of the physical button, whatever the app does with it (see `button:` in the app's config). Only there when `sensors.button` is on in the agent's config; turning it off removes the entity. |
-| Presence | `binary_sensor.wall_calendar_pi_presence` | On while the mmWave sensor sees someone (device class occupancy). A change only counts once it has held for `presence.hold_ms` (half a second by default), so a flicker doesn't show. Only there when `sensors.presence` is on in the agent's config; turning it off removes the entity. The app's built-in policy uses the same reading (see `policies.auto_presence`). |
+| Presence | `binary_sensor.wall_calendar_pi_presence` | On while the mmWave sensor sees someone (device class occupancy). A change only counts once it has held for `presence.hold_ms` (half a second by default), so a flicker doesn't show. Only there when `sensors.presence` is on in the agent's config; turning it off removes the entity. The app's built-in policy uses the same reading (see `policies.auto_presence`).  With several presence inputs it is the combined answer. |
+| Presence detail | `sensor.wall_calendar_pi_presence_detail` | Why the answer is what it is, as a sentence such as `radar at 2.1 m, confirmed by door`. The attributes carry the rest: `mode`, `failed`, and `inputs` with each input's `present`, `healthy`, `blind`, `ghosts` and, for an LD2420, `distance_m`. Diagnostic. Only there when `sensors.presence` is on. It goes unavailable if the agent stops reporting for 90 seconds (the agent sends it at least every 30). |
+| Presence distance | `sensor.wall_calendar_pi_presence_distance` | How far the nearest person is, in m (device class distance, two decimals). Unknown while nobody is in a zone. Only there when `sensors.presence` is on and an input is an LD2420 (`ld2420_uart`). It is sent when it changes by `presence.distance_report_m` (0.1 m by default) and at most once a second, so it won't draw a smooth line. |
+| Presence <input id> | `binary_sensor.wall_calendar_pi_presence_radar` | One for each input, for an input with the `id` `radar`: that input's own answer (device class occupancy). Unknown while it has no reading, has failed or is blind. Diagnostic. Only there when there is more than one input. The entity ID follows the name "Presence radar", and the object ID the agent publishes follows the `id` (`presence_input_radar`). Removing an input from the config leaves its entity in HA until you delete it there. |
 | Illuminance | `sensor.wall_calendar_pi_illuminance` | The light in the room in lx (device class illuminance). It is sent when it changes meaningfully (by 10 % and at least 0.5 lx by default) and at least every `light.report_seconds` (30 by default). Only there when `sensors.light` is on in the agent's config; turning it off removes the entity. The app's built-in policy uses the same reading (see `policies.auto_brightness`). |
 | Panel power | `binary_sensor.wall_calendar_pi_panel_power` | Whether the panel is on, as the agent last found it. With the `cec` back end that is what the monitor reports, so it also follows the monitor's own remote; with `output` it is whether the Pi's HDMI output is on; with `black` it is the state the agent was last asked for. Diagnostic. |
+
+A person count for a camera input (`pi/presence/people`) is in the contract, but nothing publishes it yet, so there is no entity for it.
 
 All of them show as unavailable while the agent is offline (they follow `wallcal/<display id>/pi/availability`). The two diagnostic sensors also go unavailable if the agent stops reporting for three times its diagnostics interval, and so does the illuminance sensor, for three times `light.report_seconds` (90 seconds by default).
 
@@ -558,6 +563,27 @@ The app has its own presence policy (`policies.auto_presence`): presence turns t
 The `for:` makes the screen wait 20 minutes after the last movement before it goes off. Add conditions of your own, such as a `person` being home or the time of day. If the Pi agent goes offline the sensor becomes unavailable, which neither trigger matches, so the screen stays as it was.
 
 Leaving the Auto presence switch on as well means both act, and the app turns the screen off after its own wait, which may not be the one you chose.
+
+### Agenda when someone stands close (needs the Pi agent with an LD2420)
+
+An LD2420 radar reports how far away the nearest person is, in metres. This switches the wall to the agenda view while someone has stood within 1 m of it for 5 seconds, so walking past doesn't trigger it. It needs the Pi agent with `sensors.presence` on and an `ld2420_uart` input.
+
+```yaml
+- alias: Wall calendar – agenda when someone is close
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.wall_calendar_pi_presence_distance
+      below: 1
+      for: "00:00:05"
+  actions:
+    - action: select.select_option
+      target:
+        entity_id: select.wall_calendar_view
+      data:
+        option: agenda
+```
+
+The sensor is unknown while nobody is in a zone, and a numeric trigger doesn't match unknown or unavailable, so nobody close means no trigger. Nothing here puts the view back: add a second automation for that, such as one on `binary_sensor.wall_calendar_pi_presence` going `off` for a few minutes that selects `month`. Publishing `agenda` to `wallcal/<display id>/view/set` with `mqtt.publish` does the same.
 
 ### Brightness, driven by an automation (needs the Pi agent)
 

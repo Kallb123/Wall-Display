@@ -46,6 +46,8 @@ LD2420_RANGE_M = 11.2
 LD2420_MAX_THRESHOLD = 65535
 # The id the one input of the old single-sensor form goes by.
 LEGACY_PRESENCE_INPUT_ID = "presence"
+# Ids an input may not have: `pi/presence/<id>` would be the same topic as one of the other presence topics.
+RESERVED_PRESENCE_INPUT_IDS = ("detail", "distance", "people")
 PRESENCE_INPUT_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 MAX_PRESENCE_INPUTS = 8
 
@@ -167,6 +169,9 @@ class PresenceConfig:
     # uses one form or the other: with `inputs`, `source`, `pin` and `uart` are left at their defaults and unused.
     inputs: tuple["PresenceInputConfig", ...] = ()
     fusion: "FusionConfig" = field(default_factory=lambda: FusionConfig())
+    # `pi/presence/distance` is published when the nearest distance moves by at least this much from the last one
+    # published (and when it appears or goes). Metres. Only means something with an ld2420_uart input.
+    distance_report_m: float = 0.1
 
     def effective_inputs(self) -> tuple["PresenceInputConfig", ...]:
         """The inputs to read: `inputs`, or for the old form the one LD2410 it describes."""
@@ -566,6 +571,11 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         raise ConfigError(f"{path}.id: is required")
     if not PRESENCE_INPUT_ID.fullmatch(input_id):
         raise ConfigError(f"{path}.id: must be 1 to 32 letters, digits, - and _")
+    if input_id in RESERVED_PRESENCE_INPUT_IDS:
+        raise ConfigError(
+            f"{path}.id: {input_id} is the name of a presence topic (pi/presence/{input_id}), so an input can't "
+            f"have it. Not allowed: {', '.join(RESERVED_PRESENCE_INPUT_IDS)}"
+        )
 
     kind = _text(section, "type", f"{path}.type")
     if kind is None:
@@ -790,11 +800,22 @@ def _check_fusion_roles(inputs: tuple[PresenceInputConfig, ...], fusion: FusionC
         raise ConfigError("presence.fusion.veto_after_s: needs an input with the veto role (add roles: [...] to one)")
 
 
+def _distance_report(section: dict[Any, Any]) -> float:
+    message = f"must be a number of metres, more than 0 and at most {LD2420_RANGE_M}"
+    default = PresenceConfig.distance_report_m
+    value = _number(section, "distance_report_m", "presence.distance_report_m", default, message)
+    # Written so that a NaN fails too.
+    if not 0 < value <= LD2420_RANGE_M:
+        raise ConfigError(f"presence.distance_report_m: {message}")
+    return value
+
+
 def _parse_presence(data: Any) -> PresenceConfig:
     if data is None:
         return PresenceConfig()
     section = _mapping(data, "presence")
-    _check_keys(section, "presence", ("source", "pin", "hold_ms", "uart", "inputs", "fusion"))
+    _check_keys(section, "presence", ("source", "pin", "hold_ms", "uart", "inputs", "fusion", "distance_report_m"))
+    distance_report = _distance_report(section)
 
     if section.get("inputs") is not None:
         # A config uses the old single-sensor form or the list of inputs, never a mix: a `pin` next to the list
@@ -808,7 +829,7 @@ def _parse_presence(data: Any) -> PresenceConfig:
         fusion = _parse_fusion(section["fusion"]) if section.get("fusion") is not None else FusionConfig()
         inputs = _parse_presence_inputs(section["inputs"], hold)
         _check_fusion_roles(inputs, fusion)
-        return PresenceConfig(hold_ms=hold, inputs=inputs, fusion=fusion)
+        return PresenceConfig(hold_ms=hold, inputs=inputs, fusion=fusion, distance_report_m=distance_report)
 
     if section.get("fusion") is not None:
         raise ConfigError("presence.fusion: only goes with presence.inputs")
@@ -823,7 +844,9 @@ def _parse_presence(data: Any) -> PresenceConfig:
     hold = _presence_hold(section, "presence.hold_ms", 500)
 
     # The uart block is checked whichever source is chosen, like the settings of a screen back end that isn't.
-    return PresenceConfig(source=source, pin=pin, hold_ms=hold, uart=_parse_uart(section.get("uart")))
+    return PresenceConfig(
+        source=source, pin=pin, hold_ms=hold, uart=_parse_uart(section.get("uart")), distance_report_m=distance_report
+    )
 
 
 def _number(data: dict[Any, Any], key: str, path: str, default: float, message: str) -> float:

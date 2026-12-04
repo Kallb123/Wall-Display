@@ -1,6 +1,9 @@
+import json
+
 import pytest
 
 from wallcal_agent import topics
+from wallcal_agent.fusion import Evidence, FusionInput, FusionSettings, PresenceFusion
 
 
 def test_topic_for_puts_the_display_under_the_base() -> None:
@@ -21,7 +24,13 @@ def test_published_retains_availability_the_panel_state_and_presence_only() -> N
         "pi/button": False,
         "pi/presence": True,
         "pi/illuminance": False,
+        "pi/presence/detail": False,
+        "pi/presence/distance": False,
+        "pi/presence/{input_id}": True,
     }
+    # people is published from P.9, so it is a topic name but not published yet.
+    assert topics.PRESENCE_PEOPLE == "pi/presence/people"
+    assert topics.PRESENCE_PEOPLE not in topics.PUBLISHED
 
 
 def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
@@ -173,3 +182,131 @@ def test_illuminance_has_at_most_two_decimals_no_trailing_zeros_and_never_minus_
 def test_illuminance_refuses_a_reading_that_is_negative_or_not_a_number(bad: float) -> None:
     with pytest.raises(ValueError, match="cannot format an illuminance"):
         topics.illuminance_payload(bad)
+
+
+def test_the_presence_topics() -> None:
+    assert topics.PRESENCE_DETAIL == "pi/presence/detail"
+    assert topics.PRESENCE_DISTANCE == "pi/presence/distance"
+    assert topics.PRESENCE_INPUT == "pi/presence/{input_id}"
+    assert topics.presence_input_topic("radar") == "pi/presence/radar"
+    assert topics.topic_for("hallway", topics.presence_input_topic("pin-2")) == "wallcal/hallway/pi/presence/pin-2"
+    assert topics.PUBLISHED[topics.PRESENCE_DETAIL] is False
+    assert topics.PUBLISHED[topics.PRESENCE_DISTANCE] is False
+    assert topics.PUBLISHED[topics.PRESENCE_INPUT] is True
+
+
+@pytest.mark.parametrize(("state", "expected"), [(True, "ON"), (False, "OFF"), (None, "")])
+def test_an_inputs_payload_is_on_off_or_empty_for_unknown(state: bool | None, expected: str) -> None:
+    assert topics.presence_input_payload(state) == expected
+
+
+@pytest.mark.parametrize(
+    ("metres", "expected"),
+    [
+        (None, ""),
+        (0, "0.00"),
+        (0.0, "0.00"),
+        (0.004, "0.00"),
+        (0.005, "0.01"),
+        (0.35, "0.35"),
+        (1.005, "1.01"),
+        (2.1, "2.10"),
+        (2.104, "2.10"),
+        (2.105, "2.11"),
+        (11.2, "11.20"),
+        (100, "100.00"),
+        (1e-9, "0.00"),
+    ],
+)
+def test_distance_has_exactly_two_decimals_and_is_empty_for_nobody(metres: float | None, expected: str) -> None:
+    assert topics.presence_distance_payload(metres) == expected
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), -0.01, -1, -1e-9])
+def test_distance_refuses_a_value_that_is_negative_or_not_a_number(bad: float) -> None:
+    with pytest.raises(ValueError, match="cannot format a distance"):
+        topics.presence_distance_payload(bad)
+
+
+def _ev(present: bool | None, at: float, **more: object) -> Evidence:
+    return Evidence(present=present, confidence=1.0, healthy=more.pop("healthy", True), at=at, **more)  # type: ignore[arg-type]
+
+
+def test_a_detail_with_no_answer_yet_says_so_and_never_has_an_empty_reason() -> None:
+    detail = json.loads(topics.presence_detail_payload(PresenceFusion({"presence": 0.5}).snapshot()))
+    assert detail == {
+        "state": None,
+        "mode": "any",
+        "reason": "no reading yet",
+        "failed": False,
+        "inputs": {"presence": {"present": None, "healthy": True, "blind": False, "ghosts": 0}},
+    }
+
+
+def test_a_detail_for_one_input_is_compact_json() -> None:
+    fusion = PresenceFusion({"presence": 0.0})
+    fusion.update("presence", _ev(True, 1.0))
+    fusion.tick(1.0)
+    assert topics.presence_detail_payload(fusion.snapshot()) == (
+        '{"state":"ON","mode":"any","reason":"presence","failed":false,'
+        '"inputs":{"presence":{"present":true,"healthy":true,"blind":false,"ghosts":0}}}'
+    )
+
+
+def test_a_detail_has_every_input_in_config_order_and_the_distance_of_an_ld2420_only() -> None:
+    fusion = PresenceFusion(
+        [FusionInput(id="radar", hold=0.0, type="ld2420_uart"), FusionInput(id="pin", hold=0.0)],
+        FusionSettings(mode="score"),
+    )
+    fusion.update("radar", _ev(True, 1.0, distance_m=2.104))
+    fusion.update("pin", _ev(False, 1.0))
+    fusion.tick(1.0)
+    detail = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+    assert list(detail["inputs"]) == ["radar", "pin"]
+    assert detail["mode"] == "score"
+    assert detail["inputs"]["radar"] == {
+        "present": True,
+        "healthy": True,
+        "blind": False,
+        "ghosts": 0,
+        "distance_m": 2.1,
+    }
+    assert "distance_m" not in detail["inputs"]["pin"]
+
+
+def test_a_detail_has_a_null_distance_for_an_ld2420_that_sees_nobody_or_has_failed() -> None:
+    fusion = PresenceFusion([FusionInput(id="radar", hold=0.0, type="ld2420_uart")])
+    fusion.update("radar", _ev(True, 1.0, distance_m=1.5))
+    fusion.tick(1.0)
+    fusion.update("radar", _ev(None, 2.0, healthy=False, distance_m=1.5))
+    fusion.tick(2.0)
+    detail = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+    assert detail["failed"] is True
+    assert detail["state"] == "ON"
+    assert detail["inputs"]["radar"] == {
+        "present": None,
+        "healthy": False,
+        "blind": False,
+        "ghosts": 0,
+        "distance_m": None,
+    }
+
+
+def test_a_detail_does_not_escape_non_ascii_and_cuts_a_reason_to_the_contracts_length() -> None:
+    fusion = PresenceFusion({"stue-é": 0.0})
+    fusion.update("stue-é", _ev(True, 1.0))
+    fusion.tick(1.0)
+    assert "é" in topics.presence_detail_payload(fusion.snapshot())
+    snapshot = fusion.snapshot()
+    from dataclasses import replace
+
+    long = replace(snapshot, reason="x" * 900)
+    assert len(json.loads(topics.presence_detail_payload(long))["reason"]) == 500
+
+
+def test_importing_topics_does_not_import_fusion() -> None:
+    import subprocess
+    import sys
+
+    code = "import sys; import wallcal_agent.topics; sys.exit(1 if 'wallcal_agent.fusion' in sys.modules else 0)"
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

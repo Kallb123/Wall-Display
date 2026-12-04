@@ -4,10 +4,17 @@ contracts/mqtt.json is the source of truth. tests/test_contract.py holds everyth
 payload cannot drift away from what the app and Home Assistant expect.
 """
 
+import json
 import math
 from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, Any
 
 from .button import DOUBLE, LONG, SINGLE
+
+if TYPE_CHECKING:
+    # Only for the type of `presence_detail_payload`'s argument. fusion is not imported at run time: this module is
+    # imported by light paths (and by hw-probe) that have no need of it.
+    from .fusion import FusionSnapshot
 
 # Every topic sits under this, so one broker can serve several displays.
 BASE = "wallcal/{display_id}"
@@ -22,6 +29,17 @@ SCREEN_STATE = "pi/screen/state"
 BUTTON = "pi/button"
 # Whether the mmWave sensor sees someone: a state, so it is retained and a late subscriber learns it at once.
 PRESENCE = "pi/presence"
+# More about presence, for people who want more than yes or no (the detail goes to Home Assistant as attributes):
+# the fused answer with why and each input's state, as JSON; the distance in metres to the nearest person an LD2420
+# sees; and how many people a camera sees (published from P.9). All measurements, so none is retained: a stale one is
+# worse than none, and the agent publishes the detail again every 30 s at the most.
+PRESENCE_DETAIL = "pi/presence/detail"
+PRESENCE_DISTANCE = "pi/presence/distance"
+PRESENCE_PEOPLE = "pi/presence/people"
+# What one input of several says, with `{input_id}` the id from `presence.inputs`. A state, so it is retained like
+# PRESENCE. It is a template and not a topic: `presence_input_topic` fills it in. The input ids `detail`, `distance`
+# and `people` are refused in the config, because they would be the topics above.
+PRESENCE_INPUT = "pi/presence/{input_id}"
 # The ambient light in lux: a measurement, so it is not retained.
 ILLUMINANCE = "pi/illuminance"
 
@@ -47,6 +65,8 @@ OFFLINE = "offline"
 # is the other way round: a state, true until it changes, so the retained value is how the app learns it at connect.
 # A light reading is a measurement, like the diagnostics: replayed to a subscriber that connects later it would be
 # a stale one, which is worse than none, so it is not retained. The agent publishes it again every few seconds anyway.
+# The same goes for the presence detail and distance. One input's own state is a state like PRESENCE, so it is retained.
+# `people` is published from P.9, so it is not here yet (the contract has it, and test_contract.py lists it as later).
 PUBLISHED: dict[str, bool] = {
     AVAILABILITY: True,
     CPU_TEMPERATURE: False,
@@ -55,6 +75,9 @@ PUBLISHED: dict[str, bool] = {
     BUTTON: False,
     PRESENCE: True,
     ILLUMINANCE: False,
+    PRESENCE_DETAIL: False,
+    PRESENCE_DISTANCE: False,
+    PRESENCE_INPUT: True,
 }
 
 # Each topic the agent listens to. The contract's `to_pi` topics are exactly these.
@@ -138,3 +161,72 @@ def illuminance_payload(lux: float) -> str:
         return "0"
     # Always written with two decimals, so there is a point to stop at: "12.50" is "12.5" and "100.00" is "100".
     return format(rounded, "f").rstrip("0").rstrip(".")
+
+
+def presence_input_topic(input_id: str) -> str:
+    """The name of one input's state topic, such as `pi/presence/radar`. The id is the one in the config."""
+    return PRESENCE_INPUT.format(input_id=input_id)
+
+
+def presence_input_payload(state: bool | None) -> str:
+    """One input's state: "ON", "OFF", or "" for unknown (no reading yet, failed or blind), which is never "OFF"."""
+    if state is None:
+        return ""
+    return presence_payload(state)
+
+
+def presence_distance_payload(metres: float | None) -> str:
+    """Metres to the nearest person, always with two decimals ("2.10", "0.35"), or "" for nobody in a zone.
+
+    Rounds halves away from zero, as the illuminance does. A distance below zero or one that is not a number is a bug in
+    whatever read the sensor, so it raises and nothing is published. The text never has an exponent or a minus sign, so
+    a value that rounds to zero is "0.00".
+    """
+    if metres is None:
+        return ""
+    if not math.isfinite(metres) or metres < 0:
+        raise ValueError(f"cannot format a distance of {metres}")
+    return format(Decimal(repr(metres)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
+
+
+# The contract's longest reason. The fusion's are short, so this only guards the limit.
+MAX_REASON_LENGTH = 500
+# What the detail says when the fusion has no answer yet, so `reason` is never empty.
+NO_READING_REASON = "no reading yet"
+# The input types whose distance is in the detail: a gpio pin or an LD2410 has none to give.
+_DISTANCE_TYPES = ("ld2420_uart",)
+
+
+def presence_detail_payload(snapshot: "FusionSnapshot") -> str:
+    """The JSON for `pi/presence/detail`, from `PresenceFusion.snapshot()`: compact, and not ASCII-escaped.
+
+    Every input has `present` (its own state, null when it has no reading, failed or blind: what `pi/presence/<id>`
+    carries), `healthy`, `blind` and `ghosts`. An `ld2420_uart` input also has `distance_m` (two decimals, or null).
+    The schema has room for `people` and `motion` too, for the camera, but they are not published yet.
+    """
+    inputs: dict[str, dict[str, Any]] = {}
+    for item in snapshot.inputs:
+        entry: dict[str, Any] = {
+            "present": item.present,
+            "healthy": item.healthy,
+            "blind": item.blind,
+            "ghosts": item.ghosts,
+        }
+        if item.type in _DISTANCE_TYPES:
+            entry["distance_m"] = _rounded_distance(item.distance_m)
+        inputs[item.id] = entry
+    detail = {
+        "state": None if snapshot.state is None else presence_payload(snapshot.state),
+        "mode": snapshot.mode,
+        "reason": (snapshot.reason or NO_READING_REASON)[:MAX_REASON_LENGTH],
+        "failed": snapshot.failed,
+        "inputs": inputs,
+    }
+    return json.dumps(detail, separators=(",", ":"), ensure_ascii=False)
+
+
+def _rounded_distance(metres: float | None) -> float | None:
+    """A distance to two decimals as a number, for the JSON. Raises like `presence_distance_payload`."""
+    if metres is None:
+        return None
+    return float(presence_distance_payload(metres))

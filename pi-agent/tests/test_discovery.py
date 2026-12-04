@@ -9,6 +9,12 @@ from wallcal_agent.discovery import BIRTH_ONLINE, DiscoveryMessage, birth_topic,
 BUTTON_TOPIC = "homeassistant/event/wallcal_pi_hallway/button/config"
 PRESENCE_TOPIC = "homeassistant/binary_sensor/wallcal_pi_hallway/presence/config"
 ILLUMINANCE_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/illuminance/config"
+DETAIL_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_detail/config"
+DISTANCE_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_distance/config"
+RADAR_TOPIC = "homeassistant/binary_sensor/wallcal_pi_hallway/presence_input_radar/config"
+PIN_TOPIC = "homeassistant/binary_sensor/wallcal_pi_hallway/presence_input_pin/config"
+# What the entities that do not depend on the extra presence parameters are, in order, when presence is on.
+BASE_TOPICS = [BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC, DETAIL_TOPIC, DISTANCE_TOPIC]
 DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/cpu_temperature/config",
     "homeassistant/sensor/wallcal_pi_hallway/uptime/config",
@@ -39,7 +45,20 @@ def configs(**overrides: Any) -> dict[str, dict[str, Any]]:
 
 
 def test_topics_and_order() -> None:
-    assert list(configs()) == [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC]
+    assert list(configs()) == [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC, DETAIL_TOPIC]
+    assert [m.topic for m in messages()] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
+    # The distance and the inputs come with the parameters that ask for them, in that order.
+    full = configs(presence_inputs=["radar", "pin"], presence_distance=True)
+    assert list(full) == [
+        *DIAGNOSTIC_TOPICS,
+        BUTTON_TOPIC,
+        PRESENCE_TOPIC,
+        ILLUMINANCE_TOPIC,
+        DETAIL_TOPIC,
+        DISTANCE_TOPIC,
+        RADAR_TOPIC,
+        PIN_TOPIC,
+    ]
 
 
 def test_the_prefix_and_display_id_are_used() -> None:
@@ -152,7 +171,7 @@ def test_illuminance_expires_after_three_report_intervals_not_three_diagnostics_
 def test_without_a_button_the_entity_is_removed_with_an_empty_retained_message() -> None:
     sent = messages(button=False)
 
-    assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC]
+    assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
     assert sent[3].payload == ""
     # Everything else is exactly what it is with a button.
     assert sent[:3] == messages()[:3]
@@ -162,40 +181,51 @@ def test_without_a_button_the_entity_is_removed_with_an_empty_retained_message()
 def test_without_presence_the_entity_is_removed_with_an_empty_retained_message() -> None:
     sent = messages(presence=False)
 
-    assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC]
+    assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
     assert sent[4].payload == ""
     assert sent[:4] == messages()[:4]
-    assert sent[5:] == messages()[5:]
+    assert sent[5:6] == messages()[5:6]
+    # The detail and the distance go with presence, and so does every input's entity.
+    assert [m.payload for m in sent[6:]] == ["", ""]
+    with_inputs = messages(presence=False, presence_inputs=["radar", "pin"], presence_distance=True)
+    assert [m.topic for m in with_inputs[8:]] == []
+    assert [m.payload for m in with_inputs[6:]] == ["", ""]
 
 
 def test_without_a_light_sensor_the_entity_is_removed_with_an_empty_retained_message() -> None:
     sent = messages(light=False)
 
-    assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC]
-    assert sent[-1].payload == ""
-    assert sent[:-1] == messages()[:-1]
+    assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
+    assert sent[5].payload == ""
+    assert sent[:5] == messages()[:5]
+    assert sent[6:] == messages()[6:]
 
 
 def test_without_any_sensor_all_three_are_removed_and_the_diagnostics_stay() -> None:
     sent = messages(button=False, presence=False, light=False)
 
-    assert [m.payload for m in sent[3:]] == ["", "", ""]
+    assert [m.payload for m in sent[3:]] == ["", "", "", "", ""]
     assert sent[:3] == messages()[:3]
 
 
 def test_the_entities_are_removed_from_the_right_place_for_the_prefix_and_display() -> None:
     sent = messages(prefix="ha/custom", display_id="den", button=False, presence=False, light=False)
 
-    assert sent[-3:] == [
+    assert sent[-5:] == [
         DiscoveryMessage("ha/custom/event/wallcal_pi_den/button/config", ""),
         DiscoveryMessage("ha/custom/binary_sensor/wallcal_pi_den/presence/config", ""),
         DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/illuminance/config", ""),
+        DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/presence_detail/config", ""),
+        DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/presence_distance/config", ""),
     ]
 
 
-@pytest.mark.parametrize("topic", [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC])
+@pytest.mark.parametrize(
+    "topic",
+    [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC, DETAIL_TOPIC, DISTANCE_TOPIC, RADAR_TOPIC],
+)
 def test_what_every_config_shares(topic: str) -> None:
-    config = configs()[topic]
+    config = configs(presence_inputs=["radar", "pin"], presence_distance=True)[topic]
 
     assert config["availability_topic"] == "wallcal/hallway/pi/availability"
     assert config["payload_available"] == "online"
@@ -253,3 +283,84 @@ def test_birth_topic() -> None:
     assert birth_topic("homeassistant") == "homeassistant/status"
     assert birth_topic("ha/custom") == "ha/custom/status"
     assert BIRTH_ONLINE == "online"
+
+
+# The presence detail, distance and per-input entities
+
+
+def test_presence_detail_config() -> None:
+    config = configs()[DETAIL_TOPIC]
+
+    assert config["name"] == "Presence detail"
+    assert config["unique_id"] == "wallcal_pi_hallway_presence_detail"
+    assert config["state_topic"] == "wallcal/hallway/pi/presence/detail"
+    assert config["json_attributes_topic"] == "wallcal/hallway/pi/presence/detail"
+    assert config["value_template"] == "{{ value_json.reason[:255] }}"
+    assert config["icon"] == "mdi:account-search"
+    assert config["entity_category"] == "diagnostic"
+    # Published at least every 30 s, and three of those missed is unavailable.
+    assert config["expire_after"] == 90
+
+
+def test_the_detail_expiry_does_not_depend_on_the_diagnostics_interval() -> None:
+    assert configs(diagnostics_interval=300)[DETAIL_TOPIC]["expire_after"] == 90
+
+
+def test_presence_distance_config() -> None:
+    config = configs(presence_distance=True)[DISTANCE_TOPIC]
+
+    assert config["name"] == "Presence distance"
+    assert config["unique_id"] == "wallcal_pi_hallway_presence_distance"
+    assert config["state_topic"] == "wallcal/hallway/pi/presence/distance"
+    assert config["device_class"] == "distance"
+    assert config["unit_of_measurement"] == "m"
+    assert config["state_class"] == "measurement"
+    assert config["suggested_display_precision"] == 2
+    # An empty payload is nobody in a zone, which is unknown and not a number.
+    assert config["value_template"] == "{{ value if value else 'None' }}"
+    assert "entity_category" not in config
+    # Published when it moves, and can stay put for as long as someone sits still, so it does not expire.
+    assert "expire_after" not in config
+
+
+def test_without_a_distance_the_entity_is_removed_with_an_empty_retained_message() -> None:
+    sent = {m.topic: m.payload for m in messages(presence_distance=False)}
+    assert sent[DISTANCE_TOPIC] == ""
+    assert sent[DETAIL_TOPIC] != ""
+
+
+def test_presence_input_config() -> None:
+    configs_ = configs(presence_inputs=["radar", "pin"])
+    config = configs_[RADAR_TOPIC]
+
+    assert config["name"] == "Presence radar"
+    assert config["unique_id"] == "wallcal_pi_hallway_presence_input_radar"
+    assert config["state_topic"] == "wallcal/hallway/pi/presence/radar"
+    assert config["device_class"] == "occupancy"
+    assert config["payload_on"] == "ON"
+    assert config["payload_off"] == "OFF"
+    assert config["value_template"] == "{{ value if value else 'None' }}"
+    assert config["entity_category"] == "diagnostic"
+    assert "expire_after" not in config
+    assert configs_[PIN_TOPIC]["state_topic"] == "wallcal/hallway/pi/presence/pin"
+
+
+def test_input_entities_are_only_emitted_for_the_ids_given() -> None:
+    assert RADAR_TOPIC not in configs()
+    assert RADAR_TOPIC not in configs(presence_inputs=["pin"])
+    assert [m.topic for m in messages(presence_inputs=["pin"])][-1] == PIN_TOPIC
+    assert [m.topic for m in messages(presence_inputs=["radar"])].count(PIN_TOPIC) == 0
+
+
+def test_the_old_call_without_the_new_parameters_still_works() -> None:
+    sent = discovery_messages(
+        "homeassistant", "hallway", "1.2.3", 60, button=True, presence=True, light=True, light_report_seconds=30
+    )
+    assert sent == messages()
+
+
+def test_a_second_display_has_its_own_entities() -> None:
+    other = configs(display_id="den", presence_inputs=["radar"], presence_distance=True)
+    assert other["homeassistant/binary_sensor/wallcal_pi_den/presence_input_radar/config"]["state_topic"] == (
+        "wallcal/den/pi/presence/radar"
+    )

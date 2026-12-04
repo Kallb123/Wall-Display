@@ -21,6 +21,7 @@ def test_published_retains_availability_the_panel_state_and_presence_only() -> N
         "pi/cpu_temperature": False,
         "pi/uptime": False,
         "pi/screen/state": True,
+        "pi/camera/state": True,
         "pi/button": False,
         "pi/presence": True,
         "pi/illuminance": False,
@@ -37,7 +38,7 @@ def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
     assert topics.APP_AVAILABILITY == "availability"
     assert topics.WATCHED == ("availability",)
     assert topics.APP_AVAILABILITY != topics.AVAILABILITY
-    assert topics.SUBSCRIBED == ("pi/screen/set",)
+    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/camera/set")
 
 
 def test_the_app_availability_topic_is_not_under_pi() -> None:
@@ -89,7 +90,7 @@ def test_the_illuminance_topic() -> None:
 
 
 def test_the_agent_listens_for_screen_requests() -> None:
-    assert topics.SUBSCRIBED == ("pi/screen/set",)
+    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/camera/set")
     assert topics.topic_for("hallway", topics.SCREEN_SET) == "wallcal/hallway/pi/screen/set"
     assert topics.topic_for("hallway", topics.SCREEN_STATE) == "wallcal/hallway/pi/screen/state"
 
@@ -327,6 +328,7 @@ def test_a_detail_has_the_motion_of_a_camera_to_three_decimals_and_null_when_it_
         "blind": False,
         "ghosts": 0,
         "motion": 0.123,
+        "off": False,
     }
     assert "motion" not in detail["inputs"]["pin"]
 
@@ -342,3 +344,48 @@ def test_a_camera_that_has_not_reported_has_a_null_motion() -> None:
     detail = json.loads(topics.presence_detail_payload(fusion.snapshot()))
 
     assert detail["inputs"]["camera"]["motion"] is None
+
+
+def test_the_camera_topics() -> None:
+    assert topics.CAMERA_SET == "pi/camera/set"
+    assert topics.CAMERA_STATE == "pi/camera/state"
+    assert topics.topic_for("hallway", topics.CAMERA_SET) == "wallcal/hallway/pi/camera/set"
+    assert topics.PUBLISHED[topics.CAMERA_STATE] is True
+    assert topics.CAMERA_SET in topics.SUBSCRIBED
+
+
+def test_camera_payloads_are_on_and_off_in_capitals() -> None:
+    assert topics.camera_payload(True) == "ON"
+    assert topics.camera_payload(False) == "OFF"
+
+
+@pytest.mark.parametrize(("text", "expected"), [("ON", True), ("OFF", False)])
+def test_camera_payloads_round_trip(text: str, expected: bool) -> None:
+    assert topics.parse_camera_payload(text) is expected
+    assert topics.camera_payload(expected) == text
+
+
+@pytest.mark.parametrize("text", ["on", "off", "On", " ON", "ON ", "true", "1", "", "ON\n"])
+def test_anything_else_is_not_a_camera_payload(text: str) -> None:
+    assert topics.parse_camera_payload(text) is None
+
+
+def test_a_detail_says_a_camera_is_off() -> None:
+    fusion = PresenceFusion(
+        [FusionInput(id="camera", hold=0.0, type="camera"), FusionInput(id="pin", hold=0.0)],
+        FusionSettings(mode="any"),
+    )
+    fusion.update("camera", Evidence(present=None, confidence=0.0, healthy=True, at=1.0, blind=True, off=True))
+    fusion.update("pin", _ev(False, 1.0))
+    fusion.tick(1.0)
+
+    detail = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+
+    assert detail["inputs"]["camera"] == {
+        "present": None,
+        "healthy": True,
+        "blind": True,
+        "ghosts": 0,
+        "motion": None,
+        "off": True,
+    }

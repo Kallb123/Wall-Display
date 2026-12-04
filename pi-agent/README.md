@@ -457,7 +457,7 @@ This is what the camera does with what it sees, and how to stop it.
 
 **The switch.** The agent publishes a Home Assistant switch, **Camera**, when `sensors.presence` is on and a camera input is configured. It works through two topics:
 
-- `pi/camera/set` takes `ON` or `OFF` (not retained). A retained message is ignored, because a stale request must not turn the camera on or off after a restart, and so is an empty one. Anything else is logged once as invalid.
+- `pi/camera/set` takes `ON` or `OFF` (not retained). A retained message is ignored, because a stale request must not turn the camera on or off after a restart, and so is an empty one. Anything else is ignored with a warning.
 - `pi/camera/state` is `ON` or `OFF`, retained: the switch itself, as the agent last saw it.
 
 Turning it off closes the camera device, so its activity light goes out, and the vision service opens nothing until it is turned on again. The choice is saved in `/var/lib/wallcal-agent/state.json`, so it survives a restart of the agent or the Pi. With no file, or a file that can't be read, the camera is on, and the agent warns once about a bad file. If the file can't be written the switch still works until the next restart, and the agent warns. `pi/camera/state` shows the switch, not what `off_hours` does, so the Home Assistant switch doesn't flip by itself at night.

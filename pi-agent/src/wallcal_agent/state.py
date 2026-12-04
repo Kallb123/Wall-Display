@@ -15,6 +15,7 @@ decides what to say: the switch still applies for this run.
 Stdlib only, and no state of its own, so tests need nothing but a temporary directory.
 """
 
+import contextlib
 import json
 import logging
 import os
@@ -78,8 +79,6 @@ def save_camera_switch(path: str, on: bool) -> None:
             os.fsync(handle.fileno())
         os.replace(temp_path, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(temp_path)
-        except OSError:
-            pass
         raise

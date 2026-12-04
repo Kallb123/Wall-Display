@@ -248,3 +248,9 @@ def test_the_agent_unit_has_the_runtime_directory_the_socket_lives_in() -> None:
     unit = UNIT_SOURCE.read_text()
 
     assert re.search(r"^RuntimeDirectory=wallcal-agent$", unit, re.MULTILINE)
+
+
+def test_the_agent_unit_has_the_state_directory_the_saved_camera_switch_lives_in() -> None:
+    unit = UNIT_SOURCE.read_text()
+
+    assert re.search(r"^StateDirectory=wallcal-agent$", unit, re.MULTILINE)

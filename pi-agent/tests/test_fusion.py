@@ -8,6 +8,8 @@ from wallcal_agent.fusion import (
     Evidence,
     FusionInput,
     FusionSettings,
+    FusionSnapshot,
+    InputSnapshot,
     PresenceFusion,
     SwitchInput,
     fuse_any,
@@ -833,3 +835,111 @@ def test_score_leaves_out_a_failed_input_and_keeps_the_answer_when_all_have_fail
 
     play(fusion, [(3.0, "door", UNPLUGGED, False), (3.0, "camera", UNPLUGGED, False)])
     assert fusion.failed is True
+
+
+# snapshot
+
+
+def test_a_snapshot_before_any_evidence_knows_nothing() -> None:
+    fusion = PresenceFusion([FusionInput(id="radar", hold=0.0, type="ld2420_uart"), FusionInput(id="pin", hold=0.0)])
+    assert fusion.snapshot() == FusionSnapshot(
+        mode="any",
+        state=None,
+        reason="",
+        failed=False,
+        inputs=(
+            InputSnapshot("radar", "ld2420_uart", None, True, False, 0, None, None, None, False),
+            InputSnapshot("pin", "gpio", None, True, False, 0, None, None, None, False),
+        ),
+    )
+
+
+def test_a_snapshot_of_one_input_says_any_and_what_the_input_confirmed() -> None:
+    fusion = PresenceFusion({"presence": 0.0})
+    fusion.update("presence", says(True, 1.0))
+    fusion.tick(1.0)
+    snap = fusion.snapshot()
+    assert (snap.mode, snap.state, snap.reason, snap.failed) == ("any", True, "presence", False)
+    assert snap.inputs == (InputSnapshot("presence", "gpio", True, True, False, 0, None, None, None, True),)
+
+
+def test_a_snapshot_keeps_inputs_in_config_order_with_their_types() -> None:
+    fusion = PresenceFusion(
+        [FusionInput(id="b", hold=0.0, type="ld2410_uart"), FusionInput(id="a", hold=0.0)],
+        FusionSettings(mode="score"),
+    )
+    snap = fusion.snapshot()
+    assert snap.mode == "score"
+    assert [(item.id, item.type) for item in snap.inputs] == [("b", "ld2410_uart"), ("a", "gpio")]
+
+
+def test_a_snapshot_carries_distance_people_and_motion_from_the_latest_evidence() -> None:
+    fusion = PresenceFusion([FusionInput(id="radar", hold=0.0, type="ld2420_uart")])
+    fusion.update(
+        "radar", Evidence(present=True, confidence=1.0, healthy=True, distance_m=2.1, people=1, motion=0.25, at=1.0)
+    )
+    fusion.tick(1.0)
+    item = fusion.snapshot().inputs[0]
+    assert (item.present, item.distance_m, item.people, item.motion) == (True, 2.1, 1, 0.25)
+    # The latest evidence is what counts, not the last time it saw someone.
+    fusion.update("radar", Evidence(present=False, confidence=1.0, healthy=True, at=2.0))
+    fusion.tick(2.0)
+    item = fusion.snapshot().inputs[0]
+    assert (item.present, item.distance_m, item.people, item.motion, item.has_evidence) == (
+        False,
+        None,
+        None,
+        None,
+        True,
+    )
+
+
+def test_a_failed_input_has_no_state_and_no_distance_and_the_last_answer_stands() -> None:
+    fusion = PresenceFusion([FusionInput(id="radar", hold=0.0, type="ld2420_uart")])
+    fusion.update("radar", Evidence(present=True, confidence=1.0, healthy=True, distance_m=1.5, at=1.0))
+    fusion.tick(1.0)
+    fusion.update("radar", Evidence(present=None, confidence=0.0, healthy=False, distance_m=1.5, at=2.0))
+    fusion.tick(2.0)
+    snap = fusion.snapshot()
+    assert snap.failed is True
+    assert snap.state is True
+    assert snap.inputs[0] == InputSnapshot("radar", "ld2420_uart", None, False, False, 0, None, None, None, True)
+
+
+def test_a_blind_input_has_no_state_but_is_healthy() -> None:
+    fusion = PresenceFusion({"pin": 0.0, "cam": 0.0})
+    fusion.update("pin", says(False, 1.0))
+    fusion.update("cam", Evidence(present=None, confidence=0.0, healthy=True, blind=True, at=1.0))
+    fusion.tick(1.0)
+    snap = fusion.snapshot()
+    assert snap.failed is False
+    assert snap.inputs[0].present is False
+    assert (snap.inputs[1].present, snap.inputs[1].healthy, snap.inputs[1].blind) == (None, True, True)
+
+
+def test_a_snapshot_has_the_ghost_counts_and_does_not_change_anything() -> None:
+    fusion = PresenceFusion(
+        [FusionInput(id="radar", hold=0.0), FusionInput(id="cam", hold=0.0, type="camera")],
+        FusionSettings(mode="confirm", confirm_window_s=5.0),
+    )
+    fusion.update("cam", says(False, 0.0))
+    fusion.update("radar", says(True, 1.0))
+    fusion.tick(1.0)
+    before = fusion.next_deadline()
+    first = fusion.snapshot()
+    assert first == fusion.snapshot()
+    assert fusion.next_deadline() == before
+    fusion.tick(6.0)
+    assert fusion.snapshot().inputs[0].ghosts == 1
+    assert first.inputs[0].ghosts == 0
+    assert fusion.snapshot().mode == "confirm"
+    assert fusion.snapshot().state is False
+    assert fusion.snapshot().reason == fusion.reason
+
+
+def test_snapshots_are_frozen() -> None:
+    snap = PresenceFusion({"presence": 0.0}).snapshot()
+    with pytest.raises(AttributeError):
+        snap.state = True  # type: ignore[misc]
+    with pytest.raises(AttributeError):
+        snap.inputs[0].present = True  # type: ignore[misc]

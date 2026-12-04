@@ -119,6 +119,45 @@ class FusionSettings:
     off_score: float = 0.4
 
 
+@dataclass(frozen=True)
+class InputSnapshot:
+    """One input as `PresenceFusion.snapshot` reports it, for `pi/presence/detail` and `pi/presence/<id>`."""
+
+    id: str
+    # One of the keys of DEFAULT_ROLES.
+    type: str
+    # The input's own confirmed state (after its hold). None when it has no reading, or is failed or blind: exactly
+    # what `pi/presence/<id>` carries.
+    present: bool | None
+    healthy: bool
+    blind: bool
+    # Triggers that nothing confirmed, plus times it was vetoed.
+    ghosts: int
+    # What the latest evidence says, only while the input is healthy (a failed input's last reading is stale). None
+    # for an input that has none to give (a plain pin) or has not reported yet.
+    distance_m: float | None
+    people: int | None
+    motion: float | None
+    # Whether the input has handed in any evidence at all yet, which `distance_m` being None does not say.
+    has_evidence: bool
+
+
+@dataclass(frozen=True)
+class FusionSnapshot:
+    """Everything `PresenceFusion` can tell about itself at one moment, as plain values."""
+
+    # `PresenceFusion.mode`: one input is always "any".
+    mode: str
+    # The fused answer, or None before there has been one.
+    state: bool | None
+    # Why, or "" before there has been an answer.
+    reason: str
+    # Every input has failed, and the last answer stands.
+    failed: bool
+    # In config order.
+    inputs: tuple[InputSnapshot, ...]
+
+
 @runtime_checkable
 class EvidenceInput(Protocol):
     """A source of evidence. It does no debouncing: the fusion does that.
@@ -216,6 +255,7 @@ class _Input:
             if role not in ROLES:
                 raise ValueError(f"input {spec.id!r} has an unknown role {role!r}")
         self.id = spec.id
+        self.type = spec.type
         self.roles = roles
         self.weight = DEFAULT_WEIGHTS[spec.type] if spec.weight is None else spec.weight
         self.decay_s = spec.decay_s
@@ -391,6 +431,29 @@ class PresenceFusion:
     def failed(self) -> bool:
         """Every input is unhealthy. The last answer stands."""
         return not any(item.healthy for item in self._inputs)
+
+    def snapshot(self) -> FusionSnapshot:
+        """The answer and every input's state as plain values. Pure: it changes nothing."""
+        inputs = []
+        for item in self._inputs:
+            evidence = item.evidence if item.healthy else None
+            inputs.append(
+                InputSnapshot(
+                    id=item.id,
+                    type=item.type,
+                    present=item.filter.state if item.live else None,
+                    healthy=item.healthy,
+                    blind=item.blind,
+                    ghosts=self._ghosts[item.id],
+                    distance_m=None if evidence is None else evidence.distance_m,
+                    people=None if evidence is None else evidence.people,
+                    motion=None if evidence is None else evidence.motion,
+                    has_evidence=item.evidence is not None,
+                )
+            )
+        return FusionSnapshot(
+            mode=self.mode, state=self._state, reason=self._reason, failed=self.failed, inputs=tuple(inputs)
+        )
 
     def update(self, input_id: str, evidence: Evidence) -> None:
         """Takes evidence from one input. An id that is not one of ours is ignored."""

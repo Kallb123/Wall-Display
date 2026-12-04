@@ -8,15 +8,23 @@ an `event` entity, which is not a reading at all, so it neither expires nor coun
 entity here a person would put on a dashboard. Presence is a `binary_sensor` that is not diagnostic either, and does
 not expire, because it is retained and can stay the same for days in an empty room. The illuminance sensor is not
 diagnostic and is not retained, so it expires like the diagnostics, but counted in the light sensor's own reporting
-interval, which is much shorter. Pure: no I/O. agent.py publishes these on every connect, and again when Home
-Assistant says it has restarted.
+interval, which is much shorter. Three more entities say more about presence, after the illuminance. "Presence detail"
+is a diagnostic sensor whose state is the fused answer's reason and whose attributes are the whole JSON (the states and
+health of every input), expiring after three of the detail's 30 s keep-alives. "Presence distance" is the metres to the
+nearest person an LD2420 sees, and goes unknown (not 0) when nobody is in a zone. "Presence <id>" is a diagnostic
+binary sensor for each input, only when there are several, with unknown for an input that has no reading, has failed
+or is blind. An input removed from the config leaves its entity behind in Home Assistant until someone deletes it
+there, because the agent no longer knows its id to clear it. Pure: no I/O. agent.py publishes these on every
+connect, and again when Home Assistant says it has restarted.
 """
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from . import topics
+from .presence_report import DETAIL_KEEPALIVE
 
 DEVICE_NAME = "Wall Calendar Pi"
 ORIGIN_NAME = "Wall Calendar Pi agent"
@@ -29,6 +37,10 @@ BIRTH_ONLINE = "online"
 # Assistant calls the value unavailable. Three tolerates a missed publish or two but still catches an agent that is
 # stuck while its connection stays up.
 EXPIRY_INTERVALS = 3
+
+# Home Assistant takes the text "None" from a template as "unknown", which is what an empty payload means for the
+# distance and for an input's state.
+EMPTY_IS_UNKNOWN = "{{ value if value else 'None' }}"
 
 
 @dataclass(frozen=True)
@@ -53,6 +65,8 @@ def discovery_messages(
     presence: bool,
     light: bool,
     light_report_seconds: int,
+    presence_inputs: Sequence[str] = (),
+    presence_distance: bool = False,
 ) -> list[DiscoveryMessage]:
     """Every discovery message for one Pi, in a fixed order, at `<prefix>/<kind>/wallcal_pi_<id>/<object>/config`.
 
@@ -60,6 +74,12 @@ def discovery_messages(
     Assistant takes an empty retained config to mean "remove this entity", which cleans up after a sensor that has
     since been switched off in the agent's config. `light_report_seconds` is how often the light sensor publishes at
     the least, which is what its entity's expiry is counted in.
+
+    After the illuminance come "Presence detail" (present whenever `presence` is), "Presence distance" (when
+    `presence` and `presence_distance` are) and one "Presence <id>" for each id in `presence_inputs` (the ids of the
+    inputs, given only when there is more than one; ignored without `presence`). With `presence` false the first two
+    are empty messages as above. The per-input ones are only emitted for the ids given: nothing names the ones that
+    have gone from the config.
     """
     node = f"wallcal_pi_{display_id}"
     device = {
@@ -176,6 +196,64 @@ def discovery_messages(
             else None,
         )
     )
+    # JSON with the reason in it, and the rest as attributes. HA's state is at most 255 characters, and the reason (up
+    # to 500 by the contract) is cut to fit. Empty config when presence is off.
+    entities.append(
+        (
+            "sensor",
+            "presence_detail",
+            "Presence detail",
+            int(EXPIRY_INTERVALS * DETAIL_KEEPALIVE),
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.PRESENCE_DETAIL),
+                "value_template": "{{ value_json.reason[:255] }}",
+                "json_attributes_topic": topics.topic_for(display_id, topics.PRESENCE_DETAIL),
+                "icon": "mdi:account-search",
+            }
+            if presence
+            else None,
+        )
+    )
+    # Empty payload (nobody in a zone) is "None", which is Home Assistant's own word for unknown, so the sensor is not
+    # a number that is stuck at its last value. Not retained and no expiry: it is published when it moves, and can
+    # stay put while someone sits still.
+    entities.append(
+        (
+            "sensor",
+            "presence_distance",
+            "Presence distance",
+            None,
+            False,
+            {
+                "state_topic": topics.topic_for(display_id, topics.PRESENCE_DISTANCE),
+                "device_class": "distance",
+                "unit_of_measurement": "m",
+                "state_class": "measurement",
+                "suggested_display_precision": 2,
+                "value_template": EMPTY_IS_UNKNOWN,
+            }
+            if presence and presence_distance
+            else None,
+        )
+    )
+    for input_id in presence_inputs if presence else ():
+        entities.append(
+            (
+                "binary_sensor",
+                f"presence_input_{input_id}",
+                f"Presence {input_id}",
+                None,
+                True,
+                {
+                    "state_topic": topics.topic_for(display_id, topics.presence_input_topic(input_id)),
+                    "device_class": "occupancy",
+                    "payload_on": topics.presence_payload(True),
+                    "payload_off": topics.presence_payload(False),
+                    "value_template": EMPTY_IS_UNKNOWN,
+                },
+            )
+        )
 
     messages: list[DiscoveryMessage] = []
     for component, object_id, name, expiry, diagnostic, particular in entities:

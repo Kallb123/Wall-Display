@@ -65,8 +65,10 @@ presence:
 # have a zone and its own levels. It is a 3.3 V part: wire its 3V3 to the Pi's 3.3 V (pin 1), never 5 V. GND to GND,
 # OT2 (its TX) to GPIO15 (pin 10) and RX to GPIO14 (pin 8), with the serial port on as for the LD2410. Two inputs
 # can't use the same device. To get your own thresholds, stop the agent and run `wallcal-agent calibrate ld2420` with
-# the room empty: it prints a thresholds: block to paste below.
+# the room empty: it prints a thresholds: block to paste below. The agent publishes the distance to the nearest person
+# to pi/presence/distance; distance_report_m is how far it has to move before it is sent again.
 # presence:
+#   distance_report_m: 0.1     # default 0.1 metres, more than 0; at most one message a second whatever it is
 #   inputs:
 #     - id: radar
 #       type: ld2420_uart

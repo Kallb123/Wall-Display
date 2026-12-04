@@ -16,6 +16,7 @@ from wallcal_agent.config import (
     ButtonConfig,
     Config,
     FallbackConfig,
+    FusionConfig,
     Ld2420Config,
     LightConfig,
     PresenceConfig,
@@ -3723,3 +3724,260 @@ def test_stop_stops_an_evidence_input_and_closes_a_bare_one(radar_rig: RadarRig)
 
     assert radar_rig.radar.stopped is True
     assert radar_rig.door.closed is True
+
+
+# Fusion modes. A radar (an evidence input) beside a door sensor (a bare yes or no), combined as the config says.
+
+
+class FusionRig:
+    """`radar` (ld2420_uart) and `door` (gpio), 500 ms hold each, with the roles and fusion settings a test gives."""
+
+    def __init__(
+        self,
+        config: Config,
+        system: FakeSystemInfo,
+        screen: FakeScreen,
+        fusion: FusionConfig,
+        radar_roles: tuple[str, ...] | None = None,
+        door_roles: tuple[str, ...] | None = None,
+        trust_within_m: float | None = None,
+        door_reports_health: bool = False,
+    ) -> None:
+        self.client = FakeMqttClient()
+        self.clock = FakeClock()
+        self.screen = screen
+        self.door: FakePresence | FakeEvidenceInput = (
+            FakeEvidenceInput(self.clock) if door_reports_health else FakePresence()
+        )
+        self.radar = FakeEvidenceInput(self.clock)
+        inputs = (
+            PresenceInputConfig(
+                id="radar", type="ld2420_uart", roles=radar_roles, trust_within_m=trust_within_m, weight=0.7
+            ),
+            PresenceInputConfig(id="door", type="gpio", pin=22, roles=door_roles),
+        )
+        self.config = replace(
+            config, sensors=SensorsConfig(presence=True), presence=PresenceConfig(inputs=inputs, fusion=fusion)
+        )
+        self.agent = Agent(
+            self.config,
+            Hardware(system=system, screen=screen, presence_inputs={"radar": self.radar, "door": self.door}),
+            client_factory=self._factory,
+            clock=self.clock,
+            screen_worker=False,
+            button_worker=False,
+            presence_worker=False,
+            light_worker=False,
+            fallback_worker=False,
+        )
+
+    def _factory(self, client_id: str) -> FakeMqttClient:
+        self.client.client_id = client_id
+        return self.client
+
+    def wait(self, seconds: float) -> list[str]:
+        self.clock.advance(seconds)
+        self.agent.run_presence_work()
+        return [p.payload or "" for p in presence_publishes(self.client)]
+
+
+CONFIRM = FusionConfig(mode="confirm", confirm_window_s=5.0)
+
+
+@pytest.fixture
+def confirm_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> FusionRig:
+    built = FusionRig(config, system, screen, CONFIRM, door_roles=("confirm", "hold"))
+    built.agent.start()
+    built.client.broker_accepts()
+    return built
+
+
+@pytest.mark.parametrize(
+    ("mode", "line"),
+    [
+        ("any", "Presence: any of 2 inputs"),
+        ("confirm", "Presence: confirm with 2 inputs"),
+        ("score", "Presence: score of 2 inputs"),
+    ],
+)
+def test_start_says_how_the_inputs_are_combined_in_each_mode(
+    config: Config,
+    system: FakeSystemInfo,
+    screen: FakeScreen,
+    caplog: pytest.LogCaptureFixture,
+    mode: str,
+    line: str,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        FusionRig(config, system, screen, FusionConfig(mode=mode)).agent.start()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages.count(line) == 1
+    assert len([m for m in messages if m.startswith("Presence: ") and "inputs" in m]) == 1
+
+
+def test_one_input_says_nothing_about_how_inputs_are_combined(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    inputs = (PresenceInputConfig(id="radar", type="ld2420_uart"),)
+    clock = FakeClock()
+    agent = Agent(
+        replace(
+            config,
+            sensors=SensorsConfig(presence=True),
+            presence=PresenceConfig(inputs=inputs, fusion=FusionConfig(mode="confirm")),
+        ),
+        Hardware(system=system, screen=screen, presence_inputs={"radar": FakeEvidenceInput(clock)}),
+        client_factory=lambda client_id: FakeMqttClient(),
+        clock=clock,
+        screen_worker=False,
+        button_worker=False,
+        presence_worker=False,
+        light_worker=False,
+        fallback_worker=False,
+    )
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        agent.start()
+
+    assert "Presence: confirm with" not in caplog.text
+    assert "inputs" not in caplog.text
+
+
+def test_the_fusion_is_built_with_the_roles_trust_and_settings_from_the_config(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    fusion_config = FusionConfig(
+        mode="confirm", hold_ms=250, confirm_window_s=3.0, unconfirmable="wait", veto_after_s=60.0
+    )
+    rig = FusionRig(config, system, screen, fusion_config, door_roles=("confirm", "hold"), trust_within_m=1.0)
+    rig.agent.start()
+    fusion = rig.agent._presence_fusion
+    assert fusion is not None
+    assert fusion.mode == "confirm"
+    settings = fusion._settings
+    assert (settings.hold, settings.confirm_window_s, settings.unconfirmable, settings.veto_after_s) == (
+        0.25,
+        3.0,
+        "wait",
+        60.0,
+    )
+    radar, door = (fusion._by_id[name] for name in ("radar", "door"))
+    assert radar.roles == ("trigger", "hold")
+    assert door.roles == ("confirm", "hold")
+    assert radar.trust_within_m == 1.0
+    assert radar.weight == 0.7
+    assert door.trust_within_m is None
+
+
+def test_the_change_log_gives_the_reason_with_several_inputs(
+    confirm_rig: FusionRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        confirm_rig.radar.push(True, distance_m=3.0)
+        confirm_rig.door.set(True)
+        confirm_rig.wait(1.0)
+        confirm_rig.radar.push(False)
+        confirm_rig.door.set(False)
+        confirm_rig.wait(1.0)
+
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Presence: ")]
+    reasons = [line for line in lines if line.startswith(("Presence: someone is there (", "Presence: nobody ("))]
+    assert len(reasons) == 2
+    assert reasons[0].startswith("Presence: someone is there (") and reasons[0].endswith(")")
+    assert reasons[1].startswith("Presence: nobody (") and reasons[1].endswith(")")
+
+
+def test_the_change_log_has_no_reason_with_one_input(presence_rig: AgentRig, caplog: pytest.LogCaptureFixture) -> None:
+    presence_rig.client.broker_accepts()
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        presence_becomes(presence_rig, True)
+        presence_becomes(presence_rig, False)
+
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Presence: ")]
+    assert lines == ["Presence: someone is there", "Presence: nobody"]
+
+
+def test_a_trigger_nothing_confirmed_is_logged_as_a_possible_ghost(
+    confirm_rig: FusionRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    confirm_rig.door.set(False)
+    with caplog.at_level(logging.DEBUG, logger="wallcal_agent.agent"):
+        confirm_rig.radar.push(True, distance_m=3.0)
+        confirm_rig.wait(1.0)
+        assert "possible ghost" not in caplog.text
+        confirm_rig.wait(6.0)
+        confirm_rig.wait(1.0)
+
+    ghost = "Presence input radar: possible ghost (nothing confirmed it), 1 so far"
+    assert [r.getMessage() for r in caplog.records].count(ghost) == 1
+    assert confirm_rig.wait(0.0) == ["OFF"]
+
+
+def test_every_input_failing_is_one_warning_and_recovery_is_one_info_line(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = FusionRig(config, system, screen, FusionConfig(), door_reports_health=True)
+    rig.agent.start()
+    rig.client.broker_accepts()
+    assert isinstance(rig.door, FakeEvidenceInput)
+    failed = "Presence: every input has failed; keeping the last state"
+    back = "Presence: inputs are working again"
+    rig.radar.push(True, distance_m=0.5)
+    assert rig.wait(1.0) == ["ON"]
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.radar.push(None, healthy=False)
+        rig.wait(1.0)
+        assert failed not in caplog.text
+        rig.door.push(None, healthy=False)
+        rig.wait(1.0)
+        rig.wait(5.0)
+        assert caplog.text.count(failed) == 1
+        rig.door.push(False)
+        rig.wait(1.0)
+        rig.wait(1.0)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages.count(failed) == 1
+    assert [r.levelno for r in caplog.records if r.getMessage() == failed] == [logging.WARNING]
+    assert messages.count(back) == 1
+    assert messages.index(failed) < messages.index(back)
+    # Nothing was published while every input had failed: the last state stood.
+    assert [p.payload for p in presence_publishes(rig.client)][:1] == ["ON"]
+
+
+def test_the_offline_fallback_is_fed_the_fused_answer(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    rig = FusionRig(config, system, screen, CONFIRM, door_roles=("confirm", "hold"))
+    rig.agent.start()
+    rig.client.broker_accepts()
+    rig.client.message_arrives(APP_AVAILABILITY, "offline", retain=True)
+    rig.clock.advance(5 * MINUTE)
+    rig.agent.run_fallback_work()
+    assert rig.agent._fallback_in_charge() is True
+
+    def panel() -> list[bool]:
+        screen.set_calls.clear()
+        rig.agent.run_screen_work()
+        return list(screen.set_calls)
+
+    rig.door.set(False)
+    rig.clock.advance(1)
+    rig.agent.run_presence_work()
+    panel()
+    # The radar alone says someone is there, and nothing confirms it: the panel stays as it is.
+    rig.radar.push(True, distance_m=3.0)
+    rig.clock.advance(1)
+    rig.agent.run_presence_work()
+    rig.agent.run_fallback_work()
+    assert panel() == []
+    assert [p.payload for p in presence_publishes(rig.client)] == ["OFF"]
+
+    # The door agrees within the window: the fused answer is on and the fallback turns the panel on.
+    rig.door.set(True)
+    rig.clock.advance(1)
+    rig.agent.run_presence_work()
+    rig.agent.run_fallback_work()
+    assert [p.payload for p in presence_publishes(rig.client)] == ["OFF", "ON"]
+    assert panel() == [True]

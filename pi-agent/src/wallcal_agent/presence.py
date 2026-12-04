@@ -38,6 +38,12 @@ class PresenceFilter:
         """The confirmed answer: True for someone there, False for nobody, None until a reading has held."""
         return self._state
 
+    @property
+    def changed_at(self) -> float | None:
+        """When the confirmed answer last changed, as it really happened (not when `tick` noticed). None until there
+        is an answer. A fusion uses it to date the start and end of what an input said."""
+        return None if self._state is None else self._confirmed_at
+
     def update(self, present: bool, at: float) -> None:
         """Takes the sensor's reading, seen at time `at`. It may be noisy, and it may repeat."""
         # A change that has held long enough is confirmed before the new reading is looked at. See the module text.

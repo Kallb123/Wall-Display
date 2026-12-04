@@ -1,8 +1,17 @@
 """Evidence, the switch input and the presence fusion, played with explicit times. No clock, no threads, no sleeps."""
 
+from dataclasses import replace
+
 import pytest
 
-from wallcal_agent.fusion import Evidence, PresenceFusion, SwitchInput, fuse_any
+from wallcal_agent.fusion import (
+    Evidence,
+    FusionInput,
+    FusionSettings,
+    PresenceFusion,
+    SwitchInput,
+    fuse_any,
+)
 from wallcal_agent.hardware import PresenceError
 from wallcal_agent.hardware.fake import FakePresence
 from wallcal_agent.presence import PresenceFilter
@@ -215,11 +224,45 @@ def test_a_change_of_health_makes_the_next_deadline_due_at_that_time() -> None:
 # Making one
 
 
-def test_a_bad_mode_or_no_inputs_is_refused() -> None:
-    with pytest.raises(ValueError, match="mode"):
-        PresenceFusion({"a": 0.5}, mode="majority")
-    with pytest.raises(ValueError, match="input"):
-        PresenceFusion({})
+@pytest.mark.parametrize(
+    ("inputs", "settings", "message"),
+    [
+        ({"a": 0.5}, FusionSettings(mode="majority"), "mode"),
+        ({"a": 0.5}, FusionSettings(unconfirmable="guess"), "unconfirmable"),
+        ({}, None, "at least one input"),
+        ([FusionInput("a", 0.0), FusionInput("a", 0.0)], None, "unique"),
+        ([FusionInput("a", 0.0, roles=("trigger", "boss"))], None, "unknown role 'boss'"),
+        ([FusionInput("a", 0.0, type="lidar")], None, "unknown type 'lidar'"),
+    ],
+)
+def test_bad_settings_are_refused(
+    inputs: dict[str, float] | list[FusionInput], settings: FusionSettings | None, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        PresenceFusion(inputs, settings)
+
+
+def test_the_mode_in_use_is_any_with_one_input() -> None:
+    assert PresenceFusion({"a": 0.0}, FusionSettings(mode="score")).mode == "any"
+    assert PresenceFusion({"a": 0.0, "b": 0.0}, FusionSettings(mode="score")).mode == "score"
+    assert PresenceFusion({"a": 0.0, "b": 0.0}).mode == "any"
+
+
+def test_a_mapping_is_shorthand_for_plain_gpio_inputs() -> None:
+    fusion = PresenceFusion({"a": 0.5, "b": 1.0})
+
+    assert fusion.input_ids == ("a", "b")
+    assert fusion.ghosts == {"a": 0, "b": 0}
+    assert fusion.reason == ""
+    assert fusion.failed is False
+
+
+def test_ghosts_is_a_copy() -> None:
+    fusion = PresenceFusion({"a": 0.0})
+
+    fusion.ghosts["a"] = 5
+
+    assert fusion.ghosts == {"a": 0}
 
 
 # SwitchInput
@@ -261,3 +304,532 @@ def test_stopping_a_switch_input_closes_the_sensor_and_is_safe_twice() -> None:
     switch.stop()
 
     assert sensor.closed is True
+
+
+# Scenario tables. Each row is (time, input id, evidence or "tick", the fused state expected afterwards). The evidence
+# is stamped with the row's time, and the fusion is ticked at that time, as the agent's worker does.
+
+YES = Evidence(present=True, confidence=1.0, healthy=True)
+NO = Evidence(present=False, confidence=1.0, healthy=True)
+# A camera that sees a person, one that saw something move, one in the dark, and one that is unplugged.
+PERSON = replace(YES, people=1)
+MOTION = replace(YES, confidence=0.5, motion_only=True)
+DARK = Evidence(present=None, confidence=0.0, healthy=True, blind=True)
+UNPLUGGED = Evidence(present=None, confidence=0.0, healthy=False)
+TICK = "tick"
+
+Row = tuple[float, str, Evidence | str, bool | None]
+
+
+def near(distance_m: float) -> Evidence:
+    return replace(YES, distance_m=distance_m)
+
+
+def play(fusion: PresenceFusion, rows: list[Row]) -> None:
+    for at, input_id, what, expected in rows:
+        if isinstance(what, Evidence):
+            fusion.update(input_id, replace(what, at=at))
+        fusion.tick(at)
+        assert fusion.state is expected, f"at {at} ({input_id} {what}): {fusion.state}, {fusion.reason}"
+
+
+def radar_and_camera(
+    camera_roles: tuple[str, ...] | None = ("confirm", "hold"), camera_type: str = "camera", **settings: object
+) -> PresenceFusion:
+    """A radar and a camera in `confirm` mode with no holds, so the timeline is the whole story. The camera is the
+    person detector of the docs' table by default: it confirms and holds, and doesn't trigger."""
+    return PresenceFusion(
+        [
+            FusionInput("radar", 0.0, "ld2420_uart"),
+            FusionInput("camera", 0.0, camera_type, roles=camera_roles),
+        ],
+        FusionSettings(mode="confirm", **settings),  # type: ignore[arg-type]
+    )
+
+
+def test_a_fan_wakes_nothing_and_is_counted_as_a_ghost() -> None:
+    fusion = radar_and_camera()
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False)])
+    assert fusion.reason == "camera clear"
+    # The window is the radar's last chance to be confirmed, and it is a deadline.
+    assert fusion.next_deadline() == 6.0
+
+    play(fusion, [(5.5, "camera", TICK, False)])
+    assert fusion.ghosts == {"radar": 0, "camera": 0}
+    play(fusion, [(6.0, "camera", TICK, False)])
+
+    assert fusion.ghosts == {"radar": 1, "camera": 0}
+    assert fusion.next_deadline() is None
+    # Once for the period, however long the fan keeps on.
+    play(fusion, [(30.0, "radar", TICK, False), (60.0, "radar", NO, False)])
+    assert fusion.ghosts == {"radar": 1, "camera": 0}
+
+
+def test_a_trigger_that_stops_inside_the_window_is_a_blip_and_no_ghost() -> None:
+    fusion = radar_and_camera()
+
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False), (3.0, "radar", NO, False)])
+
+    assert fusion.next_deadline() is None
+    play(fusion, [(20.0, "radar", TICK, False)])
+    assert fusion.ghosts["radar"] == 0
+
+
+def test_each_unconfirmed_period_is_a_ghost_of_its_own() -> None:
+    fusion = radar_and_camera()
+
+    play(
+        fusion,
+        [
+            (0.0, "camera", NO, False),
+            (1.0, "radar", YES, False),
+            (7.0, "radar", NO, False),
+            (10.0, "radar", YES, False),
+            (16.0, "radar", TICK, False),
+        ],
+    )
+
+    assert fusion.ghosts["radar"] == 2
+
+
+def test_a_trigger_confirmed_in_time_is_no_ghost() -> None:
+    fusion = radar_and_camera()
+
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False), (5.0, "camera", PERSON, True)])
+    play(fusion, [(20.0, "radar", TICK, True)])
+
+    assert fusion.ghosts == {"radar": 0, "camera": 0}
+    assert fusion.reason == "radar, confirmed by camera: 1 person"
+
+
+def test_a_cat_moving_in_front_of_the_camera_does_not_confirm_the_radar() -> None:
+    # The camera's default roles include trigger, so its motion starts an arrival too, but motion can't confirm.
+    fusion = radar_and_camera(camera_roles=None)
+    play(
+        fusion,
+        [
+            (0.0, "camera", NO, False),
+            (0.0, "radar", NO, False),
+            (1.0, "camera", MOTION, False),
+            (1.0, "radar", YES, False),
+            (6.0, "radar", TICK, False),
+        ],
+    )
+
+    assert fusion.ghosts == {"radar": 1, "camera": 1}
+
+    # Someone who really is there is seen as a person, and the radar is still saying so.
+    play(fusion, [(8.0, "camera", PERSON, True)])
+    assert fusion.reason == "radar, confirmed by camera: 1 person"
+
+
+def test_a_camera_that_sees_a_person_confirms_itself() -> None:
+    fusion = radar_and_camera(camera_roles=None)
+
+    play(fusion, [(0.0, "radar", NO, False), (1.0, "camera", PERSON, True)])
+
+    assert fusion.reason == "camera: 1 person (it confirms itself)"
+
+
+def test_a_still_reader_is_held_by_the_radar_after_the_camera_loses_them() -> None:
+    fusion = radar_and_camera()
+    play(
+        fusion,
+        [
+            (0.0, "camera", NO, False),
+            (1.0, "radar", near(2.1), False),
+            (2.0, "camera", PERSON, True),
+            # The reader sits still: the camera sees nobody, the radar does.
+            (30.0, "camera", NO, True),
+            (600.0, "radar", TICK, True),
+            (601.0, "radar", NO, False),
+        ],
+    )
+
+    assert fusion.reason == "radar and camera clear"
+    assert fusion.next_deadline() is None
+
+
+@pytest.mark.parametrize("unconfirmable", ["trust_trigger", "wait"])
+def test_a_dark_room_is_decided_by_unconfirmable(unconfirmable: str) -> None:
+    fusion = radar_and_camera(unconfirmable=unconfirmable)
+    # A camera in the dark doesn't know, so the answer isn't known either.
+    play(fusion, [(0.0, "camera", DARK, None)])
+
+    if unconfirmable == "trust_trigger":
+        play(fusion, [(1.0, "radar", YES, True)])
+        assert fusion.reason == "radar, nothing can confirm (camera blind)"
+        # The radar going quiet ends it, as it would with `any`.
+        play(fusion, [(60.0, "radar", NO, False)])
+        assert fusion.reason == "radar clear"
+    else:
+        play(fusion, [(1.0, "radar", YES, False)])
+        assert fusion.reason == "radar waiting, nothing can confirm (camera blind)"
+        # The lights come on and the camera sees nobody: the radar is just unconfirmed, a ghost if it goes on.
+        play(fusion, [(3.0, "camera", NO, False), (6.0, "radar", TICK, False)])
+        assert fusion.ghosts["radar"] == 1
+        # Someone is seen while the radar is still saying yes.
+        play(fusion, [(8.0, "camera", PERSON, True)])
+        assert fusion.reason == "radar, confirmed by camera: 1 person"
+
+
+def test_a_camera_that_goes_dark_after_seeing_someone_no_longer_holds_them() -> None:
+    fusion = radar_and_camera()
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False), (2.0, "camera", PERSON, True)])
+
+    play(fusion, [(10.0, "radar", NO, True), (11.0, "camera", DARK, False)])
+
+    assert fusion.reason == "radar clear"
+
+
+def test_a_camera_unplugged_mid_evening_leaves_the_radar_in_charge() -> None:
+    fusion = radar_and_camera()
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False), (2.0, "camera", PERSON, True)])
+
+    fusion.update("camera", replace(UNPLUGGED, at=60.0))
+    # A change of health is looked at at once.
+    assert fusion.next_deadline() == 60.0
+    play(fusion, [(60.0, "camera", TICK, True), (100.0, "radar", TICK, True)])
+    assert fusion.failed is False
+
+    play(fusion, [(120.0, "radar", NO, False)])
+    # With nothing to confirm it, the radar is trusted again.
+    play(fusion, [(200.0, "radar", YES, True)])
+
+    assert fusion.reason == "radar, nothing can confirm (camera failed)"
+
+
+def test_when_every_input_fails_the_last_answer_stands() -> None:
+    fusion = radar_and_camera()
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False), (2.0, "camera", PERSON, True)])
+
+    play(fusion, [(10.0, "camera", UNPLUGGED, True), (10.0, "radar", UNPLUGGED, True)])
+
+    assert fusion.failed is True
+    assert fusion.reason == "radar, confirmed by camera: 1 person"
+    play(fusion, [(500.0, "radar", TICK, True)])
+
+    # The radar comes back, saying nobody, and it is the only input that knows.
+    play(fusion, [(600.0, "radar", NO, False)])
+    assert fusion.failed is False
+    assert fusion.reason == "radar clear"
+
+
+@pytest.mark.parametrize(
+    ("distance_m", "expected"),
+    [(0.8, True), (1.19, True), (1.2, False), (3.0, False), (None, False)],
+)
+def test_a_trigger_close_enough_needs_no_confirming(distance_m: float | None, expected: bool) -> None:
+    fusion = PresenceFusion(
+        [
+            FusionInput("radar", 0.0, "ld2420_uart", trust_within_m=1.2),
+            FusionInput("camera", 0.0, "camera", roles=("confirm",)),
+        ],
+        FusionSettings(mode="confirm"),
+    )
+    play(
+        fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES if distance_m is None else near(distance_m), expected)]
+    )
+
+    if expected:
+        assert fusion.reason == f"radar at {distance_m:.1f} m, close enough to trust"
+
+
+@pytest.mark.parametrize(
+    ("gap", "expected"),
+    [(0.0, True), (4.5, True), (5.0, True), (5.5, False)],
+)
+@pytest.mark.parametrize("trigger_first", [True, False])
+def test_a_trigger_and_a_confirmer_must_be_within_the_window_either_side(
+    trigger_first: bool, gap: float, expected: bool
+) -> None:
+    fusion = radar_and_camera()
+    first, second = ("radar", "camera") if trigger_first else ("camera", "radar")
+    saying = {"radar": YES, "camera": PERSON}
+    # The first has stopped by the time the second starts, `gap` seconds later, unless the gap is nothing.
+    rows: list[Row] = [(0.0, "camera", NO, False), (0.0, "radar", NO, False), (1.0, first, saying[first], False)]
+    if gap:
+        rows.append((2.0, first, NO, False))
+        rows.append((2.0 + gap, second, saying[second], expected))
+    else:
+        rows.append((1.0, second, saying[second], expected))
+    play(fusion, rows)
+
+    # A radar that has stopped in the meantime can't turn the screen on, but the window is about when each started
+    # saying yes and when it stopped: with the camera first and over, the radar's new yes is the one still going.
+    if expected:
+        assert "confirmed by camera" in fusion.reason
+
+
+def test_a_veto_ends_presence_when_the_camera_has_seen_nobody_for_long_enough() -> None:
+    fusion = radar_and_camera(camera_roles=("confirm", "hold", "veto"), veto_after_s=60.0)
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", near(3.0), False), (2.0, "camera", PERSON, True)])
+    # The camera sees nobody from 10 s on, and the radar still sees something (the next room, say).
+    play(fusion, [(10.0, "camera", NO, True)])
+    assert fusion.next_deadline() == 70.0
+
+    play(fusion, [(69.0, "radar", TICK, True), (70.0, "radar", TICK, False)])
+
+    assert fusion.reason == "camera saw nobody for 60 s"
+    # The radar was the input that was still saying yes.
+    assert fusion.ghosts == {"radar": 1, "camera": 0}
+    assert fusion.next_deadline() is None
+
+
+def test_a_veto_counts_from_when_presence_came_on_if_that_is_later() -> None:
+    fusion = PresenceFusion(
+        [
+            FusionInput("radar", 0.0, "ld2420_uart", trust_within_m=1.0),
+            FusionInput("camera", 0.0, "camera", roles=("confirm", "hold", "veto")),
+        ],
+        FusionSettings(mode="confirm", veto_after_s=60.0),
+    )
+    # The camera has seen nobody since 0, and someone steps up to the wall at 100: trusted, so no veto yet.
+    play(fusion, [(0.0, "camera", NO, False), (100.0, "radar", near(0.5), True)])
+    assert fusion.next_deadline() is None
+
+    # They step back. The camera's nobody is old, but presence only came on at 100, so the veto is due at 160.
+    play(fusion, [(110.0, "radar", near(3.0), True)])
+    assert fusion.next_deadline() == 160.0
+    play(fusion, [(159.0, "radar", TICK, True), (160.0, "radar", TICK, False)])
+    assert fusion.reason == "camera saw nobody for 60 s"
+
+
+def test_a_trusted_trigger_beats_a_veto_that_was_already_counting() -> None:
+    fusion = PresenceFusion(
+        [
+            FusionInput("radar", 0.0, "ld2420_uart", trust_within_m=1.0),
+            FusionInput("camera", 0.0, "camera", roles=("confirm", "hold", "veto")),
+        ],
+        FusionSettings(mode="confirm", veto_after_s=60.0),
+    )
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", near(3.0), False), (2.0, "camera", PERSON, True)])
+    play(fusion, [(10.0, "camera", NO, True)])
+    assert fusion.next_deadline() == 70.0
+
+    # Someone steps up to the wall. They are real, so the veto does not fire.
+    play(fusion, [(30.0, "radar", near(0.5), True)])
+    assert fusion.next_deadline() is None
+    play(fusion, [(80.0, "radar", TICK, True)])
+
+
+def test_nothing_is_vetoed_unless_veto_after_is_set() -> None:
+    fusion = radar_and_camera(camera_roles=("confirm", "hold", "veto"))
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False), (2.0, "camera", PERSON, True)])
+
+    play(fusion, [(10.0, "camera", NO, True), (100000.0, "radar", TICK, True)])
+
+    assert fusion.next_deadline() is None
+
+
+def test_what_was_over_before_a_veto_cannot_bring_presence_back() -> None:
+    fusion = radar_and_camera(camera_roles=("confirm", "hold", "veto"), veto_after_s=60.0)
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", near(3.0), False), (2.0, "camera", PERSON, True)])
+    play(fusion, [(10.0, "camera", NO, True), (70.0, "radar", TICK, False)])
+
+    # The radar is still saying yes, and the camera's confirming is old news. Nothing happens, however long.
+    play(fusion, [(200.0, "radar", TICK, False), (400.0, "camera", TICK, False)])
+    assert fusion.next_deadline() is None
+
+    # A new sighting, with the radar still there, does it.
+    play(fusion, [(500.0, "camera", PERSON, True)])
+    assert fusion.reason == "radar at 3.0 m, confirmed by camera: 1 person"
+
+
+def test_a_normal_leave_cannot_be_undone_by_old_evidence() -> None:
+    fusion = radar_and_camera()
+    play(fusion, [(0.0, "camera", NO, False), (1.0, "radar", YES, False), (2.0, "camera", PERSON, True)])
+    play(fusion, [(10.0, "camera", NO, True), (11.0, "radar", NO, False)])
+
+    # The radar says yes again. The camera's last sighting was over before presence went off, so it doesn't count.
+    play(fusion, [(12.0, "radar", YES, False)])
+    # A new one does.
+    play(fusion, [(15.0, "camera", PERSON, True)])
+
+
+def test_the_fused_answer_can_be_held_longer() -> None:
+    fusion = PresenceFusion({"a": 0.0}, FusionSettings(hold=2.0))
+
+    fusion.update("a", says(True, 0.0))
+    assert fusion.tick(0.0) == (None, (("a", True),))
+    assert fusion.next_deadline() == 2.0
+    assert fusion.tick(2.0) == (True, ())
+    assert fusion.next_deadline() is None
+
+    # A flicker shorter than the hold is dropped.
+    fusion.update("a", says(False, 3.0))
+    fusion.tick(3.0)
+    fusion.update("a", says(True, 4.0))
+    assert fusion.tick(4.0) == (None, (("a", True),))
+    assert fusion.tick(10.0) == (None, ())
+    assert fusion.state is True
+    fusion.update("a", says(False, 11.0))
+    assert fusion.tick(11.0) == (None, (("a", False),))
+    assert fusion.next_deadline() == 13.0
+    assert fusion.tick(13.0)[0] is False
+    assert fusion.reason == "a clear"
+
+
+def test_the_hold_applies_to_every_mode() -> None:
+    fusion = radar_and_camera(hold=2.0)
+    play(fusion, [(0.0, "camera", NO, None), (1.0, "radar", near(3.0), None), (2.0, "camera", PERSON, False)])
+
+    # The first answer, off, had held for 2 s by then. The mode says on at 2.0, and that has to hold too.
+    assert fusion.next_deadline() == 4.0
+    play(fusion, [(3.9, "radar", TICK, False), (4.0, "radar", TICK, True)])
+    assert fusion.reason == "radar at 3.0 m, confirmed by camera: 1 person"
+
+
+# any mode, with what is new about it
+
+
+def test_in_any_mode_the_reasons_name_who_said_yes_and_who_is_clear() -> None:
+    fusion = PresenceFusion([FusionInput("radar", 0.0, "ld2420_uart"), FusionInput("door", 0.0)])
+    fusion.update("radar", replace(NO, at=0.0))
+    fusion.update("door", replace(NO, at=0.0))
+    fusion.tick(0.0)
+    assert fusion.reason == "radar and door clear"
+
+    play(fusion, [(1.0, "radar", near(2.14), True)])
+    assert fusion.reason == "radar at 2.1 m"
+    play(fusion, [(2.0, "door", YES, True), (3.0, "radar", NO, True)])
+    play(fusion, [(4.0, "door", NO, False)])
+    assert fusion.reason == "radar and door clear"
+
+
+def test_a_reason_names_everyone_who_said_yes() -> None:
+    fusion = PresenceFusion([FusionInput(name, 0.0) for name in ("a", "b", "c")])
+
+    for name in "abc":
+        fusion.update(name, replace(near(1.0) if name == "a" else replace(YES, people=2), at=0.0))
+    fusion.tick(0.0)
+
+    assert fusion.reason == "a at 1.0 m, b: 2 people and c: 2 people"
+
+
+def test_in_any_mode_a_blind_input_is_left_out_like_a_broken_one() -> None:
+    fusion = PresenceFusion([FusionInput("a", 0.0), FusionInput("camera", 0.0, "camera")])
+    play(fusion, [(0.0, "a", NO, False), (1.0, "camera", PERSON, True)])
+
+    # Its person no longer holds the answer on once it can't see.
+    play(fusion, [(2.0, "camera", DARK, False)])
+    assert fusion.reason == "a clear"
+
+
+def test_in_any_mode_a_motion_only_yes_counts() -> None:
+    fusion = PresenceFusion([FusionInput("a", 0.0), FusionInput("camera", 0.0, "camera")])
+
+    play(fusion, [(0.0, "a", NO, False), (1.0, "camera", MOTION, True)])
+    assert fusion.reason == "camera"
+
+
+# score mode
+
+
+def scorer(on: float = 1.0, off: float = 0.4, **kwargs: float) -> PresenceFusion:
+    return PresenceFusion(
+        [
+            FusionInput("radar", 0.0, "ld2420_uart"),
+            FusionInput("door", 0.0, "gpio", decay_s=kwargs.get("door_decay", 5.0)),
+            FusionInput("camera", 0.0, "camera"),
+        ],
+        FusionSettings(mode="score", on_score=on, off_score=off),
+    )
+
+
+def test_score_adds_what_each_input_says_and_turns_on_at_on_score() -> None:
+    fusion = scorer()
+
+    # The door's 0.8 alone is not enough.
+    play(fusion, [(0.0, "door", YES, False)])
+    assert fusion.reason == "score 0.8, under 1"
+    # A camera's motion is worth half its weight, times its confidence: 1.0 x 0.5 x 0.5.
+    play(fusion, [(1.0, "camera", MOTION, True)])
+
+    assert fusion.reason == "score 1.05: door 0.8, camera 0.25"
+
+
+def test_score_a_single_strong_input_is_enough_and_nobody_knowing_is_none() -> None:
+    fusion = scorer()
+    assert fusion.tick(0.0) == (None, ())
+
+    play(fusion, [(1.0, "radar", YES, True)])
+
+    assert fusion.reason == "score 1: radar 1"
+
+
+def test_score_off_is_lower_than_on_so_it_does_not_flap() -> None:
+    fusion = scorer()
+    play(fusion, [(0.0, "radar", YES, True), (1.0, "door", NO, True)])
+
+    # The radar stops at 10 s. Its yes fades from 1.0 over 5 s, and presence holds until it is below 0.4, at 13 s.
+    play(fusion, [(10.0, "radar", NO, True), (11.0, "door", TICK, True), (12.9, "door", TICK, True)])
+    deadline = fusion.next_deadline()
+    assert deadline == pytest.approx(13.0, abs=1e-9)
+    assert deadline is not None
+
+    # The deadline is a time a tick acts on, even on float error.
+    play(fusion, [(deadline, "door", TICK, False)])
+    assert fusion.reason.startswith("score 0.4, under 0.4")
+    assert fusion.next_deadline() is None
+
+
+def test_score_crossing_is_solved_across_fades_that_end_at_different_times() -> None:
+    fusion = scorer(door_decay=2.0)
+    play(fusion, [(0.0, "radar", YES, True), (0.0, "door", YES, True), (0.0, "camera", NO, True)])
+    play(fusion, [(10.0, "radar", NO, True), (12.0, "door", NO, True)])
+
+    # Radar fades 1 -> 0 over 10..15 and the door 0.8 -> 0 over 12..14. Between 12 and 14 the sum is 8.6 - 0.6 t.
+    assert fusion.next_deadline() == pytest.approx(8.2 / 0.6, abs=1e-9)
+    deadline = fusion.next_deadline()
+    assert deadline is not None
+    play(fusion, [(deadline - 0.01, "door", TICK, True), (deadline, "door", TICK, False)])
+
+
+def test_score_crossing_after_a_fade_has_ended() -> None:
+    fusion = PresenceFusion(
+        [FusionInput("radar", 0.0, "ld2420_uart"), FusionInput("door", 0.0, decay_s=2.0)],
+        FusionSettings(mode="score", off_score=0.1),
+    )
+    play(
+        fusion,
+        [(0.0, "radar", YES, True), (0.0, "door", YES, True), (10.0, "radar", NO, True), (12.0, "door", NO, True)],
+    )
+
+    # At 14 the door is gone and the radar is at 0.2, falling 0.2 a second: 0.1 at 14.5.
+    assert fusion.next_deadline() == pytest.approx(14.5, abs=1e-9)
+
+
+def test_score_has_no_deadline_while_every_input_that_counts_still_says_yes() -> None:
+    fusion = scorer()
+    play(fusion, [(0.0, "radar", YES, True)])
+
+    assert fusion.next_deadline() is None
+
+
+def test_score_with_no_decay_drops_at_once() -> None:
+    fusion = PresenceFusion(
+        [FusionInput("radar", 0.0, "ld2420_uart", decay_s=0.0), FusionInput("door", 0.0)],
+        FusionSettings(mode="score"),
+    )
+    play(fusion, [(0.0, "door", NO, False), (1.0, "radar", YES, True), (2.0, "radar", NO, False)])
+
+    assert fusion.reason == "score 0, under 0.4"
+
+
+def test_score_a_new_yes_while_fading_starts_from_full() -> None:
+    fusion = scorer()
+    play(fusion, [(0.0, "radar", YES, True), (1.0, "radar", NO, True), (2.0, "radar", YES, True)])
+
+    assert fusion.next_deadline() is None
+
+
+def test_score_leaves_out_a_failed_input_and_keeps_the_answer_when_all_have_failed() -> None:
+    fusion = scorer()
+    play(fusion, [(0.0, "radar", YES, True), (1.0, "door", NO, True)])
+
+    play(fusion, [(2.0, "radar", UNPLUGGED, False)])
+    assert fusion.reason == "score 0, under 0.4"
+
+    play(fusion, [(3.0, "door", UNPLUGGED, False), (3.0, "camera", UNPLUGGED, False)])
+    assert fusion.failed is True

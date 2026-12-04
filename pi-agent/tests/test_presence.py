@@ -266,3 +266,25 @@ def test_state_is_the_confirmed_answer_whatever_the_hold(hold: float) -> None:
     f.tick(hold)
 
     assert f.state is True
+
+
+def test_changed_at_is_when_the_answer_really_changed() -> None:
+    f = filt(hold=0.5)
+    assert f.changed_at is None
+
+    f.update(True, 1.0)
+    # Held but not confirmed: there is still no answer.
+    assert f.changed_at is None
+    # Confirmed late by a tick, but dated from when the hold ran out.
+    f.tick(9.0)
+    assert f.changed_at == 1.5
+
+    f.update(False, 10.0)
+    assert f.changed_at == 1.5
+    f.tick(10.5)
+    assert f.changed_at == 10.5
+    # A flicker that is dropped changes nothing.
+    f.update(True, 11.0)
+    f.update(False, 11.25)
+    f.tick(12.0)
+    assert f.changed_at == 10.5

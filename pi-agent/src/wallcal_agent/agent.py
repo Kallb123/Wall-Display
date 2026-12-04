@@ -22,7 +22,8 @@ is away is dropped, not saved: a "long press" arriving minutes late would do som
 
 Presence has the same shape, with a third worker thread and a filter (presence.py) that only believes a reading once
 it has held for a moment. There can be several sensors: each is debounced on its own, and fusion.py combines them
-(someone is there if any working sensor says so). Where it differs is what happens while the broker is away. Presence
+(by default someone is there if any working sensor says so; a radar can need a second sensor to confirm it, or
+the sensors can be weighed against each other). Where it differs is what happens while the broker is away. Presence
 is a state, not an event, so nothing is dropped: the latest confirmed state is remembered and published, retained,
 when the connection is back. The retained message is also how the app learns the current state when it starts. A clean
 stop leaves it alone, so the last known state stays on the broker (the sensor's availability is the agent's own
@@ -57,7 +58,7 @@ from . import __version__, discovery, topics
 from .button import GestureDetector
 from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
-from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
+from .fusion import Evidence, EvidenceInput, FusionInput, FusionSettings, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .light import LightReporter
 
@@ -171,6 +172,8 @@ class Agent:
         self._presence_inputs: list[tuple[PresenceInputConfig, EvidenceInput]] = []
         # The latest confirmed state, kept for the next connect. None until a reading has held.
         self._presence_state: bool | None = None
+        # Whether every input had failed at the last tick, so the warning comes once and the recovery once.
+        self._presence_failed = False
         # Taken around reading `_presence_state` and publishing it, so an older state can never be published after
         # a newer one when a connect and a change happen together.
         self._presence_publish_lock = threading.Lock()
@@ -664,7 +667,30 @@ class Agent:
         if not wanted:
             return
         # Made before any sensor is started, because a sensor reports the level it finds from inside `start`.
-        fusion = PresenceFusion({item.id: item.hold_ms / 1000 for item, _ in wanted}, settings.fusion.mode)
+        mixing = settings.fusion
+        fusion = PresenceFusion(
+            [
+                FusionInput(
+                    item.id,
+                    item.hold_ms / 1000,
+                    item.type,
+                    item.effective_roles(),
+                    item.weight,
+                    item.decay_s,
+                    item.trust_within_m,
+                )
+                for item, _ in wanted
+            ],
+            FusionSettings(
+                mode=mixing.mode,
+                hold=mixing.hold_ms / 1000,
+                confirm_window_s=mixing.confirm_window_s,
+                unconfirmable=mixing.unconfirmable,
+                veto_after_s=mixing.veto_after_s,
+                on_score=mixing.on_score,
+                off_score=mixing.off_score,
+            ),
+        )
         with self._presence_cond:
             self._presence_fusion = fusion
         opened: list[tuple[PresenceInputConfig, EvidenceInput]] = []
@@ -701,7 +727,8 @@ class Agent:
             return
         self._presence_inputs = opened
         if len(opened) > 1:
-            logger.info("Presence: any of %d inputs", len(opened))
+            joined = {"any": "any of", "confirm": "confirm with", "score": "score of"}[fusion.mode]
+            logger.info("Presence: %s %d inputs", joined, len(opened))
         if self._use_presence_worker:
             self._presence_thread = threading.Thread(target=self._presence_loop, name="wallcal-presence", daemon=True)
             self._presence_thread.start()
@@ -740,16 +767,32 @@ class Agent:
             fusion = self._presence_fusion
             if fusion is None or self._presence_stop:
                 return
+            ghosts_before = fusion.ghosts
             changed, input_changes = fusion.tick(self._clock() if now is None else now)
             if changed is not None:
                 self._presence_state = changed
+            reason = fusion.reason
+            ghosts_after = fusion.ghosts
+            failed = fusion.failed
+            failed_before, self._presence_failed = self._presence_failed, failed
         # With one input the line below would say the same thing twice, so it is only for several.
         if len(fusion.input_ids) > 1:
             for input_id, state in input_changes:
                 logger.debug("Presence input %s: %s", input_id, "someone is there" if state else "nobody")
+            for input_id, count in ghosts_after.items():
+                if count > ghosts_before.get(input_id, 0):
+                    logger.debug("Presence input %s: possible ghost (nothing confirmed it), %d so far", input_id, count)
+        if failed and not failed_before:
+            logger.warning("Presence: every input has failed; keeping the last state")
+        elif failed_before and not failed:
+            logger.info("Presence: inputs are working again")
         if changed is None:
             return
-        logger.info("Presence: %s", "someone is there" if changed else "nobody")
+        words = "someone is there" if changed else "nobody"
+        if len(fusion.input_ids) > 1 and reason:
+            logger.info("Presence: %s (%s)", words, reason)
+        else:
+            logger.info("Presence: %s", words)
         self._publish_presence()
         # After the presence lock is let go: the agent never holds two of its locks at once.
         self._feed_presence(changed, self._clock() if now is None else now)

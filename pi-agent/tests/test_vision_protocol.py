@@ -13,13 +13,17 @@ from wallcal_agent.vision.protocol import (
     PROTOCOL_VERSION,
     CameraMotion,
     CameraSettings,
+    Enabled,
     LineReader,
     ProtocolError,
     VisionReport,
     check_polygon,
     check_settings,
+    decode_enabled,
+    decode_from_agent,
     decode_report,
     decode_settings,
+    encode_enabled,
     encode_report,
     encode_settings,
 )
@@ -111,8 +115,8 @@ def test_decode_settings_refuses_what_is_not_settings():
         decode_settings(b"[1, 2]")
     with pytest.raises(ProtocolError, match="not a settings message"):
         decode_settings(line({"type": "report"}))
-    with pytest.raises(ProtocolError, match="protocol version 2, expected 1"):
-        decode_settings(line(settings_message(version=2)))
+    with pytest.raises(ProtocolError, match=f"protocol version 1, expected {PROTOCOL_VERSION}"):
+        decode_settings(line(settings_message(version=1)))
 
 
 def test_decode_settings_is_strict_about_unknown_keys():
@@ -167,6 +171,57 @@ def test_overlong_lines_are_refused():
         decode_report(b" " * (MAX_LINE_BYTES + 1))
 
 
+# --- The enabled message ---
+
+
+def test_the_protocol_version_is_two():
+    assert PROTOCOL_VERSION == 2
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_enabled_round_trip(enabled: bool):
+    data = encode_enabled(enabled)
+    assert data == json.dumps({"type": "enabled", "enabled": enabled}, separators=(",", ":")).encode() + b"\n"
+    assert decode_enabled(data.strip()) == Enabled(enabled)
+
+
+def test_decode_enabled_is_strict():
+    with pytest.raises(ProtocolError, match="not an enabled message"):
+        decode_enabled(line({"type": "settings"}))
+    with pytest.raises(ProtocolError, match="enabled has unknown keys: extra"):
+        decode_enabled(line({"type": "enabled", "enabled": True, "extra": 1}))
+    for bad in (1, 0, "true", None):
+        with pytest.raises(ProtocolError, match="enabled must be true or false"):
+            decode_enabled(line({"type": "enabled", "enabled": bad}))
+    with pytest.raises(ProtocolError, match="enabled must be true or false"):
+        decode_enabled(line({"type": "enabled"}))
+    with pytest.raises(ProtocolError, match="not a line of JSON"):
+        decode_enabled(b"{nope")
+
+
+def test_decode_from_agent_tells_the_two_messages_apart():
+    settings = full_settings()
+    assert decode_from_agent(encode_settings(settings).strip()) == settings
+    assert decode_from_agent(encode_enabled(False).strip()) == Enabled(False)
+    assert decode_from_agent(encode_enabled(True).strip()) == Enabled(True)
+
+
+def test_decode_from_agent_refuses_anything_else():
+    with pytest.raises(ProtocolError, match="not a message from the agent"):
+        decode_from_agent(line({"type": "report", "healthy": True}))
+    with pytest.raises(ProtocolError, match="not a message from the agent"):
+        decode_from_agent(line({"no": "type"}))
+    with pytest.raises(ProtocolError, match="not a JSON object"):
+        decode_from_agent(b"[1]")
+    with pytest.raises(ProtocolError, match="not a line of JSON"):
+        decode_from_agent(b"nope")
+    # Each message is still checked as strictly as by its own decoder.
+    with pytest.raises(ProtocolError, match="settings has unknown keys: extra"):
+        decode_from_agent(line(settings_message(extra=1)))
+    with pytest.raises(ProtocolError, match="enabled has unknown keys: extra"):
+        decode_from_agent(line({"type": "enabled", "enabled": True, "extra": 1}))
+
+
 # --- Reports ---
 
 
@@ -182,11 +237,55 @@ def test_report_round_trip():
         assert decode_report(data.strip()) == report
 
 
+def test_report_enabled_is_encoded_and_decoded():
+    assert json.loads(encode_report(VisionReport(healthy=True)))["enabled"] is True
+    off = VisionReport(healthy=True, enabled=False)
+    assert json.loads(encode_report(off))["enabled"] is False
+    assert decode_report(encode_report(off).strip()) == off
+    assert decode_report(encode_report(VisionReport(healthy=True, enabled=True)).strip()).enabled is True
+
+
+def test_a_report_without_enabled_means_enabled():
+    message = json.loads(encode_report(VisionReport(healthy=True, moving=True)))
+    del message["enabled"]
+    assert decode_report(line(message)) == VisionReport(healthy=True, moving=True, enabled=True)
+
+
+def test_decode_report_refuses_a_non_boolean_enabled():
+    message = json.loads(encode_report(VisionReport(healthy=True)))
+    for bad in (1, "false", None):
+        with pytest.raises(ProtocolError, match="enabled must be true or false"):
+            decode_report(line({**message, "enabled": bad}))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"healthy": False, "error": "no camera"},
+        {"blind": True},
+        {"moving": True},
+        {"motion": 0.2},
+        {"luma": 50.0},
+        {"error": "something"},
+    ],
+)
+def test_a_switched_off_report_is_healthy_and_carries_nothing_else(changes: dict[str, Any]):
+    report = VisionReport(healthy=True, enabled=False)
+    encode_report(report)
+    bad = replace(report, **changes)
+    with pytest.raises(ProtocolError, match="switched off is healthy"):
+        encode_report(bad)
+    message = json.loads(encode_report(report))
+    with pytest.raises(ProtocolError, match="switched off is healthy"):
+        decode_report(line({**message, **changes}))
+
+
 def test_report_numbers_are_rounded_and_carry_nothing_else():
     message = json.loads(encode_report(VisionReport(healthy=True, motion=0.123456, luma=87.26)))
     assert message == {
         "type": "report",
         "healthy": True,
+        "enabled": True,
         "blind": False,
         "motion": 0.1235,
         "moving": False,

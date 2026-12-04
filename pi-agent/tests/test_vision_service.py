@@ -1,6 +1,7 @@
 """The vision service against a fake camera, a real socket pair and a clock the test moves: it opens no camera until the
-agent sends settings, reports on a change and once a second, slows down when nothing moves, reports a camera that
-fails and recovers, and lets go of the camera when the agent goes. No real time passes and no frame is ever sent."""
+agent sends settings and says the camera is enabled, closes it the moment it is switched off, reports on a change and
+once a second, slows down when nothing moves, reports a camera that fails and recovers, and lets go of the camera when
+the agent goes. No real time passes and no frame is ever sent."""
 
 import itertools
 import json
@@ -23,6 +24,7 @@ from wallcal_agent.vision.protocol import (  # noqa: E402
     CameraSettings,
     VisionReport,
     decode_report,
+    encode_enabled,
     encode_settings,
 )
 from wallcal_agent.vision.service import (  # noqa: E402
@@ -141,10 +143,11 @@ class Harness:
         assert self.agent is not None
         self.agent.sendall(data)
 
-    def start(self, settings: CameraSettings = SETTINGS) -> None:
-        """Connects and hands over settings, and steps until the camera is open."""
+    def start(self, settings: CameraSettings = SETTINGS, *, enabled: bool = True) -> None:
+        """Connects, hands over settings and the enabled message, and steps until the camera is open (if enabled)."""
         self.tick()
         self.send(encode_settings(settings))
+        self.send(encode_enabled(enabled))
         self.tick()
         self.tick()
 
@@ -193,6 +196,7 @@ def test_no_camera_is_opened_until_the_settings_arrive(h: Harness):
     assert h.cameras == []
     assert h.reports() == []
     h.send(encode_settings(replace(SETTINGS, device="/dev/video2")))
+    h.send(encode_enabled(True))
     h.run(0.1)
     assert [camera.device for camera in h.cameras] == ["/dev/video2"]
     assert h.detector.settings.device == "/dev/video2"
@@ -273,7 +277,7 @@ def test_reports_carry_numbers_and_never_a_frame(h: Harness):
     assert lines
     for line in lines:
         message = json.loads(line)
-        assert set(message) == {"type", "healthy", "blind", "motion", "moving", "luma", "error"}
+        assert set(message) == {"type", "healthy", "enabled", "blind", "motion", "moving", "luma", "error"}
         assert len(line) < 200
         assert b"173" not in line  # the fake camera's pixel value
 
@@ -414,6 +418,7 @@ def test_the_camera_is_closed_when_the_agent_hangs_up_and_reopened_on_reconnect(
     h.agent_up = True
     h.run(CONNECT_RETRY_S + 0.5, dt=0.1)
     h.send(encode_settings(SETTINGS))
+    h.send(encode_enabled(True))
     h.run(0.5)
     assert len(h.cameras) == 2
     assert not h.camera.closed
@@ -430,9 +435,9 @@ def test_bad_settings_close_the_connection_and_open_no_camera(h: Harness, caplog
     assert any("bad line from the agent" in r.message for r in caplog.records)
 
 
-def test_a_line_that_is_not_settings_while_running_closes_everything(h: Harness):
+def test_a_line_that_is_not_a_known_message_while_running_closes_everything(h: Harness):
     h.start()
-    h.send(b'{"type": "enabled", "value": false}\n')
+    h.send(b'{"type": "report", "healthy": true}\n')
     h.tick(0.1)
     assert h.camera.closed
     assert h.hung_up()
@@ -479,8 +484,172 @@ def test_settings_split_across_reads_are_put_together(h: Harness):
     h.run(0.2)
     assert h.cameras == []
     h.send(data[20:])
+    h.send(encode_enabled(True))
     h.run(0.2)
     assert len(h.cameras) == 1
+
+
+# --- The camera switch ---
+
+
+def test_settings_alone_open_no_camera_and_the_service_reports_switched_off(h: Harness):
+    h.tick()
+    h.send(encode_settings(SETTINGS))
+    h.run(3.5)
+    assert h.cameras == []
+    reports = h.reports()
+    assert 3 <= len(reports) <= 4
+    assert all(r == VisionReport(healthy=True, enabled=False) for r in reports)
+
+
+def test_enabled_false_from_the_start_opens_nothing(h: Harness):
+    h.start(enabled=False)
+    h.run(2.0)
+    assert h.cameras == []
+    assert all(not r.enabled and r.healthy for r in h.reports())
+
+
+def test_switching_off_closes_the_device_at_once_and_reports_once_a_second(h: Harness):
+    h.start()
+    camera = h.camera
+    h.run(1.5)
+    h.detector.moving = True
+    h.run(0.5)
+    h.reports()
+    h.send(encode_enabled(False))
+    h.tick()  # one step: the device is let go of now, not later
+    assert camera.closed
+    reports = h.reports()
+    assert reports[0] == VisionReport(healthy=True, enabled=False)  # on the change, carrying no numbers
+    h.run(3.5)
+    reports = h.reports()
+    assert 3 <= len(reports) <= 4
+    assert all(r == VisionReport(healthy=True, enabled=False) for r in reports)
+    assert len(h.cameras) == 1  # nothing was opened again
+
+
+def test_switching_off_forgets_a_camera_error_and_stops_the_retries(h: Harness):
+    h.open_errors = ["cannot open /dev/video0 (in use by something else?)"]
+    h.start()
+    assert h.reports()[-1].error is not None
+    h.send(encode_enabled(False))
+    h.run(OPEN_RETRY_S * 2)
+    assert h.cameras == []
+    assert h.reports()[-1] == VisionReport(healthy=True, enabled=False)
+
+
+def test_switching_on_again_reopens_the_camera(h: Harness):
+    h.start()
+    first = h.camera
+    h.send(encode_enabled(False))
+    h.run(1.5)
+    assert first.closed
+    h.reports()
+    h.send(encode_enabled(True))
+    h.run(0.1)  # at once, not after a retry delay
+    assert len(h.cameras) == 2
+    assert not h.camera.closed
+    h.run(1.5)
+    reports = h.reports()
+    assert reports[0].enabled
+    assert reports[-1] == VisionReport(healthy=True, luma=90.0)
+
+
+def test_a_repeated_enabled_message_changes_nothing(h: Harness):
+    h.start()
+    camera = h.camera
+    h.send(encode_enabled(True))
+    h.run(1.0)
+    assert not camera.closed
+    assert len(h.cameras) == 1
+
+
+def test_a_reconnect_starts_switched_off_again(h: Harness):
+    h.start()
+    first = h.camera
+    assert h.agent is not None
+    h.agent.close()
+    h.tick(0.1)
+    assert first.closed
+    h.run(CONNECT_RETRY_S + 0.5, dt=0.1)
+    h.send(encode_settings(SETTINGS))  # settings, but this time no enabled message
+    h.run(2.5)
+    assert len(h.cameras) == 1
+    assert all(r == VisionReport(healthy=True, enabled=False) for r in h.reports())
+    h.send(encode_enabled(True))
+    h.run(0.2)
+    assert len(h.cameras) == 2
+
+
+def test_enabled_sent_before_the_settings_is_remembered_but_opens_nothing_until_they_come(h: Harness):
+    h.tick()
+    h.send(encode_enabled(True))
+    h.run(1.0)
+    assert h.cameras == []
+    assert h.reports() == []  # still waiting for settings: no report
+    h.send(encode_settings(SETTINGS))
+    h.run(0.2)
+    assert len(h.cameras) == 1
+
+
+def test_enabled_false_then_settings_opens_nothing(h: Harness):
+    h.tick()
+    h.send(encode_enabled(False))
+    h.send(encode_settings(SETTINGS))
+    h.run(1.0)
+    assert h.cameras == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b'{"type": "enabled", "enabled": true, "extra": 1}\n',
+        b'{"type": "enabled", "enabled": "yes"}\n',
+        b'{"type": "enabled", "enabled": 1}\n',
+        b'{"type": "enabled"}\n',
+    ],
+)
+def test_a_malformed_enabled_message_closes_the_connection_and_the_camera(h: Harness, line: bytes):
+    h.start()
+    camera = h.camera
+    h.send(line)
+    h.tick(0.1)
+    assert camera.closed
+    assert h.hung_up()
+
+
+def test_a_malformed_enabled_message_before_any_camera_opens_nothing(h: Harness):
+    h.tick()
+    h.send(encode_settings(SETTINGS))
+    h.send(b'{"type": "enabled", "enabled": null}\n')
+    h.run(0.5)
+    assert h.cameras == []
+    assert h.hung_up()
+
+
+def test_reports_while_switched_off_carry_no_numbers(h: Harness):
+    h.start()
+    h.detector.motion = 0.3
+    h.detector.moving = True
+    h.detector.blind = True
+    h.run(1.5)
+    h.lines()
+    h.send(encode_enabled(False))
+    h.run(2.5)
+    lines = h.lines()
+    assert lines
+    for line in lines:
+        message = json.loads(line)
+        assert message == {
+            "type": "report",
+            "healthy": True,
+            "enabled": False,
+            "blind": False,
+            "motion": 0.0,
+            "moving": False,
+            "luma": None,
+            "error": None,
+        }
 
 
 # --- The real detector and the loop ---
@@ -509,7 +678,7 @@ def test_with_the_real_detector_a_moving_block_is_reported_as_moving():
         clock=lambda: now[0],
         sleep=lambda s: None,
     )
-    ours.sendall(encode_settings(SETTINGS))
+    ours.sendall(encode_settings(SETTINGS) + encode_enabled(True))
     seen: list[VisionReport] = []
     for _ in range(300):
         now[0] += FRAME_S

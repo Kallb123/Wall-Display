@@ -749,7 +749,9 @@ def _parse_off_hours(data: Any, path: str) -> OffHours | None:
         except ValueError as error:
             raise ConfigError(f"{path}.{key}: {error}") from None
     if minutes["from"] == minutes["to"]:
-        raise ConfigError(f"{path}: from and to must be different times (the same time would be none of the day or all)")
+        raise ConfigError(
+            f"{path}: from and to must be different times (the same time would be none of the day or all)"
+        )
     return OffHours(start=minutes["from"], end=minutes["to"])
 
 

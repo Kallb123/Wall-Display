@@ -805,5 +805,20 @@ def test_a_real_camera_input_is_built_but_not_opened_and_never_touches_the_camer
 
     assert isinstance(camera, CameraInput)
     assert isinstance(camera, EvidenceInput)
+    assert camera._off_hours is None
     # Built, not opened: the socket is only made by `start`.
     assert not Path(camera.socket_path).exists() or Path(camera.socket_path).is_socket()
+
+
+def test_a_camera_input_is_given_its_off_hours() -> None:
+    from wallcal_agent.camera_input import CameraInput
+    from wallcal_agent.off_hours import OffHours
+
+    window = OffHours(23 * 60, 6 * 60)
+    presence = PresenceConfig(inputs=(PresenceInputConfig(id="camera", type="camera", off_hours=window),))
+    config = make_config(sensors=SensorsConfig(presence=True), presence=presence)
+
+    camera = build_hardware(fake=False, config=config).presence_inputs["camera"]
+
+    assert isinstance(camera, CameraInput)
+    assert camera._off_hours == window

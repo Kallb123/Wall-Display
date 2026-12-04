@@ -317,6 +317,8 @@ NO = Evidence(present=False, confidence=1.0, healthy=True)
 PERSON = replace(YES, people=1)
 MOTION = replace(YES, confidence=0.5, motion_only=True)
 DARK = Evidence(present=None, confidence=0.0, healthy=True, blind=True)
+# A camera that has been switched off (by its switch or its off_hours): blind, and says so.
+OFF = Evidence(present=None, confidence=0.0, healthy=True, blind=True, off=True)
 UNPLUGGED = Evidence(present=None, confidence=0.0, healthy=False)
 TICK = "tick"
 
@@ -450,6 +452,20 @@ def test_a_still_reader_is_held_by_the_radar_after_the_camera_loses_them() -> No
 
     assert fusion.reason == "radar and camera clear"
     assert fusion.next_deadline() is None
+
+
+@pytest.mark.parametrize("unconfirmable", ["trust_trigger", "wait"])
+def test_a_switched_off_camera_is_decided_by_unconfirmable_and_the_reason_says_so(unconfirmable: str) -> None:
+    fusion = radar_and_camera(unconfirmable=unconfirmable)
+    play(fusion, [(0.0, "camera", OFF, None)])
+
+    if unconfirmable == "trust_trigger":
+        play(fusion, [(1.0, "radar", YES, True)])
+        assert fusion.reason == "radar, nothing can confirm (camera switched off)"
+    else:
+        play(fusion, [(1.0, "radar", YES, False)])
+        assert fusion.reason == "radar waiting, nothing can confirm (camera switched off)"
+    assert fusion.snapshot().inputs[1].off is True
 
 
 @pytest.mark.parametrize("unconfirmable", ["trust_trigger", "wait"])
@@ -848,8 +864,8 @@ def test_a_snapshot_before_any_evidence_knows_nothing() -> None:
         reason="",
         failed=False,
         inputs=(
-            InputSnapshot("radar", "ld2420_uart", None, True, False, 0, None, None, None, False),
-            InputSnapshot("pin", "gpio", None, True, False, 0, None, None, None, False),
+            InputSnapshot("radar", "ld2420_uart", None, True, False, False, 0, None, None, None, False),
+            InputSnapshot("pin", "gpio", None, True, False, False, 0, None, None, None, False),
         ),
     )
 
@@ -860,7 +876,7 @@ def test_a_snapshot_of_one_input_says_any_and_what_the_input_confirmed() -> None
     fusion.tick(1.0)
     snap = fusion.snapshot()
     assert (snap.mode, snap.state, snap.reason, snap.failed) == ("any", True, "presence", False)
-    assert snap.inputs == (InputSnapshot("presence", "gpio", True, True, False, 0, None, None, None, True),)
+    assert snap.inputs == (InputSnapshot("presence", "gpio", True, True, False, False, 0, None, None, None, True),)
 
 
 def test_a_snapshot_keeps_inputs_in_config_order_with_their_types() -> None:
@@ -903,7 +919,7 @@ def test_a_failed_input_has_no_state_and_no_distance_and_the_last_answer_stands(
     snap = fusion.snapshot()
     assert snap.failed is True
     assert snap.state is True
-    assert snap.inputs[0] == InputSnapshot("radar", "ld2420_uart", None, False, False, 0, None, None, None, True)
+    assert snap.inputs[0] == InputSnapshot("radar", "ld2420_uart", None, False, False, False, 0, None, None, None, True)
 
 
 def test_a_blind_input_has_no_state_but_is_healthy() -> None:
@@ -915,6 +931,44 @@ def test_a_blind_input_has_no_state_but_is_healthy() -> None:
     assert snap.failed is False
     assert snap.inputs[0].present is False
     assert (snap.inputs[1].present, snap.inputs[1].healthy, snap.inputs[1].blind) == (None, True, True)
+
+
+def test_a_switched_off_input_is_blind_and_off_in_the_snapshot() -> None:
+    fusion = PresenceFusion({"pin": 0.0, "cam": 0.0})
+    fusion.update("pin", says(False, 1.0))
+    fusion.update("cam", replace(OFF, at=1.0))
+    fusion.tick(1.0)
+    snap = fusion.snapshot()
+    assert snap.failed is False
+    assert (snap.inputs[0].off, snap.inputs[0].blind) == (False, False)
+    assert (snap.inputs[1].present, snap.inputs[1].healthy, snap.inputs[1].blind, snap.inputs[1].off) == (
+        None,
+        True,
+        True,
+        True,
+    )
+    # Switching on again is a change like any other.
+    fusion.update("cam", says(False, 2.0))
+    assert fusion.snapshot().inputs[1].off is False
+
+
+def test_switching_a_blind_camera_off_is_a_change_of_state_that_wakes_the_worker() -> None:
+    fusion = PresenceFusion({"cam": 0.0})
+    fusion.update("cam", replace(DARK, at=1.0))
+    fusion.tick(1.0)
+    assert fusion.next_deadline() is None
+
+    fusion.update("cam", replace(OFF, at=2.0))
+
+    assert fusion.next_deadline() == 2.0
+
+
+def test_in_any_mode_a_switched_off_input_is_left_out_like_a_blind_one() -> None:
+    fusion = PresenceFusion({"radar": 0.0, "cam": 0.0})
+    play(fusion, [(0.0, "radar", NO, False), (1.0, "cam", replace(OFF, at=1.0), False)])
+    # Off is "don't know", never "nobody": with only the camera left the last answer stands.
+    play(fusion, [(2.0, "radar", replace(YES, healthy=False), False)])
+    assert fusion.reason == "radar clear"
 
 
 def test_a_snapshot_has_the_ghost_counts_and_does_not_change_anything() -> None:

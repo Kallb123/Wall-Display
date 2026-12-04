@@ -11,17 +11,20 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import datetime
 
 import pytest
 
 from wallcal_agent.camera_input import QUIET_S, CameraEvidence, CameraInput
 from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import PresenceError
+from wallcal_agent.off_hours import OffHours
 from wallcal_agent.vision.protocol import (
     CameraMotion,
     CameraSettings,
     LineReader,
     VisionReport,
+    decode_enabled,
     decode_settings,
     encode_report,
 )
@@ -196,7 +199,7 @@ class Evidences:
 
 
 class Service:
-    """Stands in for wallcal-vision: connects, reads the settings line, and sends lines."""
+    """Stands in for wallcal-vision: connects, reads the settings line and then the enabled line, and sends lines."""
 
     def __init__(self, path: str) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -214,6 +217,11 @@ class Service:
 
     def settings(self) -> CameraSettings:
         return decode_settings(self.line())
+
+    def enabled(self) -> bool:
+        """The next line, which must be an enabled message: the one after the settings on a new connection, or the one
+        sent when the answer changes."""
+        return decode_enabled(self.line()).enabled
 
     def send(self, data: VisionReport | bytes) -> None:
         self.sock.sendall(encode_report(data) if isinstance(data, VisionReport) else data)
@@ -546,3 +554,246 @@ def test_a_missing_group_is_not_a_problem(sock_dir: str, caplog: pytest.LogCaptu
 def test_the_settings_in_use_are_the_ones_sent(make_input: Callable[..., tuple[CameraInput, Evidences]]) -> None:
     # replace() keeps this honest: a CameraSettings field added later must be in the line too.
     assert decode_settings(Service(make_input()[0].socket_path).line()) == replace(SETTINGS)
+
+
+# --- The switch and the off hours ---
+
+
+def off_report() -> VisionReport:
+    return VisionReport(healthy=True, enabled=False)
+
+
+def test_the_report_of_a_switched_off_service_is_off_evidence() -> None:
+    camera = CameraEvidence(dark_lux=3)
+    camera.report(report(moving=True), 10.0)
+
+    evidence = camera.report(off_report(), 11.0)
+
+    assert evidence == Evidence(present=None, confidence=0.0, healthy=True, at=11.0, blind=True, off=True)
+
+
+def test_off_evidence_forgets_the_last_motion() -> None:
+    camera = CameraEvidence(dark_lux=3)
+    camera.report(report(moving=True), 10.0)
+    camera.report(off_report(), 11.0)
+
+    # Back on and still: the motion from before is not a reason to say someone is there.
+    evidence = camera.report(report(), 12.0)
+
+    assert evidence.present is None and evidence.off is False
+
+
+def test_off_is_not_unhealthy_and_is_not_nobody() -> None:
+    evidence = CameraEvidence(dark_lux=3).off(5.0)
+
+    assert (evidence.healthy, evidence.present, evidence.blind, evidence.off) == (True, None, True, True)
+
+
+def test_a_report_while_not_allowed_is_off_whatever_it_says() -> None:
+    camera = CameraEvidence(dark_lux=3)
+    camera.report(report(moving=True), 10.0)
+
+    assert camera.allow(False, 11.0) == camera.off(11.0)
+    assert camera.report(report(moving=True), 12.0).off is True
+    assert camera.report(report(blind=True), 13.0).off is True
+
+    evidence = camera.allow(True, 14.0)
+    assert evidence is not None and evidence.off is False
+
+
+def test_allowing_with_no_report_yet_has_nothing_to_say() -> None:
+    camera = CameraEvidence(dark_lux=3)
+
+    assert camera.allow(True, 1.0) is None
+
+
+def test_the_camera_is_on_by_default_and_enabled_follows_the_settings(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+
+    assert service.settings() == SETTINGS
+    assert service.enabled() is True
+    service.send(report(moving=True))
+    assert evidences.wait_for(1)[0].off is False
+
+
+def test_a_camera_switched_off_before_the_start_connects_disabled_and_says_off(
+    sock_dir: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    camera = CameraInput(
+        "camera", SETTINGS, time.monotonic, os.path.join(sock_dir, "v.sock"), "no-such-group-wallcal", poll=0.02
+    )
+    evidences = Evidences()
+    camera.set_switch(False)
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.camera_input"):
+        camera.start(evidences)
+        try:
+            service = Service(camera.socket_path)
+            assert service.settings() == SETTINGS
+            assert service.enabled() is False
+            item = evidences.wait_for(1)[0]
+            service.send(off_report())
+            time.sleep(0.1)
+        finally:
+            camera.stop()
+
+    assert (item.healthy, item.present, item.blind, item.off) == (True, None, True, True)
+    assert "Camera input camera: switched off" in [r.getMessage() for r in caplog.records]
+
+
+def test_switching_off_and_on_while_connected_tells_the_service_and_hands_in_evidence(
+    make_input: Callable[..., tuple[CameraInput, Evidences]], caplog: pytest.LogCaptureFixture
+) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    assert service.enabled() is True
+    service.send(report(moving=True))
+    evidences.wait_for(1)
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.camera_input"):
+        camera.set_switch(False)
+        assert service.enabled() is False
+        off = evidences.wait_for(2)[1]
+        # The service's reports while switched off, and any it sent before it heard, are all off.
+        service.send(report(moving=True))
+        service.send(off_report())
+        later = evidences.wait_for(4)[2:]
+
+        camera.set_switch(True)
+        assert service.enabled() is True
+        service.send(report(moving=True))
+        back = evidences.wait_for(6)[4:]
+
+    assert (off.healthy, off.present, off.blind, off.off) == (True, None, True, True)
+    assert all(item.off for item in later)
+    # The change itself hands in evidence, and then the report is the next one.
+    assert back[-1].off is False and back[-1].present is True
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.INFO] == [
+        "Camera input camera: switched off",
+        "Camera input camera: switched on",
+    ]
+
+
+def test_the_same_switch_value_again_sends_nothing(make_input: Callable[..., tuple[CameraInput, Evidences]]) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    service.enabled()
+
+    camera.set_switch(True)
+    camera.set_switch(True)
+    time.sleep(0.15)
+    camera.set_switch(False)
+
+    assert service.enabled() is False
+    assert evidences.wait_for(1)[0].off is True
+
+
+def test_the_off_hours_follow_the_wall_clock(sock_dir: str, caplog: pytest.LogCaptureFixture) -> None:
+    moment = [datetime(2026, 1, 5, 12, 0)]
+    camera = CameraInput(
+        "camera",
+        SETTINGS,
+        time.monotonic,
+        os.path.join(sock_dir, "v.sock"),
+        "no-such-group-wallcal",
+        silence=10,
+        poll=0.02,
+        off_hours=OffHours(23 * 60, 6 * 60 + 30),
+        wall_clock=lambda: moment[0],
+    )
+    evidences = Evidences()
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.camera_input"):
+        camera.start(evidences)
+        try:
+            service = Service(camera.socket_path)
+            service.settings()
+            assert service.enabled() is True
+
+            moment[0] = datetime(2026, 1, 5, 23, 0)
+            assert service.enabled() is False
+            assert evidences.wait_for(1)[0].off is True
+
+            # Off hours win over the switch being on, and the switch being off wins when they are over.
+            moment[0] = datetime(2026, 1, 6, 6, 30)
+            assert service.enabled() is True
+            service.send(report(moving=True))
+            assert evidences.wait_for(2)[1].off is False
+        finally:
+            camera.stop()
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.INFO] == [
+        "Camera input camera: off for its off_hours (23:00-06:30)",
+        "Camera input camera: off_hours are over",
+    ]
+
+
+def test_the_switch_and_the_off_hours_must_both_allow_the_camera(sock_dir: str) -> None:
+    moment = [datetime(2026, 1, 5, 23, 30)]
+    camera = CameraInput(
+        "camera",
+        SETTINGS,
+        time.monotonic,
+        os.path.join(sock_dir, "v.sock"),
+        "no-such-group-wallcal",
+        silence=10,
+        poll=0.02,
+        off_hours=OffHours(23 * 60, 6 * 60),
+        wall_clock=lambda: moment[0],
+    )
+    camera.set_switch(False)
+    camera.start(Evidences())
+    try:
+        service = Service(camera.socket_path)
+        service.settings()
+        assert service.enabled() is False
+
+        # The hours are over but the switch is still off: nothing is sent, and the next change is the switch.
+        moment[0] = datetime(2026, 1, 6, 7, 0)
+        time.sleep(0.15)
+        camera.set_switch(True)
+        assert service.enabled() is True
+    finally:
+        camera.stop()
+
+
+def test_losing_the_service_while_switched_off_is_still_unhealthy(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    service.enabled()
+    camera.set_switch(False)
+    service.enabled()
+    evidences.wait_for(1)
+
+    service.hang_up()
+
+    gone = evidences.wait_for(2)[1]
+    assert gone.healthy is False and gone.off is False
+
+    # It comes back, still switched off, and is told so as it connects.
+    again = Service(camera.socket_path)
+    again.settings()
+    assert again.enabled() is False
+    assert evidences.wait_for(3)[2].off is True
+
+
+def test_set_switch_never_blocks_and_can_be_called_from_another_thread(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    service.enabled()
+
+    thread = threading.Thread(target=camera.set_switch, args=(False,))
+    thread.start()
+    thread.join(timeout=1.0)
+
+    assert not thread.is_alive()
+    assert service.enabled() is False

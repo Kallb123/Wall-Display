@@ -32,11 +32,11 @@ def radar(
     ghosts: int = 0,
     seen: bool = True,
 ) -> InputSnapshot:
-    return InputSnapshot(id, "ld2420_uart", present, healthy, blind, ghosts, distance, None, None, seen)
+    return InputSnapshot(id, "ld2420_uart", present, healthy, blind, False, ghosts, distance, None, None, seen)
 
 
 def pin(*, id: str = "pin", present: bool | None = None, ghosts: int = 0) -> InputSnapshot:
-    return InputSnapshot(id, "gpio", present, True, False, ghosts, None, None, None, True)
+    return InputSnapshot(id, "gpio", present, True, False, False, ghosts, None, None, None, True)
 
 
 # nearest_distance and distance_known

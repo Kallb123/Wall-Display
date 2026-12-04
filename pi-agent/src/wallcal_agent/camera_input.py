@@ -21,6 +21,18 @@ confirm one or keep presence on), so this module only has to be honest about it:
   has watched `QUIET_S` of a lit room and seen nothing move.
 - A service that is not there, has hung up, has stopped reporting or says its camera is broken is unhealthy, which the
   fusion leaves out of the answer: a dead camera must never read as an empty room.
+
+The camera can also be switched off, by the switch (`set_switch`, from Home Assistant over MQTT, and saved by the agent
+across restarts) or by the camera's `off_hours` (a window of the day, on the Pi's own clock). This input works out
+whether the camera is allowed, which is the switch being on and the time not being inside the off hours, and tells the
+service with the `enabled` message: it is sent with the settings on every connection, and again each time the answer
+changes. The service opens nothing until it has been told true, and closes the device at once when told false, so a
+camera that is switched off is not merely ignored: it is not open, and nothing can read from it.
+
+What it says while it is switched off is "don't know", never "nobody": `Evidence.off`, which comes with blind and no
+reading. A camera someone has switched off is not a room that has been seen empty, so the fusion leaves it out as it
+does a dark one, and only the wording of the reasons ("switched off") differs. A service that is not there is still
+unhealthy, whether the camera is switched off or not.
 """
 
 import contextlib
@@ -31,9 +43,11 @@ import socket
 import stat
 import threading
 from collections.abc import Callable
+from datetime import datetime
 
 from .fusion import Evidence
 from .hardware import PresenceError
+from .off_hours import OffHours
 from .vision.protocol import (
     SILENCE_SECONDS,
     SOCKET_GROUP,
@@ -43,6 +57,7 @@ from .vision.protocol import (
     ProtocolError,
     VisionReport,
     decode_report,
+    encode_enabled,
     encode_settings,
 )
 
@@ -72,8 +87,11 @@ class CameraEvidence:
 
     It remembers the latest report, when something last moved, when the room was last seen lit and still (healthy and
     not blind), and the latest light reading, which it needs only for `dark_lux`. Everything that makes the camera
-    unable to say anything (blind, unhealthy, a new connection) forgets the last motion: a movement from before the
-    dark is not a reason to think someone is there after it.
+    unable to say anything (blind, switched off, unhealthy, a new connection) forgets the last motion: a movement from
+    before the dark is not a reason to think someone is there after it.
+
+    It also knows whether the camera is allowed (the switch is on and it is not in its off hours), which the input
+    tells it with `allow`. While it is not, every report gives off evidence, whatever the report says.
     """
 
     def __init__(self, dark_lux: float, quiet_s: float = QUIET_S) -> None:
@@ -85,6 +103,7 @@ class CameraEvidence:
         self._calm_since: float | None = None
         self._lux: float | None = None
         self._lux_at = 0.0
+        self._allowed = True
 
     def reset(self) -> None:
         """A new connection: nothing is known until its first report."""
@@ -96,6 +115,22 @@ class CameraEvidence:
         """The service is gone, silent or broken. The fusion leaves the input out until the next healthy report."""
         self.reset()
         return Evidence(present=None, confidence=0.0, healthy=False, at=at)
+
+    def off(self, at: float) -> Evidence:
+        """The camera is switched off, by its switch or its off hours. That is "don't know", never "nobody": it is
+        blind as well, so the fusion leaves it out, and it forgets the last motion as blindness does."""
+        self._last_motion = None
+        self._calm_since = None
+        return Evidence(present=None, confidence=0.0, healthy=True, at=at, blind=True, off=True)
+
+    def allow(self, allowed: bool, at: float) -> Evidence | None:
+        """Takes whether the camera is allowed now (the switch is on and it is not in its off hours). Returns the
+        evidence that follows from the change: off evidence when it is not allowed, else the evidence for the latest
+        report, or None when there is no report yet (it was unhealthy and still is)."""
+        self._allowed = allowed
+        if not allowed:
+            return self.off(at)
+        return None if self._report is None else self.evidence(at)
 
     def report(self, report: VisionReport, at: float) -> Evidence:
         """The evidence for a report that arrived at `at`."""
@@ -120,7 +155,12 @@ class CameraEvidence:
         """What the camera says at `at`, from the latest report. Call it with the same report as time passes and a yes
         from motion becomes a no after `quiet_s`; the service reports every second, so that happens by itself."""
         report = self._report
-        if report is None or not report.healthy:
+        if report is None:
+            return self.unhealthy(at)
+        # Not allowed, or allowed but the service has not caught up with being told so: either way it can't be seeing.
+        if not self._allowed or not report.enabled:
+            return self.off(at)
+        if not report.healthy:
             return self.unhealthy(at)
         if report.blind or self._dark(at):
             self._last_motion = None
@@ -163,8 +203,15 @@ class CameraInput:
     says so, once, as it also says once when it comes back. A line that isn't a report closes the connection, because a
     peer that says nonsense can't be believed about anything else.
 
+    The camera is allowed while the switch is on (`set_switch`, on by default) and `wall_clock()` (the Pi's local time)
+    is not inside `off_hours`. `set_switch` only records the wish, under the lock, and may be called from any thread at
+    any time, before `start` as well, so it never blocks the caller (the MQTT thread). The thread looks at it every
+    `poll`, and when "allowed" differs from what the service was last told it sends the new `enabled` message and hands
+    in fresh evidence, so every use of the socket stays on the one thread. A new connection is sent the settings and
+    then `enabled`, in one write.
+
     `silence` is how long without the service connecting, or without a report, makes the input unhealthy; `poll` is how
-    often the thread looks at the time. Both are there for tests.
+    often the thread looks at the time. Both are there for tests, as is `wall_clock`.
     """
 
     def __init__(
@@ -177,6 +224,8 @@ class CameraInput:
         *,
         silence: float = SILENCE_SECONDS,
         poll: float = POLL_S,
+        off_hours: OffHours | None = None,
+        wall_clock: Callable[[], datetime] = datetime.now,
     ) -> None:
         self._id = input_id
         self._settings = settings
@@ -185,6 +234,16 @@ class CameraInput:
         self._group = socket_group
         self._silence = silence
         self._poll = poll
+        self._off_hours = off_hours
+        self._wall_clock = wall_clock
+        # The switch, which `set_switch` sets from any thread, under the lock. On until something says otherwise.
+        self._switch = True
+        # Used by the thread only, once it runs: what the service was last told (None: nothing, on this connection),
+        # what the evidence has been told, and what was last logged, so a change is one line.
+        self._sent: bool | None = None
+        self._evidence_allowed = True
+        self._logged_switch = True
+        self._logged_in_hours = False
         # `_evidence` is used by the thread and by `note_lux` (the agent's light worker), so its lock guards it. The
         # evidence is handed in outside the lock.
         self._lock = threading.Lock()
@@ -212,6 +271,10 @@ class CameraInput:
         self._on_evidence = on_evidence
         self._problem = None
         self._started_at = self._clock()
+        self._sent = None
+        self._evidence_allowed = True
+        self._logged_switch = True
+        self._logged_in_hours = False
         with self._lock:
             self._evidence = CameraEvidence(self._settings.dark_lux)
         self._stopping = threading.Event()
@@ -232,6 +295,12 @@ class CameraInput:
             _close(listener)
             with contextlib.suppress(OSError):
                 os.unlink(self._path)
+
+    def set_switch(self, on: bool) -> None:
+        """The camera switch. It only records the wish: the thread acts on it within `poll` seconds, so this never
+        blocks and is safe from any thread. Before `start` it sets the value the input starts with."""
+        with self._lock:
+            self._switch = on
 
     def note_lux(self, lux: float, at: float) -> None:
         """The room's light, from the agent's light sensor, so a camera in a dark room counts as blind (`dark_lux`).
@@ -309,20 +378,76 @@ class CameraInput:
             return
         # A newer connection replaces an older one: the service has restarted, and the old one is dead or about to be.
         self._close_connection()
+        allowed = self._allowed()
         try:
             conn.settimeout(SEND_TIMEOUT_S)
-            conn.sendall(encode_settings(self._settings))
+            # The service opens nothing until it has been told it may, so the answer goes with the settings.
+            conn.sendall(encode_settings(self._settings) + encode_enabled(allowed))
         except (OSError, ProtocolError) as error:
             _close(conn)
             self._lost(f"the vision service went away as it connected: {error}")
             return
         conn.settimeout(None)
         self._conn = conn
+        self._sent = allowed
         self._reader = LineReader()
-        self._last_report_at = self._clock()
+        now = self._clock()
+        self._last_report_at = now
+        self._evidence_allowed = allowed
         with self._lock:
             self._evidence.reset()
+            # A camera that is switched off is known to be so as soon as the service is there, with no report needed.
+            evidence = self._evidence.allow(allowed, now)
+        if allowed:
+            evidence = None
         logger.debug("Camera input %s: the vision service connected", self._id)
+        if evidence is not None:
+            self._report(evidence)
+
+    def _allowed(self) -> bool:
+        """Whether the camera may be on now: the switch is on and the time is not in the off hours."""
+        with self._lock:
+            switch = self._switch
+        return switch and not self._in_off_hours()
+
+    def _in_off_hours(self) -> bool:
+        return self._off_hours is not None and self._off_hours.contains(self._wall_clock())
+
+    def _sync(self) -> None:
+        """Looks at the switch and the clock, logs a change, and when "allowed" is not what the service was told, tells
+        it and hands in the evidence that follows. Only the thread calls it."""
+        with self._lock:
+            switch = self._switch
+        in_hours = self._in_off_hours()
+        if switch != self._logged_switch:
+            self._logged_switch = switch
+            logger.info("Camera input %s: switched %s", self._id, "on" if switch else "off")
+        if in_hours != self._logged_in_hours:
+            self._logged_in_hours = in_hours
+            if in_hours and self._off_hours is not None:
+                logger.info("Camera input %s: off for its off_hours (%s)", self._id, self._off_hours.describe())
+            else:
+                logger.info("Camera input %s: off_hours are over", self._id)
+        allowed = switch and not in_hours
+        evidence = None
+        if allowed != self._evidence_allowed:
+            # Known to the evidence even with no service, so that its next report is read the right way.
+            self._evidence_allowed = allowed
+            with self._lock:
+                evidence = self._evidence.allow(allowed, self._clock())
+        conn = self._conn
+        if conn is None or allowed == self._sent:
+            return
+        try:
+            conn.settimeout(SEND_TIMEOUT_S)
+            conn.sendall(encode_enabled(allowed))
+            conn.settimeout(None)
+        except OSError as error:
+            self._lost(f"the vision service went away: {error}")
+            return
+        self._sent = allowed
+        if evidence is not None:
+            self._report(evidence)
 
     def _read(self, conn: socket.socket) -> None:
         try:
@@ -419,6 +544,7 @@ class CameraInput:
                         self._accept(listener)
                     elif sock is self._conn:
                         self._read(sock)
+                self._sync()
                 self._check_silence(self._clock())
         except Exception:
             logger.exception("The camera input stopped unexpectedly")

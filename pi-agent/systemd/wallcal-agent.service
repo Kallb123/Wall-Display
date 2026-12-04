@@ -18,6 +18,11 @@ ProtectSystem=strict
 # screen "output" back end connects to it. Connecting to a Unix socket still works on a read-only mount.
 ProtectHome=read-only
 PrivateTmp=yes
+# /run/wallcal-agent holds the socket the camera's vision service connects to (wallcal-vision.service). systemd makes
+# it for the agent's user and removes it when the service stops, and it stays writable under ProtectSystem=strict.
+# 0755 so the vision service can reach the socket inside; the socket's own mode and group say who may connect.
+RuntimeDirectory=wallcal-agent
+RuntimeDirectoryMode=0755
 
 [Install]
 WantedBy=multi-user.target

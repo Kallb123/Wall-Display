@@ -135,6 +135,31 @@ presence:
 #       off: [false, "OFF"]    # optional, these are the defaults
 #       stale_after_s: 600     # optional, 1 to 86400; default none, never stale
 
+# A USB webcam as an input (type camera): motion only for now, so it can trigger an arrival and hold presence on, but
+# never confirms one. Needs the vision service: sudo ./install.sh --vision. That service gets everything below from the
+# agent and never reads this file; frames never leave it. Only one camera input is allowed. The camera is blind, which
+# means unknown and never nobody, when the picture is darker than dark_luma on average, or, with sensors.light on, when
+# the room is darker than dark_lux. Motion counts as someone being there until 30 seconds after the last of it.
+# presence:
+#   inputs:
+#     - id: radar
+#       type: ld2420_uart
+#     - id: camera
+#       type: camera
+#       device: /dev/video0      # default /dev/video0; or a stable /dev/v4l/by-id/... path
+#       dark_luma: 25            # default 25, 0 to 255; below this mean brightness the camera is blind
+#       dark_lux: 3              # default 3, 0 to 100000; with sensors.light on, below this many lux it is blind too
+#       motion:
+#         fps: 5                 # default 5, 0.2 to 30; frames looked at a second while something moves
+#         idle_fps: 2            # default 2, 0.2 to fps; and after 10 seconds of stillness
+#         learn_rate: 0.05       # default 0.05, 0.001 to 1; how fast the background learns the scene
+#         min_area: 0.005        # default 0.005, 0 to 1; the share of the picture that must change...
+#         min_frames: 2          # default 2, 1 to 100; ...for this many frames in a row
+#         light_jump: 0.2        # default 0.2, 0.01 to 10; a jump in brightness bigger than this share is a light, not a person
+#         mask:                  # default none; areas to ignore (a window, a TV): at most 16 polygons of 3 to 64 points,
+#                                # each an [x, y] in fractions of the picture, 0,0 at the top left
+#           - [[0.70, 0.00], [1.00, 0.00], [1.00, 0.45], [0.70, 0.45]]
+
 # The ambient light sensor (a VEML7700 or a BH1750 on the I2C bus), used when sensors.light is true. The agent publishes
 # the room's brightness in lux to pi/illuminance, and the app's auto brightness policy can dim the display with it.
 # These are checked even while the sensor is off.

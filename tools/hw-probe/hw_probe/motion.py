@@ -1,7 +1,8 @@
 """Cheap motion detection for the camera probe, written to be lifted into the Pi agent unchanged.
 
-This is the "every frame" half of the presence camera (docs/presence-sensing-plan.md section 4.3). PR P.7 lifts it into
-`wallcal_agent/vision/motion.py`, so it imports nothing from `hw_probe`: only the standard library, numpy and OpenCV.
+This is the "every frame" half of the presence camera (docs/presence-sensing-plan.md section 4.3). PR P.7 has lifted it
+into `wallcal_agent/vision/motion.py` (the probe keeps this copy), so it imports nothing from `hw_probe`: only the
+standard library, numpy and OpenCV.
 Both are imported when the module is, because every function needs them; callers that must work without them import this
 module lazily.
 

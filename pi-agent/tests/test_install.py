@@ -10,6 +10,7 @@ import pytest
 PI_AGENT = Path(__file__).resolve().parents[1]
 INSTALL = PI_AGENT / "install.sh"
 UNIT_SOURCE = PI_AGENT / "systemd" / "wallcal-agent.service"
+VISION_UNIT_SOURCE = PI_AGENT / "systemd" / "wallcal-vision.service"
 CONFIG_SOURCE = PI_AGENT / "config.example.yaml"
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
@@ -29,6 +30,12 @@ def test_help_prints_usage() -> None:
     assert "Usage:" in result.stdout
     assert "install.sh" in result.stdout
     assert "--target" not in result.stdout  # the test hook stays hidden
+
+
+def test_help_mentions_the_vision_option() -> None:
+    result = run_install("--help")
+    assert result.returncode == 0
+    assert "--vision" in result.stdout
 
 
 def test_unknown_option_is_a_usage_error() -> None:
@@ -184,3 +191,60 @@ def test_the_unit_lets_the_service_reach_the_kiosks_wayland_socket() -> None:
     # "yes" would hide /run/user, where the socket is.
     assert re.search(r"^ProtectHome=read-only$", unit, re.MULTILINE)
     assert not re.search(r"^ProtectHome=yes", unit, re.MULTILINE)
+
+
+def test_the_vision_unit_is_installed_only_with_the_vision_option(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    assert install_into(plain).returncode == 0
+    assert not (plain / "etc/systemd/system/wallcal-vision.service").exists()
+    # Without --vision the summary points at it, for someone who wants the camera.
+    assert "--vision" in install_into(plain).stdout
+
+    camera = tmp_path / "camera"
+    result = run_install("--vision", "--target", str(camera))
+    assert result.returncode == 0, result.stderr
+    unit = camera / "etc/systemd/system/wallcal-vision.service"
+    assert unit.read_text() == VISION_UNIT_SOURCE.read_text()
+    assert unit.stat().st_mode & 0o777 == 0o644
+    assert (camera / "etc/systemd/system/wallcal-agent.service").read_text() == UNIT_SOURCE.read_text()
+    assert "journalctl -u wallcal-vision" in result.stdout
+    # Still only the target is touched.
+    assert {path.relative_to(camera).parts[0] for path in camera.rglob("*")} == {"etc"}
+
+
+def test_the_installer_gives_the_vision_service_its_own_user_and_the_extra() -> None:
+    script = INSTALL.read_text()
+
+    assert re.search(r"^VISION_USER=wallcal-vision$", script, re.MULTILINE)
+    assert re.search(r'pip" install --upgrade "\$\{SRC_DIR\}\[vision\]"', script)
+    # The agent joins the vision group so it can give the socket that group.
+    assert re.search(r'usermod -aG "\$VISION_USER" "\$SERVICE_USER"', script)
+
+
+def test_the_vision_unit_is_sandboxed_and_has_no_network() -> None:
+    unit = VISION_UNIT_SOURCE.read_text()
+
+    for line in (
+        "User=wallcal-vision",
+        "SupplementaryGroups=video",
+        "ExecStart=/opt/wallcal-agent/venv/bin/wallcal-vision",
+        "PrivateNetwork=yes",
+        "IPAddressDeny=any",
+        "RestrictAddressFamilies=AF_UNIX",
+        "DevicePolicy=closed",
+        "DeviceAllow=char-video4linux rw",
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+    ):
+        assert re.search(rf"^{re.escape(line)}$", unit, re.MULTILINE), line
+    for key in ("CPUQuota", "Nice", "MemoryMax"):
+        assert re.search(rf"^{key}=\S+$", unit, re.MULTILINE), key
+    # It is given its settings by the agent, so it must not be pointed at the config file.
+    assert "--config" not in unit
+    assert "/etc/wallcal-agent" not in unit
+
+
+def test_the_agent_unit_has_the_runtime_directory_the_socket_lives_in() -> None:
+    unit = UNIT_SOURCE.read_text()
+
+    assert re.search(r"^RuntimeDirectory=wallcal-agent$", unit, re.MULTILINE)

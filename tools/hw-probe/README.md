@@ -339,7 +339,7 @@ That is twelve hours of readings every second, saved as they are taken, so the f
 ./hw-probe camera --model ~/models/yolov8n-320.onnx --with-render
 ```
 
-Measures what the presence camera (see [docs/presence-sensing-plan.md](../../docs/presence-sensing-plan.md) section 4) would cost on this Pi, and whether its motion detector copes with your room. It uses the motion detector and the person detector helpers in `hw_probe/motion.py` and `hw_probe/detector.py`, which PRs P.7 and P.9 lift into the agent, so the numbers are the agent's own. It needs nothing from `pi-agent/src`.
+Measures what the presence camera (see [docs/presence-sensing-plan.md](../../docs/presence-sensing-plan.md) section 4) would cost on this Pi, and whether its motion detector copes with your room. It uses the motion detector and the person detector helpers in `hw_probe/motion.py` and `hw_probe/detector.py`, which PRs P.7 and P.9 lift into the agent (P.7 has: the motion detector is now `wallcal_agent/vision/motion.py`, and the probe keeps its own copy), so the numbers are the agent's own. It needs nothing from `pi-agent/src`.
 
 **Set-up.** Plug in a UVC webcam and put your user in the `video` group (`sudo adduser $USER video`, then log in again). Install the tools from apt:
 

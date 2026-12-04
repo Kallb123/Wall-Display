@@ -9,7 +9,7 @@ What it does so far:
 - Publishes the CPU temperature and uptime every minute.
 - Turns the panel on and off when the app asks (`pi/screen/set`), and publishes what the panel is doing (`pi/screen/state`). See [Screen power](#screen-power).
 - Reads a push button on a GPIO pin, tells single, double and long presses apart, and publishes each one to `pi/button`. See [Button](#button).
-- Reads an LD2410 or LD2420 mmWave sensor, from a GPIO pin or its serial data, and can add other sensors (a door sensor on a pin, a Zigbee PIR through MQTT). It publishes whether someone is there to `pi/presence` (retained). See [Presence](#presence).
+- Reads an LD2410 or LD2420 mmWave sensor, from a GPIO pin or its serial data, and can add other sensors (a door sensor on a pin, a Zigbee PIR through MQTT), or watches for movement with a USB camera. It publishes whether someone is there to `pi/presence` (retained). See [Presence](#presence).
 - Reads a VEML7700 or BH1750 ambient light sensor over I²C and publishes the room's brightness in lux to `pi/illuminance`, when it changes meaningfully and at least every 30 seconds. See [Light sensor](#light-sensor).
 - If the app goes away, turns the screen off when nobody is there and on again when someone comes, until the app is back. See [Offline fallback](#offline-fallback).
 
@@ -32,6 +32,8 @@ sudo systemctl restart wallcal-agent
 3. Installs the agent into a venv at `/opt/wallcal-agent/venv`. The venv can see the system's Python packages, because `python3-lgpio` only comes from apt. An older venv made without that is switched over.
 4. Copies `config.example.yaml` to `/etc/wallcal-agent/config.yaml`, only if there is no config yet. The file is `0640`, owned by `root:wallcal-agent`, because it holds the MQTT password.
 5. Installs `wallcal-agent.service`, enables it, and restarts it.
+
+For a camera as a presence input, run it with `--vision`: `sudo ./wall-display/pi-agent/install.sh --vision`. It then also adds the `[vision]` extra (numpy and OpenCV, which are large) to the venv, creates a `wallcal-vision` system user (in `video`), adds `wallcal-agent` to the `wallcal-vision` group, and installs, enables and restarts `wallcal-vision.service`. Without `--vision` none of that is touched. See [Camera](#camera).
 
 The first run does not start the service, because the example config doesn't point at your broker. Edit the config, then restart it. Running `install.sh` again is safe: it upgrades the agent, keeps your config and restarts the service. To pick up a new version, pull the repo and run it again.
 
@@ -323,7 +325,7 @@ By default (`mode: any`) someone is there if **any** input says so, and nobody i
 - `hold`: while it says someone is there, presence stays on.
 - `veto`: it can end presence early (below). It is never a default.
 
-A `gpio`, `ld2410_uart`, `ld2420_uart` or `mqtt` input is `trigger` and `hold` unless you say otherwise. The camera input, which comes in a later release, will be `trigger`, `confirm` and `hold`, and a camera that has only seen movement will be able to trigger but never to confirm or hold. Until then, give the input that should confirm `roles: [confirm, hold]`, or `[trigger, confirm, hold]` for one that can do all three. With several inputs, `confirm` needs one input with each of `trigger`, `confirm` and `hold` among them, and the config check says which is missing.
+A `gpio`, `ld2410_uart`, `ld2420_uart` or `mqtt` input is `trigger` and `hold` unless you say otherwise. A `camera` input is `trigger` and `hold` for now, because it only sees movement (see [Camera](#camera)); its person check, in a later release, will add `confirm`. Give the input that should confirm `roles: [confirm, hold]`, or `[trigger, confirm, hold]` for one that can do all three. With several inputs, `confirm` needs one input with each of `trigger`, `confirm` and `hold` among them, and the config check says which is missing.
 
 The rules:
 
@@ -351,7 +353,7 @@ Some set-ups that are possible today:
 | A radar and a Zigbee PIR via `mqtt` | `any` | Someone is there if either says so. See [MQTT input](#mqtt-input). |
 | Sensors of different quality | `score` | Set each `weight`, and keep `on_score` above any one weak input. |
 
-The camera input comes later; the best fit for `confirm`, a radar plus a camera's person check, will arrive with it.
+The camera input is motion only so far; the best fit for `confirm`, a radar plus a camera's person check, will come with its person detection. See [Camera](#camera).
 
 #### MQTT input
 
@@ -391,14 +393,61 @@ Only a message that says yes or no counts as hearing from the sensor. An empty p
 
 The input's own state is in `pi/presence/<id>` and in the detail, like any input's.
 
+### Camera
+
+A USB webcam can be a presence input of type `camera`. For now it only watches for **movement**: it cannot tell a person from a curtain, so it is a trigger and a hold, never a confirmation, and person detection comes in a later release. It is mostly useful in `any` mode, or in `confirm` mode as the thing that starts an arrival for a radar to agree with.
+
+Install with `sudo ./install.sh --vision` (see [Install on the Pi](#install-on-the-pi)), then add the input and restart the agent. Only one camera input is allowed. Every key but `id` and `type` is optional, and these are the defaults:
+
+```yaml
+presence:
+  inputs:
+    - id: camera
+      type: camera
+      device: /dev/video0      # or a stable /dev/v4l/by-id/... path
+      dark_luma: 25            # 0-255; below this mean brightness the camera is blind
+      dark_lux: 3              # with sensors.light on: below this many lux it is blind too
+      motion:
+        fps: 5                 # frames looked at a second while something moves
+        idle_fps: 2            # ...and after 10 seconds of stillness (at most fps)
+        learn_rate: 0.05       # how fast the background learns the scene
+        min_area: 0.005        # the share of the picture that must change...
+        min_frames: 2          # ...for this many frames in a row
+        light_jump: 0.2        # a jump in brightness bigger than this share is a light, not a person
+        mask:                  # areas to ignore, in fractions of the picture (0,0 is the top left)
+          - [[0.70, 0.00], [1.00, 0.00], [1.00, 0.45], [0.70, 0.45]]
+```
+
+The mask is a list of polygons (up to 16, of 3 to 64 points) for things that move or flicker on their own: a window with trees outside, a TV, a fish tank. It is empty by default; the one above is only a sample. To find a good one, run `hw-probe camera --snapshot FILE --mask "0.7,0 1,0 1,0.45 0.7,0.45"` (see [tools/hw-probe](../tools/hw-probe/README.md)), which saves a frame with the mask drawn on it, and move the corners until the right things are covered.
+
+**What it says.**
+
+- **Movement** counts as someone being there, at a modest confidence, and in `confirm` mode it is a trigger only, so a curtain alone doesn't wake the screen unless something else agrees (or nothing can confirm and `unconfirmable` is `trust_trigger`).
+- Presence stays on until 30 seconds after the last movement, because a person sitting still doesn't move. Only then does the camera say nobody is there.
+- **Blind is unknown, never nobody.** The camera is blind when the picture is darker than `dark_luma`, or, with `sensors.light` on, when the room's latest reading is under `dark_lux`, and for a while after the lights come on, which fools any motion detector. A blind camera, one that is failing, and one just started that hasn't yet seen 30 seconds of stillness all say nothing: the other inputs decide, and a dark room never turns the screen off by itself.
+- It has failed (the same "unknown") if the vision service isn't running, drops off, or sends nothing for 10 seconds. The agent warns once in its log, such as `Camera input camera: the vision service has not connected; is wallcal-vision running? (install.sh --vision)`.
+
+The detail's entry for the input has `motion`, the share of the picture that is changing (three decimal places, or `null` when it has no reading).
+
+**The two services.** The picture is looked at by a separate service, `wallcal-vision`, so it can be sandboxed. It runs as its own user, with no network at all (`PrivateNetwork`, `IPAddressDeny=any`), a read-only filesystem, access to video devices and nothing else in `/dev`, a lower priority (`Nice=10`) and limits of 60% of one core (`CPUQuota`) and 300 MB (`MemoryMax`). The agent listens on a Unix socket, `/run/wallcal-agent/vision.sock`, which is given the `wallcal-vision` group and mode `0660` so that only that service can connect. The service connects, is sent the camera's settings (so it never reads the config file, which has the MQTT password), and then reports a few numbers once a second, or at once when something changes: whether the camera works, whether it is blind, whether it sees movement, and the picture's brightness. If the agent restarts the service reconnects within a couple of seconds.
+
+**Frames never leave the vision service's process.** Each is shrunk, reduced to a few numbers and forgotten. None is saved, logged, sent over the socket or published, and the service has no network to send one over. A change to the config takes effect when the agent restarts.
+
+```sh
+journalctl -u wallcal-vision -f
+systemctl status wallcal-vision
+```
+
+The log says which camera mode it got (such as `YUYV 320x240`) and why it can't open one (no device, in use by another program, no frames).
+
 ### Distance and detail
 
 Besides `pi/presence`, the agent publishes two more topics, which are not retained, so a late subscriber never reads an old value as current.
 
 - `pi/presence/distance` is the distance in metres to the nearest person, with two decimal places (`2.10`), or empty when nobody is in a zone. It is only published when an input is `ld2420_uart`, and takes the smallest distance among those inputs that are working and have one. It is sent when it goes between empty and a number, or moves by at least `presence.distance_report_m` (0.1 by default) from the last one sent, and at most once a second. Set it higher to send less often, lower to follow a person more closely.
-- `pi/presence/detail` is JSON that says why the answer is what it is: the fused `state`, the `mode`, a `reason` (the same sentence the log uses, or `no reading yet`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each input with `present`, `healthy`, `blind` and `ghosts`, and `distance_m` for an LD2420. It is published whenever one of those changes except a distance, at most once a second, and at least every 30 seconds. It is there whenever `sensors.presence` is on, even with one input.
+- `pi/presence/detail` is JSON that says why the answer is what it is: the fused `state`, the `mode`, a `reason` (the same sentence the log uses, or `no reading yet`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each input with `present`, `healthy`, `blind` and `ghosts`, and `distance_m` for an LD2420 and `motion` for a camera. It is published whenever one of those changes except a distance, at most once a second, and at least every 30 seconds. It is there whenever `sensors.presence` is on, even with one input.
 
-With more than one input there is also `pi/presence/<id>` for each one, retained, with `ON`, `OFF` or empty. That is the input's own answer. It is empty when the input has no reading yet, has failed or is blind, and Home Assistant shows it as unknown. A person count for a camera input, `pi/presence/people`, is in the contract but is only published once there is a camera input (coming later).
+With more than one input there is also `pi/presence/<id>` for each one, retained, with `ON`, `OFF` or empty. That is the input's own answer. It is empty when the input has no reading yet, has failed or is blind, and Home Assistant shows it as unknown. A person count for a camera input, `pi/presence/people`, is in the contract but is only published once the camera can detect people (coming later).
 
 Nothing is published while the broker is away. After a reconnect the agent sends the current values again, within the one-second limit.
 
@@ -484,10 +533,10 @@ Everything is under `wallcal/<display id>/`, as text. The contract has the schem
 | `pi/screen/state` | yes | `on` or `off`: what the panel is doing, as far as the agent can tell. Left out when it can't tell. |
 | `pi/button` | no | `single`, `double` or `long`: one message for each press of the button, only when `sensors.button` is on. Not retained, so a press is never replayed to someone who connects later. |
 | `pi/presence` | yes | `ON` when the mmWave sensor sees someone, `OFF` when it doesn't, only when `sensors.presence` is on. Published on every confirmed change and on every connect, and retained, because it is a state: a subscriber that connects later learns it at once. |
-| `pi/presence/detail` | no | JSON with the fused state, mode, reason, `failed` and each input's `present`, `healthy`, `blind`, `ghosts` and (LD2420) `distance_m`, only when `sensors.presence` is on. See [Distance and detail](#distance-and-detail). |
+| `pi/presence/detail` | no | JSON with the fused state, mode, reason, `failed` and each input's `present`, `healthy`, `blind`, `ghosts` and, for some inputs, `distance_m` (LD2420) and `motion` (camera), only when `sensors.presence` is on. See [Distance and detail](#distance-and-detail). |
 | `pi/presence/distance` | no | Metres to the nearest person with two decimal places, such as `2.10`, or empty when nobody is in a zone. Only with an `ld2420_uart` input. |
 | `pi/presence/<id>` | yes | `ON`, `OFF` or empty (unknown) for one input, only with more than one input. `<id>` is the input's `id`. |
-| `pi/presence/people` | no | In the contract, not published yet: a camera input will send the number of people it sees. |
+| `pi/presence/people` | no | In the contract, not published yet: a camera input will send the number of people it sees once it can detect them. |
 | `pi/illuminance` | no | The room's light in lux, at most two decimal places such as `12.5`, only when `sensors.light` is on. Published when it changes meaningfully and at least every `light.report_seconds`. Not retained: a stale reading is worse than none. |
 
 It subscribes to `pi/screen/set` (QoS 1), which the app publishes retained, `on` or `off`. See [Screen power](#screen-power). When the offline fallback is in use it also subscribes to the app's own `availability` (QoS 1), which the app publishes retained, `online` or `offline`, and which the agent only reads. See [Offline fallback](#offline-fallback).

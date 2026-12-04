@@ -1,0 +1,429 @@
+"""A presence input that listens to `wallcal-vision`, the separate service that watches the camera.
+
+The camera is read by its own process, as its own user, in a sandbox with no network (see vision/protocol.py for what
+the two say to each other, and docs/presence-sensing-plan.md section 4 for why). This module is the agent's end of the
+socket, and it needs neither numpy nor OpenCV: the service sends numbers, never a frame, and a frame is not something
+this module could even hold.
+
+It is in two parts, like `mqtt_input.py` and the fusion. `CameraEvidence` is pure and is told the time: it turns the
+service's reports, the room's light and silence into the `Evidence` the fusion takes. `CameraInput` is the socket and
+its one thread, and it implements `fusion.EvidenceInput`.
+
+What motion alone can say is little, and the fusion knows it (`Evidence.motion_only`: it can start an arrival but never
+confirm one or keep presence on), so this module only has to be honest about it:
+
+- Something moving is a yes from motion alone, 0.4 sure.
+- Nothing moving is *not* a no for a while. A person sitting still reads a book. So for `QUIET_S` after the last motion
+  the answer stays a (motion only) yes, and only then does it become a no. Person detection (a later PR) is what will
+  see someone who sits still.
+- A camera that can't see (too dark by its own brightness, or by the light sensor, which sees a dark room sooner) is
+  blind: "don't know", never "nobody". So is one that has just connected, or has just come out of the dark, until it
+  has watched `QUIET_S` of a lit room and seen nothing move.
+- A service that is not there, has hung up, has stopped reporting or says its camera is broken is unhealthy, which the
+  fusion leaves out of the answer: a dead camera must never read as an empty room.
+"""
+
+import contextlib
+import logging
+import os
+import select
+import socket
+import stat
+import threading
+from collections.abc import Callable
+
+from .fusion import Evidence
+from .hardware import PresenceError
+from .vision.protocol import (
+    SILENCE_SECONDS,
+    SOCKET_GROUP,
+    SOCKET_PATH,
+    CameraSettings,
+    LineReader,
+    ProtocolError,
+    VisionReport,
+    decode_report,
+    encode_settings,
+)
+
+logger = logging.getLogger(__name__)
+
+# How long after the last motion, or after being able to see again, a still room has to be before it counts as nobody
+# there. Seconds. The person detector (a later PR) will tie this to twice its own interval, because someone sitting
+# still is found by that and not by motion.
+QUIET_S = 30.0
+# How sure a yes from motion alone is. The most the fusion will take from it anyway.
+MOTION_CONFIDENCE = 0.4
+# A light reading older than this says nothing about the room now, and is ignored. Seconds.
+LUX_MAX_AGE_S = 300.0
+# How often the thread looks up from the socket to check the time and whether it is to stop. Seconds.
+POLL_S = 0.2
+# How long the join in `stop` waits for the thread. Seconds.
+STOP_TIMEOUT = 2.0
+# The most one read takes from the socket, in bytes.
+READ_SIZE = 4096
+# How long sending the settings may take before the connection is dropped. They are a few kilobytes at most. Seconds.
+SEND_TIMEOUT_S = 2.0
+
+
+class CameraEvidence:
+    """Turns what the vision service says into evidence. Pure: every call is told the time (seconds, monotonic), and
+    the answer depends on nothing else, so a test can play any sequence with exact times.
+
+    It remembers the latest report, when something last moved, when the room was last seen lit and still (healthy and
+    not blind), and the latest light reading, which it needs only for `dark_lux`. Everything that makes the camera
+    unable to say anything (blind, unhealthy, a new connection) forgets the last motion: a movement from before the
+    dark is not a reason to think someone is there after it.
+    """
+
+    def __init__(self, dark_lux: float, quiet_s: float = QUIET_S) -> None:
+        self._dark_lux = dark_lux
+        self._quiet_s = quiet_s
+        self._report: VisionReport | None = None
+        self._last_motion: float | None = None
+        # When the camera started to see (healthy, not blind), for a camera that has seen no motion yet.
+        self._calm_since: float | None = None
+        self._lux: float | None = None
+        self._lux_at = 0.0
+
+    def reset(self) -> None:
+        """A new connection: nothing is known until its first report."""
+        self._report = None
+        self._last_motion = None
+        self._calm_since = None
+
+    def unhealthy(self, at: float) -> Evidence:
+        """The service is gone, silent or broken. The fusion leaves the input out until the next healthy report."""
+        self.reset()
+        return Evidence(present=None, confidence=0.0, healthy=False, at=at)
+
+    def report(self, report: VisionReport, at: float) -> Evidence:
+        """The evidence for a report that arrived at `at`."""
+        self._report = report
+        return self.evidence(at)
+
+    def note_lux(self, lux: float, at: float) -> Evidence | None:
+        """Takes a reading of the room's light. Returns evidence only when it changes whether the camera is blind,
+        and only once the camera has reported (before that there is nothing to change)."""
+        before = self._dark(at)
+        self._lux = lux
+        self._lux_at = at
+        if self._report is None or self._dark(at) == before:
+            return None
+        return self.evidence(at)
+
+    def _dark(self, at: float) -> bool:
+        """Whether the light sensor says the room is too dark for the camera: only a reading that is recent counts."""
+        return self._lux is not None and at - self._lux_at <= LUX_MAX_AGE_S and self._lux < self._dark_lux
+
+    def evidence(self, at: float) -> Evidence:
+        """What the camera says at `at`, from the latest report. Call it with the same report as time passes and a yes
+        from motion becomes a no after `quiet_s`; the service reports every second, so that happens by itself."""
+        report = self._report
+        if report is None or not report.healthy:
+            return self.unhealthy(at)
+        if report.blind or self._dark(at):
+            self._last_motion = None
+            self._calm_since = None
+            return Evidence(present=None, confidence=0.0, healthy=True, at=at, blind=True, motion=report.motion)
+        if report.moving:
+            self._last_motion = at
+            self._calm_since = at
+            return self._motion_yes(report, at)
+        if self._calm_since is None:
+            self._calm_since = at
+        if self._last_motion is not None:
+            if at - self._last_motion < self._quiet_s:
+                return self._motion_yes(report, at)
+            return Evidence(present=False, confidence=1.0, healthy=True, at=at, motion=report.motion)
+        # No motion seen since it could see: a no only once it has looked at a still room for long enough.
+        if at - self._calm_since >= self._quiet_s:
+            return Evidence(present=False, confidence=1.0, healthy=True, at=at, motion=report.motion)
+        return Evidence(present=None, confidence=0.0, healthy=True, at=at, motion=report.motion)
+
+    @staticmethod
+    def _motion_yes(report: VisionReport, at: float) -> Evidence:
+        return Evidence(
+            present=True, confidence=MOTION_CONFIDENCE, healthy=True, at=at, motion=report.motion, motion_only=True
+        )
+
+
+class CameraInput:
+    """The camera, as seen through `wallcal-vision`, as a fusion input. It implements `fusion.EvidenceInput`.
+
+    `start` listens on a Unix socket at `socket_path` (so the directory has to exist: systemd's
+    `RuntimeDirectory=wallcal-agent` makes it). A socket file left behind by a crash is removed first, but nothing
+    else is: a path that is not a socket is an error. The socket is made group-readable and writable and given to
+    `socket_group`, so the service, which is its own user in that group, may connect and nobody else. If that group
+    doesn't exist the socket is left as it is and the service may not be able to connect; if the agent may not give it
+    away (it is not in that group) that is a warning, once.
+
+    One thread does everything. It accepts the service (a newer connection replaces an older one: the service has
+    restarted), sends it the settings, reads its reports and turns each into evidence. When the service is not there it
+    says so, once, as it also says once when it comes back. A line that isn't a report closes the connection, because a
+    peer that says nonsense can't be believed about anything else.
+
+    `silence` is how long without the service connecting, or without a report, makes the input unhealthy; `poll` is how
+    often the thread looks at the time. Both are there for tests.
+    """
+
+    def __init__(
+        self,
+        input_id: str,
+        settings: CameraSettings,
+        clock: Callable[[], float],
+        socket_path: str = SOCKET_PATH,
+        socket_group: str = SOCKET_GROUP,
+        *,
+        silence: float = SILENCE_SECONDS,
+        poll: float = POLL_S,
+    ) -> None:
+        self._id = input_id
+        self._settings = settings
+        self._clock = clock
+        self._path = socket_path
+        self._group = socket_group
+        self._silence = silence
+        self._poll = poll
+        # `_evidence` is used by the thread and by `note_lux` (the agent's light worker), so its lock guards it. The
+        # evidence is handed in outside the lock.
+        self._lock = threading.Lock()
+        self._evidence = CameraEvidence(settings.dark_lux)
+        self._on_evidence: Callable[[Evidence], None] = lambda evidence: None
+        self._thread: threading.Thread | None = None
+        self._stopping = threading.Event()
+        self._listener: socket.socket | None = None
+        # Used by the thread only, once it runs.
+        self._conn: socket.socket | None = None
+        self._reader = LineReader()
+        self._started_at = 0.0
+        self._last_report_at = 0.0
+        # What is wrong, as it was last warned about, so it is a warning once and not every second. None: nothing.
+        self._problem: str | None = None
+
+    @property
+    def socket_path(self) -> str:
+        return self._path
+
+    def start(self, on_evidence: Callable[[Evidence], None]) -> None:
+        """Listens and starts the thread. Raises PresenceError if the socket can't be made."""
+        self.stop()
+        self._listener = self._listen()
+        self._on_evidence = on_evidence
+        self._problem = None
+        self._started_at = self._clock()
+        with self._lock:
+            self._evidence = CameraEvidence(self._settings.dark_lux)
+        self._stopping = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(self._stopping,), name="wallcal-camera", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stops the thread, closes the sockets and removes the socket file. Safe to call twice, or before `start`."""
+        self._stopping.set()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=STOP_TIMEOUT)
+            if thread.is_alive():
+                logger.debug("The camera input is still busy; not waiting for it")
+        self._close_connection()
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            _close(listener)
+            with contextlib.suppress(OSError):
+                os.unlink(self._path)
+
+    def note_lux(self, lux: float, at: float) -> None:
+        """The room's light, from the agent's light sensor, so a camera in a dark room counts as blind (`dark_lux`).
+        Called from the light worker's thread."""
+        with self._lock:
+            evidence = self._evidence.note_lux(lux, at)
+        if evidence is not None:
+            self._report(evidence)
+
+    # --- The socket ---
+
+    def _listen(self) -> socket.socket:
+        path = self._path
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise PresenceError(f"can't use {path}: {error.strerror or error}") from None
+        else:
+            # Only what a crash of ours could have left behind: never a file or a directory somebody else put there.
+            if not stat.S_ISSOCK(mode):
+                raise PresenceError(f"{path} exists and is not a socket")
+            try:
+                os.unlink(path)
+            except OSError as error:
+                raise PresenceError(f"can't remove the old socket {path}: {error.strerror or error}") from None
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            listener.bind(path)
+            os.chmod(path, 0o660)
+            self._give_to_group(path)
+            listener.listen(4)
+        except OSError as error:
+            _close(listener)
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            raise PresenceError(f"can't listen on {path}: {error.strerror or error}") from None
+        return listener
+
+    def _give_to_group(self, path: str) -> None:
+        try:
+            import grp
+
+            gid = grp.getgrnam(self._group).gr_gid
+        except (ImportError, KeyError):
+            logger.debug(
+                "Camera input %s: there is no group %s, so the socket keeps the agent's own", self._id, self._group
+            )
+            return
+        try:
+            os.chown(path, -1, gid)
+        except PermissionError:
+            logger.warning(
+                "Camera input %s: can't give the socket to the group %s, so the vision service may not be able to "
+                "connect (install.sh --vision puts the agent in that group)",
+                self._id,
+                self._group,
+            )
+        except OSError as error:
+            logger.warning("Camera input %s: can't give the socket to the group %s: %s", self._id, self._group, error)
+
+    def _close_connection(self) -> None:
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            _close(conn)
+
+    def _accept(self, listener: socket.socket) -> None:
+        try:
+            conn, _ = listener.accept()
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as error:
+            logger.debug("Camera input %s: accept failed: %s", self._id, error)
+            return
+        # A newer connection replaces an older one: the service has restarted, and the old one is dead or about to be.
+        self._close_connection()
+        try:
+            conn.settimeout(SEND_TIMEOUT_S)
+            conn.sendall(encode_settings(self._settings))
+        except (OSError, ProtocolError) as error:
+            _close(conn)
+            self._lost(f"the vision service went away as it connected: {error}")
+            return
+        conn.settimeout(None)
+        self._conn = conn
+        self._reader = LineReader()
+        self._last_report_at = self._clock()
+        with self._lock:
+            self._evidence.reset()
+        logger.debug("Camera input %s: the vision service connected", self._id)
+
+    def _read(self, conn: socket.socket) -> None:
+        try:
+            data = conn.recv(READ_SIZE)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as error:
+            self._lost(f"the vision service's connection failed: {error}")
+            return
+        if not data:
+            self._lost("the vision service hung up")
+            return
+        try:
+            lines = self._reader.feed(data)
+            reports = [decode_report(line) for line in lines]
+        except ProtocolError as error:
+            self._lost(f"the vision service sent something that is not a report ({error}); closing the connection")
+            return
+        for report in reports:
+            self._handle(report)
+
+    def _handle(self, report: VisionReport) -> None:
+        now = self._clock()
+        self._last_report_at = now
+        with self._lock:
+            evidence = self._evidence.report(report, now)
+        if report.healthy:
+            if self._problem is not None:
+                logger.info("Camera input %s: working again", self._id)
+                self._problem = None
+        else:
+            # The service says why, in its own words, which are not trusted as more than text for the log.
+            self._complain(f"the camera is not working: {report.error or 'no reason given'}")
+        self._report(evidence)
+
+    def _lost(self, text: str) -> None:
+        """The connection is over (or never worked). Unhealthy at once, with one warning."""
+        self._close_connection()
+        self._complain(text)
+        with self._lock:
+            evidence = self._evidence.unhealthy(self._clock())
+        self._report(evidence)
+
+    def _complain(self, text: str) -> None:
+        """A warning, but only when what is wrong is not what was last warned about."""
+        if text != self._problem:
+            self._problem = text
+            logger.warning("Camera input %s: %s", self._id, text)
+
+    def _check_silence(self, now: float) -> None:
+        """The service has not connected for a while after the start, or a connected one has stopped reporting."""
+        if self._conn is None:
+            if self._problem is None and now - self._started_at >= self._silence:
+                self._complain("the vision service has not connected; is wallcal-vision running? (install.sh --vision)")
+                self._hand_in_unhealthy(now)
+        elif now - self._last_report_at >= self._silence:
+            text = f"no report for {self._silence:g} s"
+            if self._problem != text:
+                self._complain(text)
+                self._hand_in_unhealthy(now)
+
+    def _hand_in_unhealthy(self, now: float) -> None:
+        with self._lock:
+            evidence = self._evidence.unhealthy(now)
+        self._report(evidence)
+
+    def _report(self, evidence: Evidence) -> None:
+        try:
+            self._on_evidence(evidence)
+        except Exception:
+            logger.exception("The camera evidence handler failed")
+
+    def _run(self, stop: threading.Event) -> None:
+        listener = self._listener
+        assert listener is not None
+        try:
+            while not stop.is_set():
+                waiting: list[socket.socket] = [listener]
+                conn = self._conn
+                if conn is not None:
+                    waiting.append(conn)
+                try:
+                    ready, _, _ = select.select(waiting, [], [], self._poll)
+                except (OSError, ValueError):
+                    # A socket was closed under it, which `stop` does.
+                    if stop.is_set():
+                        return
+                    self._lost("the vision service's connection failed")
+                    continue
+                for sock in ready:
+                    if stop.is_set():
+                        return
+                    if sock is listener:
+                        self._accept(listener)
+                    elif sock is self._conn:
+                        self._read(sock)
+                self._check_silence(self._clock())
+        except Exception:
+            logger.exception("The camera input stopped unexpectedly")
+
+
+def _close(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        sock.close()

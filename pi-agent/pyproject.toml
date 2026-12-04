@@ -23,9 +23,15 @@ dev = [
   "jsonschema>=4.21",
   "ruff==0.17.6",
 ]
+# The camera: only for `wallcal-vision`, installed by `install.sh --vision`. The agent never imports these.
+vision = [
+  "numpy>=1.24",
+  "opencv-python-headless>=4.8",
+]
 
 [project.scripts]
 wallcal-agent = "wallcal_agent.cli:main"
+wallcal-vision = "wallcal_agent.vision.service:main"
 
 # One place for the version: the package's __version__.
 [tool.hatch.version]

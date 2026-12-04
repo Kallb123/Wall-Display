@@ -781,3 +781,29 @@ def test_real_hardware_builds_nothing_for_an_mqtt_input() -> None:
 
     assert hardware.presence_inputs == {}
     assert hardware.presence is None
+
+
+def camera_inputs() -> PresenceConfig:
+    return PresenceConfig(inputs=(PresenceInputConfig(id="camera", type="camera"),))
+
+
+def test_a_fake_camera_input_is_a_fake_presence_that_sees_nobody() -> None:
+    config = make_config(sensors=SensorsConfig(presence=True), presence=camera_inputs())
+
+    hardware = build_hardware(fake=True, config=config)
+
+    assert isinstance(hardware.presence_inputs["camera"], FakePresence)
+
+
+def test_a_real_camera_input_is_built_but_not_opened_and_never_touches_the_camera() -> None:
+    from wallcal_agent.camera_input import CameraInput
+    from wallcal_agent.fusion import EvidenceInput
+
+    config = make_config(sensors=SensorsConfig(presence=True), presence=camera_inputs())
+
+    camera = build_hardware(fake=False, config=config).presence_inputs["camera"]
+
+    assert isinstance(camera, CameraInput)
+    assert isinstance(camera, EvidenceInput)
+    # Built, not opened: the socket is only made by `start`.
+    assert not Path(camera.socket_path).exists() or Path(camera.socket_path).is_socket()

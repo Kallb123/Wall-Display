@@ -310,3 +310,35 @@ def test_importing_topics_does_not_import_fusion() -> None:
 
     code = "import sys; import wallcal_agent.topics; sys.exit(1 if 'wallcal_agent.fusion' in sys.modules else 0)"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_a_detail_has_the_motion_of_a_camera_to_three_decimals_and_null_when_it_has_none() -> None:
+    fusion = PresenceFusion(
+        [FusionInput(id="camera", hold=0.0, type="camera"), FusionInput(id="pin", hold=0.0)],
+        FusionSettings(mode="any"),
+    )
+    fusion.update("camera", _ev(True, 1.0, motion=0.123456, motion_only=True))
+    fusion.update("pin", _ev(False, 1.0))
+    fusion.tick(1.0)
+    detail = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+    assert detail["inputs"]["camera"] == {
+        "present": True,
+        "healthy": True,
+        "blind": False,
+        "ghosts": 0,
+        "motion": 0.123,
+    }
+    assert "motion" not in detail["inputs"]["pin"]
+
+    fusion.update("camera", _ev(None, 2.0, healthy=False, motion=0.5))
+    fusion.tick(2.0)
+    failed = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+    assert failed["inputs"]["camera"]["motion"] is None
+
+
+def test_a_camera_that_has_not_reported_has_a_null_motion() -> None:
+    fusion = PresenceFusion([FusionInput(id="camera", hold=0.0, type="camera")])
+
+    detail = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+
+    assert detail["inputs"]["camera"]["motion"] is None

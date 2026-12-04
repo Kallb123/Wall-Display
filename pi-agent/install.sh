@@ -2,6 +2,8 @@
 # Installs the Wall Calendar Pi agent on a Raspberry Pi: a system user, a Python venv,
 # a config file and a systemd service. Run it with sudo on the Pi. See pi-agent/README.md.
 #
+# With --vision it also installs the camera's motion detection (wallcal-vision), a second, sandboxed service.
+#
 # Hidden test hook (not in --help): --target DIR prefixes every path with DIR and skips
 # everything that needs root or a real system (root check, apt, useradd, usermod, chown,
 # the venv and pip, systemctl).
@@ -14,18 +16,23 @@ VENV_DIR=/opt/wallcal-agent/venv
 CONFIG_DIR=/etc/wallcal-agent
 CONFIG_FILE=$CONFIG_DIR/config.yaml
 UNIT_FILE=/etc/systemd/system/wallcal-agent.service
+# The camera's vision service runs as its own user, so it can be sandboxed apart from the agent (which holds the MQTT
+# password). The socket the agent listens on is given this group, so the agent's user joins it.
+VISION_USER=wallcal-vision
+VISION_UNIT_FILE=/etc/systemd/system/wallcal-vision.service
 # Groups that give access to the hardware: the GPIO for the button and the presence sensor's OUT pin (gpio), the
 # serial port for the presence sensor's uart source (dialout), /dev/cec* (video) for the cec screen back end, and
 # /dev/i2c-* (i2c) for the light sensor. Only those that exist are used.
 DEVICE_GROUPS=(gpio i2c dialout video)
 
 TARGET=''
+VISION=0
 CONFIG_CREATED=0
 
 usage() {
   cat <<'EOF'
 Usage:
-  sudo ./install.sh
+  sudo ./install.sh [--vision]
   ./install.sh --help
 
 Installs the agent into /opt/wallcal-agent, creates /etc/wallcal-agent/config.yaml from
@@ -34,6 +41,11 @@ config.example.yaml if there is none, and enables the wallcal-agent service.
 The first run leaves the service stopped, because the config needs your MQTT details.
 Edit the file, then start it with 'sudo systemctl restart wallcal-agent'.
 Later runs upgrade the agent, keep your config and restart the service.
+
+--vision  also installs the camera's motion detection: OpenCV and numpy in the venv, a
+          wallcal-vision user and service, and the group that lets the agent talk to it.
+          Use it for a presence input of type camera. Without it nothing about the camera
+          is touched.
 EOF
 }
 
@@ -61,6 +73,7 @@ parse_args() {
   while (($#)); do
     case $1 in
       -h|--help) usage; exit 0 ;;
+      --vision) VISION=1; shift ;;
       --target)
         (($# >= 2)) || usage_error "$1 needs a value"
         TARGET=${2%/}
@@ -77,6 +90,9 @@ check_sources() {
   for f in pyproject.toml config.example.yaml systemd/wallcal-agent.service; do
     [[ -f $SRC_DIR/$f ]] || missing+=("$f")
   done
+  if ((VISION)) && [[ ! -f $SRC_DIR/systemd/wallcal-vision.service ]]; then
+    missing+=(systemd/wallcal-vision.service)
+  fi
   ((${#missing[@]} == 0)) || fail "missing ${missing[*]} in $SRC_DIR"
 }
 
@@ -126,6 +142,20 @@ create_user() {
   done
 }
 
+# The vision service's user is in video for the camera. The agent's user joins its group so the agent can give the
+# socket that group (chgrp needs the owner to be a member), and nobody else can connect to it.
+create_vision_user() {
+  step "Creating the $VISION_USER user"
+  in_target && return 0
+  if ! id -u "$VISION_USER" >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$VISION_USER"
+  fi
+  if getent group video >/dev/null; then
+    usermod -aG video "$VISION_USER"
+  fi
+  usermod -aG "$VISION_USER" "$SERVICE_USER"
+}
+
 # Lets a venv see the system's Python packages, by setting include-system-site-packages in its pyvenv.cfg. A venv
 # made by an earlier version of this script was made without that, and would not find python3-lgpio.
 enable_system_site_packages() {
@@ -143,7 +173,12 @@ install_agent() {
   in_target && return 0
   [[ -x $VENV_DIR/bin/python ]] || python3 -m venv --system-site-packages "$VENV_DIR"
   enable_system_site_packages "$VENV_DIR/pyvenv.cfg"
-  "$VENV_DIR/bin/pip" install --upgrade "$SRC_DIR"
+  # The [vision] extra is numpy and OpenCV, which are large, so only a camera set-up gets them.
+  if ((VISION)); then
+    "$VENV_DIR/bin/pip" install --upgrade "${SRC_DIR}[vision]"
+  else
+    "$VENV_DIR/bin/pip" install --upgrade "$SRC_DIR"
+  fi
 }
 
 # An existing config is never overwritten. Its owner and mode are still put right,
@@ -175,6 +210,18 @@ install_service() {
   run_system systemctl restart wallcal-agent
 }
 
+# Restarted after the agent, which listens on the socket. The agent is restarted by install_service (except on a first
+# run, when it isn't started yet), which is also what makes it pick up its new membership of the wallcal-vision group:
+# a running process doesn't see a group change until it restarts.
+install_vision_service() {
+  step "Installing the vision service"
+  install -D -m 0644 "$SRC_DIR/systemd/wallcal-vision.service" "$(path "$VISION_UNIT_FILE")"
+  run_system systemctl daemon-reload
+  run_system systemctl enable wallcal-vision
+  # With no camera input in the config there is nothing for it to do, but it retries quietly, so it is started anyway.
+  run_system systemctl restart wallcal-vision
+}
+
 print_summary() {
   if ((CONFIG_CREATED)); then
     cat <<EOF
@@ -197,6 +244,16 @@ Status: systemctl status wallcal-agent
 
 For the light sensor, switch I2C on first: sudo raspi-config, Interface Options, I2C.
 EOF
+  if ((VISION)); then
+    cat <<'EOF'
+
+Camera: wallcal-vision is installed and running. Add a presence input of type camera to
+the config (see the Camera section of pi-agent/README.md), then restart the agent.
+Logs: journalctl -u wallcal-vision -f
+EOF
+  else
+    printf '\nFor a camera as a presence input, run this again with --vision.\n'
+  fi
 }
 
 main() {
@@ -205,9 +262,11 @@ main() {
   warn_if_unexpected_system
   install_packages
   create_user
+  if ((VISION)); then create_vision_user; fi
   install_agent
   install_config
   install_service
+  if ((VISION)); then install_vision_service; fi
   print_summary
 }
 

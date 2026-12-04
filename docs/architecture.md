@@ -66,6 +66,7 @@ flowchart LR
 | MQTT broker | Home server or HA (Mosquitto add-on) | Message bus between app, Pi agent and HA |
 | Chromium kiosk | Pi | Renders `/display` fullscreen. Stateless. |
 | `pi-agent` | Pi, systemd service | Reads the button, presence and light sensors. Turns the screen on and off. Publishes to and subscribes from MQTT. |
+| `wallcal-vision` | Pi, systemd service (optional, `install.sh --vision`) | Watches a USB camera for movement for the agent's camera presence input. Sandboxed with no network, and reaches the agent only over a Unix socket. Frames never leave its process. |
 | Home Assistant | Existing | Dashboards, phone control, automations, and HA-native calendars |
 
 **Design rule:** the app on the server owns the state. The display, the phone, HA and the Pi agent send *commands* and receive *state*. None of them hold state of their own.
@@ -697,10 +698,10 @@ The base is `wallcal/<display_id>/`.
 | `…/special_day/state` | app → | today's special day name, or empty (retained) |
 | `…/pi/button` | pi → | `single` \| `double` \| `long` |
 | `…/pi/presence` | pi → | `ON` \| `OFF` (retained): whether someone is there. Published on every change the agent confirms and again on every connect, so the app learns the current state at once. |
-| `…/pi/presence/detail` | pi → | JSON, not retained: why the answer is what it is. `state` (`ON`, `OFF` or `null` before the first answer), `mode` (`any`, `confirm` or `score`), `reason` (a short sentence, such as `radar at 2.1 m, confirmed by camera: 1 person`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each configured input with its `present`, `healthy`, `blind` and `ghosts`, and its `distance_m` for an LD2420. Published when any of that changes except a distance, at most once a second, and at least every 30 seconds. |
+| `…/pi/presence/detail` | pi → | JSON, not retained: why the answer is what it is. `state` (`ON`, `OFF` or `null` before the first answer), `mode` (`any`, `confirm` or `score`), `reason` (a short sentence, such as `radar at 2.1 m, confirmed by camera: 1 person`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each configured input with its `present`, `healthy`, `blind` and `ghosts`, and its `distance_m` for an LD2420 or `motion` for a camera. Published when any of that changes except a distance, at most once a second, and at least every 30 seconds. |
 | `…/pi/presence/distance` | pi → | metres to the nearest person, with two decimal places, such as `2.10`, or empty when nobody is in a zone. Only with an LD2420 input. Published when it goes between empty and a number, or moves by at least `presence.distance_report_m` (0.1 by default), at most once a second. Not retained. |
 | `…/pi/presence/<input id>` | pi → | `ON` \| `OFF` (retained): that one input's own answer, or empty when it has none (no reading yet, failed or blind). Only with more than one presence input. The ids `detail`, `distance` and `people` can't be used for an input. |
-| `…/pi/presence/people` | pi → | the number of people a camera input sees, a whole number. In the contract, but only published once there is a camera input (coming later). Not retained. |
+| `…/pi/presence/people` | pi → | the number of people a camera input sees, a whole number. In the contract, but only published once a camera input can detect people (coming later). Not retained. |
 | `…/pi/illuminance` | pi → | lux, as a number with at most two decimal places, such as `12.5`. Published when the reading changes meaningfully, and otherwise at least every `report_seconds` (30 by default), so a subscriber is never more than that out of date. Not retained, because a stale reading is worse than none. |
 | `…/pi/cpu_temperature` | pi → | the Pi's CPU temperature in °C, to one decimal place, such as `48.3`. Published every minute (diagnostics interval); not published where it can't be read. |
 | `…/pi/uptime` | pi → | seconds since the Pi booted, a whole number. Published every diagnostics interval. |

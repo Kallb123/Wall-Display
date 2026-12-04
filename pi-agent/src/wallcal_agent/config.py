@@ -17,6 +17,23 @@ import yaml
 from . import discovery, topics
 from .fusion import DEFAULT_DECAY_S, DEFAULT_ROLES, FUSION_MODES, ROLES, UNCONFIRMABLE
 from .mqtt_input import MqttValue, values_match
+from .vision.protocol import (
+    DARK_LUMA_RANGE,
+    DARK_LUX_RANGE,
+    FPS_RANGE,
+    LEARN_RATE_RANGE,
+    LIGHT_JUMP_RANGE,
+    MAX_DEVICE_LENGTH,
+    MAX_MASK_POLYGONS,
+    MAX_POLYGON_POINTS,
+    MIN_AREA_RANGE,
+    MIN_FRAMES_RANGE,
+    CameraMotion,
+    CameraSettings,
+    Polygon,
+    ProtocolError,
+    check_settings,
+)
 
 DEFAULT_CONFIG_PATH = Path("/etc/wallcal-agent/config.yaml")
 
@@ -38,13 +55,16 @@ MIN_SCREEN_POLL_SECONDS = 5
 PRESENCE_SOURCES = ("gpio", "uart")
 # The speeds the LD2410 can be set to. 256000 is how it leaves the factory.
 UART_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 256000, 460800)
-# The kinds of input `presence.inputs` can list. `mqtt` reads another sensor's topic. The camera comes later.
-PRESENCE_INPUT_TYPES = ("gpio", "ld2410_uart", "ld2420_uart", "mqtt")
+# The kinds of input `presence.inputs` can list. `mqtt` reads another sensor's topic, and `camera` is the camera, which
+# the separate `wallcal-vision` service watches (there can be only one, because there is one socket to it).
+PRESENCE_INPUT_TYPES = ("gpio", "ld2410_uart", "ld2420_uart", "mqtt", "camera")
 # Limits on an `mqtt` input's settings. A topic can be 65535 bytes in MQTT, but nothing a sensor publishes is near this.
 MAX_MQTT_TOPIC_LENGTH = 256
 MAX_MQTT_JSON_PATH_KEYS = 8
 MAX_MQTT_VALUES = 16
 MAX_MQTT_VALUE_LENGTH = 64
+# The most a camera's device path may be, as the vision protocol has it.
+MAX_CAMERA_DEVICE_LENGTH = MAX_DEVICE_LENGTH
 MIN_MQTT_STALE_AFTER_S = 1
 MAX_MQTT_STALE_AFTER_S = 86400
 # The LD2420 has 16 distance gates of 0.7 m each, so it sees out to 11.2 m. These are the same numbers as GATES and
@@ -232,6 +252,8 @@ class PresenceInputConfig:
     ld2420: Ld2420Config = field(default_factory=Ld2420Config)
     # Used by the mqtt type.
     mqtt: MqttInputConfig = field(default_factory=MqttInputConfig)
+    # Used by the camera type. The same object goes to `wallcal-vision` over its socket.
+    camera: CameraSettings = field(default_factory=CameraSettings)
     # What this input does in `confirm` mode, from ROLES. None: the type's usual roles (DEFAULT_ROLES).
     roles: tuple[str, ...] | None = None
     # For `score` mode. None: the type's usual weight (fusion.DEFAULT_WEIGHTS). 0 to 10.
@@ -246,9 +268,12 @@ class PresenceInputConfig:
         return self.roles or DEFAULT_ROLES[self.type]
 
     def where(self) -> str:
-        """Where the sensor is, for the log: `GPIO27`, `/dev/serial0 (UART)` or `zigbee2mqtt/hall (MQTT)`."""
+        """Where the sensor is, for the log: `GPIO27`, `/dev/serial0 (UART)`, `zigbee2mqtt/hall (MQTT)` or
+        `/dev/video0 (camera)`."""
         if self.type == "gpio":
             return f"GPIO{self.pin}"
+        if self.type == "camera":
+            return f"{self.camera.device} (camera)"
         if self.type == "mqtt":
             return f"{self.mqtt.topic} (MQTT)"
         device = self.ld2420.device if self.type == "ld2420_uart" else self.uart.device
@@ -624,6 +649,7 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         "ld2410_uart": ("device", "baud"),
         "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
         "mqtt": ("topic", "json_path", "on", "off", "stale_after_s"),
+        "camera": ("device", "dark_luma", "dark_lux", "motion"),
     }[kind]
     fusion_keys = ("roles", "weight", "decay_s")
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
@@ -653,8 +679,106 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         return PresenceInputConfig(
             id=input_id, type=kind, hold_ms=hold, mqtt=_parse_mqtt_input(section, path), **fusion
         )
+    if kind == "camera":
+        return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, camera=_parse_camera(section, path), **fusion)
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))
     return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, uart=uart, **fusion)
+
+
+def _parse_camera(section: dict[Any, Any], path: str) -> CameraSettings:
+    """The `camera` input's settings. The limits are the vision protocol's own, so a camera that loads always encodes:
+    `check_settings` has the last word, and turns what it finds into a config error."""
+    defaults = CameraSettings()
+    device = _text(section, "device", f"{path}.device")
+    if device is None:
+        device = defaults.device
+    # The service opens it as it stands, from a sandbox that allows video devices only.
+    if (
+        not PurePosixPath(device).is_absolute()
+        or not device.startswith("/dev/")
+        or device.endswith("/")
+        or "\0" in device
+        or "\n" in device
+        or len(device) > MAX_CAMERA_DEVICE_LENGTH
+    ):
+        raise ConfigError(
+            f"{path}.device: must be the absolute path of a video device under /dev/, "
+            "such as /dev/video0 or /dev/v4l/by-id/usb-...-video-index0"
+        )
+    dark_luma = _bounded(section, "dark_luma", path, defaults.dark_luma, DARK_LUMA_RANGE, "a brightness")
+    dark_lux = _bounded(section, "dark_lux", path, defaults.dark_lux, DARK_LUX_RANGE, "a number of lux")
+    camera = CameraSettings(
+        device=device,
+        dark_luma=dark_luma,
+        dark_lux=dark_lux,
+        motion=_parse_camera_motion(section.get("motion"), f"{path}.motion"),
+    )
+    try:
+        check_settings(camera)
+    except ProtocolError as error:
+        raise ConfigError(f"{path}: {error}") from None
+    return camera
+
+
+def _bounded(
+    data: dict[Any, Any], key: str, path: str, default: float, bounds: tuple[float, float], what: str
+) -> float:
+    """A camera setting that must be a number within the protocol's limits for it."""
+    low, high = bounds
+    return _number_between(data, key, f"{path}.{key}", default, low, high, f"must be {what}, {low:g} to {high:g}")
+
+
+def _parse_camera_motion(data: Any, path: str) -> CameraMotion:
+    defaults = CameraMotion()
+    if data is None:
+        return defaults
+    section = _mapping(data, path)
+    _check_keys(section, path, ("fps", "idle_fps", "learn_rate", "min_area", "min_frames", "light_jump", "mask"))
+    fps = _bounded(section, "fps", path, defaults.fps, FPS_RANGE, "a number of frames a second")
+    idle_fps = _bounded(section, "idle_fps", path, defaults.idle_fps, FPS_RANGE, "a number of frames a second")
+    if idle_fps > fps:
+        raise ConfigError(f"{path}.idle_fps: must not be more than fps ({fps:g})")
+    low, high = MIN_FRAMES_RANGE
+    frames_message = f"must be a whole number of frames, {low} to {high}"
+    min_frames = _whole_number(section, "min_frames", f"{path}.min_frames", defaults.min_frames, frames_message)
+    if not low <= min_frames <= high:
+        raise ConfigError(f"{path}.min_frames: {frames_message}")
+    return CameraMotion(
+        fps=fps,
+        idle_fps=idle_fps,
+        learn_rate=_bounded(section, "learn_rate", path, defaults.learn_rate, LEARN_RATE_RANGE, "a share"),
+        min_area=_bounded(section, "min_area", path, defaults.min_area, MIN_AREA_RANGE, "a share of the frame"),
+        min_frames=min_frames,
+        light_jump=_bounded(section, "light_jump", path, defaults.light_jump, LIGHT_JUMP_RANGE, "a share"),
+        mask=_parse_camera_mask(section.get("mask"), f"{path}.mask"),
+    )
+
+
+def _parse_camera_mask(data: Any, path: str) -> tuple[Polygon, ...]:
+    """Areas to ignore: up to MAX_MASK_POLYGONS polygons, each 3 or more [x, y] points as fractions of the frame."""
+    if data is None:
+        return ()
+    if not isinstance(data, list) or len(data) > MAX_MASK_POLYGONS:
+        raise ConfigError(
+            f"{path}: must be a list of at most {MAX_MASK_POLYGONS} polygons, each a list of [x, y] points"
+        )
+    polygons: list[Polygon] = []
+    for index, polygon in enumerate(data):
+        polygon_path = f"{path}[{index}]"
+        if not isinstance(polygon, list) or not 3 <= len(polygon) <= MAX_POLYGON_POINTS:
+            raise ConfigError(f"{polygon_path}: must be a list of 3 to {MAX_POLYGON_POINTS} [x, y] points")
+        points: list[tuple[float, float]] = []
+        for number, point in enumerate(polygon):
+            point_path = f"{polygon_path}[{number}]"
+            message = "must be [x, y], two numbers from 0 to 1 (fractions of the frame, 0, 0 at the top left)"
+            if not isinstance(point, list) or len(point) != 2:
+                raise ConfigError(f"{point_path}: {message}")
+            for axis, value in zip("xy", point, strict=True):
+                if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1:
+                    raise ConfigError(f"{point_path}: {axis} {message}")
+            points.append((float(point[0]), float(point[1])))
+        polygons.append(tuple(points))
+    return tuple(polygons)
 
 
 def _parse_mqtt_input(section: dict[Any, Any], path: str) -> MqttInputConfig:
@@ -813,6 +937,7 @@ def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputC
     pins: dict[int, int] = {}
     devices: dict[str, int] = {}
     sources: dict[tuple[str, tuple[str, ...] | None], int] = {}
+    camera: int | None = None
     for index, item in enumerate(inputs):
         if item.id in ids:
             raise ConfigError(
@@ -835,7 +960,19 @@ def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputC
                 )
             sources[source] = index
         else:
-            device = item.ld2420.device if item.type == "ld2420_uart" else item.uart.device
+            if item.type == "camera":
+                # One socket, one `wallcal-vision`, one camera. The id would also be the second one's name in topics.
+                if camera is not None:
+                    raise ConfigError(
+                        f"presence.inputs[{index}].type: camera is already presence.inputs[{camera}] "
+                        "(only one camera input is possible: wallcal-vision watches one camera)"
+                    )
+                camera = index
+                device = item.camera.device
+            elif item.type == "ld2420_uart":
+                device = item.ld2420.device
+            else:
+                device = item.uart.device
             if device in devices:
                 raise ConfigError(
                     f"presence.inputs[{index}].device: {device} is already used by presence.inputs[{devices[device]}]"

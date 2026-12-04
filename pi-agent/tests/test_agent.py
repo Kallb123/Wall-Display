@@ -4900,3 +4900,139 @@ def test_an_mqtt_input_is_off_with_sensors_presence_off(
     rig.say("ON")
     assert rig.wait(5.0) == []
     assert rig.agent._presence_fusion is None
+
+
+# The camera. Its input is the agent's end of a socket, so these use a fake one that takes the light and hands in
+# evidence with a motion value: what is checked is what the agent does with it.
+
+
+class FakeCameraInput(FakeEvidenceInput):
+    def __init__(self, clock: FakeClock) -> None:
+        super().__init__(clock)
+        self.lux: list[tuple[float, float]] = []
+
+    def note_lux(self, lux: float, at: float) -> None:
+        self.lux.append((lux, at))
+
+    def push_motion(self, motion: float | None, *, present: bool | None = True) -> None:
+        assert self._on_evidence is not None
+        self._on_evidence(
+            Evidence(
+                present=present,
+                confidence=0.4,
+                healthy=True,
+                motion=motion,
+                at=self._clock.now,
+                motion_only=present is True,
+            )
+        )
+
+
+class CameraRig:
+    """A camera input (`camera`) and a gpio one (`door`), and a light sensor, connected."""
+
+    def __init__(self, config: Config, system: FakeSystemInfo, screen: FakeScreen, with_light: bool = True) -> None:
+        self.client = FakeMqttClient()
+        self.clock = FakeClock()
+        self.door = FakePresence()
+        self.camera = FakeCameraInput(self.clock)
+        self.light = FakeLight(lux=100.0) if with_light else None
+        self.config = replace(
+            config,
+            sensors=SensorsConfig(presence=True, light=with_light),
+            presence=PresenceConfig(
+                inputs=(
+                    PresenceInputConfig(id="camera", type="camera"),
+                    PresenceInputConfig(id="door", type="gpio", pin=22),
+                )
+            ),
+        )
+        self.agent = Agent(
+            self.config,
+            Hardware(
+                system=system,
+                screen=screen,
+                presence_inputs={"camera": self.camera, "door": self.door},
+                light=self.light,
+            ),
+            client_factory=self._factory,
+            clock=self.clock,
+            screen_worker=False,
+            button_worker=False,
+            presence_worker=False,
+            light_worker=False,
+            fallback_worker=False,
+        )
+        self.agent.start()
+        self.client.broker_accepts()
+
+    def _factory(self, client_id: str) -> FakeMqttClient:
+        self.client.client_id = client_id
+        return self.client
+
+    def wait(self, seconds: float) -> list[str]:
+        self.clock.advance(seconds)
+        self.agent.run_presence_work()
+        return [p.payload or "" for p in presence_publishes(self.client)]
+
+
+@pytest.fixture
+def camera_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> CameraRig:
+    return CameraRig(config, system, screen)
+
+
+def test_a_camera_input_is_used_as_it_is_and_takes_the_light(camera_rig: CameraRig) -> None:
+    inputs = dict((item.id, source) for item, source in camera_rig.agent._presence_inputs)
+    assert inputs["camera"] is camera_rig.camera
+
+    camera_rig.clock.advance(5.0)
+    camera_rig.light.lux = 42.5  # type: ignore[union-attr]
+    camera_rig.agent.run_light_work()
+
+    assert camera_rig.camera.lux == [(42.5, camera_rig.clock.now)]
+
+
+def test_the_light_reaches_the_camera_while_the_broker_is_away(camera_rig: CameraRig) -> None:
+    camera_rig.client.connection_drops()
+    camera_rig.light.lux = 1.0  # type: ignore[union-attr]
+
+    camera_rig.agent.run_light_work(now=7.0)
+
+    assert camera_rig.camera.lux == [(1.0, 7.0)]
+
+
+def test_a_failed_light_reading_tells_the_camera_nothing(camera_rig: CameraRig) -> None:
+    camera_rig.light.error = "bus gone"  # type: ignore[union-attr]
+
+    camera_rig.agent.run_light_work()
+
+    assert camera_rig.camera.lux == []
+
+
+def test_an_input_that_cannot_take_the_light_does_not_stop_the_light_worker(
+    camera_rig: CameraRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    def explode(lux: float, at: float) -> None:
+        raise RuntimeError("boom")
+
+    camera_rig.camera.note_lux = explode  # type: ignore[method-assign]
+
+    with caplog.at_level(logging.ERROR, logger="wallcal_agent.agent"):
+        camera_rig.agent.run_light_work()
+
+    assert len(light_publishes(camera_rig.client)) == 1
+    assert "failed to take the light reading" in caplog.text
+
+
+def test_an_input_without_note_lux_is_not_given_the_light(radar_rig: RadarRig) -> None:
+    assert radar_rig.agent._lux_listeners == []
+
+
+def test_the_detail_has_the_cameras_motion(camera_rig: CameraRig) -> None:
+    camera_rig.camera.push_motion(0.12345)
+    camera_rig.wait(1.0)
+
+    detail = details(camera_rig.client)[-1]
+
+    assert detail["inputs"]["camera"]["motion"] == 0.123
+    assert "motion" not in detail["inputs"]["door"]

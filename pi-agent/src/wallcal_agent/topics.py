@@ -195,14 +195,16 @@ MAX_REASON_LENGTH = 500
 NO_READING_REASON = "no reading yet"
 # The input types whose distance is in the detail: a gpio pin or an LD2410 has none to give.
 _DISTANCE_TYPES = ("ld2420_uart",)
+_MOTION_TYPES = ("camera",)
 
 
 def presence_detail_payload(snapshot: "FusionSnapshot") -> str:
     """The JSON for `pi/presence/detail`, from `PresenceFusion.snapshot()`: compact, and not ASCII-escaped.
 
     Every input has `present` (its own state, null when it has no reading, failed or blind: what `pi/presence/<id>`
-    carries), `healthy`, `blind` and `ghosts`. An `ld2420_uart` input also has `distance_m` (two decimals, or null).
-    The schema has room for `people` and `motion` too, for the camera, but they are not published yet.
+    carries), `healthy`, `blind` and `ghosts`. An `ld2420_uart` input also has `distance_m` (two decimals, or null), and
+    a `camera` input has `motion` (the share of the watched area that moved, three decimals, or null). The schema has
+    room for `people` too, for the camera, but that is not published until the person detector exists.
     """
     inputs: dict[str, dict[str, Any]] = {}
     for item in snapshot.inputs:
@@ -214,6 +216,8 @@ def presence_detail_payload(snapshot: "FusionSnapshot") -> str:
         }
         if item.type in _DISTANCE_TYPES:
             entry["distance_m"] = _rounded_distance(item.distance_m)
+        elif item.type in _MOTION_TYPES:
+            entry["motion"] = None if item.motion is None else round(item.motion, 3)
         inputs[item.id] = entry
     detail = {
         "state": None if snapshot.state is None else presence_payload(snapshot.state),

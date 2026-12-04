@@ -36,6 +36,13 @@ disconnect it is taken out of the answer at once (`forget`), and it stays out un
 one comes straight after a connect). An input that has a `stale_after_s` also fails by itself after that long without
 a message that gives a yes or a no, and the worker logs that and its recovery once.
 
+The camera is an input too (camera_input.py), but the agent never opens it: a separate service, `wallcal-vision`, runs
+as its own user in a sandbox and reads the camera, and the input is the agent's end of the Unix socket it connects to.
+The service sends numbers (whether it can see, how much moved), never a frame, and the input turns them into evidence
+for the fusion, on its own thread. Motion alone is weak evidence, and a camera that can't see is blind, not empty. The
+input is also told each light sensor reading (`note_lux`, from the light worker), so that a dark room counts as blind
+sooner than the camera's own brightness shows it.
+
 The same worker also says more about presence (presence_report.py decides when, and this module only publishes what
 it is told is due). With several inputs each one's own state goes to `pi/presence/<id>`, retained, as soon as it
 changes. With an LD2420 the distance to the nearest person goes to `pi/presence/distance` when it moves enough, at most
@@ -199,6 +206,8 @@ class Agent:
         self._presence_retry_at = 0.0
         # The inputs that opened, with their settings, so a stop closes only those.
         self._presence_inputs: list[tuple[PresenceInputConfig, EvidenceInput]] = []
+        # The inputs that want the light sensor's readings (the camera's `note_lux`), found when presence starts.
+        self._lux_listeners: list[Any] = []
         # The latest confirmed state, kept for the next connect. None until a reading has held.
         self._presence_state: bool | None = None
         # Whether every input had failed at the last tick, so the warning comes once and the recovery once.
@@ -806,6 +815,7 @@ class Agent:
                 self._presence_reporter = None
             return
         self._presence_inputs = opened
+        self._lux_listeners = [source for _, source in opened if callable(getattr(source, "note_lux", None))]
         self._mqtt_inputs = {item.id: source for item, source in opened if isinstance(source, MqttPresenceInput)}
         if len(opened) > 1:
             joined = {"any": "any of", "confirm": "confirm with", "score": "score of"}[fusion.mode]
@@ -1087,6 +1097,8 @@ class Agent:
         if self._light_failure is not None:
             self._light_failure = None
             logger.info("The light sensor is reading again")
+        # Before the broker check below: a camera in a dark room is blind whether or not anyone is listening to us.
+        self._note_lux(lux, self._clock() if now is None else now)
         with self._light_cond:
             # While the broker is away the reporter isn't asked: nothing is published, so nothing may be marked as
             # published, or the first reading after the connect could be held back as "no change".
@@ -1095,6 +1107,15 @@ class Agent:
             due = reporter.offer(lux, self._clock() if now is None else now)
         if due:
             self._publish_illuminance(lux)
+
+    def _note_lux(self, lux: float, at: float) -> None:
+        """Tells the inputs that use the room's light (the camera) about a reading. They must not make the light
+        worker fail, whatever they do."""
+        for source in self._lux_listeners:
+            try:
+                source.note_lux(lux, at)
+            except Exception:
+                logger.exception("A presence input failed to take the light reading")
 
     def _publish_illuminance(self, lux: float) -> None:
         client = self._client

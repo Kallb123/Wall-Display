@@ -25,6 +25,7 @@ from wallcal_agent.config import (
     load_config,
     parse_config,
 )
+from wallcal_agent.vision.protocol import CameraMotion, CameraSettings, decode_settings, encode_settings
 
 EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "config.example.yaml"
 
@@ -1100,9 +1101,9 @@ def test_an_inputs_id_must_be_text() -> None:
 
 
 def test_an_inputs_type_must_be_known() -> None:
-    message = _refused(_with_inputs({"id": "a", "type": "camera"}))
+    message = _refused(_with_inputs({"id": "a", "type": "webcam"}))
 
-    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart, mqtt"
+    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart, mqtt, camera"
 
 
 def test_an_input_refuses_keys_that_belong_to_the_other_type() -> None:
@@ -2149,7 +2150,230 @@ def test_configs_from_before_the_mqtt_input_still_parse() -> None:
 def test_the_type_list_names_mqtt_when_a_type_is_wrong() -> None:
     message = _refused(_with_inputs({"id": "a", "type": "zigbee"}))
 
-    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart, mqtt"
+    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart, mqtt, camera"
+
+
+def _camera(**settings: Any) -> dict[str, Any]:
+    return _with_inputs({"id": "camera", "type": "camera", **settings})
+
+
+def _camera_item(**settings: Any) -> PresenceInputConfig:
+    return parse_config(_camera(**settings)).presence.inputs[0]
+
+
+def test_a_camera_input_gets_its_defaults() -> None:
+    item = _camera_item()
+
+    assert item.type == "camera"
+    assert item.camera == CameraSettings()
+    assert item.camera.device == "/dev/video0"
+    assert (item.camera.dark_luma, item.camera.dark_lux) == (25.0, 3.0)
+    assert item.camera.motion == CameraMotion(fps=5.0, idle_fps=2.0, learn_rate=0.05, min_area=0.005, min_frames=2)
+    assert item.camera.motion.light_jump == 0.2
+    assert item.camera.motion.mask == ()
+    assert item.hold_ms == 500
+    assert item.effective_roles() == ("trigger", "confirm", "hold")
+    assert item.where() == "/dev/video0 (camera)"
+
+
+def test_a_camera_input_reads_every_key() -> None:
+    item = _camera_item(
+        device="/dev/v4l/by-id/usb-Cam_One-video-index0",
+        dark_luma=30,
+        dark_lux=0.5,
+        hold_ms=250,
+        roles=["trigger"],
+        motion={
+            "fps": 10,
+            "idle_fps": 1.5,
+            "learn_rate": 0.1,
+            "min_area": 0.01,
+            "min_frames": 3,
+            "light_jump": 0.3,
+            "mask": [[[0.7, 0], [1, 0], [1, 0.45], [0.7, 0.45]], [[0, 0.9], [0.5, 1], [0, 1]]],
+        },
+    )
+
+    assert item.camera == CameraSettings(
+        device="/dev/v4l/by-id/usb-Cam_One-video-index0",
+        dark_luma=30,
+        dark_lux=0.5,
+        motion=CameraMotion(
+            fps=10,
+            idle_fps=1.5,
+            learn_rate=0.1,
+            min_area=0.01,
+            min_frames=3,
+            light_jump=0.3,
+            mask=(((0.7, 0.0), (1.0, 0.0), (1.0, 0.45), (0.7, 0.45)), ((0.0, 0.9), (0.5, 1.0), (0.0, 1.0))),
+        ),
+    )
+    assert item.hold_ms == 250 and item.roles == ("trigger",)
+    assert item.where() == "/dev/v4l/by-id/usb-Cam_One-video-index0 (camera)"
+
+
+def test_a_camera_that_loads_always_encodes() -> None:
+    item = _camera_item(motion={"mask": [[[0, 0], [1, 0], [1, 1]]]})
+
+    assert decode_settings(encode_settings(item.camera)) == item.camera
+
+
+def test_a_camera_input_may_sit_beside_a_radar_and_a_pir() -> None:
+    data = _with_inputs(
+        {"id": "radar", "type": "ld2420_uart"},
+        {"id": "camera", "type": "camera"},
+        {"id": "hall_pir", "type": "mqtt", "topic": "zigbee2mqtt/hall"},
+    )
+
+    assert [item.type for item in parse_config(data).presence.inputs] == ["ld2420_uart", "camera", "mqtt"]
+
+
+def test_a_second_camera_input_is_refused() -> None:
+    data = _with_inputs({"id": "a", "type": "camera"}, {"id": "b", "type": "camera", "device": "/dev/video2"})
+
+    message = _refused(data)
+
+    assert message.startswith("presence.inputs[1].type: camera is already presence.inputs[0]")
+    assert "only one camera input" in message
+
+
+def test_a_camera_may_not_share_its_device_with_a_serial_input() -> None:
+    data = _with_inputs(
+        {"id": "radar", "type": "ld2420_uart", "device": "/dev/video0"}, {"id": "camera", "type": "camera"}
+    )
+
+    assert _refused(data) == "presence.inputs[1].device: /dev/video0 is already used by presence.inputs[0]"
+
+
+@pytest.mark.parametrize(
+    "device",
+    ["video0", "dev/video0", "/tmp/video0", "/dev/", "/dev/video0/", "/devices/video0", "", "/dev/" + "v" * 300],
+)
+def test_a_camera_device_must_be_a_path_under_dev(device: str) -> None:
+    assert _refused(_camera(device=device)).startswith(
+        "presence.inputs[0].device: must be the absolute path of a video"
+    )
+
+
+def test_a_camera_device_must_be_text() -> None:
+    assert _refused(_camera(device=0)).startswith("presence.inputs[0].device: must be text")
+
+
+@pytest.mark.parametrize(
+    ("settings", "path"),
+    [
+        ({"dark_luma": -1}, "dark_luma: must be a brightness, 0 to 255"),
+        ({"dark_luma": 256}, "dark_luma: must be a brightness, 0 to 255"),
+        ({"dark_luma": "dark"}, "dark_luma: must be a brightness, 0 to 255"),
+        ({"dark_luma": True}, "dark_luma: must be a brightness, 0 to 255"),
+        ({"dark_luma": float("nan")}, "dark_luma: must be a brightness, 0 to 255"),
+        ({"dark_lux": -0.1}, "dark_lux: must be a number of lux, 0 to 100000"),
+        ({"dark_lux": 100001}, "dark_lux: must be a number of lux, 0 to 100000"),
+        ({"motion": {"fps": 0}}, "motion.fps: must be a number of frames a second, 0.2 to 30"),
+        ({"motion": {"fps": 31}}, "motion.fps: must be a number of frames a second, 0.2 to 30"),
+        (
+            {"motion": {"idle_fps": 0.1}},
+            "motion.idle_fps: must be a number of frames a second, 0.2 to 30",
+        ),
+        ({"motion": {"fps": 2, "idle_fps": 3}}, "motion.idle_fps: must not be more than fps (2)"),
+        ({"motion": {"learn_rate": 0}}, "motion.learn_rate: must be a share, 0.001 to 1"),
+        ({"motion": {"learn_rate": 1.5}}, "motion.learn_rate: must be a share, 0.001 to 1"),
+        ({"motion": {"min_area": -0.1}}, "motion.min_area: must be a share of the frame, 0 to 1"),
+        ({"motion": {"min_area": 2}}, "motion.min_area: must be a share of the frame, 0 to 1"),
+        (
+            {"motion": {"min_frames": 0}},
+            "motion.min_frames: must be a whole number of frames, 1 to 100",
+        ),
+        (
+            {"motion": {"min_frames": 101}},
+            "motion.min_frames: must be a whole number of frames, 1 to 100",
+        ),
+        (
+            {"motion": {"min_frames": 2.5}},
+            "motion.min_frames: must be a whole number of frames, 1 to 100",
+        ),
+        (
+            {"motion": {"min_frames": True}},
+            "motion.min_frames: must be a whole number of frames, 1 to 100",
+        ),
+        ({"motion": {"light_jump": 0}}, "motion.light_jump: must be a share, 0.01 to 10"),
+        ({"motion": {"light_jump": 11}}, "motion.light_jump: must be a share, 0.01 to 10"),
+        ({"motion": 5}, "motion: must be a mapping of settings"),
+        ({"motion": {"speed": 1}}, "motion.speed: unknown key (allowed here: fps, idle_fps, "),
+        ({"colour": "red"}, "colour: unknown key (allowed here: id, type, hold_ms, device, "),
+    ],
+)
+def test_each_camera_setting_is_checked_and_the_error_names_its_key(settings: dict[str, Any], path: str) -> None:
+    assert _refused(_camera(**settings)).startswith("presence.inputs[0]." + path)
+
+
+@pytest.mark.parametrize(
+    ("mask", "message"),
+    [
+        ("all", "motion.mask: must be a list of at most 16 polygons"),
+        ([[[0, 0]] * 3] * 17, "motion.mask: must be a list of at most 16 polygons"),
+        ([5], "motion.mask[0]: must be a list of 3 to 64 [x, y] points"),
+        ([[[0, 0], [1, 1]]], "motion.mask[0]: must be a list of 3 to 64 [x, y] points"),
+        ([[[0, 0]] * 65], "motion.mask[0]: must be a list of 3 to 64 [x, y] points"),
+        ([[[0, 0], [1, 0], 5]], "motion.mask[0][2]: must be [x, y]"),
+        ([[[0, 0], [1, 0], [1]]], "motion.mask[0][2]: must be [x, y]"),
+        ([[[0, 0], [1, 0], [1, 1, 1]]], "motion.mask[0][2]: must be [x, y]"),
+        ([[[0, 0], [1, 0], [1.5, 1]]], "motion.mask[0][2]: x must be [x, y]"),
+        ([[[0, 0], [1, 0], [1, -0.1]]], "motion.mask[0][2]: y must be [x, y]"),
+        ([[[0, 0], [1, 0], ["a", 1]]], "motion.mask[0][2]: x must be [x, y]"),
+        ([[[0, 0], [1, 0], [True, 1]]], "motion.mask[0][2]: x must be [x, y]"),
+        (
+            [[[0, 0], [1, 0], [1, 1]], [[0, 0], [1, 0], [2, 1]]],
+            "motion.mask[1][2]: x must be [x, y]",
+        ),
+    ],
+)
+def test_a_mask_must_be_polygons_of_points_inside_the_frame(mask: Any, message: str) -> None:
+    assert _refused(_camera(motion={"mask": mask})).startswith("presence.inputs[0]." + message)
+
+
+def test_a_mask_of_the_most_polygons_and_points_is_fine() -> None:
+    polygon = [[i / 100, 0.5] for i in range(64)]
+
+    item = _camera_item(motion={"mask": [polygon] * 16})
+
+    assert len(item.camera.motion.mask) == 16 and len(item.camera.motion.mask[0]) == 64
+
+
+def test_an_empty_mask_and_no_motion_block_are_both_fine() -> None:
+    assert _camera_item(motion={"mask": []}).camera.motion.mask == ()
+    assert _camera_item(motion={}).camera == CameraSettings()
+
+
+@pytest.mark.parametrize("key", ["topic", "pin", "baud", "min_m", "stale_after_s", "thresholds"])
+def test_a_camera_refuses_keys_that_belong_to_other_types(key: str) -> None:
+    assert _refused(_camera(**{key: 1})).startswith(f"presence.inputs[0].{key}: unknown key")
+
+
+@pytest.mark.parametrize("key", ["dark_luma", "dark_lux", "motion"])
+def test_other_input_types_refuse_the_camera_keys(key: str) -> None:
+    data = _with_inputs({"id": "radar", "type": "ld2420_uart", key: 1})
+
+    assert _refused(data).startswith(f"presence.inputs[0].{key}: unknown key")
+
+
+def test_a_camera_works_in_the_fusion_modes_and_has_its_default_roles() -> None:
+    for mode in ("any", "confirm", "score"):
+        data = _with_inputs({"id": "camera", "type": "camera"}, fusion={"mode": mode})
+        assert parse_config(data).presence.fusion.mode == mode
+
+
+def test_a_camera_is_checked_even_when_the_sensor_is_off() -> None:
+    data = _camera(motion={"fps": 99})
+    data["sensors"] = {"presence": False}
+
+    assert _refused(data).startswith("presence.inputs[0].motion.fps")
+
+
+def test_a_camera_may_not_use_the_old_presence_form_keys() -> None:
+    data = {**minimal(), "presence": {"pin": 22, "inputs": [{"id": "camera", "type": "camera"}]}}
+
+    assert _refused(data).startswith("presence.pin: can't be used with presence.inputs")
 
 
 def test_the_example_file_documents_the_mqtt_input() -> None:
@@ -2203,4 +2427,34 @@ def test_unquoted_on_and_off_keys_in_a_yaml_file_are_read_as_on_and_off(tmp_path
 def test_a_bool_key_on_another_input_type_is_still_an_unknown_key() -> None:
     assert _refused(_with_inputs({"id": "a", "type": "gpio", True: [1]})).startswith(
         "presence.inputs[0].True: unknown key"
+    )
+
+
+def test_the_example_file_documents_the_camera_input() -> None:
+    # Needs the camera input type, which the agent side of the same PR adds. Imports are local to keep the top alone.
+    import dataclasses
+
+    from wallcal_agent.vision.protocol import CameraMotion, CameraSettings
+
+    text = EXAMPLE_PATH.read_text()
+    found = re.search(
+        r"# presence:\n#   inputs:\n#     - id: radar\n#       type: ld2420_uart\n#     - id: camera\n", text
+    )
+    assert found is not None
+    lines = []
+    for line in text[found.start() :].splitlines():
+        if not line.startswith("#"):
+            break
+        lines.append(line[2:])
+    data = yaml.safe_load("\n".join(lines))
+
+    radar, camera = parse_config({**minimal(), "presence": data["presence"]}).presence.inputs
+    assert radar.type == "ld2420_uart"
+    assert camera.type == "camera"
+    mask = (((0.7, 0.0), (1.0, 0.0), (1.0, 0.45), (0.7, 0.45)),)
+    assert camera.camera == CameraSettings(motion=CameraMotion(mask=mask))
+    # The example sets every key to its default, so leaving them out means the same (the sample mask apart).
+    bare = {**minimal(), "presence": {"inputs": [{"id": "camera", "type": "camera"}]}}
+    assert parse_config(bare).presence.inputs[0].camera == dataclasses.replace(
+        camera.camera, motion=dataclasses.replace(camera.camera.motion, mask=())
     )

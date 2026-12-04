@@ -163,7 +163,15 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
                 if item.type == "mqtt":
                     # No hardware: the agent builds it, from its own connection.
                     continue
-                if item.type == "ld2410_uart":
+                if item.type == "camera":
+                    # Not hardware the agent opens: the vision service has the camera, and this is the agent's end of
+                    # the socket to it.
+                    import time
+
+                    from ..camera_input import CameraInput
+
+                    presence_inputs[item.id] = CameraInput(item.id, item.camera, time.monotonic)
+                elif item.type == "ld2410_uart":
                     from .ld2410 import Ld2410Uart
 
                     presence_inputs[item.id] = Ld2410Uart(item.uart.device, item.uart.baud)

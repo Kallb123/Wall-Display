@@ -5,6 +5,7 @@ Anything unknown is an error, which catches typos such as `dicovery`. Every erro
 and no error ever repeats the password.
 """
 
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -13,7 +14,9 @@ from typing import Any
 import yaml
 
 # One list of modes, kept with the code that runs them. fusion.py needs no PyYAML, so this import is cheap.
+from . import discovery, topics
 from .fusion import DEFAULT_DECAY_S, DEFAULT_ROLES, FUSION_MODES, ROLES, UNCONFIRMABLE
+from .mqtt_input import MqttValue, values_match
 
 DEFAULT_CONFIG_PATH = Path("/etc/wallcal-agent/config.yaml")
 
@@ -35,8 +38,15 @@ MIN_SCREEN_POLL_SECONDS = 5
 PRESENCE_SOURCES = ("gpio", "uart")
 # The speeds the LD2410 can be set to. 256000 is how it leaves the factory.
 UART_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 256000, 460800)
-# The kinds of input `presence.inputs` can list. The camera and other sensors over MQTT come later.
-PRESENCE_INPUT_TYPES = ("gpio", "ld2410_uart", "ld2420_uart")
+# The kinds of input `presence.inputs` can list. `mqtt` reads another sensor's topic. The camera comes later.
+PRESENCE_INPUT_TYPES = ("gpio", "ld2410_uart", "ld2420_uart", "mqtt")
+# Limits on an `mqtt` input's settings. A topic can be 65535 bytes in MQTT, but nothing a sensor publishes is near this.
+MAX_MQTT_TOPIC_LENGTH = 256
+MAX_MQTT_JSON_PATH_KEYS = 8
+MAX_MQTT_VALUES = 16
+MAX_MQTT_VALUE_LENGTH = 64
+MIN_MQTT_STALE_AFTER_S = 1
+MAX_MQTT_STALE_AFTER_S = 86400
 # The LD2420 has 16 distance gates of 0.7 m each, so it sees out to 11.2 m. These are the same numbers as GATES and
 # RANGE_METRES in hardware/ld2420.py, which this module does not import (the hardware package must stay free of the
 # config loader and the other way round); a test checks that they match.
@@ -153,6 +163,22 @@ class Ld2420Config:
 
 
 @dataclass(frozen=True)
+class MqttInputConfig:
+    """The `mqtt` input: another sensor's topic, and how to read a yes or a no from what it sends."""
+
+    # The topic to read. No wildcards, and not one of this agent's own topics.
+    topic: str = ""
+    # One field of a JSON object payload, as its keys from the outside in (`a.b` is ("a", "b")). None: the whole payload
+    # is the value.
+    json_path: tuple[str, ...] | None = None
+    # The values that mean someone is there, and that nobody is. Text is exact (case and all); true and 1 are different.
+    on: tuple[MqttValue, ...] = (True, "ON")
+    off: tuple[MqttValue, ...] = (False, "OFF")
+    # No message that gives a yes or no for this long means the input has failed. None: never. Seconds.
+    stale_after_s: float | None = None
+
+
+@dataclass(frozen=True)
 class PresenceConfig:
     """The mmWave presence sensor: how the agent reads it, and how long a change must last to count."""
 
@@ -204,6 +230,8 @@ class PresenceInputConfig:
     uart: UartConfig = field(default_factory=UartConfig)
     # Used by the ld2420_uart type.
     ld2420: Ld2420Config = field(default_factory=Ld2420Config)
+    # Used by the mqtt type.
+    mqtt: MqttInputConfig = field(default_factory=MqttInputConfig)
     # What this input does in `confirm` mode, from ROLES. None: the type's usual roles (DEFAULT_ROLES).
     roles: tuple[str, ...] | None = None
     # For `score` mode. None: the type's usual weight (fusion.DEFAULT_WEIGHTS). 0 to 10.
@@ -218,9 +246,11 @@ class PresenceInputConfig:
         return self.roles or DEFAULT_ROLES[self.type]
 
     def where(self) -> str:
-        """Where the sensor is, for the log: `GPIO27` or `/dev/serial0 (UART)`."""
+        """Where the sensor is, for the log: `GPIO27`, `/dev/serial0 (UART)` or `zigbee2mqtt/hall (MQTT)`."""
         if self.type == "gpio":
             return f"GPIO{self.pin}"
+        if self.type == "mqtt":
+            return f"{self.mqtt.topic} (MQTT)"
         device = self.ld2420.device if self.type == "ld2420_uart" else self.uart.device
         return f"{device} (UART)"
 
@@ -583,11 +613,17 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
     if kind not in PRESENCE_INPUT_TYPES:
         raise ConfigError(f"{path}.type: must be one of {', '.join(PRESENCE_INPUT_TYPES)}")
 
+    # YAML 1.1, which PyYAML follows, reads an unquoted `on:` and `off:` as the booleans true and false. They are the
+    # mqtt type's keys, so they are put back (a key that is a bool means nothing anywhere else).
+    if kind == "mqtt":
+        section = {("on" if key is True else "off" if key is False else key): value for key, value in section.items()}
+
     # Each type has its own settings, so a pin on a serial input is a mistake worth naming rather than ignoring.
     type_keys = {
         "gpio": ("pin",),
         "ld2410_uart": ("device", "baud"),
         "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
+        "mqtt": ("topic", "json_path", "on", "off", "stale_after_s"),
     }[kind]
     fusion_keys = ("roles", "weight", "decay_s")
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
@@ -613,8 +649,88 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
             trust_within_m=_parse_trust_within(section, path),
             **fusion,
         )
+    if kind == "mqtt":
+        return PresenceInputConfig(
+            id=input_id, type=kind, hold_ms=hold, mqtt=_parse_mqtt_input(section, path), **fusion
+        )
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))
     return PresenceInputConfig(id=input_id, type=kind, hold_ms=hold, uart=uart, **fusion)
+
+
+def _parse_mqtt_input(section: dict[Any, Any], path: str) -> MqttInputConfig:
+    topic = _text(section, "topic", f"{path}.topic")
+    if topic is None:
+        raise ConfigError(f"{path}.topic: is required (the topic the sensor publishes to)")
+    _check_mqtt_topic(topic, f"{path}.topic")
+
+    json_path: tuple[str, ...] | None = None
+    path_text = _text(section, "json_path", f"{path}.json_path")
+    if path_text is not None:
+        json_path = tuple(path_text.split("."))
+        if len(json_path) > MAX_MQTT_JSON_PATH_KEYS or "" in json_path:
+            raise ConfigError(
+                f"{path}.json_path: must be 1 to {MAX_MQTT_JSON_PATH_KEYS} field names with dots between them, "
+                "such as occupancy or state.motion"
+            )
+
+    on = _parse_mqtt_values(section.get("on"), f"{path}.on", MqttInputConfig.on)
+    off = _parse_mqtt_values(section.get("off"), f"{path}.off", MqttInputConfig.off)
+    for index, value in enumerate(off):
+        if any(values_match(value, other) for other in on):
+            raise ConfigError(f"{path}.off[{index}]: {_show_value(value)} is also in {path}.on")
+
+    stale_after = _optional_number(
+        section,
+        "stale_after_s",
+        f"{path}.stale_after_s",
+        MIN_MQTT_STALE_AFTER_S,
+        MAX_MQTT_STALE_AFTER_S,
+        f"must be a number of seconds, {MIN_MQTT_STALE_AFTER_S} to {MAX_MQTT_STALE_AFTER_S}",
+    )
+    return MqttInputConfig(topic=topic, json_path=json_path, on=on, off=off, stale_after_s=stale_after)
+
+
+def _check_mqtt_topic(topic: str, path: str) -> None:
+    """What a topic to read must look like, wherever this Pi is. Which are the agent's own is `parse_config`'s call."""
+    if topic == "":
+        raise ConfigError(f"{path}: must not be empty")
+    if len(topic) > MAX_MQTT_TOPIC_LENGTH:
+        raise ConfigError(f"{path}: must be at most {MAX_MQTT_TOPIC_LENGTH} characters")
+    if "+" in topic or "#" in topic:
+        raise ConfigError(f"{path}: must be one topic, with no + or # wildcards")
+    if topic.startswith("$"):
+        raise ConfigError(f"{path}: must not start with $ (those topics belong to the broker)")
+    if "\0" in topic:
+        raise ConfigError(f"{path}: must not contain a NUL character")
+
+
+def _show_value(value: MqttValue) -> str:
+    """A value as it is written in the config, for an error message: `true`, `1`, `"ON"`."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return f'"{value}"'
+    return str(value)
+
+
+def _parse_mqtt_values(value: Any, path: str, default: tuple[MqttValue, ...]) -> tuple[MqttValue, ...]:
+    """An `on` or `off` list: 1 to 16 different values, each text, true/false or a number. Left out: the default."""
+    if value is None:
+        return default
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_MQTT_VALUES:
+        raise ConfigError(f"{path}: must be a list of 1 to {MAX_MQTT_VALUES} values (text, true, false or numbers)")
+    for index, item in enumerate(value):
+        item_path = f"{path}[{index}]"
+        if isinstance(item, str):
+            if item == "" or len(item) > MAX_MQTT_VALUE_LENGTH:
+                raise ConfigError(f"{item_path}: text must be 1 to {MAX_MQTT_VALUE_LENGTH} characters")
+        elif isinstance(item, float) and not math.isfinite(item):
+            raise ConfigError(f"{item_path}: must be a finite number")
+        elif not isinstance(item, bool | int | float):
+            raise ConfigError(f"{item_path}: must be text, true, false or a number")
+        if any(values_match(item, earlier) for earlier in value[:index]):
+            raise ConfigError(f"{item_path}: {_show_value(item)} is listed twice")
+    return tuple(value)
 
 
 def _parse_roles(value: Any, path: str) -> tuple[str, ...] | None:
@@ -696,6 +812,7 @@ def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputC
     ids: dict[str, int] = {}
     pins: dict[int, int] = {}
     devices: dict[str, int] = {}
+    sources: dict[tuple[str, tuple[str, ...] | None], int] = {}
     for index, item in enumerate(inputs):
         if item.id in ids:
             raise ConfigError(
@@ -708,6 +825,15 @@ def _parse_presence_inputs(data: Any, default_hold: int) -> tuple[PresenceInputC
                     f"presence.inputs[{index}].pin: GPIO{item.pin} is already used by presence.inputs[{pins[item.pin]}]"
                 )
             pins[item.pin] = index
+        elif item.type == "mqtt":
+            # The same topic twice is fine for two different fields of one JSON payload, but not for the same thing.
+            source = (item.mqtt.topic, item.mqtt.json_path)
+            if source in sources:
+                raise ConfigError(
+                    f"presence.inputs[{index}].topic: {item.mqtt.topic} is already read by "
+                    f"presence.inputs[{sources[source]}] (to read two fields of one topic, give each its own json_path)"
+                )
+            sources[source] = index
         else:
             device = item.ld2420.device if item.type == "ld2420_uart" else item.uart.device
             if device in devices:
@@ -798,6 +924,30 @@ def _check_fusion_roles(inputs: tuple[PresenceInputConfig, ...], fusion: FusionC
             raise ConfigError(f"presence.inputs[{index}].roles: veto needs presence.fusion.veto_after_s")
     if fusion.veto_after_s is not None and not any("veto" in each for each in roles):
         raise ConfigError("presence.fusion.veto_after_s: needs an input with the veto role (add roles: [...] to one)")
+
+
+def _check_own_topics(inputs: tuple[PresenceInputConfig, ...], display_id: str, discovery_prefix: str) -> None:
+    """An mqtt input may not read a topic this agent publishes or listens to: it would hear itself, or the app."""
+    own = topics.topic_for(display_id, "pi")
+    node = f"wallcal_pi_{display_id}"
+    watched = {topics.topic_for(display_id, name) for name in topics.WATCHED}
+    for index, item in enumerate(inputs):
+        if item.type != "mqtt":
+            continue
+        topic = item.mqtt.topic
+        # Discovery configs are at `<prefix>/<component>/wallcal_pi_<id>/<object>/config`.
+        rest = topic[len(discovery_prefix) + 1 :].split("/") if topic.startswith(f"{discovery_prefix}/") else []
+        if topic == own or topic.startswith(f"{own}/"):
+            what = "one of this agent's own topics"
+        elif topic in watched:
+            what = "a topic this agent watches to see whether the app is up"
+        elif topic == discovery.birth_topic(discovery_prefix):
+            what = "the topic Home Assistant announces itself on, which this agent watches"
+        elif len(rest) >= 2 and rest[1] == node:
+            what = "one of this agent's Home Assistant discovery topics"
+        else:
+            continue
+        raise ConfigError(f"presence.inputs[{index}].topic: {topic} is {what}, so it can't be read as a sensor")
 
 
 def _distance_report(section: dict[Any, Any]) -> float:
@@ -1000,6 +1150,8 @@ def parse_config(data: Any) -> Config:
     presence = _parse_presence(top.get("presence"))
     light = _parse_light(top.get("light"))
     fallback = _parse_fallback(top.get("fallback"))
+    mqtt = _parse_mqtt(top["mqtt"], display_id)
+    _check_own_topics(presence.inputs, display_id, mqtt.discovery_prefix)
     # One wire can't be two inputs. Only when both sensors are on: with either off nothing opens the pin.
     if sensors.button and sensors.presence and presence.source == "gpio" and presence.pin == button.pin:
         raise ConfigError(f"presence.pin: GPIO{presence.pin} is already the button's pin (button.pin)")
@@ -1012,7 +1164,7 @@ def parse_config(data: Any) -> Config:
 
     return Config(
         display_id=display_id,
-        mqtt=_parse_mqtt(top["mqtt"], display_id),
+        mqtt=mqtt,
         diagnostics_interval_seconds=interval,
         sensors=sensors,
         screen=_parse_screen(top.get("screen")),

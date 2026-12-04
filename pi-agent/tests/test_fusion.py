@@ -943,3 +943,257 @@ def test_snapshots_are_frozen() -> None:
         snap.state = True  # type: ignore[misc]
     with pytest.raises(AttributeError):
         snap.inputs[0].present = True  # type: ignore[misc]
+
+
+# Staleness: an input that has gone quiet for too long, and one that is forgotten
+
+
+def stale_pair(**settings: object) -> PresenceFusion:
+    """A radar that never goes stale and a PIR that does after 60 s, with no holds so the timeline is the story."""
+    return PresenceFusion(
+        [FusionInput("radar", 0.0, "ld2420_uart"), FusionInput("pir", 0.0, "mqtt", stale_after=60.0)],
+        FusionSettings(**settings),  # type: ignore[arg-type]
+    )
+
+
+def test_a_stale_input_is_left_out_and_the_others_decide() -> None:
+    fusion = stale_pair()
+    fusion.update("radar", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    assert fusion.tick(0.0)[0] is True
+
+    # The radar keeps reporting, the PIR has said nothing for 60 s: its old yes no longer holds the screen on.
+    fusion.update("radar", says(False, 59.0))
+    assert fusion.tick(59.0) == (None, ())
+    assert fusion.stale == ()
+    assert fusion.tick(60.0)[0] is False
+
+    assert fusion.stale == ("pir",)
+    pir = fusion.snapshot().inputs[1]
+    assert (pir.healthy, pir.present) == (False, None)
+    assert fusion.snapshot().inputs[0].healthy is True
+    assert fusion.failed is False
+
+
+def test_a_stale_input_recovers_on_its_next_healthy_evidence_and_has_to_hold_again() -> None:
+    fusion = PresenceFusion(
+        [FusionInput("radar", 0.0, "ld2420_uart"), FusionInput("pir", 2.0, "mqtt", stale_after=60.0)]
+    )
+    fusion.update("radar", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(2.0)
+    assert fusion.state is True
+    fusion.tick(60.0)
+    assert fusion.state is False and fusion.stale == ("pir",)
+
+    fusion.update("pir", says(True, 100.0))
+    assert fusion.stale == ()
+    assert fusion.snapshot().inputs[1].healthy is True
+    # A first reading again: it is not an answer until it has held for 2 s.
+    assert fusion.tick(101.0) == (None, ())
+    assert fusion.snapshot().inputs[1].present is None
+    assert fusion.tick(102.0) == (True, (("pir", True),))
+
+
+def test_a_stale_yes_cannot_come_back_for_a_moment_when_the_input_is_heard_again() -> None:
+    fusion = PresenceFusion([FusionInput("pir", 2.0, "mqtt", stale_after=60.0), FusionInput("other", 0.0)])
+    fusion.update("other", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(2.0)
+    assert fusion.state is True
+    fusion.tick(60.0)
+    assert fusion.state is False
+
+    # The PIR comes back saying nobody. Its filter has no memory of the yes, so the answer never turns on.
+    fusion.update("pir", says(False, 100.0))
+    assert fusion.snapshot().inputs[0].present is None
+    assert fusion.tick(100.0)[0] is None
+    assert fusion.state is False
+    fusion.tick(102.0)
+    assert fusion.snapshot().inputs[0].present is False
+    assert fusion.state is False
+
+
+def test_an_input_that_has_not_been_heard_never_goes_stale() -> None:
+    fusion = stale_pair()
+    fusion.update("radar", says(True, 0.0))
+    fusion.tick(0.0)
+
+    assert fusion.tick(10_000.0) == (None, ())
+    assert fusion.stale == ()
+    assert fusion.snapshot().inputs[1].healthy is True
+
+
+def test_an_input_without_stale_after_never_goes_stale() -> None:
+    fusion = PresenceFusion({"a": 0.0, "b": 0.0})
+    fusion.update("a", says(True, 0.0))
+    fusion.update("b", says(False, 0.0))
+    fusion.tick(0.0)
+
+    fusion.tick(1_000_000.0)
+
+    assert fusion.state is True
+    assert fusion.stale == ()
+    assert fusion.next_deadline() is None
+
+
+def test_every_report_that_is_healthy_restarts_the_stale_count() -> None:
+    fusion = stale_pair()
+    fusion.update("pir", says(True, 0.0))
+    fusion.update("pir", says(True, 50.0))
+    fusion.tick(50.0)
+
+    fusion.tick(100.0)
+    assert fusion.stale == ()
+    fusion.tick(110.0)
+    assert fusion.stale == ("pir",)
+
+
+def test_the_stale_deadline_wakes_the_worker() -> None:
+    fusion = stale_pair()
+    assert fusion.next_deadline() is None
+    fusion.update("pir", says(True, 10.0))
+    fusion.tick(10.0)
+
+    assert fusion.next_deadline() == 70.0
+
+    fusion.update("pir", says(True, 30.0))
+    fusion.tick(30.0)
+    assert fusion.next_deadline() == 90.0
+
+    fusion.tick(90.0)
+    # Once it is stale there is nothing more to wait for.
+    assert fusion.next_deadline() is None
+
+
+def test_a_stale_input_makes_the_answer_due_at_once_so_the_worker_acts_on_it() -> None:
+    fusion = stale_pair()
+    fusion.update("radar", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(0.0)
+    fusion.tick(60.0)
+    # The tick that found it stale has handled the change. A forget in between ticks is due at its own time.
+    assert fusion.next_deadline() is None
+    fusion.forget("radar", 61.0)
+    assert fusion.next_deadline() == 61.0
+
+
+def test_forgetting_an_input_fails_it_and_it_is_not_stale() -> None:
+    fusion = stale_pair()
+    fusion.update("radar", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(0.0)
+    assert fusion.state is True
+
+    fusion.forget("pir", 5.0)
+
+    assert fusion.next_deadline() == 5.0
+    assert fusion.stale == ()
+    pir = fusion.snapshot().inputs[1]
+    assert (pir.healthy, pir.present) == (False, None)
+    assert fusion.tick(5.0)[0] is False
+    assert fusion.next_deadline() is None
+
+
+def test_forgetting_an_unknown_id_is_ignored() -> None:
+    fusion = stale_pair()
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(0.0)
+    before = fusion.snapshot()
+
+    fusion.forget("nope", 1.0)
+
+    assert fusion.snapshot() == before
+    assert fusion.next_deadline() == 60.0
+
+
+def test_a_forgotten_input_is_heard_again_like_a_new_one() -> None:
+    fusion = PresenceFusion([FusionInput("pir", 1.0, "mqtt"), FusionInput("radar", 0.0, "ld2420_uart")])
+    fusion.update("radar", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(1.0)
+    assert fusion.state is True
+    fusion.forget("pir", 2.0)
+    assert fusion.tick(2.0)[0] is False
+
+    fusion.update("pir", says(False, 10.0))
+
+    assert fusion.tick(10.0)[0] is None
+    assert fusion.tick(11.0) == (None, (("pir", False),))
+    assert fusion.state is False
+
+
+def test_when_every_input_is_stale_it_has_failed_and_the_last_answer_stands() -> None:
+    fusion = PresenceFusion(
+        [FusionInput("a", 0.0, "mqtt", stale_after=60.0), FusionInput("b", 0.0, "mqtt", stale_after=120.0)]
+    )
+    fusion.update("a", says(True, 0.0))
+    fusion.update("b", says(True, 0.0))
+    assert fusion.tick(0.0)[0] is True
+
+    assert fusion.tick(60.0) == (None, ())
+    assert fusion.failed is False and fusion.state is True
+    assert fusion.tick(120.0) == (None, ())
+
+    assert fusion.failed is True
+    assert fusion.stale == ("a", "b")
+    assert fusion.state is True
+
+
+def test_a_stale_input_ends_its_periods_so_a_ghost_waiting_on_it_is_dropped() -> None:
+    fusion = PresenceFusion(
+        [
+            FusionInput("pir", 0.0, "mqtt", stale_after=3.0),
+            FusionInput("cam", 0.0, "camera", roles=("confirm", "hold")),
+        ],
+        FusionSettings(mode="confirm", confirm_window_s=5.0),
+    )
+    fusion.update("cam", says(False, 0.0))
+    fusion.update("pir", says(True, 1.0))
+    fusion.tick(1.0)
+    assert fusion.next_deadline() == 4.0
+
+    fusion.tick(4.0)
+    # It went stale inside the confirm window: not a trigger that nothing confirmed.
+    fusion.tick(10.0)
+
+    assert fusion.ghosts == {"pir": 0, "cam": 0}
+
+
+def test_a_stale_input_is_left_out_in_confirm_mode() -> None:
+    fusion = PresenceFusion(
+        [
+            FusionInput("radar", 0.0, "ld2420_uart"),
+            FusionInput("pir", 0.0, "mqtt", roles=("trigger", "hold"), stale_after=30.0),
+        ],
+        FusionSettings(mode="confirm"),
+    )
+    fusion.update("radar", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(0.0)
+
+    fusion.tick(30.0)
+
+    assert fusion.stale == ("pir",)
+    assert fusion.snapshot().inputs[1].present is None
+    assert fusion.state is False
+
+
+def test_a_stale_input_adds_nothing_to_the_score() -> None:
+    fusion = PresenceFusion(
+        [
+            FusionInput("radar", 0.0, "ld2420_uart", decay_s=0.0),
+            FusionInput("pir", 0.0, "mqtt", weight=0.6, decay_s=60.0, stale_after=30.0),
+        ],
+        FusionSettings(mode="score", on_score=0.5, off_score=0.4),
+    )
+    fusion.update("radar", says(False, 0.0))
+    fusion.update("pir", says(True, 0.0))
+    fusion.tick(0.0)
+    assert fusion.state is True
+
+    # Its yes would fade over 60 s, but it was left out at 30 s, so its score goes at once.
+    fusion.tick(30.0)
+
+    assert fusion.state is False
+    assert fusion.reason.startswith("score 0")

@@ -26,6 +26,13 @@ after it stops. On at `on_score`, off below the lower `off_score`.
 A sensor that is broken or silent must not blank the screen. An input that is not healthy, is blind (it works but
 can't see), or has no reading yet, takes no part in the answer, and when no input is left that knows anything, the last
 answer stands.
+
+An input can also go quiet on purpose: one that only speaks when something changes (a Zigbee PIR over MQTT) says
+nothing in a quiet room, so silence alone means nothing, but a sensor that has been gone for hours is not a sensor that
+sees nobody. `FusionInput.stale_after` says how long without healthy evidence makes an input stale. A stale input is
+left out exactly like an unhealthy one, and so is one the agent has to `forget` (the broker connection is lost, so
+nothing can be heard). Either way its filter starts afresh, so an old yes can never come back for a moment when the
+input is heard again: its first reading has to hold like a first reading.
 """
 
 import math
@@ -99,6 +106,10 @@ class FusionInput:
     decay_s: float = DEFAULT_DECAY_S
     # For `confirm` mode: a trigger whose evidence puts someone nearer than this needs no confirming. Metres.
     trust_within_m: float | None = None
+    # How long without healthy evidence makes the input stale and leaves it out, counted from the last evidence. None:
+    # never (an input that only speaks on change must not fail in a quiet room). An input that has not been heard yet is
+    # never stale. Seconds.
+    stale_after: float | None = None
 
 
 @dataclass(frozen=True)
@@ -260,8 +271,14 @@ class _Input:
         self.weight = DEFAULT_WEIGHTS[spec.type] if spec.weight is None else spec.weight
         self.decay_s = spec.decay_s
         self.trust_within_m = spec.trust_within_m
+        self.hold = spec.hold
+        self.stale_after = spec.stale_after
         self.filter = PresenceFilter(spec.hold)
         self.healthy = True
+        # When the latest healthy evidence was handed in, which `stale_after` counts from. None: not heard yet.
+        self.heard_at: float | None = None
+        # Left out because it went quiet for `stale_after` (and not because it said it was broken, or was forgotten).
+        self.stale = False
         self.blind = False
         # The latest evidence, and the latest healthy yes in it (it keeps the distance, people and motion_only of the
         # last time the input saw someone, which is what the reasons and the score go by once it has stopped).
@@ -428,6 +445,11 @@ class PresenceFusion:
         return dict(self._ghosts)
 
     @property
+    def stale(self) -> tuple[str, ...]:
+        """The inputs that are stale at the moment, in config order. The agent logs when this changes."""
+        return tuple(item.id for item in self._inputs if item.stale)
+
+    @property
     def failed(self) -> bool:
         """Every input is unhealthy. The last answer stands."""
         return not any(item.healthy for item in self._inputs)
@@ -466,12 +488,36 @@ class PresenceFusion:
             item.blind = evidence.blind
             self._due = evidence.at
         item.evidence = evidence
+        if evidence.healthy:
+            item.heard_at = evidence.at
+            item.stale = False
         # Evidence from an input that is not working is not to be believed, so it never reaches the filter.
         if evidence.healthy and evidence.present is not None:
             if evidence.present:
                 item.last_yes = evidence
             item.filter.update(evidence.present, evidence.at)
         self._observe(item, evidence.at)
+
+    def forget(self, input_id: str, at: float) -> None:
+        """Takes an input out of the answer because it can't be heard (the broker is lost), as if it had failed.
+        It comes back with its next healthy evidence, and that has to hold like a first reading. An unknown id is
+        ignored."""
+        item = self._by_id.get(input_id)
+        if item is not None:
+            self._last = max(self._last, at)
+            self._forget(item, at)
+
+    def _forget(self, item: _Input, at: float) -> None:
+        """Fails an input and starts its filter afresh, so what it said before can never come back. Its periods are
+        ended through `_observe`, which also drops a ghost that was waiting on it."""
+        item.healthy = False
+        item.stale = False
+        item.heard_at = None
+        item.filter = PresenceFilter(item.hold)
+        item.last_yes = None
+        # The health changed, so the answer may have, and no filter has a deadline to wake the worker for it.
+        self._due = at
+        self._observe(item, at)
 
     def tick(self, now: float) -> tuple[bool | None, tuple[tuple[str, bool], ...]]:
         """Returns the new answer if it has changed since the last call (else None), and the inputs that changed.
@@ -480,6 +526,11 @@ class PresenceFusion:
         for the log, and it can be non-empty while the answer stays put.
         """
         self._last = max(self._last, now)
+        for item in self._inputs:
+            stale_at = self._stale_at(item)
+            if stale_at is not None and now >= stale_at:
+                self._forget(item, now)
+                item.stale = True
         changes = []
         for item in self._inputs:
             changed = item.filter.tick(now)
@@ -513,6 +564,7 @@ class PresenceFusion:
         """The time `tick` next has something to do, or None when nothing is waiting. May be in the past."""
         deadlines = [item.filter.next_deadline() for item in self._inputs]
         deadlines += [self._due, self._outer.next_deadline()]
+        deadlines += [self._stale_at(item) for item in self._inputs]
         if self.mode == "confirm":
             deadlines += [item.ghost_due for item in self._inputs]
             if self._raw:
@@ -521,6 +573,13 @@ class PresenceFusion:
             deadlines.append(self._score_crossing())
         due = [d for d in deadlines if d is not None]
         return min(due) if due else None
+
+    @staticmethod
+    def _stale_at(item: _Input) -> float | None:
+        """When a working input goes stale if nothing more is heard from it, else None."""
+        if not item.healthy or item.stale_after is None or item.heard_at is None:
+            return None
+        return item.heard_at + item.stale_after
 
     # What each input has said, over time
 

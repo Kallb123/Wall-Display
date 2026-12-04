@@ -19,6 +19,7 @@ from wallcal_agent.config import (
     FusionConfig,
     Ld2420Config,
     LightConfig,
+    MqttInputConfig,
     PresenceConfig,
     PresenceInputConfig,
     ScreenConfig,
@@ -4507,3 +4508,395 @@ def test_discovery_has_none_of_it_when_presence_is_off(rig: AgentRig) -> None:
     rig.client.broker_accepts()
 
     assert not {o for o in discovery_objects(rig.client) if o.startswith("presence")}
+
+
+# An mqtt input: another sensor's topic, read through the agent's own broker connection. It has no hardware, so the
+# rig gives the agent none for it. `hall` is the mqtt input; `door` (a FakePresence) is beside it when asked.
+
+HALL_TOPIC = "zigbee2mqtt/hall_motion"
+HALL = "wallcal/hallway/pi/presence/hall_pir"
+
+
+class MqttRig:
+    def __init__(
+        self,
+        config: Config,
+        system: FakeSystemInfo,
+        screen: FakeScreen,
+        mqtt: MqttInputConfig | None = None,
+        with_door: bool = False,
+        sensors: SensorsConfig | None = None,
+    ) -> None:
+        self.client = FakeMqttClient()
+        self.clock = FakeClock()
+        self.door = FakePresence()
+        hall = PresenceInputConfig(
+            id="hall_pir", type="mqtt", hold_ms=500, mqtt=mqtt or MqttInputConfig(topic=HALL_TOPIC)
+        )
+        inputs = (hall, PresenceInputConfig(id="door", type="gpio", hold_ms=500, pin=22)) if with_door else (hall,)
+        self.config = replace(
+            config,
+            sensors=sensors or SensorsConfig(presence=True),
+            presence=PresenceConfig(inputs=inputs),
+        )
+        self.agent = Agent(
+            self.config,
+            Hardware(system=system, screen=screen, presence_inputs={"door": self.door} if with_door else {}),
+            client_factory=self._factory,
+            clock=self.clock,
+            screen_worker=False,
+            button_worker=False,
+            presence_worker=False,
+            light_worker=False,
+            fallback_worker=False,
+        )
+
+    def _factory(self, client_id: str) -> FakeMqttClient:
+        self.client.client_id = client_id
+        return self.client
+
+    def start(self) -> "MqttRig":
+        self.agent.start()
+        self.client.broker_accepts()
+        return self
+
+    def say(self, payload: str, topic: str = HALL_TOPIC) -> None:
+        self.client.message_arrives(topic, payload)
+
+    def wait(self, seconds: float) -> list[str]:
+        self.clock.advance(seconds)
+        self.agent.run_presence_work()
+        return payloads(self.client, PRESENCE)
+
+
+@pytest.fixture
+def mqtt_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> MqttRig:
+    return MqttRig(config, system, screen).start()
+
+
+@pytest.fixture
+def mqtt_door_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> MqttRig:
+    return MqttRig(config, system, screen, with_door=True).start()
+
+
+def test_an_mqtt_input_subscribes_to_its_topic_at_qos_1_on_every_connect(mqtt_rig: MqttRig) -> None:
+    assert (HALL_TOPIC, 1) in mqtt_rig.client.subscriptions
+    mqtt_rig.client.subscriptions.clear()
+
+    mqtt_rig.client.connection_drops()
+    mqtt_rig.client.broker_accepts()
+
+    assert mqtt_rig.client.subscriptions.count((HALL_TOPIC, 1)) == 1
+
+
+def test_two_mqtt_inputs_on_one_topic_subscribe_once(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    first = PresenceInputConfig(id="a", type="mqtt", mqtt=MqttInputConfig(topic=HALL_TOPIC, json_path=("occupancy",)))
+    second = PresenceInputConfig(id="b", type="mqtt", mqtt=MqttInputConfig(topic=HALL_TOPIC, json_path=("tamper",)))
+    rig = MqttRig(config, system, screen)
+    rig.config = replace(rig.config, presence=PresenceConfig(inputs=(first, second)))
+    rig.agent = Agent(
+        rig.config,
+        Hardware(system=system, screen=screen),
+        client_factory=rig._factory,
+        clock=rig.clock,
+        screen_worker=False,
+        button_worker=False,
+        presence_worker=False,
+        light_worker=False,
+        fallback_worker=False,
+    )
+    rig.start()
+
+    assert rig.client.subscriptions.count((HALL_TOPIC, 1)) == 1
+    rig.say('{"occupancy": true, "tamper": false}')
+    rig.wait(0.5)
+    assert payloads(rig.client, PRESENCE)[-1] == "ON"
+
+
+def test_start_logs_the_mqtt_input_by_id_and_topic(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        MqttRig(config, system, screen).agent.start()
+
+    assert "Watching presence input hall_pir on zigbee2mqtt/hall_motion (MQTT)" in [
+        r.getMessage() for r in caplog.records
+    ]
+
+
+def test_a_message_on_its_topic_drives_the_presence_state(mqtt_rig: MqttRig) -> None:
+    mqtt_rig.say("ON")
+    assert mqtt_rig.wait(0.4) == []
+    assert mqtt_rig.wait(0.1) == ["ON"]
+
+    mqtt_rig.say("OFF")
+    assert mqtt_rig.wait(0.5) == ["ON", "OFF"]
+
+
+def test_a_retained_message_is_used_like_any_other(mqtt_rig: MqttRig) -> None:
+    mqtt_rig.client.message_arrives(HALL_TOPIC, "ON", retain=True)
+
+    assert mqtt_rig.wait(0.5) == ["ON"]
+
+
+def test_a_message_on_another_topic_is_not_given_to_the_input(mqtt_rig: MqttRig) -> None:
+    mqtt_rig.say("ON", topic="zigbee2mqtt/kitchen_motion")
+
+    assert mqtt_rig.wait(1.0) == []
+
+
+def test_an_mqtt_input_beside_another_input_in_any_mode(mqtt_door_rig: MqttRig) -> None:
+    mqtt_door_rig.door.set(False)
+    mqtt_door_rig.say("ON")
+    assert mqtt_door_rig.wait(0.5) == ["ON"]
+
+    mqtt_door_rig.say("OFF")
+    assert mqtt_door_rig.wait(0.5) == ["ON", "OFF"]
+
+    mqtt_door_rig.door.set(True)
+    assert mqtt_door_rig.wait(0.5) == ["ON", "OFF", "ON"]
+
+
+def test_a_json_field_is_read_with_json_path(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> None:
+    mqtt = MqttInputConfig(topic=HALL_TOPIC, json_path=("occupancy",))
+    rig = MqttRig(config, system, screen, mqtt=mqtt).start()
+
+    rig.say('{"battery": 90, "occupancy": true}')
+    assert rig.wait(0.5) == ["ON"]
+    rig.say('{"battery": 89, "occupancy": false}')
+    assert rig.wait(0.5) == ["ON", "OFF"]
+
+
+def test_a_payload_that_cannot_be_read_is_ignored_and_warned_about_once(
+    mqtt_rig: MqttRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="wallcal_agent.mqtt_input"):
+        mqtt_rig.say("maybe")
+        mqtt_rig.say("perhaps")
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+
+    assert mqtt_rig.wait(5.0) == []
+    assert len(warnings) == 1
+    assert "hall_pir" in warnings[0].getMessage() and HALL_TOPIC in warnings[0].getMessage()
+    fusion = mqtt_rig.agent._presence_fusion
+    assert fusion is not None
+    assert fusion.snapshot().inputs[0].has_evidence is False
+
+
+def test_an_empty_payload_is_ignored(mqtt_rig: MqttRig) -> None:
+    mqtt_rig.say("")
+
+    assert mqtt_rig.wait(5.0) == []
+
+
+def staleness_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen, with_door: bool = False) -> MqttRig:
+    mqtt = MqttInputConfig(topic=HALL_TOPIC, stale_after_s=600)
+    return MqttRig(config, system, screen, mqtt=mqtt, with_door=with_door).start()
+
+
+def test_an_input_that_goes_quiet_fails_and_is_logged_once(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = staleness_rig(config, system, screen)
+    rig.say("ON")
+    assert rig.wait(0.5) == ["ON"]
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.wait(599.0)
+        assert rig.agent._presence_fusion is not None and not rig.agent._presence_fusion.failed
+        rig.wait(1.0)
+        rig.wait(60.0)
+
+    fusion = rig.agent._presence_fusion
+    assert fusion is not None
+    assert fusion.failed and fusion.stale == ("hall_pir",)
+    warning = (
+        "Presence input hall_pir: nothing heard on zigbee2mqtt/hall_motion for 600 s; "
+        "leaving it out until it reports again"
+    )
+    assert [r.getMessage() for r in caplog.records].count(warning) == 1
+    assert any(r.levelno == logging.WARNING and r.getMessage() == warning for r in caplog.records)
+    # The last answer stands: with nothing else to go by, the screen is not switched off.
+    assert payloads(rig.client, PRESENCE) == ["ON"]
+
+
+def test_a_stale_input_is_left_out_and_the_other_input_decides(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    rig = staleness_rig(config, system, screen, with_door=True)
+    rig.door.set(False)
+    rig.say("ON")
+    assert rig.wait(0.5) == ["ON"]
+
+    # The hall sensor says ON and then goes quiet; the door says nobody. When the hall input is left out, nobody wins.
+    assert rig.wait(600.0) == ["ON", "OFF"]
+
+
+def test_hearing_from_a_stale_input_again_is_logged_and_its_first_reading_has_to_hold(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = staleness_rig(config, system, screen)
+    rig.say("ON")
+    rig.wait(0.5)
+    rig.wait(600.0)
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.say("OFF")
+        rig.wait(0.1)
+        rig.wait(0.5)
+
+    assert [r.getMessage() for r in caplog.records].count("Presence input hall_pir: heard from again") == 1
+    fusion = rig.agent._presence_fusion
+    assert fusion is not None
+    assert fusion.stale == () and not fusion.failed
+    assert payloads(rig.client, PRESENCE) == ["ON", "OFF"]
+
+
+def test_a_second_silence_is_warned_about_again(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = staleness_rig(config, system, screen)
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.say("ON")
+        rig.wait(600.0)
+        rig.say("ON")
+        rig.wait(0.1)
+        rig.wait(600.0)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert sum("nothing heard on" in m for m in messages) == 2
+    assert messages.count("Presence input hall_pir: heard from again") == 1
+
+
+def test_an_input_with_no_stale_after_never_goes_stale(mqtt_rig: MqttRig) -> None:
+    mqtt_rig.say("ON")
+    mqtt_rig.wait(0.5)
+    mqtt_rig.wait(86400.0)
+
+    fusion = mqtt_rig.agent._presence_fusion
+    assert fusion is not None
+    assert not fusion.failed and fusion.stale == ()
+
+
+def test_losing_the_broker_fails_the_mqtt_input_at_once_and_a_message_brings_it_back(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = staleness_rig(config, system, screen)
+    rig.say("ON")
+    rig.wait(0.5)
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.client.connection_drops()
+        rig.wait(0.1)
+    fusion = rig.agent._presence_fusion
+    assert fusion is not None
+    assert fusion.failed
+    assert "Presence: every input has failed; keeping the last state" in [r.getMessage() for r in caplog.records]
+    # A lost broker is not a silent sensor, and being back is not hearing from it.
+    assert fusion.stale == ()
+
+    rig.client.broker_accepts()
+    # The connect publishes the remembered state again.
+    rig.client.clear()
+    rig.wait(30.0)
+    assert fusion.failed
+    assert payloads(rig.client, PRESENCE) == []
+    rig.say("OFF")
+    assert rig.wait(0.1) == []
+    assert not fusion.failed
+    assert rig.wait(0.5) == ["OFF"]
+
+
+def test_losing_the_broker_while_stale_is_not_logged_as_heard_again(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = staleness_rig(config, system, screen)
+    rig.say("ON")
+    rig.wait(600.0)
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        rig.client.connection_drops()
+        rig.wait(1.0)
+
+    assert "Presence input hall_pir: heard from again" not in [r.getMessage() for r in caplog.records]
+
+
+def test_losing_the_broker_forgets_the_mqtt_input_while_another_input_decides(mqtt_door_rig: MqttRig) -> None:
+    mqtt_door_rig.door.set(False)
+    mqtt_door_rig.say("ON")
+    assert mqtt_door_rig.wait(0.5) == ["ON"]
+
+    mqtt_door_rig.client.connection_drops()
+    mqtt_door_rig.client.broker_accepts()
+    mqtt_door_rig.client.clear()
+
+    # The stuck ON is gone at once; the door, still working, says nobody.
+    assert mqtt_door_rig.wait(0.5) == ["OFF"]
+
+
+def test_the_mqtt_input_has_its_own_topic_with_several_inputs(mqtt_door_rig: MqttRig) -> None:
+    mqtt_door_rig.door.set(False)
+    mqtt_door_rig.say("ON")
+    mqtt_door_rig.wait(0.5)
+
+    assert payloads(mqtt_door_rig.client, HALL)[-1] == "ON"
+    assert sent(mqtt_door_rig.client, HALL)[-1] == Published(HALL, "ON", 1, True)
+
+    mqtt_door_rig.client.connection_drops()
+    mqtt_door_rig.client.broker_accepts()
+    mqtt_door_rig.wait(1.0)
+    # Failed, so unknown again.
+    assert payloads(mqtt_door_rig.client, HALL)[-1] == ""
+    detail = details(mqtt_door_rig.client)[-1]
+    assert detail["inputs"]["hall_pir"]["healthy"] is False
+    assert detail["inputs"]["door"]["healthy"] is True
+
+
+def test_nothing_is_heard_from_the_input_after_stop(mqtt_rig: MqttRig) -> None:
+    mqtt_rig.agent.stop()
+    mqtt_rig.client.clear()
+
+    mqtt_rig.say("ON")
+    mqtt_rig.client.connection_drops()
+    mqtt_rig.wait(5.0)
+
+    assert presence_publishes(mqtt_rig.client) == []
+    fusion = mqtt_rig.agent._presence_fusion
+    assert fusion is not None
+    assert fusion.snapshot().inputs[0].has_evidence is False
+
+
+def test_stale_after_s_reaches_the_fusion(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> None:
+    rig = staleness_rig(config, system, screen)
+    fusion = rig.agent._presence_fusion
+    assert fusion is not None
+    heard = rig.clock.now
+    rig.say("ON")
+    rig.wait(0.5)
+
+    assert fusion.next_deadline() == heard + 600
+
+
+def test_no_new_subscription_without_an_mqtt_input(
+    presence_rig: AgentRig, multi: MultiRig, radar_rig: RadarRig, rig: AgentRig
+) -> None:
+    presence_rig.client.broker_accepts()
+    rig.client.broker_accepts()
+    expected = {(topics.topic_for("hallway", name), 1) for name in (topics.SCREEN_SET, *topics.WATCHED)}
+    expected.add(("homeassistant/status", 1))
+
+    for client in (presence_rig.client, rig.client, multi.client, radar_rig.client):
+        assert set(client.subscriptions) <= expected
+
+
+def test_an_mqtt_input_is_off_with_sensors_presence_off(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    rig = MqttRig(config, system, screen, sensors=SensorsConfig(presence=False)).start()
+
+    assert (HALL_TOPIC, 1) not in rig.client.subscriptions
+    rig.say("ON")
+    assert rig.wait(5.0) == []
+    assert rig.agent._presence_fusion is None

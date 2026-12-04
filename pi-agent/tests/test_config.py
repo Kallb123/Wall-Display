@@ -16,6 +16,7 @@ from wallcal_agent.config import (
     FusionConfig,
     Ld2420Config,
     LightConfig,
+    MqttInputConfig,
     OutputConfig,
     PresenceConfig,
     PresenceInputConfig,
@@ -1101,7 +1102,7 @@ def test_an_inputs_id_must_be_text() -> None:
 def test_an_inputs_type_must_be_known() -> None:
     message = _refused(_with_inputs({"id": "a", "type": "camera"}))
 
-    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart"
+    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart, mqtt"
 
 
 def test_an_input_refuses_keys_that_belong_to_the_other_type() -> None:
@@ -1758,3 +1759,448 @@ def test_an_input_cannot_have_the_id_of_a_presence_topic(reserved: str) -> None:
 def test_ids_that_only_look_like_a_presence_topic_are_fine() -> None:
     config = parse_config(_with_inputs({"id": "details", "type": "gpio"}, {"id": "Distance", "type": "gpio", "pin": 5}))
     assert [item.id for item in config.presence.inputs] == ["details", "Distance"]
+
+
+# The mqtt input
+
+
+def _mqtt(**settings: Any) -> dict[str, Any]:
+    return _with_inputs({"id": "hall_pir", "type": "mqtt", "topic": "zigbee2mqtt/hall_motion", **settings})
+
+
+def _mqtt_item(**settings: Any) -> PresenceInputConfig:
+    return parse_config(_mqtt(**settings)).presence.inputs[0]
+
+
+def test_an_mqtt_input_gets_its_defaults() -> None:
+    item = _mqtt_item()
+
+    assert item.type == "mqtt"
+    assert item.mqtt == MqttInputConfig(topic="zigbee2mqtt/hall_motion")
+    assert item.mqtt.json_path is None
+    assert item.mqtt.on == (True, "ON")
+    assert item.mqtt.off == (False, "OFF")
+    assert item.mqtt.stale_after_s is None
+    assert item.hold_ms == 500
+    assert item.effective_roles() == ("trigger", "hold")
+    assert item.weight is None
+    assert item.where() == "zigbee2mqtt/hall_motion (MQTT)"
+
+
+def test_an_mqtt_input_reads_all_its_settings() -> None:
+    item = _mqtt_item(
+        json_path="state.motion",
+        on=["detected", 1, 2.5, True],
+        off=["clear", 0],
+        stale_after_s=600,
+        hold_ms=0,
+        roles=["trigger"],
+        weight=0.3,
+        decay_s=2,
+    )
+
+    assert item.mqtt.json_path == ("state", "motion")
+    assert item.mqtt.on == ("detected", 1, 2.5, True)
+    assert item.mqtt.off == ("clear", 0)
+    assert item.mqtt.stale_after_s == 600
+    assert (item.hold_ms, item.roles, item.weight, item.decay_s) == (0, ("trigger",), 0.3, 2)
+
+
+def test_an_mqtt_input_may_sit_beside_a_radar() -> None:
+    data = _with_inputs(
+        {"id": "radar", "type": "ld2420_uart"}, {"id": "hall_pir", "type": "mqtt", "topic": "zigbee2mqtt/hall"}
+    )
+
+    assert [item.type for item in parse_config(data).presence.inputs] == ["ld2420_uart", "mqtt"]
+
+
+def test_an_mqtt_input_needs_a_topic() -> None:
+    data = _with_inputs({"id": "hall_pir", "type": "mqtt"})
+
+    assert _refused(data).startswith("presence.inputs[0].topic: is required")
+
+
+@pytest.mark.parametrize("bad", [5, True, ["a"]])
+def test_an_mqtt_topic_must_be_text(bad: Any) -> None:
+    assert _refused(_mqtt(topic=bad)).startswith("presence.inputs[0].topic: must be text")
+
+
+@pytest.mark.parametrize(
+    ("topic", "message"),
+    [
+        ("", "must not be empty"),
+        ("a/" + "b" * 255, "must be at most 256 characters"),
+        ("zigbee2mqtt/+", "must be one topic, with no + or # wildcards"),
+        ("zigbee2mqtt/#", "must be one topic, with no + or # wildcards"),
+        ("#", "must be one topic, with no + or # wildcards"),
+        ("$SYS/broker/uptime", "must not start with $"),
+        ("zigbee2mqtt/a\0b", "must not contain a NUL character"),
+    ],
+)
+def test_an_mqtt_topic_that_cannot_be_read_is_refused(topic: str, message: str) -> None:
+    assert _refused(_mqtt(topic=topic)).startswith(f"presence.inputs[0].topic: {message}")
+
+
+def test_an_mqtt_topic_of_the_longest_allowed_length_is_fine() -> None:
+    topic = "a" * 256
+
+    assert _mqtt_item(topic=topic).mqtt.topic == topic
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "wallcal/hallway/pi",
+        "wallcal/hallway/pi/presence",
+        "wallcal/hallway/pi/presence/radar",
+        "wallcal/hallway/pi/screen/set",
+        "wallcal/hallway/availability",
+        "homeassistant/status",
+        "homeassistant/binary_sensor/wallcal_pi_hallway/presence/config",
+        "homeassistant/sensor/wallcal_pi_hallway/uptime/config",
+    ],
+)
+def test_an_mqtt_input_may_not_read_the_agents_own_topics(topic: str) -> None:
+    message = _refused(_mqtt(topic=topic))
+
+    assert message.startswith(f"presence.inputs[0].topic: {topic} is ")
+    assert message.endswith(", so it can't be read as a sensor")
+
+
+def test_the_own_topic_error_reads_as_plain_english() -> None:
+    assert _refused(_mqtt(topic="wallcal/hallway/pi/presence")) == (
+        "presence.inputs[0].topic: wallcal/hallway/pi/presence is one of this agent's own topics, "
+        "so it can't be read as a sensor"
+    )
+
+
+def test_the_app_availability_topic_comes_from_the_watched_list() -> None:
+    from wallcal_agent import topics
+
+    for name in topics.WATCHED:
+        full = topics.topic_for("hallway", name)
+        assert _refused(_mqtt(topic=full)).startswith(f"presence.inputs[0].topic: {full} is ")
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "wallcal/kitchen/pi/presence",
+        "wallcal/kitchen/availability",
+        "wallcal/hallway/piano",
+        "wallcal/hallway",
+        "wallcal/hallway/availability/more",
+        "wallcal/hallway/app/availability",
+        "homeassistant/binary_sensor/wallcal_pi_kitchen/presence/config",
+        "homeassistant/binary_sensor/other/wallcal_pi_hallway/config",
+        "homeassistant/status/more",
+        "homeassistant",
+        "zigbee2mqtt/hall_motion",
+    ],
+)
+def test_other_displays_and_lookalike_topics_may_be_read(topic: str) -> None:
+    assert _mqtt_item(topic=topic).mqtt.topic == topic
+
+
+def test_the_own_topic_check_follows_the_discovery_prefix() -> None:
+    data = _mqtt(topic="ha/binary_sensor/wallcal_pi_hallway/presence/config")
+    data["mqtt"]["discovery_prefix"] = "ha"
+    assert "discovery topics" in _refused(data)
+
+    data = _mqtt(topic="ha/status")
+    data["mqtt"]["discovery_prefix"] = "ha"
+    assert "announces itself" in _refused(data)
+
+    # With another prefix, these are no longer the agent's.
+    data = _mqtt(topic="homeassistant/status")
+    data["mqtt"]["discovery_prefix"] = "ha"
+    assert parse_config(data).presence.inputs[0].mqtt.topic == "homeassistant/status"
+
+
+def test_the_own_topic_check_uses_this_displays_id() -> None:
+    data = _mqtt(topic="wallcal/kitchen/pi/presence")
+    data["display_id"] = "kitchen"
+
+    assert "one of this agent's own topics" in _refused(data)
+
+
+def test_the_own_topic_check_runs_even_when_the_sensor_is_off() -> None:
+    data = _mqtt(topic="wallcal/hallway/pi/presence")
+    data["sensors"] = {"presence": False}
+
+    assert _refused(data).startswith("presence.inputs[0].topic: ")
+
+
+def test_other_input_types_are_not_held_to_the_topic_checks() -> None:
+    assert parse_config(_with_inputs({"id": "radar", "type": "ld2420_uart"})).presence.inputs[0].id == "radar"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [("occupancy", ("occupancy",)), ("a.b", ("a", "b")), (".".join("abcdefgh"), tuple("abcdefgh"))],
+)
+def test_json_path_is_split_at_the_dots(path: str, expected: tuple[str, ...]) -> None:
+    assert _mqtt_item(json_path=path).mqtt.json_path == expected
+
+
+@pytest.mark.parametrize("bad", ["", ".", "a.", ".a", "a..b", ".".join("abcdefghi")])
+def test_a_bad_json_path_is_refused(bad: str) -> None:
+    assert _refused(_mqtt(json_path=bad)).startswith("presence.inputs[0].json_path: must be 1 to 8 field names")
+
+
+@pytest.mark.parametrize("bad", [5, True, ["a"]])
+def test_json_path_must_be_text(bad: Any) -> None:
+    assert _refused(_mqtt(json_path=bad)).startswith("presence.inputs[0].json_path: must be text")
+
+
+def test_a_null_json_path_is_the_same_as_leaving_it_out() -> None:
+    assert _mqtt_item(json_path=None).mqtt.json_path is None
+
+
+def test_on_and_off_take_text_bools_and_numbers() -> None:
+    item = _mqtt_item(on=["motion", "x" * 64, 1, 2.5, -1, True], off=["clear", 0, False])
+
+    assert item.mqtt.on == ("motion", "x" * 64, 1, 2.5, -1, True)
+    assert item.mqtt.off == ("clear", 0, False)
+
+
+@pytest.mark.parametrize("key", ["on", "off"])
+@pytest.mark.parametrize("bad", ["ON", True, 1, {"a": 1}, [], list(range(17))])
+def test_on_and_off_must_be_a_list_of_1_to_16_values(key: str, bad: Any) -> None:
+    message = _refused(_mqtt(**{key: bad}))
+
+    assert message == f"presence.inputs[0].{key}: must be a list of 1 to 16 values (text, true, false or numbers)"
+
+
+def test_on_and_off_may_hold_sixteen_values() -> None:
+    assert len(_mqtt_item(on=[f"v{n}" for n in range(16)]).mqtt.on) == 16
+
+
+@pytest.mark.parametrize("key", ["on", "off"])
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        (None, "must be text, true, false or a number"),
+        ("", "text must be 1 to 64 characters"),
+        ("x" * 65, "text must be 1 to 64 characters"),
+        ({"a": 1}, "must be text, true, false or a number"),
+        (["a"], "must be text, true, false or a number"),
+        (float("nan"), "must be a finite number"),
+        (float("inf"), "must be a finite number"),
+        (float("-inf"), "must be a finite number"),
+    ],
+)
+def test_each_on_and_off_value_is_checked_with_its_place(key: str, bad: Any, message: str) -> None:
+    assert _refused(_mqtt(**{key: ["good-value", bad]})) == f"presence.inputs[0].{key}[1]: {message}"
+
+
+@pytest.mark.parametrize("key", ["on", "off"])
+@pytest.mark.parametrize("values", [["ON", "ON"], [1, 1.0], [True, "x", True], [0, 0.0]])
+def test_a_value_may_not_repeat_within_a_list(key: str, values: list[Any]) -> None:
+    message = _refused(_mqtt(**{key: values}))
+
+    assert message.startswith(f"presence.inputs[0].{key}[")
+    assert message.endswith("is listed twice")
+
+
+def test_true_and_1_are_different_values_in_a_list() -> None:
+    assert _mqtt_item(on=[True, 1]).mqtt.on == (True, 1)
+    assert _mqtt_item(on=["ON", "on", "On"]).mqtt.on == ("ON", "on", "On")
+
+
+@pytest.mark.parametrize(
+    ("on", "off", "shown"),
+    [
+        (["ON"], ["OFF", "ON"], '"ON"'),
+        ([True, "ON"], [False, True], "true"),
+        ([1], [0, 1.0], "1.0"),
+        (["ON", 2], [2.0], "2.0"),
+    ],
+)
+def test_no_value_may_be_in_both_on_and_off(on: list[Any], off: list[Any], shown: str) -> None:
+    message = _refused(_mqtt(on=on, off=off))
+
+    assert message == f"presence.inputs[0].off[{len(off) - 1}]: {shown} is also in presence.inputs[0].on"
+
+
+def test_a_custom_list_clashes_with_the_other_lists_default() -> None:
+    assert _refused(_mqtt(off=["ON"])) == 'presence.inputs[0].off[0]: "ON" is also in presence.inputs[0].on'
+    assert _refused(_mqtt(on=[False])) == "presence.inputs[0].off[0]: false is also in presence.inputs[0].on"
+
+
+def test_true_and_1_are_not_the_same_across_the_two_lists() -> None:
+    item = _mqtt_item(on=[1], off=[False, "OFF"])
+
+    assert item.mqtt.on == (1,)
+
+
+@pytest.mark.parametrize("value", [1, 60, 600, 86400, 1.5, 86399.9])
+def test_stale_after_s_accepts_its_range(value: float) -> None:
+    assert _mqtt_item(stale_after_s=value).mqtt.stale_after_s == value
+
+
+@pytest.mark.parametrize("bad", [0, 0.9, -1, 86401, float("nan"), float("inf"), "600", True, [1]])
+def test_a_bad_stale_after_s_is_refused(bad: Any) -> None:
+    assert _refused(_mqtt(stale_after_s=bad)) == (
+        "presence.inputs[0].stale_after_s: must be a number of seconds, 1 to 86400"
+    )
+
+
+def test_a_null_stale_after_s_is_the_same_as_leaving_it_out() -> None:
+    assert _mqtt_item(stale_after_s=None).mqtt.stale_after_s is None
+
+
+@pytest.mark.parametrize("key", ["pin", "device", "baud", "min_m", "thresholds", "trust_within_m", "uart"])
+def test_an_mqtt_input_refuses_keys_that_belong_to_other_types(key: str) -> None:
+    assert _refused(_mqtt(**{key: 1})).startswith(f"presence.inputs[0].{key}: unknown key")
+
+
+@pytest.mark.parametrize("key", ["topic", "json_path", "on", "off", "stale_after_s"])
+def test_other_input_types_refuse_the_mqtt_keys(key: str) -> None:
+    for item in (
+        {"id": "a", "type": "gpio"},
+        {"id": "a", "type": "ld2410_uart"},
+        {"id": "a", "type": "ld2420_uart"},
+    ):
+        assert _refused(_with_inputs({**item, key: "x"})).startswith(f"presence.inputs[0].{key}: unknown key")
+
+
+def test_the_mqtt_roles_weight_and_decay_are_checked_like_every_input() -> None:
+    assert _refused(_mqtt(roles=["watch"])).startswith("presence.inputs[0].roles[0]: must be one of")
+    assert _refused(_mqtt(weight=11)) == "presence.inputs[0].weight: must be a number, 0 to 10"
+    assert _refused(_mqtt(decay_s=601)).startswith("presence.inputs[0].decay_s: ")
+    assert _refused(_mqtt(hold_ms=10001)).startswith("presence.inputs[0].hold_ms: ")
+
+
+def test_an_mqtt_input_works_in_the_fusion_modes() -> None:
+    data = _with_inputs(
+        {"id": "radar", "type": "ld2420_uart", "roles": ["trigger", "hold"]},
+        {"id": "hall_pir", "type": "mqtt", "topic": "zigbee2mqtt/hall", "roles": ["confirm"]},
+        fusion={"mode": "confirm"},
+    )
+
+    assert parse_config(data).presence.fusion.mode == "confirm"
+
+
+def test_two_mqtt_inputs_may_not_read_the_same_topic_and_field() -> None:
+    first = {"id": "one", "type": "mqtt", "topic": "z2m/hall", "json_path": "occupancy"}
+    second = {"id": "two", "type": "mqtt", "topic": "z2m/hall", "json_path": "occupancy"}
+    message = _refused(_with_inputs(first, second))
+
+    assert message.startswith("presence.inputs[1].topic: z2m/hall is already read by presence.inputs[0]")
+    assert "json_path" in message
+
+
+def test_two_plain_mqtt_inputs_on_one_topic_are_refused() -> None:
+    message = _refused(
+        _with_inputs(
+            {"id": "one", "type": "mqtt", "topic": "z2m/hall"}, {"id": "two", "type": "mqtt", "topic": "z2m/hall"}
+        )
+    )
+
+    assert message.startswith("presence.inputs[1].topic: z2m/hall is already read by presence.inputs[0]")
+
+
+def test_one_topic_may_be_read_for_two_different_fields_or_plain_and_field() -> None:
+    fields = _with_inputs(
+        {"id": "one", "type": "mqtt", "topic": "z2m/hall", "json_path": "occupancy"},
+        {"id": "two", "type": "mqtt", "topic": "z2m/hall", "json_path": "presence"},
+        {"id": "three", "type": "mqtt", "topic": "z2m/hall"},
+    )
+
+    assert [item.id for item in parse_config(fields).presence.inputs] == ["one", "two", "three"]
+
+
+def test_mqtt_inputs_do_not_count_as_pins_or_serial_ports() -> None:
+    data = _with_inputs(
+        {"id": "pir", "type": "mqtt", "topic": "z2m/a"},
+        {"id": "pir2", "type": "mqtt", "topic": "z2m/b"},
+        {"id": "radar", "type": "ld2410_uart"},
+        {"id": "door", "type": "gpio", "pin": 22},
+    )
+    data["sensors"] = {"button": True, "presence": True}
+
+    assert len(parse_config(data).presence.inputs) == 4
+
+
+def test_an_mqtt_input_may_not_use_the_old_presence_form_keys() -> None:
+    data = _mqtt()
+    data["presence"]["pin"] = 22
+
+    assert _refused(data).startswith("presence.pin: can't be used with presence.inputs")
+
+
+def test_the_mqtt_inputs_are_checked_even_when_the_sensor_is_off() -> None:
+    data = _mqtt(stale_after_s=0)
+    data["sensors"] = {"presence": False}
+
+    assert _refused(data).startswith("presence.inputs[0].stale_after_s: ")
+
+
+def test_configs_from_before_the_mqtt_input_still_parse() -> None:
+    old = _with_inputs({"id": "radar", "type": "ld2420_uart"}, {"id": "door", "type": "gpio", "pin": 22})
+    config = parse_config(old)
+
+    assert [item.mqtt for item in config.presence.inputs] == [MqttInputConfig(), MqttInputConfig()]
+    assert parse_config(minimal()).presence.effective_inputs()[0].mqtt == MqttInputConfig()
+    assert parse_config(with_change(["presence", "source"], "uart")).presence.inputs == ()
+
+
+def test_the_type_list_names_mqtt_when_a_type_is_wrong() -> None:
+    message = _refused(_with_inputs({"id": "a", "type": "zigbee"}))
+
+    assert message == "presence.inputs[0].type: must be one of gpio, ld2410_uart, ld2420_uart, mqtt"
+
+
+def test_the_example_file_documents_the_mqtt_input() -> None:
+    text = EXAMPLE_PATH.read_text()
+    found = re.search(
+        r"# presence:\n#   inputs:\n#     - id: radar\n#       type: ld2420_uart\n#     - id: hall_pir\n", text
+    )
+    assert found is not None
+    lines = []
+    for line in text[found.start() :].splitlines():
+        if not line.startswith("#"):
+            break
+        lines.append(line[2:])
+    data = yaml.safe_load("\n".join(lines))
+
+    radar, pir = parse_config({**minimal(), "presence": data["presence"]}).presence.inputs
+    assert radar.type == "ld2420_uart"
+    assert pir.mqtt == MqttInputConfig(
+        topic="zigbee2mqtt/hall_motion",
+        json_path=("occupancy",),
+        on=(True, "ON"),
+        off=(False, "OFF"),
+        stale_after_s=600,
+    )
+
+
+def test_unquoted_on_and_off_keys_in_a_yaml_file_are_read_as_on_and_off(tmp_path: Path) -> None:
+    # YAML 1.1 reads a bare `on:` as true and `off:` as false, which is how the example file and most people write them.
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        textwrap.dedent(
+            """
+            display_id: hallway
+            mqtt: {host: broker.test}
+            presence:
+              inputs:
+                - id: hall_pir
+                  type: mqtt
+                  topic: zigbee2mqtt/hall_motion
+                  on: [detected, 1]
+                  off: [clear, 0]
+            """
+        )
+    )
+
+    item = load_config(path).presence.inputs[0]
+
+    assert (item.mqtt.on, item.mqtt.off) == (("detected", 1), ("clear", 0))
+
+
+def test_a_bool_key_on_another_input_type_is_still_an_unknown_key() -> None:
+    assert _refused(_with_inputs({"id": "a", "type": "gpio", True: [1]})).startswith(
+        "presence.inputs[0].True: unknown key"
+    )

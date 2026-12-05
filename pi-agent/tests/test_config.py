@@ -25,6 +25,7 @@ from wallcal_agent.config import (
     load_config,
     parse_config,
 )
+from wallcal_agent.fusion import FusionInput, FusionSettings
 from wallcal_agent.off_hours import OffHours
 from wallcal_agent.vision.protocol import (
     CameraMotion,
@@ -1262,6 +1263,54 @@ def test_fusion_takes_every_setting() -> None:
         on_score=2.5,
         off_score=1,
     )
+
+
+def test_fusion_settings_carry_every_field_with_the_hold_in_seconds() -> None:
+    mixing = FusionConfig(
+        mode="confirm",
+        hold_ms=1500,
+        confirm_window_s=3,
+        unconfirmable="wait",
+        veto_after_s=60,
+        on_score=2.5,
+        off_score=1,
+    )
+
+    assert mixing.fusion_settings() == FusionSettings(
+        mode="confirm",
+        hold=1.5,
+        confirm_window_s=3,
+        unconfirmable="wait",
+        veto_after_s=60,
+        on_score=2.5,
+        off_score=1,
+    )
+    assert FusionConfig().fusion_settings() == FusionSettings()
+
+
+def test_an_input_becomes_a_fusion_input_with_its_defaults_filled_in() -> None:
+    item = parse_config(_with_inputs({"id": "a", "type": "gpio", "hold_ms": 250})).presence.inputs[0]
+
+    assert item.fusion_input() == FusionInput("a", 0.25, "gpio", ("trigger", "hold"), None, 5.0, None, None)
+
+
+def test_an_input_becomes_a_fusion_input_with_everything_it_was_given() -> None:
+    data = _with_inputs(
+        {
+            "id": "radar",
+            "type": "ld2420_uart",
+            "roles": ["hold", "trigger"],
+            "weight": 2,
+            "decay_s": 8,
+            "trust_within_m": 1.5,
+        },
+        {"id": "hall", "type": "mqtt", "topic": "zigbee2mqtt/hall", "stale_after_s": 3600},
+    )
+    radar, hall = (item.fusion_input() for item in parse_config(data).presence.inputs)
+
+    assert radar == FusionInput("radar", 0.5, "ld2420_uart", ("hold", "trigger"), 2, 8, 1.5, None)
+    assert hall.stale_after == 3600
+    assert hall.roles == ("trigger", "hold")
 
 
 def test_fusion_ranges_may_be_met_at_the_edges() -> None:

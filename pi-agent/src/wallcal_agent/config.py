@@ -15,7 +15,15 @@ import yaml
 
 # One list of modes, kept with the code that runs them. fusion.py needs no PyYAML, so this import is cheap.
 from . import discovery, topics
-from .fusion import DEFAULT_DECAY_S, DEFAULT_ROLES, FUSION_MODES, ROLES, UNCONFIRMABLE
+from .fusion import (
+    DEFAULT_DECAY_S,
+    DEFAULT_ROLES,
+    FUSION_MODES,
+    ROLES,
+    UNCONFIRMABLE,
+    FusionInput,
+    FusionSettings,
+)
 from .mqtt_input import MqttValue, values_match
 from .off_hours import OffHours, parse_clock
 from .vision.protocol import (
@@ -281,6 +289,20 @@ class PresenceInputConfig:
         """The roles this input plays: the ones in the config, or the usual ones for its type."""
         return self.roles or DEFAULT_ROLES[self.type]
 
+    def fusion_input(self) -> FusionInput:
+        """This input as the fusion sees it. The agent builds its fusion from this, and so do the tools that run a
+        config's filters off the Pi (replaying a recording), so they can't drift apart."""
+        return FusionInput(
+            self.id,
+            self.hold_ms / 1000,
+            self.type,
+            self.effective_roles(),
+            self.weight,
+            self.decay_s,
+            self.trust_within_m,
+            self.mqtt.stale_after_s,
+        )
+
     def where(self) -> str:
         """Where the sensor is, for the log: `GPIO27`, `/dev/serial0 (UART)`, `zigbee2mqtt/hall (MQTT)` or
         `/dev/video0 (camera)`."""
@@ -311,6 +333,18 @@ class FusionConfig:
     # `score`: on at or above `on_score`, off below `off_score`, which is lower so it doesn't flap.
     on_score: float = 1.0
     off_score: float = 0.4
+
+    def fusion_settings(self) -> FusionSettings:
+        """These settings as `PresenceFusion` takes them (the hold in seconds, not milliseconds)."""
+        return FusionSettings(
+            mode=self.mode,
+            hold=self.hold_ms / 1000,
+            confirm_window_s=self.confirm_window_s,
+            unconfirmable=self.unconfirmable,
+            veto_after_s=self.veto_after_s,
+            on_score=self.on_score,
+            off_score=self.off_score,
+        )
 
 
 @dataclass(frozen=True)

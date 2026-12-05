@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import signal
 import threading
 import time
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from wallcal_agent import __version__, cli
+from wallcal_agent.presence_record import load_recording
 
 from .conftest import PASSWORD, FakeMqttClient
 
@@ -56,9 +58,17 @@ def test_help_lists_the_options(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         cli.main(["--help"])
 
-    out = capsys.readouterr().out
+    # Joined again where the help broke a long word at its hyphen.
+    out = re.sub(r"-\s*\n\s*", "-", capsys.readouterr().out)
     assert exit_info.value.code == 0
-    for option in ("--config", "--fake-hardware", "--log-level", "--version", "/etc/wallcal-agent/config.yaml"):
+    for option in (
+        "--config",
+        "--fake-hardware",
+        "--record-presence",
+        "--log-level",
+        "--version",
+        "/etc/wallcal-agent/config.yaml",
+    ):
         assert option in out
 
 
@@ -360,3 +370,71 @@ def test_the_agent_help_mentions_the_calibrate_command(capsys: pytest.CaptureFix
         cli.main(["--help"])
 
     assert "calibrate ld2420" in capsys.readouterr().out
+
+
+def test_record_presence_writes_a_recording_that_reads_back_and_ends_with_a_stop(
+    tmp_path: Path, fake_client: FakeMqttClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "display_id: hallway\nmqtt:\n  host: broker.test\nsensors:\n  presence: true\npresence:\n  hold_ms: 0\n"
+    )
+    recording_path = tmp_path / "evening.jsonl"
+    caplog.set_level(logging.INFO)
+
+    def play_the_broker() -> None:
+        deadline = time.monotonic() + 10
+        while "Presence: nobody" not in caplog.text and time.monotonic() < deadline:
+            threading.Event().wait(0.005)
+        fake_client.broker_accepts()
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    player = threading.Timer(0.2, play_the_broker)
+    player.start()
+
+    code = cli.main(["--config", str(config), "--fake-hardware", "--record-presence", str(recording_path)])
+    player.join()
+
+    assert code == 0
+    assert f"Recording presence to {recording_path}" in caplog.text
+    (segment,) = load_recording(recording_path).segments
+    assert segment.source == f"wallcal-agent {__version__}"
+    assert segment.stopped is True
+    assert [(state.present) for state in segment.states] == [False]
+
+
+def test_record_presence_adds_to_an_existing_file(
+    tmp_path: Path, fake_client: FakeMqttClient, config_file: Path
+) -> None:
+    recording_path = tmp_path / "evening.jsonl"
+    recording_path.write_text("")
+    for _ in range(2):
+        timer = threading.Timer(0.3, lambda: (fake_client.broker_accepts(), os.kill(os.getpid(), signal.SIGTERM)))
+        timer.start()
+        assert (
+            cli.main(["--config", str(config_file), "--fake-hardware", "--record-presence", str(recording_path)]) == 0
+        )
+        timer.join()
+
+    assert len(load_recording(recording_path).segments) == 2
+
+
+def test_record_presence_to_a_path_that_cannot_be_written_exits_2_before_starting(
+    tmp_path: Path, config_file: Path, fake_client: FakeMqttClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "no-such-folder" / "evening.jsonl"
+
+    code = cli.main(["--config", str(config_file), "--fake-hardware", "--record-presence", str(path)])
+
+    assert code == 2
+    assert f"wallcal-agent: can't record presence to {path}:" in capsys.readouterr().err
+    assert fake_client.connect_args is None
+
+
+def test_a_bad_config_does_not_create_the_recording(tmp_path: Path) -> None:
+    recording_path = tmp_path / "evening.jsonl"
+
+    code = cli.main(["--config", str(tmp_path / "missing.yaml"), "--record-presence", str(recording_path)])
+
+    assert code == 2
+    assert not recording_path.exists()

@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import os
@@ -6,6 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from paho.mqtt.client import MQTTMessage
@@ -33,6 +35,7 @@ from wallcal_agent.fallback import FallbackPolicy
 from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import Hardware, PresenceError
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
+from wallcal_agent.presence_record import PresenceRecorder, RecordedEvidence, RecordedForget, read_recording
 from wallcal_agent.vision.protocol import CameraPerson, CameraSettings
 
 from .conftest import PASSWORD, AgentRig, FakeClock, FakeMessageInfo, FakeMqttClient, Published
@@ -5553,3 +5556,183 @@ def test_the_cameras_detail_says_when_it_is_off(camera_rig: CameraRig) -> None:
     assert detail["inputs"]["camera"]["off"] is True
     assert detail["inputs"]["camera"]["present"] is None
     assert detail["inputs"]["door"].get("off") is None
+
+
+# Recording what presence did (`--record-presence`). The agent is given a recorder that writes to a string, and the test
+# plays a scenario with the fake sensor and the fake clock as for any other presence test.
+
+
+class RecordingRig:
+    def __init__(
+        self,
+        config: Config,
+        system: FakeSystemInfo,
+        screen: FakeScreen,
+        stream: io.TextIOBase | None = None,
+        sensors: SensorsConfig | None = None,
+    ) -> None:
+        self.stream = stream or io.StringIO()
+        self.recorder = PresenceRecorder(self.stream, source="test 1.0", wall_clock=lambda: 1_700_000_000.0)
+        self.client = FakeMqttClient()
+        self.clock = FakeClock()
+        self.presence = FakePresence()
+        config = replace(config, sensors=sensors or SensorsConfig(presence=True))
+        self.agent = Agent(
+            config,
+            Hardware(system=system, screen=screen, presence=self.presence if config.sensors.presence else None),
+            client_factory=self._factory,
+            clock=self.clock,
+            screen_worker=False,
+            button_worker=False,
+            presence_worker=False,
+            light_worker=False,
+            fallback_worker=False,
+            presence_recorder=self.recorder,
+        )
+
+    def _factory(self, client_id: str) -> FakeMqttClient:
+        self.client.client_id = client_id
+        return self.client
+
+    def wait(self, seconds: float) -> None:
+        self.clock.advance(seconds)
+        self.agent.run_presence_work()
+
+    def lines(self) -> list[dict[str, Any]]:
+        assert isinstance(self.stream, io.StringIO)
+        return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+
+
+@pytest.fixture
+def recording_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> RecordingRig:
+    return RecordingRig(config, system, screen)
+
+
+def test_a_recording_starts_with_the_inputs_and_settings_before_any_reading(recording_rig: RecordingRig) -> None:
+    recording_rig.presence.set(True)  # said before the agent starts: the sensor would report the level it finds
+    recording_rig.agent.start()
+
+    first = recording_rig.lines()[0]
+    assert first["type"] == "start"
+    assert first["at"] == recording_rig.clock.now
+    assert first["source"] == "test 1.0"
+    assert [item["id"] for item in first["inputs"]] == ["presence"]
+    assert first["fusion"]["mode"] == "any"
+    assert [line["type"] for line in recording_rig.lines()].count("start") == 1
+
+
+def test_readings_changes_and_the_stop_are_recorded_in_order(recording_rig: RecordingRig) -> None:
+    recording_rig.agent.start()
+    recording_rig.presence.set(True)
+    recording_rig.wait(1.0)
+    recording_rig.presence.set(False)
+    recording_rig.wait(1.0)
+    recording_rig.agent.stop()
+
+    lines = recording_rig.lines()
+    assert [line["type"] for line in lines][:1] == ["start"]
+    assert [line["type"] for line in lines][-1:] == ["stop"]
+    assert [(line["present"], line["at"]) for line in lines if line["type"] == "state"] == [
+        (True, 1001.0),
+        (False, 1002.0),
+    ]
+    assert {line["input"] for line in lines if line["type"] == "evidence"} == {"presence"}
+    times = [line["at"] for line in lines]
+    assert times == sorted(times)
+    assert lines[-1]["at"] == recording_rig.clock.now
+
+
+def test_a_recording_of_an_agent_reads_back_and_matches_what_the_agent_published(
+    recording_rig: RecordingRig,
+) -> None:
+    recording_rig.agent.start()
+    recording_rig.client.broker_accepts()
+    for present, seconds in ((True, 1.0), (False, 1.0), (True, 0.1), (False, 0.1), (True, 2.0)):
+        recording_rig.presence.set(present)
+        recording_rig.wait(seconds)
+    recording_rig.agent.stop()
+
+    recording = read_recording(recording_rig.stream.getvalue().splitlines())
+
+    assert recording.skipped == 0
+    (segment,) = recording.segments
+    assert segment.stopped is True
+    assert segment.source == "test 1.0"
+    assert segment.wall == 1_700_000_000.0
+    assert segment.settings == recording_rig.agent._config.presence.fusion.fusion_settings()
+    assert list(segment.inputs) == [
+        item.fusion_input() for item in recording_rig.agent._config.presence.effective_inputs()
+    ]
+    # The flicker of 0.1 s is shorter than the hold, so it is neither published nor recorded as a change.
+    published = ["ON" if state.present else "OFF" for state in segment.states]
+    assert published == [p.payload for p in presence_publishes(recording_rig.client)]
+    assert published == ["ON", "OFF", "ON"]
+    assert all(isinstance(event, RecordedEvidence) for event in segment.events)
+
+
+def test_forgetting_an_mqtt_input_is_recorded(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> None:
+    rig = MqttRig(config, system, screen)
+    stream = io.StringIO()
+    rig.agent = Agent(
+        rig.config,
+        Hardware(system=system, screen=screen),
+        client_factory=rig._factory,
+        clock=rig.clock,
+        screen_worker=False,
+        button_worker=False,
+        presence_worker=False,
+        light_worker=False,
+        fallback_worker=False,
+        presence_recorder=PresenceRecorder(stream, source="test 1.0"),
+    )
+    rig.start()
+    rig.say("ON")
+    rig.wait(0.5)
+    rig.client.connection_drops()
+    rig.agent.stop()
+
+    (segment,) = read_recording(stream.getvalue().splitlines()).segments
+    assert [type(event) for event in segment.events] == [RecordedEvidence, RecordedForget]
+    assert segment.events[1] == RecordedForget("hall_pir", rig.clock.now)
+
+
+def test_nothing_to_record_is_a_warning_and_no_file_content(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = RecordingRig(config, system, screen, sensors=SensorsConfig(presence=False))
+
+    with caplog.at_level(logging.WARNING, logger="wallcal_agent.agent"):
+        rig.agent.start()
+        rig.agent.stop()
+
+    assert "Not recording presence: there is no presence input to record" in caplog.text
+    assert rig.lines() == []
+
+
+def test_a_recorder_that_cannot_write_never_breaks_the_agent(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
+) -> None:
+    class FullDisk(io.StringIO):
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+    rig = RecordingRig(config, system, screen, stream=FullDisk())
+
+    with caplog.at_level(logging.WARNING):
+        rig.agent.start()
+        rig.client.broker_accepts()
+        rig.presence.set(True)
+        rig.wait(1.0)
+        rig.agent.stop()
+
+    assert [p.payload for p in presence_publishes(rig.client)] == ["ON"]
+    assert rig.recorder.failed is True
+    assert caplog.text.count("Presence recording stopped") == 1
+
+
+def test_an_agent_without_a_recorder_records_nothing_and_needs_none(presence_rig: AgentRig) -> None:
+    presence_rig.presence.set(True)  # type: ignore[union-attr]
+    presence_after(presence_rig, 1.0)
+    presence_rig.agent.stop()
+
+    assert presence_rig.agent._presence_recorder is None

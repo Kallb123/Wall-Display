@@ -551,6 +551,52 @@ With more than one input there is also `pi/presence/<id>` for each one, retained
 
 Nothing is published while the broker is away. After a reconnect the agent sends the current values again, within the one-second limit.
 
+### Record and replay
+
+How the readings are combined (each input's hold, roles, `weight`, `decay_s`, `trust_within_m`, `stale_after_s`, and the whole `presence.fusion` block) is easiest to tune from a real evening and not from guessing. The agent can write down what every presence input reported and every change of the answer, and `wallcal-agent replay` plays that through another config on a laptop and says when the answer would have changed.
+
+**Record.** Add `--record-presence FILE` to the agent. To try it once, stop the service and run the agent yourself as the service user, with the file in a folder it can write to (`/var/lib/wallcal-agent` is the service's `StateDirectory`; the service can write nowhere else, because of `ProtectSystem=strict`):
+
+```sh
+sudo systemctl stop wallcal-agent
+sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent --config /etc/wallcal-agent/config.yaml \
+  --record-presence /var/lib/wallcal-agent/presence.jsonl
+```
+
+To record while the service runs, give it the flag in a drop-in. `sudo systemctl edit wallcal-agent` opens an override file, in which the first `ExecStart=` empties the unit's own, so the second one is the whole command:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/wallcal-agent/venv/bin/wallcal-agent --config /etc/wallcal-agent/config.yaml --record-presence /var/lib/wallcal-agent/presence.jsonl
+```
+
+Restart the service, and delete the drop-in (`sudo systemctl revert wallcal-agent`) when you have enough. The agent logs `Recording presence to ...` when it starts. A path it can't write is an error (exit code 2) before anything else starts. Recording is on top of the agent and never in its way: if a write fails (the disk is full), the agent logs one warning (`Presence recording stopped: ...`) and carries on without recording.
+
+**What is in the file.** One JSON object per line, with numbers and short texts only and never an image, even for the camera. A `start` line says what the inputs and the fusion were set to; then each input's reading as the fusion took it (present or not, confidence, whether the input was healthy, and the distance, the people count and the motion where it has them), the moments the agent forgot an `mqtt` input because the broker was lost, each change of the fused answer with its reason, and a `stop` line when the agent stopped cleanly. All times are the agent's own clock, and the `start` line says what time that was on the wall. An LD2420 reports about ten times a second, so expect a few megabytes an hour from it, which makes an evening or two fine for the card and a month not. An input that reports less (a door sensor, a PIR through MQTT) adds almost nothing.
+
+The file is only added to: every start of the agent adds a new segment to the end, so one file can hold several nights (and a restart or a reboot in the middle of one). Each segment is replayed on its own. A last line cut short by a power failure is skipped, and the report says so.
+
+On a Pi without the agent set up, `hw-probe presence --record FILE` (see [tools/hw-probe](../tools/hw-probe/README.md)) makes the same file for the sensors you can name on its command line. The camera isn't one of them, because it needs the vision service, so record the camera with the agent's `--record-presence`.
+
+**Replay.** Copy the file to a computer with Python 3.11 or later, install the agent there (`pip install ./pi-agent`, or in a virtual environment, as for development below), and run:
+
+```sh
+wallcal-agent replay presence.jsonl --config other.yaml
+```
+
+| Option | Default | |
+|---|---|---|
+| `FILE` | | The recording. |
+| `--config PATH` | none | The config to play it through: its inputs' settings and its `presence.fusion`. Without it, each segment is played with the settings recorded in it, which should give back exactly what the Pi did (a check that replay works). |
+| `--rename OLD=NEW` | | Use the recorded input `OLD` as the config's input `NEW`. Repeat it for several. For when the ids differ, as with a recording from `hw-probe presence`, whose ids are `gpio`, `ld2410` and `ld2420`. |
+| `--tolerance SECONDS` | `2` | How close in time a recorded and a replayed change must be to count as the same one. |
+| `--segment N` | all | Only play this segment, counting from 1. |
+
+For each segment it prints when it was recorded and for how long, which inputs it holds and how many readings each made, which of the settings differ from the ones it was recorded with, and a table of the changes of the answer in time order: each change that happened, each one the other config would have made, with what happened when they agree, how many seconds apart and the reason. Under it come the number of changes each way, how many were the same within the tolerance, how long someone was there in each, and the possible ghosts (something that said someone was there with nothing to confirm it) the replay saw for each input. It mentions inputs in the recording that the config doesn't have (left out) and inputs in the config that were never heard. It exits with 0 when it ran, and 2 when the file or the config or an option can't be used.
+
+**What replay can't do.** It re-runs the part after the sensors: each input's hold, roles, `weight`, `decay_s`, `trust_within_m` and `stale_after_s`, and the whole `presence.fusion` block. It can't change what a sensor itself reported, because that was decided before anything was written down: the LD2420's zone and thresholds, the camera's motion and person settings, and the camera's own gate, which only looks for people while the fused answer says someone is there, so it followed what the original settings said. To try those, record again with them changed.
+
 ## Light sensor
 
 A VEML7700 or a BH1750 ambient light sensor tells the wall how bright the room is. The agent publishes the reading in lux to `pi/illuminance`, and the app's auto brightness policy can dim the display with it. Home Assistant gets an Illuminance entity too. Both chips are small breakout boards on the Pi's I²C pins, and the agent reads them with the `smbus2` library. Set `sensors.light: true` in the config (and `light.chip: bh1750` if that is the one you have) and restart the agent.
@@ -679,6 +725,6 @@ cp config.example.yaml /tmp/wallcal-agent.yaml   # set mqtt.host to localhost
 .venv/bin/wallcal-agent --config /tmp/wallcal-agent.yaml --fake-hardware --log-level debug
 ```
 
-`--fake-hardware` reports made-up readings (the uptime counts up from when the agent started) and uses a pretend panel that starts on and follows `pi/screen/set`, whatever `screen.backend` says. With `sensors.button` on it uses a button that is never pressed, with `sensors.presence` on a presence sensor that sees nobody, and with `sensors.light` on a light sensor that always reads 150 lux. To try presence without a sensor, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/presence' -r -q 1 -m ON`. To try the light without a sensor, publish a reading yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/illuminance' -q 1 -m 12.5`. To try a gesture without wiring anything, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/button' -q 1 -m double`. `python -m wallcal_agent` does the same as the `wallcal-agent` command, and `--version` prints the version.
+`--fake-hardware` reports made-up readings (the uptime counts up from when the agent started) and uses a pretend panel that starts on and follows `pi/screen/set`, whatever `screen.backend` says. With `sensors.button` on it uses a button that is never pressed, with `sensors.presence` on a presence sensor that sees nobody, and with `sensors.light` on a light sensor that always reads 150 lux. To try presence without a sensor, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/presence' -r -q 1 -m ON`. To try the light without a sensor, publish a reading yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/illuminance' -q 1 -m 12.5`. To try a gesture without wiring anything, publish it yourself: `mosquitto_pub -h localhost -t 'wallcal/<display id>/pi/button' -q 1 -m double`. `--record-presence FILE` writes the presence readings and the answer to a file for `wallcal-agent replay` (see [Record and replay](#record-and-replay)); it works with `--fake-hardware` too, but the readings are the pretend ones. `python -m wallcal_agent` does the same as the `wallcal-agent` command, and `--version` prints the version.
 
-The code is in `src/wallcal_agent/`. The hardware sits behind small interfaces in `hardware/`, with a real Linux implementation and a fake one, so that new sensors can be added the same way. The screen back ends are in `hardware/screen.py`, the button's and the presence pin's GPIO are in `hardware/gpio.py`, the LD2410's serial reader and frame parser are in `hardware/ld2410.py`, the LD2420's reader, frame parser and zone logic are in `hardware/ld2420.py`, the pure threshold maths it shares with `hw-probe ld2420` is `ld2420_thresholds.py`, the `wallcal-agent calibrate` command is `calibrate.py`, the light sensor chips are in `hardware/light.py`, the gesture classifier is `button.py`, the presence filter is `presence.py`, the code that combines several presence inputs is `fusion.py`, the `mqtt` presence input (payload reading, pure) is `mqtt_input.py` and the light reporter is `light.py`. `tools/hw-probe`'s sensor probes import the hardware classes, the gesture detector, the presence filter, the fusion and the light reporter straight from here, so keep them importable without PyYAML or the hardware libraries (`tests/test_hardware_imports.py` checks this).
+The code is in `src/wallcal_agent/`. The hardware sits behind small interfaces in `hardware/`, with a real Linux implementation and a fake one, so that new sensors can be added the same way. The screen back ends are in `hardware/screen.py`, the button's and the presence pin's GPIO are in `hardware/gpio.py`, the LD2410's serial reader and frame parser are in `hardware/ld2410.py`, the LD2420's reader, frame parser and zone logic are in `hardware/ld2420.py`, the pure threshold maths it shares with `hw-probe ld2420` is `ld2420_thresholds.py`, the `wallcal-agent calibrate` command is `calibrate.py`, the recording file format, with its writer and reader, is `presence_record.py`, the `wallcal-agent replay` command is `presence_replay.py`, the light sensor chips are in `hardware/light.py`, the gesture classifier is `button.py`, the presence filter is `presence.py`, the code that combines several presence inputs is `fusion.py`, the `mqtt` presence input (payload reading, pure) is `mqtt_input.py` and the light reporter is `light.py`. `tools/hw-probe`'s sensor probes import the hardware classes, the gesture detector, the presence filter, the fusion and the light reporter straight from here, so keep them importable without PyYAML or the hardware libraries (`tests/test_hardware_imports.py` checks this).

@@ -96,10 +96,11 @@ from . import __version__, discovery, topics
 from .button import GestureDetector
 from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
-from .fusion import Evidence, EvidenceInput, FusionInput, FusionSettings, PresenceFusion, SwitchInput
+from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .light import LightReporter
 from .mqtt_input import MqttPresenceInput
+from .presence_record import PresenceRecorder
 from .presence_report import DISTANCE_TYPES, PresenceReporter
 from .presence_report import MIN_INTERVAL as PRESENCE_REPORT_INTERVAL
 from .state import STATE_PATH, load_camera_switch, save_camera_switch
@@ -165,6 +166,7 @@ class Agent:
         light_worker: bool = True,
         fallback_worker: bool = True,
         state_path: str | None = None,
+        presence_recorder: PresenceRecorder | None = None,
     ) -> None:
         self._config = config
         self._hardware = hardware
@@ -240,6 +242,13 @@ class Agent:
         self._presence_retry_at = 0.0
         # The inputs that opened, with their settings, so a stop closes only those.
         self._presence_inputs: list[tuple[PresenceInputConfig, EvidenceInput]] = []
+        # Where the presence evidence and the fused changes are written down (`--record-presence`), if anywhere. Its
+        # calls that are about what the fusion saw are made under `_presence_cond`, in the order the fusion saw them, so
+        # a replay of the file gets the same answers. It never raises, so it can't break the worker. The agent doesn't
+        # close it: whoever opened it does. `_presence_recording` is set once its `start` record is written, so that a
+        # `stop` record is only written for a segment that began.
+        self._presence_recorder = presence_recorder
+        self._presence_recording = False
         # The inputs that want the light sensor's readings (the camera's `note_lux`), found when presence starts.
         self._lux_listeners: list[Any] = []
         # The latest confirmed state, kept for the next connect. None until a reading has held.
@@ -508,6 +517,8 @@ class Agent:
             now = self._clock()
             for input_id in self._mqtt_inputs:
                 fusion.forget(input_id, now)
+                if self._presence_recorder is not None:
+                    self._presence_recorder.forget(input_id, now)
             self._presence_cond.notify_all()
 
     def _on_app_availability(self, topic: str, text: str) -> None:
@@ -839,33 +850,12 @@ class Agent:
                 elif item.id in self._hardware.presence_inputs:
                     wanted.append((item, self._hardware.presence_inputs[item.id]))
         if not wanted:
+            if self._presence_recorder is not None:
+                logger.warning("Not recording presence: there is no presence input to record")
             return
         # Made before any sensor is started, because a sensor reports the level it finds from inside `start`.
-        mixing = settings.fusion
-        fusion = PresenceFusion(
-            [
-                FusionInput(
-                    item.id,
-                    item.hold_ms / 1000,
-                    item.type,
-                    item.effective_roles(),
-                    item.weight,
-                    item.decay_s,
-                    item.trust_within_m,
-                    item.mqtt.stale_after_s,
-                )
-                for item, _ in wanted
-            ],
-            FusionSettings(
-                mode=mixing.mode,
-                hold=mixing.hold_ms / 1000,
-                confirm_window_s=mixing.confirm_window_s,
-                unconfirmable=mixing.unconfirmable,
-                veto_after_s=mixing.veto_after_s,
-                on_score=mixing.on_score,
-                off_score=mixing.off_score,
-            ),
-        )
+        inputs = [item.fusion_input() for item, _ in wanted]
+        fusion = PresenceFusion(inputs, settings.fusion.fusion_settings())
         # From the configured inputs, like the discovery configs, so that an input that does not open (and so stays
         # unknown in the fusion) is still reported.
         configured = settings.effective_inputs()
@@ -878,6 +868,12 @@ class Agent:
         with self._presence_cond:
             self._presence_fusion = fusion
             self._presence_reporter = reporter
+            # Also before any sensor is started, for the same reason: the recording has to say what the inputs and the
+            # fusion were set to before the first reading is written, and a replay reads that to know. It is the same
+            # inputs and settings the fusion above was made from, so a replay "as recorded" is the fusion that ran.
+            if self._presence_recorder is not None:
+                self._presence_recorder.start(inputs, settings.fusion.fusion_settings(), self._clock())
+                self._presence_recording = True
         opened: list[tuple[PresenceInputConfig, EvidenceInput]] = []
         for item, hardware_input in wanted:
             # An input that already hands in evidence (the LD2420) is used as it is. A bare yes or no is wrapped.
@@ -950,6 +946,9 @@ class Agent:
             # Stamped by the input before it takes the lock, so a reading that waited here still counts from when it
             # happened.
             fusion.update(input_id, evidence)
+            # Under the same lock as the update, so the file has the readings in the order the fusion took them.
+            if self._presence_recorder is not None:
+                self._presence_recorder.evidence(input_id, evidence)
             if fusion.next_deadline() != before or self._report_due_sooner(fusion):
                 self._presence_cond.notify_all()
 
@@ -1004,6 +1003,9 @@ class Agent:
             changed, input_changes = fusion.tick(now)
             if changed is not None:
                 self._presence_state = changed
+                # Written with the time the fusion was ticked at, which is what a replay ticks at too.
+                if self._presence_recorder is not None:
+                    self._presence_recorder.state(changed, fusion.reason, now)
             reason = fusion.reason
             ghosts_after = fusion.ghosts
             failed = fusion.failed
@@ -1170,6 +1172,11 @@ class Agent:
             thread.join(timeout=PRESENCE_STOP_TIMEOUT)
         for _, source in self._presence_inputs:
             source.stop()
+        # Last, once nothing can report any more: the end of the segment, so that a recording that stops here can be
+        # told from one cut short by a crash or a power failure.
+        if self._presence_recorder is not None and self._presence_recording:
+            self._presence_recording = False
+            self._presence_recorder.stop(self._clock())
 
     def _start_light(self) -> None:
         """Starts the thread that reads the light sensor, if there is one.

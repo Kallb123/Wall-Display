@@ -9,6 +9,7 @@
 | `hw-probe button` | Whether the push button on GPIO17 reads single, double and long presses as you mean them, with live output as you press. It measures contact bounce, press lengths and double-press gaps, and suggests the agent's button timings. |
 | `hw-probe mmwave` | What the LD2410 presence sensor's OUT pin says as you leave, walk in, sit still and leave again, and with `--uart` the energy in each of its distance gates. It shows noisy gates and the useful range for placing and tuning the sensor, and suggests the agent's `presence.hold_ms`. |
 | `hw-probe ld2420` | The LD2420 radar over its serial port: the baud rate and firmware it has, the frame layouts it sends in energy mode, the live distance and a bar for each of its 16 gates as you walk about, and an empty-room baseline. It suggests per-gate arrive and stay thresholds for the agent's zones, and checks the size of a gate. |
+| `hw-probe presence` | The agent's presence chain run live, with no agent set up: the OUT pin, an LD2410 and an LD2420 as inputs, each debounced and combined by the fusion mode you choose, with a live line for every confirmed change. With `--record FILE` it writes the evidence and the fused answers as JSON lines, to replay off the Pi with `wallcal-agent replay` and another config's settings. |
 | `hw-probe light` | The VEML7700 or BH1750's lux readings: its noise, whether it responds to light, the levels in your room by day, evening and night, and how many readings the agent would publish. It suggests a darkness threshold for auto brightness, and can log readings over a whole night to a CSV file. |
 | `hw-probe camera` | What a USB webcam costs the Pi for the presence camera: the camera's modes and the frame rate and CPU of each, what the motion detector costs per frame, whether it triggers falsely in an empty view and its lighting guard and blindness work, and how long a person detector model takes with onnxruntime and OpenCV. With `--with-render` it repeats the timings while Chromium draws the photo frame, the display's real load. |
 
@@ -280,6 +281,44 @@ When it ends, even on Ctrl-C, it puts the sensor's output mode back to what it w
 - **Suggested thresholds.** For each gate, stay is the empty-room peak times `--margin`, rounded up to two significant figures and at least one above the peak (so an empty room never holds a gate on). Arrive is 1.5 times stay, rounded up the same way. The gap is the hysteresis that keeps someone sitting still from flickering out: they arrive on a strong reading and stay on a weaker one. The sensor's own thresholds are not used, because the agent applies these instead of them. Both are capped at 65535, the most the sensor can report and the agent's config accepts; a gate that was that loud in the empty room cannot make anyone arrive, and a note names it (leave it out of the zone with `min_m` and `max_m`, or find what in the room is that loud). A note gives the numbers as a line for the agent's config, under the radar input (`thresholds: {arrive: [...], stay: [...]}`); the agent reads `thresholds` under an `ld2420_uart` input. On a Pi running the agent, `wallcal-agent calibrate ld2420` does this same empty-room step with the agent's own set-up (see [`pi-agent/README.md`](../../pi-agent/README.md)). Take the empty-room step in the room as it is when it is quiet and as it is when the fan is on, and take the higher of the two.
 
 The sensor's own thresholds are tuned in the maker's app, not by this probe or the agent.
+
+## Presence probe
+
+```sh
+./hw-probe presence --ld2420 --record evening.jsonl
+./hw-probe presence --gpio --ld2420 /dev/ttyUSB0 --mode confirm --minutes 120 --record evening.jsonl
+```
+
+This runs the whole presence chain the way the agent does, for a Pi that has no agent set up (no config file, no MQTT, no PyYAML). Each input you name is started with the agent's own code, its readings go into the agent's fusion, and a loop ticks the fusion when it is due. A line is printed each time an input's own filter confirms a change and each time the fused answer changes, with the time, the input, the distance if it has one, and the fusion's reason. Stop it with Enter or Ctrl-C (or let `--minutes` run out): the inputs are stopped, the recording is ended and closed, and the summary is written. Ctrl-C is not an error here, so you always get the summary and a complete file.
+
+```
+  Running gpio, ld2420 for 1 min. Press Enter to stop (Ctrl-C works too).
+  18:02:11  ld2420   someone there 2.1 m
+  18:02:11  FUSED    someone there ld2420 at 2.1 m
+  18:40:02  ld2420   nobody
+  18:40:02  FUSED    nobody        ld2420 clear
+```
+
+| Option | What it does |
+|---|---|
+| `--gpio [PIN]` | Reads the sensor's OUT pin on this BCM GPIO, as input `gpio`. With no number, 27 (the agent's default). |
+| `--ld2410 [DEVICE]` | Reads an LD2410 over its serial port, as input `ld2410`. With no device, `/dev/serial0`. `--ld2410-baud N` sets its speed (default 256000). |
+| `--ld2420 [DEVICE]` | Reads an LD2420 over its serial port, as input `ld2420`, with the agent's factory thresholds. With no device, `/dev/serial0`. `--ld2420-baud N` sets its speed (default `auto`, which tries the likely ones). |
+| `--min-m M`, `--max-m M` | The LD2420's zone: only someone between these distances counts. Defaults 0 and 11.2. |
+| `--hold-ms N` | Each input's presence hold, as the agent's `hold_ms`. Default 500. |
+| `--mode any\|confirm\|score` | How the inputs are combined, as the agent's `presence.fusion.mode`. Default `any`. With one input the mode changes nothing. |
+| `--minutes N` | How long to run. Default: until you press Enter or Ctrl-C. |
+| `--record FILE` | Writes the recording to this file. It is **appended** to, so one file can hold several runs (each is a segment that replay handles on its own). |
+
+At least one of `--gpio`, `--ld2410` and `--ld2420` is needed, each at most once. Stop the Pi agent first if it is running: it uses the same pins and ports. **With no terminal** (input is not a terminal, or `--no-prompt`) there is nothing to press Enter on, so `--minutes` is required and the probe stops with a failed check if it is missing. The camera is not offered, because it needs the vision service: to record it along with the other inputs, run the agent with `--record-presence FILE`.
+
+**The recording** is the agent's own format (JSON lines, numbers only, no images): a `start` record with the inputs and fusion settings, then every reading, every fused change and a `stop`. The LD2420 reports about ten times a second, so an evening is a few megabytes at most. Copy the file to a laptop and run `wallcal-agent replay evening.jsonl --config your-config.yaml --rename ld2420=radar` to see when the fused answer would have changed with that config's holds, roles, weights and fusion settings, and how that differs from what was recorded (see [`pi-agent/README.md`](../../pi-agent/README.md)). Replay re-runs the filters and the fusion, but it can't change what a sensor itself reported, so the LD2420's zone and thresholds are fixed by the recording: record again to try those.
+
+**Reading the results.**
+
+- **Inputs** has a row for each input: how many readings it gave, how long its own confirmed state said someone was there, how many times that state changed, and how long it was not working (unplugged, or silent). An input with no readings at all fails the probe: check its wiring, port and speed.
+- **Fused answer** gives how many times the combined answer changed and how much of the run someone was there.
+- **Recording** says how many records were written and the size of the file, or fails if writing stopped part-way (a full disk).
 
 ## Light probe
 

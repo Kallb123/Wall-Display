@@ -96,7 +96,7 @@ from . import __version__, discovery, topics
 from .button import GestureDetector
 from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
-from .fusion import Evidence, EvidenceInput, FusionInput, FusionSettings, PresenceFusion, SwitchInput
+from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .light import LightReporter
 from .mqtt_input import MqttPresenceInput
@@ -841,31 +841,7 @@ class Agent:
         if not wanted:
             return
         # Made before any sensor is started, because a sensor reports the level it finds from inside `start`.
-        mixing = settings.fusion
-        fusion = PresenceFusion(
-            [
-                FusionInput(
-                    item.id,
-                    item.hold_ms / 1000,
-                    item.type,
-                    item.effective_roles(),
-                    item.weight,
-                    item.decay_s,
-                    item.trust_within_m,
-                    item.mqtt.stale_after_s,
-                )
-                for item, _ in wanted
-            ],
-            FusionSettings(
-                mode=mixing.mode,
-                hold=mixing.hold_ms / 1000,
-                confirm_window_s=mixing.confirm_window_s,
-                unconfirmable=mixing.unconfirmable,
-                veto_after_s=mixing.veto_after_s,
-                on_score=mixing.on_score,
-                off_score=mixing.off_score,
-            ),
-        )
+        fusion = PresenceFusion([item.fusion_input() for item, _ in wanted], settings.fusion.fusion_settings())
         # From the configured inputs, like the discovery configs, so that an input that does not open (and so stays
         # unknown in the fusion) is still reported.
         configured = settings.effective_inputs()

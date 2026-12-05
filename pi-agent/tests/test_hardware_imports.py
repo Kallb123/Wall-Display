@@ -15,6 +15,7 @@ import wallcal_agent.ld2420_thresholds
 import wallcal_agent.button
 import wallcal_agent.presence
 import wallcal_agent.fusion
+import wallcal_agent.presence_record
 import wallcal_agent.light
 """
 

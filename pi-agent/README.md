@@ -5,11 +5,11 @@ A small Python service that runs on the Raspberry Pi next to the kiosk and talks
 What it does so far:
 
 - Publishes `pi/availability`: `online` while it runs, and `offline` from the broker's last will if it dies, or from the agent itself on a clean stop.
-- Publishes Home Assistant discovery configs for a "Wall Calendar Pi" device, with three diagnostic entities (CPU temperature, uptime and panel power) and, when the button, the presence sensor and the light sensor are on, a Button event entity, a Presence binary sensor and an Illuminance sensor. The presence sensor also gets a Presence detail sensor, a Presence distance sensor (with an LD2420) and, with several inputs, one binary sensor for each input.
+- Publishes Home Assistant discovery configs for a "Wall Calendar Pi" device, with three diagnostic entities (CPU temperature, uptime and panel power) and, when the button, the presence sensor and the light sensor are on, a Button event entity, a Presence binary sensor and an Illuminance sensor. The presence sensor also gets a Presence detail sensor, a Presence distance sensor (with an LD2420), a People in view sensor (with a camera that has person detection) and, with several inputs, one binary sensor for each input.
 - Publishes the CPU temperature and uptime every minute.
 - Turns the panel on and off when the app asks (`pi/screen/set`), and publishes what the panel is doing (`pi/screen/state`). See [Screen power](#screen-power).
 - Reads a push button on a GPIO pin, tells single, double and long presses apart, and publishes each one to `pi/button`. See [Button](#button).
-- Reads an LD2410 or LD2420 mmWave sensor, from a GPIO pin or its serial data, and can add other sensors (a door sensor on a pin, a Zigbee PIR through MQTT), or watches for movement with a USB camera. It publishes whether someone is there to `pi/presence` (retained). See [Presence](#presence).
+- Reads an LD2410 or LD2420 mmWave sensor, from a GPIO pin or its serial data, and can add other sensors (a door sensor on a pin, a Zigbee PIR through MQTT), or watches with a USB camera, for movement and, with a model you provide, for people. It publishes whether someone is there to `pi/presence` (retained). See [Presence](#presence).
 - Reads a VEML7700 or BH1750 ambient light sensor over I²C and publishes the room's brightness in lux to `pi/illuminance`, when it changes meaningfully and at least every 30 seconds. See [Light sensor](#light-sensor).
 - If the app goes away, turns the screen off when nobody is there and on again when someone comes, until the app is back. See [Offline fallback](#offline-fallback).
 
@@ -33,7 +33,7 @@ sudo systemctl restart wallcal-agent
 4. Copies `config.example.yaml` to `/etc/wallcal-agent/config.yaml`, only if there is no config yet. The file is `0640`, owned by `root:wallcal-agent`, because it holds the MQTT password.
 5. Installs `wallcal-agent.service`, enables it, and restarts it.
 
-For a camera as a presence input, run it with `--vision`: `sudo ./wall-display/pi-agent/install.sh --vision`. It then also adds the `[vision]` extra (numpy and OpenCV, which are large) to the venv, creates a `wallcal-vision` system user (in `video`), adds `wallcal-agent` to the `wallcal-vision` group, and installs, enables and restarts `wallcal-vision.service`. Without `--vision` none of that is touched. See [Camera](#camera).
+For a camera as a presence input, run it with `--vision`: `sudo ./wall-display/pi-agent/install.sh --vision`. It then also adds the `[vision]` extra (numpy, OpenCV and onnxruntime, which are large) to the venv, creates a `wallcal-vision` system user (in `video`), adds `wallcal-agent` to the `wallcal-vision` group, makes the folder `/var/lib/wallcal-agent/models` for a person-detection model (none is included: see [Getting a model](#getting-a-model)), and installs, enables and restarts `wallcal-vision.service`. Without `--vision` none of that is touched. See [Camera](#camera).
 
 The first run does not start the service, because the example config doesn't point at your broker. Edit the config, then restart it. Running `install.sh` again is safe: it upgrades the agent, keeps your config and restarts the service. To pick up a new version, pull the repo and run it again.
 
@@ -325,7 +325,7 @@ By default (`mode: any`) someone is there if **any** input says so, and nobody i
 - `hold`: while it says someone is there, presence stays on.
 - `veto`: it can end presence early (below). It is never a default.
 
-A `gpio`, `ld2410_uart`, `ld2420_uart` or `mqtt` input is `trigger` and `hold` unless you say otherwise. A `camera` input is `trigger` and `hold` for now, because it only sees movement (see [Camera](#camera)); its person check, in a later release, will add `confirm`. Give the input that should confirm `roles: [confirm, hold]`, or `[trigger, confirm, hold]` for one that can do all three. With several inputs, `confirm` needs one input with each of `trigger`, `confirm` and `hold` among them, and the config check says which is missing.
+A `gpio`, `ld2410_uart`, `ld2420_uart` or `mqtt` input is `trigger` and `hold` unless you say otherwise. A `camera` input is `trigger`, `confirm` and `hold`, but its movement alone can only trigger: a person it has seen is what confirms (see [Camera](#camera)). Give the input that should confirm `roles: [confirm, hold]`, or `[trigger, confirm, hold]` for one that can do all three. With several inputs, `confirm` needs one input with each of `trigger`, `confirm` and `hold` among them, and the config check says which is missing.
 
 The rules:
 
@@ -338,7 +338,7 @@ The rules:
 
 A trigger that nothing confirms is counted as a possible ghost against its input, and a veto counts too.
 
-**`score`**: each working input adds its `weight` times its confidence while it says someone is there. Its yes then fades out over `decay_s` seconds after it stops, instead of cutting off. Presence goes on when the total reaches `fusion.on_score` and off when it falls below `fusion.off_score`, which is lower so that it doesn't flap. It is for weighing sensors of different quality against each other. The default weights are 1.0 for the radars and 0.8 for `gpio`, 0.6 for `mqtt` (1.0 for the camera, later), and a yes from motion alone counts half. The confidence is 1 for a pin, for an `mqtt` input and for an LD2410 on UART, and for an LD2420 it runs from 0.5 to 1 with how far its strongest gate is past its level. So with `on_score: 1.0` an LD2410 on UART is enough on its own, a `gpio` input at 0.8 is not until something else agrees, and neither is an LD2420 with a weak reading.
+**`score`**: each working input adds its `weight` times its confidence while it says someone is there. Its yes then fades out over `decay_s` seconds after it stops, instead of cutting off. Presence goes on when the total reaches `fusion.on_score` and off when it falls below `fusion.off_score`, which is lower so that it doesn't flap. It is for weighing sensors of different quality against each other. The default weights are 1.0 for the radars and 0.8 for `gpio`, 0.6 for `mqtt` and 1.0 for the camera, and a yes from motion alone counts half (a camera that has seen a person counts in full). The confidence is 1 for a pin, for an `mqtt` input and for an LD2410 on UART, and for an LD2420 it runs from 0.5 to 1 with how far its strongest gate is past its level. So with `on_score: 1.0` an LD2410 on UART is enough on its own, a `gpio` input at 0.8 is not until something else agrees, and neither is an LD2420 with a weak reading.
 
 What gets logged. With several inputs, each change says why: `Presence: someone is there (radar at 2.1 m, confirmed by door)`, or `Presence: nobody (radar and door clear)`. With one input it is as before, `Presence: someone is there` and `Presence: nobody`. A possible ghost is logged at debug level, such as `Presence input radar: possible ghost (nothing confirmed it), 3 so far`. When every input has failed there is one warning, `Presence: every input has failed; keeping the last state`, and then `Presence: inputs are working again` when one returns. Nothing turns the screen off because the sensors broke.
 
@@ -353,7 +353,7 @@ Some set-ups that are possible today:
 | A radar and a Zigbee PIR via `mqtt` | `any` | Someone is there if either says so. See [MQTT input](#mqtt-input). |
 | Sensors of different quality | `score` | Set each `weight`, and keep `on_score` above any one weak input. |
 
-The camera input is motion only so far; the best fit for `confirm`, a radar plus a camera's person check, will come with its person detection. See [Camera](#camera).
+A radar plus a camera with person detection is the best fit for `confirm`: the radar's yes is checked by a person the camera has actually seen. Without a model the camera only has movement, which can trigger but not confirm. See [Camera](#camera).
 
 #### MQTT input
 
@@ -395,7 +395,7 @@ The input's own state is in `pi/presence/<id>` and in the detail, like any input
 
 ### Camera
 
-A USB webcam can be a presence input of type `camera`. For now it only watches for **movement**: it cannot tell a person from a curtain, so it is a trigger and a hold, never a confirmation, and person detection comes in a later release. It is mostly useful in `any` mode, or in `confirm` mode as the thing that starts an arrival for a radar to agree with.
+A USB webcam can be a presence input of type `camera`. It always watches for **movement**, which costs little. With a person-detection model it can also tell a person from a curtain, count the people it sees, and keep presence on for someone who is sitting still. Movement alone is a trigger and a hold, never a confirmation. A person seen is a confirmation too, so with a radar in `confirm` mode the camera's person check is what checks the radar's yes. See [Person detection](#person-detection) below.
 
 Install with `sudo ./install.sh --vision` (see [Install on the Pi](#install-on-the-pi)), then add the input and restart the agent. Only one camera input is allowed. Every key but `id` and `type` is optional, and these are the defaults:
 
@@ -416,21 +416,86 @@ presence:
         light_jump: 0.2        # a jump in brightness bigger than this share is a light, not a person
         mask:                  # areas to ignore, in fractions of the picture (0,0 is the top left)
           - [[0.70, 0.00], [1.00, 0.00], [1.00, 0.45], [0.70, 0.45]]
+      person:
+        enabled: true          # false: movement only. Without a model file it falls back to that anyway
+        model: /var/lib/wallcal-agent/models/person.onnx   # the ONNX file (see "Getting a model")
+        model_format: yolov8   # or yolox; yolov8 is also right for YOLO11
+        size: 320              # the model's input size in pixels, a multiple of 32, 128 to 640
+        runtime: onnxruntime   # or opencv (OpenCV's own, slower)
+        min_confidence: 0.45   # 0.05-0.99; a box scoring less than this is not a person
+        active_interval_s: 2   # 0.5-60; while something moves and no person has been seen yet, look this often
+        still_interval_s: 15   # 1-600 (at least active_interval_s); how often to check on someone who is still
+        max_per_minute: 30     # 1-600; the most runs in any 60 seconds, whatever else asks
 ```
 
-The mask is a list of polygons (up to 16, of 3 to 64 points) for things that move or flicker on their own: a window with trees outside, a TV, a fish tank. It is empty by default; the one above is only a sample. To find a good one, run `hw-probe camera --snapshot FILE --mask "0.7,0 1,0 1,0.45 0.7,0.45"` (see [tools/hw-probe](../tools/hw-probe/README.md)), which saves a frame with the mask drawn on it, and move the corners until the right things are covered.
+The mask is a list of polygons (up to 16, of 3 to 64 points) for things that move or flicker on their own: a window with trees outside, a TV, a fish tank. It is empty by default; the one above is only a sample. To find a good one, run `hw-probe camera --snapshot FILE --mask "0.7,0 1,0 1,0.45 0.7,0.45"` (see [tools/hw-probe](../tools/hw-probe/README.md)), which saves a frame with the mask drawn on it, and move the corners until the right things are covered. The mask works for person detection too: only the part of the picture outside the polygons is shown to the model, and a person whose centre is inside one is not counted.
+
+The `person` keys are all checked, even with `enabled: false`, and an unknown key is an error. The agent doesn't look for the model file: the vision service, which is the one that reads it, says if it is missing.
+
+#### Person detection
+
+Person detection runs a small neural network (a "YOLO" model, in ONNX format) on a frame and counts the people in it, with `onnxruntime` on the CPU. It gives the camera three things movement can't: a curtain or a fan doesn't count as a person, someone sitting very still is still seen, and the agent knows how many people are in view.
+
+It is costly, so a **gate** decides when to run it, once for each frame the motion detector has looked at:
+
+| Situation | When the detector runs |
+|---|---|
+| Movement starts | At once, on that frame. |
+| Movement continues and no person has been seen since it started | Every `active_interval_s`. |
+| Movement continues and a person has already been seen | Every `still_interval_s`. |
+| Presence is on and nothing moves | Every `still_interval_s`, to check that someone is still there. This is what keeps presence on for a person who is reading. |
+| Presence is off (or not known yet) and nothing moves | Never. An empty, still room costs nothing beyond movement detection. |
+| The camera is blind, switched off or closed | Never. |
+| Always | At most `max_per_minute` runs in any 60 seconds. |
+
+"Presence" there is the combined answer of all the inputs, which the agent passes to the vision service for this. With a radar as well, the radar's yes is what makes the camera look at a still person.
+
+When it runs, the frame is cropped to the area outside the mask, shrunk to `size` and run through the model. Only the person class counts. A box is kept when its score reaches `min_confidence`, overlapping boxes are merged, and a box whose centre is in a masked area is dropped.
 
 **What it says.**
 
-- **Movement** counts as someone being there, at a modest confidence, and in `confirm` mode it is a trigger only, so a curtain alone doesn't wake the screen unless something else agrees (or nothing can confirm and `unconfirmable` is `trust_trigger`).
-- Presence stays on until 30 seconds after the last movement, because a person sitting still doesn't move. Only then does the camera say nobody is there.
-- **Blind is unknown, never nobody.** The camera is blind when the picture is darker than `dark_luma`, or, with `sensors.light` on, when the room's latest reading is under `dark_lux`, and for a while after the lights come on, which fools any motion detector. A blind camera, one that is failing, and one just started that hasn't yet seen 30 seconds of stillness all say nothing: the other inputs decide, and a dark room never turns the screen off by itself.
+- **A person seen** counts as someone being there, with the model's confidence, and it is a confirmation: in `confirm` mode a radar's arrival is confirmed by it and held by it. It also restarts the quiet timer, as movement does.
+- **Movement alone** (no person seen) still counts as someone being there at a modest confidence, but only as a trigger, as before. A curtain alone doesn't wake the screen unless something else agrees (or nothing can confirm and `unconfirmable` is `trust_trigger`).
+- **A no** needs no person and no movement for twice `still_interval_s` (30 seconds with the defaults), while the camera is lit and working. With person detection off, or not working, it is 30 seconds without movement, as before.
+- **Blind is unknown, never nobody.** The camera is blind when the picture is darker than `dark_luma`, or, with `sensors.light` on, when the room's latest reading is under `dark_lux`, and for a while after the lights come on, which fools any motion detector. A blind camera, one that is failing, and one just started that hasn't yet seen long enough of stillness all say nothing: the other inputs decide, and a dark room never turns the screen off by itself.
 - **Switched off is unknown too.** When the camera is off (by its switch or its `off_hours`, see [The camera and privacy](#the-camera-and-privacy)) it says nothing and the others decide, and in `confirm` mode that is `unconfirmable` as for a blind one.
 - It has failed (the same "unknown") if the vision service isn't running, drops off, or sends nothing for 10 seconds. The agent warns once in its log, such as `Camera input camera: the vision service has not connected; is wallcal-vision running? (install.sh --vision)`.
+- **If person detection can't work**, the camera carries on with movement alone and the agent warns once, such as `Camera input camera: person detection is not working: no model at /var/lib/wallcal-agent/models/person.onnx; see 'Getting a model' in the pi-agent README; using motion only`. It says once at info when it works again. The model is loaded again each time the vision service reconnects, so after fixing the file, restart the service (`sudo systemctl restart wallcal-vision`).
 
-The detail's entry for the input has `motion`, the share of the picture that is changing (three decimal places, or `null` when it has no reading), and `off`, which is `true` while the camera is switched off or in its `off_hours`.
+The detail's entry for the input has `motion`, the share of the picture that is changing (three decimal places, or `null` when it has no reading), `people`, the number of people the last run counted (or `null` when it has no current count: person detection is off or failing, or the last run is too old), and `off`, which is `true` while the camera is switched off or in its `off_hours`.
 
-**The two services.** The picture is looked at by a separate service, `wallcal-vision`, so it can be sandboxed. It runs as its own user, with no network at all (`PrivateNetwork`, `IPAddressDeny=any`), a read-only filesystem, access to video devices and nothing else in `/dev`, a lower priority (`Nice=10`) and limits of 60% of one core (`CPUQuota`) and 300 MB (`MemoryMax`). The agent listens on a Unix socket, `/run/wallcal-agent/vision.sock`, which is given the `wallcal-vision` group and mode `0660` so that only that service can connect. The service connects, is sent the camera's settings (so it never reads the config file, which has the MQTT password) and whether the camera may be on, and then reports a few numbers once a second, or at once when something changes: whether the camera works, whether it is blind, whether it sees movement, and the picture's brightness. If the agent restarts the service reconnects within a couple of seconds.
+**What it costs.** A run takes roughly 50 to 150 ms on a Pi 5 and 200 to 500 ms on a Pi 4 at `size: 320` (estimates, not measurements on your room; `hw-probe camera --model FILE` times it on your Pi, also while the kiosk draws). With the gate, the average in a lived-in room is a few runs a minute, and an empty room costs nothing. Chromium is already drawing the display on the same chip, so **a Pi 5 is recommended** if you want person detection. A Pi 4 can run movement only, or person detection with a longer `still_interval_s`, a lower `max_per_minute` and `size: 256`. The service is niced and capped at 60% of one core, so it can never slow the browser down much, but a slow Pi will get slow answers.
+
+#### Getting a model
+
+No model comes with the agent and nothing downloads one: you choose one, get it as an ONNX file with a person class, and put it where the service reads it. Two families are known to work.
+
+- **YOLOv8n or YOLO11n** (Ultralytics) are the most accurate for their size. Export one once, on any machine with Ultralytics installed (not the Pi), at the size you want:
+
+  ```sh
+  pip install ultralytics
+  yolo export model=yolov8n.pt format=onnx imgsz=320
+  ```
+
+  That gives `yolov8n.onnx`. Use `model_format: yolov8` (the default) and `size: 320` (or whatever `imgsz` you used). **Licence:** Ultralytics' code and weights are AGPL-3.0, or a commercial licence from Ultralytics. The agent never imports `ultralytics`: the export happens once, on a machine of your choosing, and the agent only reads the resulting ONNX file with `onnxruntime`. Whether that use suits you under the AGPL is your call, not something this project can decide for you.
+- **YOLOX-Nano** (Apache-2.0) is a permissively licensed alternative. Use `model_format: yolox`. The official `yolox_nano.onnx` release is 416 x 416, so set `size: 416`. If you export it yourself, don't pass `--decode_in_inference`: the agent expects the raw output and decodes it itself.
+
+Then install the file so that the `wallcal-vision` user can read it. It is not the agent's user, and the service can't read your home folder:
+
+```sh
+sudo install -D -m 0644 person.onnx /var/lib/wallcal-agent/models/person.onnx
+sudo systemctl restart wallcal-vision
+```
+
+(`install.sh --vision` makes that folder.) If your file is elsewhere, set `person.model` to its path, which the service must be able to read. A smaller `size` is faster and less accurate: `size: 256` is the usual choice for a Pi 4. The model's input must be `[1, 3, size, size]`, so export it at the size you set.
+
+If the model is missing or doesn't fit, `journalctl -u wallcal-vision` and the agent's log say so, and the camera uses movement alone. The usual messages say which:
+
+- `no model at PATH; see 'Getting a model' in the pi-agent README`: nothing at `person.model`, or the file isn't readable by `wallcal-vision`.
+- A shape message, such as a yolov8 model exported at 640 having an output of `[1, 84, 8400]` where `size: 320` needs 2100 boxes: say what was found and what was expected. Set `size` to the size the model was exported at, or export it again at the size you want. For `yolox`, check that `model_format` is right and that it wasn't exported with `--decode_in_inference`.
+- The runtime isn't installed: `onnxruntime` comes with `install.sh --vision`; for `runtime: opencv` the OpenCV in the venv is used.
+
+**The two services.** The picture is looked at by a separate service, `wallcal-vision`, so it can be sandboxed. It runs as its own user, with no network at all (`PrivateNetwork`, `IPAddressDeny=any`), a read-only filesystem, access to video devices and nothing else in `/dev`, a lower priority (`Nice=10`) and limits of 60% of one core (`CPUQuota`) and 450 MB (`MemoryMax`, more than it needs for movement alone, because of onnxruntime and the model). The agent listens on a Unix socket, `/run/wallcal-agent/vision.sock`, which is given the `wallcal-vision` group and mode `0660` so that only that service can connect. The service connects, is sent the camera's settings (so it never reads the config file, which has the MQTT password), whether the camera may be on and the combined presence (for the gate), and then reports a few numbers once a second, or at once when something changes: whether the camera works, whether it is blind, whether it sees movement, the picture's brightness and, with person detection, how many people it counted, the best score and how tall the largest was. If the agent restarts the service reconnects within a couple of seconds.
 
 A change to the config takes effect when the agent restarts. What the camera does and doesn't do with the picture, and how to turn it off, is in [The camera and privacy](#the-camera-and-privacy).
 
@@ -447,13 +512,13 @@ This is what the camera does with what it sees, and how to stop it.
 
 **What it does with frames.**
 
-- A frame stays in memory in the `wallcal-vision` process, is shrunk, reduced to a few numbers (whether the camera works, whether it is blind, the share of the picture that is moving, whether that counts as movement, and the mean brightness) and forgotten.
+- A frame stays in memory in the `wallcal-vision` process, is shrunk (and, for person detection, cropped to the area outside your mask), run through the movement detector and, when the gate says so, the person-detection model, reduced to a few numbers (whether the camera works, whether it is blind, the share of the picture that is moving, whether that counts as movement, the mean brightness and, with person detection, how many people, the best score and how tall the largest was) and forgotten.
 - Nothing is written to disk, published, sent over the network or logged. The log says which camera mode it got and why it failed, never what it saw.
 - The service has no network at all (`PrivateNetwork=yes`, `IPAddressDeny=any`, and only `AF_UNIX` sockets allowed), so there is nothing for a frame to be sent over even if the process were taken over. It runs as its own user, `wallcal-vision`, with a read-only filesystem and access to video devices and nothing else in `/dev`.
 - It never reads the agent's config, which holds the MQTT password: the agent sends it the settings over the socket.
 - The agent never touches frames. It only receives the numbers.
 - The one thing that ever writes a frame is `hw-probe camera --snapshot FILE`, and only when you run it and give it a file (see [tools/hw-probe](../tools/hw-probe/README.md)). It is for placing the mask, and is not part of the services.
-- Today the camera only looks for movement. The person detector (P.9) is not there yet.
+- Person detection runs the model on the frame inside the same process, on the Pi. Only counts leave it: the number of people, never a picture, a position or who they are. The model file is read from disk, and nothing is sent to anyone to run it.
 
 **The switch.** The agent publishes a Home Assistant switch, **Camera**, when `sensors.presence` is on and a camera input is configured. It works through two topics:
 
@@ -476,12 +541,13 @@ The times are the Pi's local time, `HH:MM` on a 24-hour clock. The camera is off
 
 ### Distance and detail
 
-Besides `pi/presence`, the agent publishes two more topics, which are not retained, so a late subscriber never reads an old value as current.
+Besides `pi/presence`, the agent publishes up to three more topics, which are not retained, so a late subscriber never reads an old value as current.
 
 - `pi/presence/distance` is the distance in metres to the nearest person, with two decimal places (`2.10`), or empty when nobody is in a zone. It is only published when an input is `ld2420_uart`, and takes the smallest distance among those inputs that are working and have one. It is sent when it goes between empty and a number, or moves by at least `presence.distance_report_m` (0.1 by default) from the last one sent, and at most once a second. Set it higher to send less often, lower to follow a person more closely.
-- `pi/presence/detail` is JSON that says why the answer is what it is: the fused `state`, the `mode`, a `reason` (the same sentence the log uses, or `no reading yet`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each input with `present`, `healthy`, `blind` and `ghosts`, `distance_m` for an LD2420, and `motion` and `off` for a camera. It is published whenever one of those changes except a distance, at most once a second, and at least every 30 seconds. It is there whenever `sensors.presence` is on, even with one input.
+- `pi/presence/people` is the number of people the camera sees, as a whole number (`2`). It is only published when there is a `camera` input with person detection on, and only once the camera has counted: never empty, and nothing while it has no count (no model, a blind or switched-off camera, a count that has gone stale). It is sent when the count changes, and again after every connect, at most once a second.
+- `pi/presence/detail` is JSON that says why the answer is what it is: the fused `state`, the `mode`, a `reason` (the same sentence the log uses, or `no reading yet`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each input with `present`, `healthy`, `blind` and `ghosts`, `distance_m` for an LD2420, and `motion`, `people` and `off` for a camera. It is published whenever one of those changes except a distance, at most once a second, and at least every 30 seconds. It is there whenever `sensors.presence` is on, even with one input.
 
-With more than one input there is also `pi/presence/<id>` for each one, retained, with `ON`, `OFF` or empty. That is the input's own answer. It is empty when the input has no reading yet, has failed or is blind, and Home Assistant shows it as unknown. A person count for a camera input, `pi/presence/people`, is in the contract but is only published once the camera can detect people (coming later).
+With more than one input there is also `pi/presence/<id>` for each one, retained, with `ON`, `OFF` or empty. That is the input's own answer. It is empty when the input has no reading yet, has failed or is blind, and Home Assistant shows it as unknown. 
 
 Nothing is published while the broker is away. After a reconnect the agent sends the current values again, within the one-second limit.
 
@@ -567,16 +633,16 @@ Everything is under `wallcal/<display id>/`, as text. The contract has the schem
 | `pi/screen/state` | yes | `on` or `off`: what the panel is doing, as far as the agent can tell. Left out when it can't tell. |
 | `pi/button` | no | `single`, `double` or `long`: one message for each press of the button, only when `sensors.button` is on. Not retained, so a press is never replayed to someone who connects later. |
 | `pi/presence` | yes | `ON` when the mmWave sensor sees someone, `OFF` when it doesn't, only when `sensors.presence` is on. Published on every confirmed change and on every connect, and retained, because it is a state: a subscriber that connects later learns it at once. |
-| `pi/presence/detail` | no | JSON with the fused state, mode, reason, `failed` and each input's `present`, `healthy`, `blind`, `ghosts` and, for some inputs, `distance_m` (LD2420), `motion` (camera) and `off` (camera), only when `sensors.presence` is on. See [Distance and detail](#distance-and-detail). |
+| `pi/presence/detail` | no | JSON with the fused state, mode, reason, `failed` and each input's `present`, `healthy`, `blind`, `ghosts` and, for some inputs, `distance_m` (LD2420), `motion` (camera), `people` (camera) and `off` (camera), only when `sensors.presence` is on. See [Distance and detail](#distance-and-detail). |
 | `pi/presence/distance` | no | Metres to the nearest person with two decimal places, such as `2.10`, or empty when nobody is in a zone. Only with an `ld2420_uart` input. |
 | `pi/presence/<id>` | yes | `ON`, `OFF` or empty (unknown) for one input, only with more than one input. `<id>` is the input's `id`. |
 | `pi/camera/state` | yes | `ON` or `OFF`: the camera switch (the saved choice, not `off_hours`), only when `sensors.presence` is on and there is a camera input. Published on every connect and every request. See [The camera and privacy](#the-camera-and-privacy). |
-| `pi/presence/people` | no | In the contract, not published yet: a camera input will send the number of people it sees once it can detect them. |
+| `pi/presence/people` | no | The number of people a camera input sees, a whole number such as `2`. Only with a `camera` input that has person detection on, and only once it has counted. Sent when it changes, at most once a second, and again on every connect. See [Distance and detail](#distance-and-detail). |
 | `pi/illuminance` | no | The room's light in lux, at most two decimal places such as `12.5`, only when `sensors.light` is on. Published when it changes meaningfully and at least every `light.report_seconds`. Not retained: a stale reading is worse than none. |
 
 It subscribes to `pi/screen/set` (QoS 1), which the app publishes retained, `on` or `off`. See [Screen power](#screen-power). With a camera input it also subscribes to `pi/camera/set` (QoS 1), `ON` or `OFF` from Home Assistant, not retained. See [The camera and privacy](#the-camera-and-privacy). When the offline fallback is in use it also subscribes to the app's own `availability` (QoS 1), which the app publishes retained, `online` or `offline`, and which the agent only reads. See [Offline fallback](#offline-fallback).
 
-The discovery configs go to `<discovery_prefix>/sensor/wallcal_pi_<display id>/<cpu_temperature|uptime>/config`, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/panel_power/config`, `<discovery_prefix>/event/wallcal_pi_<display id>/button/config`, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/presence/config` and `<discovery_prefix>/sensor/wallcal_pi_<display id>/illuminance/config`, retained. With presence on, there are also `<discovery_prefix>/sensor/wallcal_pi_<display id>/presence_detail/config`, `.../presence_distance/config` (with an LD2420 input) and, with several inputs, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/presence_input_<id>/config` for each input. Home Assistant creates `sensor.wall_calendar_pi_cpu_temperature`, `sensor.wall_calendar_pi_uptime`, `binary_sensor.wall_calendar_pi_panel_power`, `event.wall_calendar_pi_button`, `binary_sensor.wall_calendar_pi_presence` and `sensor.wall_calendar_pi_illuminance`, and for presence `sensor.wall_calendar_pi_presence_detail`, `sensor.wall_calendar_pi_presence_distance` and, for an input with the id `radar`, `binary_sensor.wall_calendar_pi_presence_radar` (the entity ID follows the name "Presence radar", the object ID in the topic follows the id). Detail and the input sensors are diagnostic. Detail is also expired after 90 seconds without a message, because it is sent at least every 30. The distance doesn't expire, because it is only sent when it changes, and the input sensors don't, because they are states that can stay the same for days. Nobody in a zone, and an input with no answer, both show as unknown. Removing an input from the config leaves its sensor in Home Assistant until you delete it there. All of them go unavailable while the agent is offline, and the sensors also if they stop being reported for three intervals (the diagnostics' interval, or `light.report_seconds` for the illuminance; the panel power doesn't expire, because it only changes when someone asks, the button is an event, not a reading, and presence is a retained state that can stay the same for days). The first three are diagnostic entities; the button, presence and illuminance are not, because they are the ones you would put on a dashboard or use in an automation. The button's event types are `single`, `double` and `long`, Presence is an `occupancy` binary sensor (`ON` is detected), and Illuminance is an `illuminance` sensor in `lx`. When `sensors.button`, `sensors.presence` or `sensors.light` is off, the agent publishes an empty retained config to that entity's topic, which removes the entity if it was there from an earlier run. When Home Assistant restarts and announces `online` on `<discovery_prefix>/status`, the agent publishes the configs again. See [docs/home-assistant.md](../docs/home-assistant.md).
+The discovery configs go to `<discovery_prefix>/sensor/wallcal_pi_<display id>/<cpu_temperature|uptime>/config`, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/panel_power/config`, `<discovery_prefix>/event/wallcal_pi_<display id>/button/config`, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/presence/config` and `<discovery_prefix>/sensor/wallcal_pi_<display id>/illuminance/config`, retained. With presence on, there are also `<discovery_prefix>/sensor/wallcal_pi_<display id>/presence_detail/config`, `.../presence_distance/config` (with an LD2420 input), a People in view sensor (with a camera input that has person detection on) and, with several inputs, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/presence_input_<id>/config` for each input. Home Assistant creates `sensor.wall_calendar_pi_cpu_temperature`, `sensor.wall_calendar_pi_uptime`, `binary_sensor.wall_calendar_pi_panel_power`, `event.wall_calendar_pi_button`, `binary_sensor.wall_calendar_pi_presence` and `sensor.wall_calendar_pi_illuminance`, and for presence `sensor.wall_calendar_pi_presence_detail`, `sensor.wall_calendar_pi_presence_distance` and, for an input with the id `radar`, `binary_sensor.wall_calendar_pi_presence_radar` (the entity ID follows the name "Presence radar", the object ID in the topic follows the id). Detail and the input sensors are diagnostic. Detail is also expired after 90 seconds without a message, because it is sent at least every 30. The distance doesn't expire, because it is only sent when it changes, and the input sensors don't, because they are states that can stay the same for days. Nobody in a zone, and an input with no answer, both show as unknown. Removing an input from the config leaves its sensor in Home Assistant until you delete it there. All of them go unavailable while the agent is offline, and the sensors also if they stop being reported for three intervals (the diagnostics' interval, or `light.report_seconds` for the illuminance; the panel power doesn't expire, because it only changes when someone asks, the button is an event, not a reading, and presence is a retained state that can stay the same for days). The first three are diagnostic entities; the button, presence and illuminance are not, because they are the ones you would put on a dashboard or use in an automation. The button's event types are `single`, `double` and `long`, Presence is an `occupancy` binary sensor (`ON` is detected), and Illuminance is an `illuminance` sensor in `lx`. When `sensors.button`, `sensors.presence` or `sensors.light` is off, the agent publishes an empty retained config to that entity's topic, which removes the entity if it was there from an earlier run. When Home Assistant restarts and announces `online` on `<discovery_prefix>/status`, the agent publishes the configs again. See [docs/home-assistant.md](../docs/home-assistant.md).
 
 Watch it with the Mosquitto tools:
 

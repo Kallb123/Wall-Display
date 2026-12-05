@@ -209,7 +209,44 @@ def test_the_vision_unit_is_installed_only_with_the_vision_option(tmp_path: Path
     assert (camera / "etc/systemd/system/wallcal-agent.service").read_text() == UNIT_SOURCE.read_text()
     assert "journalctl -u wallcal-vision" in result.stdout
     # Still only the target is touched.
-    assert {path.relative_to(camera).parts[0] for path in camera.rglob("*")} == {"etc"}
+    assert {path.relative_to(camera).parts[0] for path in camera.rglob("*")} == {"etc", "var"}
+
+
+def test_help_says_the_vision_option_adds_person_detection_and_the_model_folder() -> None:
+    result = run_install("--help")
+
+    assert result.returncode == 0
+    assert "person detection" in result.stdout
+    assert "onnxruntime" in result.stdout
+    assert "/var/lib/wallcal-agent/models" in result.stdout
+
+
+def test_the_vision_option_makes_a_world_readable_model_folder_and_the_plain_install_does_not(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    assert install_into(plain).returncode == 0
+    assert not (plain / "var").exists()
+
+    camera = tmp_path / "camera"
+    result = run_install("--vision", "--target", str(camera))
+    assert result.returncode == 0, result.stderr
+    models = camera / "var/lib/wallcal-agent/models"
+    assert models.is_dir()
+    assert models.stat().st_mode & 0o777 == 0o755
+    # No model is shipped or downloaded: the folder is empty.
+    assert list(models.iterdir()) == []
+
+    # The summary says where to put one, and how, so the wallcal-vision user can read it.
+    assert "sudo install -D -m 0644 person.onnx /var/lib/wallcal-agent/models/person.onnx" in result.stdout
+    assert "Getting a model" in result.stdout
+
+
+def test_the_extra_has_onnxruntime_and_the_unit_has_room_for_it() -> None:
+    assert re.search(r'^\s*"onnxruntime>=1\.17",$', (PI_AGENT / "pyproject.toml").read_text(), re.MULTILINE)
+    unit = VISION_UNIT_SOURCE.read_text()
+    assert re.search(r"^MemoryMax=450M$", unit, re.MULTILINE)
+    assert "person detection" in unit.splitlines()[1]
+    # onnxruntime needs executable memory, so the unit must not forbid it.
+    assert not re.search(r"^MemoryDenyWriteExecute=yes", unit, re.MULTILINE)
 
 
 def test_the_installer_gives_the_vision_service_its_own_user_and_the_extra() -> None:

@@ -25,6 +25,7 @@ from wallcal_agent.config import (
     load_config,
     parse_config,
 )
+from wallcal_agent.off_hours import OffHours
 from wallcal_agent.vision.protocol import CameraMotion, CameraSettings, decode_settings, encode_settings
 
 EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "config.example.yaml"
@@ -2226,6 +2227,70 @@ def test_a_camera_input_may_sit_beside_a_radar_and_a_pir() -> None:
     )
 
     assert [item.type for item in parse_config(data).presence.inputs] == ["ld2420_uart", "camera", "mqtt"]
+
+
+def test_a_camera_has_no_off_hours_unless_it_says_so() -> None:
+    assert _camera_item().off_hours is None
+
+
+def test_a_camera_reads_its_off_hours() -> None:
+    item = _camera_item(off_hours={"from": "23:00", "to": "6:30"})
+
+    assert item.off_hours == OffHours(start=23 * 60, end=6 * 60 + 30)
+    assert item.off_hours is not None and item.off_hours.describe() == "23:00-06:30"
+
+
+def test_off_hours_read_from_yaml_text() -> None:
+    off_hours = yaml.safe_load('from: "22:00"\nto: "07:00"\n')
+
+    assert _camera_item(off_hours=off_hours).off_hours == OffHours(22 * 60, 7 * 60)
+
+
+def test_off_hours_given_as_unquoted_yaml_times_say_to_quote_them() -> None:
+    # PyYAML reads an unquoted 23:00 as a base 60 number.
+    data = yaml.safe_load("from: 23:00\nto: 06:30\n")
+    assert isinstance(data["from"], int)
+
+    message = _refused(_camera(off_hours=data))
+
+    assert message == 'presence.inputs[0].off_hours.from: must be text, so put the time in quotes, such as "23:00"'
+    assert _refused(_camera(off_hours={"from": "23:00", "to": 390})).startswith(
+        'presence.inputs[0].off_hours.to: must be text, so put the time in quotes, such as "23:00"'
+    )
+
+
+@pytest.mark.parametrize("text", ["25:00", "7", "7:5", "noon", "23:60", ""])
+def test_off_hours_times_must_be_clock_times(text: str) -> None:
+    message = _refused(_camera(off_hours={"from": text, "to": "06:30"}))
+
+    assert message.startswith("presence.inputs[0].off_hours.from: must be a time of day")
+
+
+def test_off_hours_needs_both_times() -> None:
+    assert _refused(_camera(off_hours={"from": "23:00"})) == "presence.inputs[0].off_hours.to: is required"
+    assert _refused(_camera(off_hours={"to": "06:30"})) == "presence.inputs[0].off_hours.from: is required"
+    assert _refused(_camera(off_hours={})) == "presence.inputs[0].off_hours.from: is required"
+
+
+def test_off_hours_refuses_unknown_keys_and_a_non_mapping() -> None:
+    assert _refused(_camera(off_hours={"from": "23:00", "to": "06:30", "until": "07:00"})).startswith(
+        "presence.inputs[0].off_hours.until: unknown key"
+    )
+    assert _refused(_camera(off_hours="23:00-06:30")) == "presence.inputs[0].off_hours: must be a mapping of settings"
+
+
+def test_off_hours_from_and_to_must_differ() -> None:
+    message = _refused(_camera(off_hours={"from": "23:00", "to": "23:00"}))
+
+    assert message.startswith("presence.inputs[0].off_hours: from and to must be different times")
+
+
+def test_off_hours_belong_to_the_camera_only() -> None:
+    message = _refused(
+        _with_inputs({"id": "radar", "type": "ld2420_uart", "off_hours": {"from": "1:00", "to": "2:00"}})
+    )
+
+    assert message.startswith("presence.inputs[0].off_hours: unknown key")
 
 
 def test_a_second_camera_input_is_refused() -> None:

@@ -2,9 +2,15 @@
 
 This is the separate, sandboxed process of docs/presence-sensing-plan.md section 4.2. The agent listens on the socket
 and this service connects (see `protocol.py` for the messages). The agent sends the camera's settings as soon as the
-service connects, and the service then opens the camera, looks at it a few times a second and reports what it sees:
+service connects, and then says whether the camera may run (the camera switch and the off hours). Only when it has both,
+and the answer is yes, does the service open the camera, look at it a few times a second and report what it sees:
 healthy, blind (too dark to see) or moving, as a line on change and otherwise once a second. A frame never leaves this
 process: it is reduced to a few numbers by the motion detector, and nothing else is logged, written or sent.
+
+Off is the default, and it is the privacy point: a new connection starts switched off, so no camera device is opened
+until the agent has said `enabled: true` on it, and the moment it says `false` the device is closed (a webcam's
+activity light goes off). While switched off the service keeps reporting once a second, `healthy` and not `enabled`,
+with no numbers, so the agent can tell "switched off" from a stuck service.
 
 The service holds no state worth keeping, so every failure has the same answer, which is to close what is broken and
 start again:
@@ -42,10 +48,11 @@ from .protocol import (
     REPORT_INTERVAL_S,
     SOCKET_PATH,
     CameraSettings,
+    Enabled,
     LineReader,
     ProtocolError,
     VisionReport,
-    decode_settings,
+    decode_from_agent,
     encode_report,
 )
 
@@ -145,6 +152,7 @@ class VisionService:
         self._connected_at = 0.0
 
         self._settings: CameraSettings | None = None
+        self._enabled = False  # told by the agent on this connection; off until it says otherwise
         self._detector: Detector | None = None
         self._camera: Camera | None = None
         self._next_open = 0.0
@@ -156,7 +164,7 @@ class VisionService:
         self._last_active = 0.0
         self._result: MotionResult | None = None
 
-        self._last_sent: tuple[bool, bool, bool] | None = None
+        self._last_sent: tuple[bool, bool, bool, bool] | None = None
         self._last_sent_at = 0.0
 
     # --- Running ---
@@ -189,7 +197,7 @@ class VisionService:
             if now - self._connected_at >= SETTINGS_TIMEOUT_S:
                 self._disconnect("the agent sent no settings")
             return POLL_S
-        delay = self._work_camera(now)
+        delay = self._work_camera(now) if self._enabled else POLL_S
         if self._connection is not None:
             self._report(now)
         return delay
@@ -220,6 +228,7 @@ class VisionService:
         self._connection = connection
         self._connect_note = None
         self._connected_at = now
+        self._enabled = False
         self._next_open = 0.0
         self._reader = LineReader()
         self._outbox.clear()
@@ -237,6 +246,7 @@ class VisionService:
             with contextlib.suppress(OSError):
                 connection.close()
         self._settings = None
+        self._enabled = False
         self._detector = None
         self._result = None
         self._error = None
@@ -260,7 +270,11 @@ class VisionService:
             return False
         try:
             for line in self._reader.feed(data):
-                self._apply_settings(decode_settings(line), now)
+                message = decode_from_agent(line)
+                if isinstance(message, Enabled):
+                    self._apply_enabled(message.enabled, now)
+                else:
+                    self._apply_settings(message, now)
         except ProtocolError as error:
             self._disconnect(f"bad line from the agent ({error})", now)
             return False
@@ -282,6 +296,22 @@ class VisionService:
             self._close_camera()
             self._next_open = now
 
+    def _apply_enabled(self, enabled: bool, now: float) -> None:
+        if enabled == self._enabled:
+            return
+        self._enabled = enabled
+        if enabled:
+            logger.info("The camera is switched on")
+            self._next_open = now
+            return
+        # Closed here and now, not at the next step: this is what puts a webcam's activity light out. What the camera
+        # said before is forgotten, so it doesn't come back stale when it is switched on again.
+        self._close_camera("switched off")
+        self._result = None
+        self._error = None
+        self._open_note = None
+        self._failures = 0
+
     def _send(self, line: bytes) -> bool:
         """Queues a line and writes as much as the socket takes. False if the connection broke."""
         assert self._connection is not None
@@ -301,11 +331,11 @@ class VisionService:
 
     # --- The camera ---
 
-    def _close_camera(self) -> None:
+    def _close_camera(self, reason: str | None = None) -> None:
         camera, self._camera = self._camera, None
         if camera is not None:
             camera.close()
-            logger.info("Camera closed")
+            logger.info("Camera closed: %s", reason) if reason else logger.info("Camera closed")
 
     def _work_camera(self, now: float) -> float:
         """Opens the camera if it is time to, or takes one frame from it. Returns the wait before the next step."""
@@ -374,15 +404,18 @@ class VisionService:
     # --- Reporting ---
 
     def _report(self, now: float) -> None:
-        healthy = self._camera is not None
-        result = self._result if healthy else None
+        enabled = self._enabled
+        # Switched off is healthy: the service is doing what it was told.
+        healthy = self._camera is not None or not enabled
+        result = self._result if self._camera is not None else None
         blind = result.blind if result is not None else False
         moving = result.moving if result is not None else False
-        state = (healthy, blind, moving)
+        state = (healthy, enabled, blind, moving)
         if state == self._last_sent and now - self._last_sent_at < REPORT_INTERVAL_S:
             return
         report = VisionReport(
             healthy=healthy,
+            enabled=enabled,
             blind=blind,
             motion=min(max(result.motion, 0.0), 1.0) if result is not None else 0.0,
             moving=moving,

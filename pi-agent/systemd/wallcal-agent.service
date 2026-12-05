@@ -23,6 +23,9 @@ PrivateTmp=yes
 # 0755 so the vision service can reach the socket inside; the socket's own mode and group say who may connect.
 RuntimeDirectory=wallcal-agent
 RuntimeDirectoryMode=0755
+# /var/lib/wallcal-agent holds state.json, the saved camera switch, so that a camera someone switched off stays off after
+# a restart or a power cut. systemd makes it for the agent's user, and it stays writable under ProtectSystem=strict.
+StateDirectory=wallcal-agent
 
 [Install]
 WantedBy=multi-user.target

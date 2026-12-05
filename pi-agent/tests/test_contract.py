@@ -17,9 +17,10 @@ from wallcal_agent import topics
 from wallcal_agent.config import RESERVED_PRESENCE_INPUT_IDS, Config, SensorsConfig
 from wallcal_agent.discovery import discovery_messages
 from wallcal_agent.fusion import Evidence, FusionInput, FusionSettings, FusionSnapshot, PresenceFusion
+from wallcal_agent.hardware.fake import FakeScreen, FakeSystemInfo
 
 from .conftest import AgentRig
-from .test_agent import RadarRig
+from .test_agent import CameraRig, RadarRig
 
 # Contract topics the agent does not handle yet, with the pull request that will. Listed so that a new pi/ topic in
 # the contract fails these tests until someone decides what the agent does with it.
@@ -256,16 +257,21 @@ def test_every_pi_topic_is_handled_or_listed_for_a_later_pull_request(contract: 
     assert not set(topics.SUBSCRIBED) & set(TO_PI_LATER)
 
 
-def test_the_agent_subscribes_to_its_topics_on_every_connect(rig: AgentRig) -> None:
-    wanted = [(f"wallcal/hallway/{name}", 1) for name in topics.SUBSCRIBED]
+def test_the_agent_subscribes_to_its_topics_on_every_connect(
+    rig: AgentRig, config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    # The camera switch is only subscribed to when there is a camera input, so that rig has all of them.
+    camera = CameraRig(config, system, screen)
+    for client, names in ((rig.client, [topics.SCREEN_SET]), (camera.client, list(topics.SUBSCRIBED))):
+        wanted = [(f"wallcal/hallway/{name}", 1) for name in names]
 
-    rig.client.broker_accepts()
-    assert all(subscription in rig.client.subscriptions for subscription in wanted)
+        client.broker_accepts()
+        assert all(subscription in client.subscriptions for subscription in wanted)
 
-    rig.client.subscriptions.clear()
-    rig.client.connection_drops()
-    rig.client.broker_accepts()
-    assert all(subscription in rig.client.subscriptions for subscription in wanted)
+        client.subscriptions.clear()
+        client.connection_drops()
+        client.broker_accepts()
+        assert all(subscription in client.subscriptions for subscription in wanted)
 
 
 def test_the_agent_subscribes_to_each_watched_topic_on_connect_when_the_fallback_is_in_use(
@@ -454,6 +460,7 @@ def test_discovery_topics_are_contract_topics_for_this_display(contract: dict[st
         light_report_seconds=30,
         presence_inputs=["radar", "pin"],
         presence_distance=True,
+        camera=True,
     ):
         config = json.loads(message.payload)
         for key in ("state_topic", "availability_topic"):
@@ -602,7 +609,17 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     play_radar(radar)
     radar.agent.stop()
 
-    under_wallcal = [p for p in rig.client.publishes + radar.client.publishes if p.topic.startswith("wallcal/")]
+    # A camera input: its switch's state, and the requests that change it.
+    camera = CameraRig(config, rig.system, rig.screen)
+    for payload in contract["topics"][topics.CAMERA_SET]["examples"]:
+        camera.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SET}", payload)
+    camera.agent.stop()
+
+    under_wallcal = [
+        p
+        for p in rig.client.publishes + radar.client.publishes + camera.client.publishes
+        if p.topic.startswith("wallcal/")
+    ]
     assert {contract_name_of(p.topic) for p in under_wallcal} == set(topics.PUBLISHED)
     for published in under_wallcal:
         name = contract_name_of(published.topic)
@@ -797,3 +814,101 @@ def test_the_people_examples_are_whole_numbers_and_the_invalid_ones_are_not(cont
         assert str(int(payload)) == payload
     for payload in topic["invalid_examples"]:
         assert not accepts(contract, topics.PRESENCE_PEOPLE, payload)
+
+
+def test_the_camera_switch_topics_are_described_the_way_the_agent_uses_them(contract: dict[str, Any]) -> None:
+    switch = contract["topics"][topics.CAMERA_SET]
+    state = contract["topics"][topics.CAMERA_STATE]
+
+    assert switch["direction"] == "to_pi"
+    assert switch["retained"] is False
+    assert state["direction"] == "from_pi"
+    assert state["retained"] is topics.PUBLISHED[topics.CAMERA_STATE] is True
+    assert topics.CAMERA_SET in topics.SUBSCRIBED
+    assert {topics.camera_payload(on) for on in (True, False)} == set(switch["examples"]) == set(state["examples"])
+    for payload in switch["examples"]:
+        assert topics.parse_camera_payload(payload) is (payload == "ON")
+    for topic in (topics.CAMERA_SET, topics.CAMERA_STATE):
+        for payload in contract["topics"][topic]["invalid_examples"]:
+            assert topics.parse_camera_payload(payload) is None, payload
+            assert not accepts(contract, topic, payload)
+
+
+def test_every_valid_camera_request_in_the_contract_is_applied_and_every_invalid_one_ignored(
+    contract: dict[str, Any], config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    camera_rig = CameraRig(config, system, screen)
+    topic = f"wallcal/hallway/{topics.CAMERA_SET}"
+
+    for payload in contract["topics"][topics.CAMERA_SET]["examples"]:
+        camera_rig.client.message_arrives(topic, payload)
+        assert camera_rig.camera.switch_calls[-1] is (payload == "ON")
+    camera_rig.client.clear()
+    calls = list(camera_rig.camera.switch_calls)
+    for payload in contract["topics"][topics.CAMERA_SET]["invalid_examples"]:
+        camera_rig.client.message_arrives(topic, payload)
+
+    assert camera_rig.camera.switch_calls == calls
+    assert camera_rig.client.publishes == []
+
+
+def test_each_camera_state_the_agent_publishes_passes_the_schema_and_is_retained(
+    contract: dict[str, Any], config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    camera_rig = CameraRig(config, system, screen)
+    camera_rig.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SET}", "OFF")
+    camera_rig.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SET}", "ON")
+
+    published = [p for p in camera_rig.client.publishes if p.topic == f"wallcal/hallway/{topics.CAMERA_STATE}"]
+
+    assert [p.payload for p in published] == ["ON", "OFF", "ON"]
+    for p in published:
+        assert p.payload is not None
+        assert accepts(contract, topics.CAMERA_STATE, p.payload)
+        assert p.retain is contract["topics"][topics.CAMERA_STATE]["retained"]
+        assert p.qos == 1
+
+
+def test_the_camera_switch_entity_is_on_the_contracts_topics_with_the_contracts_payloads(
+    contract: dict[str, Any],
+) -> None:
+    config = {m.topic: json.loads(m.payload) for m in camera_messages() if m.payload}[
+        "homeassistant/switch/wallcal_pi_hallway/camera/config"
+    ]
+
+    assert name_of(config["command_topic"]) == topics.CAMERA_SET
+    assert name_of(config["state_topic"]) == topics.CAMERA_STATE
+    assert config["payload_on"] in contract["topics"][topics.CAMERA_SET]["examples"]
+    assert config["payload_off"] in contract["topics"][topics.CAMERA_SET]["examples"]
+    assert config["payload_on"] != config["payload_off"]
+    assert accepts(contract, topics.CAMERA_STATE, config["payload_on"])
+    assert accepts(contract, topics.CAMERA_STATE, config["payload_off"])
+
+
+def camera_messages() -> list[Any]:
+    return discovery_messages(
+        "homeassistant",
+        "hallway",
+        "1.0",
+        60,
+        button=False,
+        presence=True,
+        light=False,
+        light_report_seconds=30,
+        camera=True,
+    )
+
+
+def test_a_camera_input_in_the_detail_has_off_and_the_schema_takes_it(contract: dict[str, Any]) -> None:
+    fusion = PresenceFusion(
+        [FusionInput(id="camera", hold=0.0, type="camera"), FusionInput(id="pin", hold=0.0)],
+        FusionSettings(mode="any"),
+    )
+    fusion.update("camera", Evidence(present=None, confidence=0.0, healthy=True, at=1.0, blind=True, off=True))
+    fusion.update("pin", Evidence(present=False, confidence=1.0, healthy=True, at=1.0))
+    payload = topics.presence_detail_payload(fusion.snapshot())
+
+    assert accepts(contract, topics.PRESENCE_DETAIL, payload)
+    inputs = json.loads(payload)["inputs"]
+    assert inputs["camera"]["off"] is True
+    assert "off" not in inputs["pin"]

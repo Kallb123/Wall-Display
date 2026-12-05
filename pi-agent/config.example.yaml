@@ -149,6 +149,7 @@ presence:
 #       device: /dev/video0      # default /dev/video0; or a stable /dev/v4l/by-id/... path
 #       dark_luma: 25            # default 25, 0 to 255; below this mean brightness the camera is blind
 #       dark_lux: 3              # default 3, 0 to 100000; with sensors.light on, below this many lux it is blind too
+#       off_hours: {from: "23:00", to: "06:30"}  # default none; the camera is off from..to, local time, may cross midnight; quote the times
 #       motion:
 #         fps: 5                 # default 5, 0.2 to 30; frames looked at a second while something moves
 #         idle_fps: 2            # default 2, 0.2 to fps; and after 10 seconds of stillness

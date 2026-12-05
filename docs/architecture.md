@@ -66,7 +66,7 @@ flowchart LR
 | MQTT broker | Home server or HA (Mosquitto add-on) | Message bus between app, Pi agent and HA |
 | Chromium kiosk | Pi | Renders `/display` fullscreen. Stateless. |
 | `pi-agent` | Pi, systemd service | Reads the button, presence and light sensors. Turns the screen on and off. Publishes to and subscribes from MQTT. |
-| `wallcal-vision` | Pi, systemd service (optional, `install.sh --vision`) | Watches a USB camera for movement for the agent's camera presence input. Sandboxed with no network, and reaches the agent only over a Unix socket. Frames never leave its process. |
+| `wallcal-vision` | Pi, systemd service (optional, `install.sh --vision`) | Watches a USB camera for movement for the agent's camera presence input. Sandboxed with no network, and reaches the agent only over a Unix socket. Frames never leave its process, and it opens the camera only while the agent says it may (the Camera switch and `off_hours`). |
 | Home Assistant | Existing | Dashboards, phone control, automations, and HA-native calendars |
 
 **Design rule:** the app on the server owns the state. The display, the phone, HA and the Pi agent send *commands* and receive *state*. None of them hold state of their own.
@@ -698,7 +698,7 @@ The base is `wallcal/<display_id>/`.
 | `…/special_day/state` | app → | today's special day name, or empty (retained) |
 | `…/pi/button` | pi → | `single` \| `double` \| `long` |
 | `…/pi/presence` | pi → | `ON` \| `OFF` (retained): whether someone is there. Published on every change the agent confirms and again on every connect, so the app learns the current state at once. |
-| `…/pi/presence/detail` | pi → | JSON, not retained: why the answer is what it is. `state` (`ON`, `OFF` or `null` before the first answer), `mode` (`any`, `confirm` or `score`), `reason` (a short sentence, such as `radar at 2.1 m, confirmed by camera: 1 person`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each configured input with its `present`, `healthy`, `blind` and `ghosts`, and its `distance_m` for an LD2420 or `motion` for a camera. Published when any of that changes except a distance, at most once a second, and at least every 30 seconds. |
+| `…/pi/presence/detail` | pi → | JSON, not retained: why the answer is what it is. `state` (`ON`, `OFF` or `null` before the first answer), `mode` (`any`, `confirm` or `score`), `reason` (a short sentence, such as `radar at 2.1 m, confirmed by camera: 1 person`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each configured input with its `present`, `healthy`, `blind` and `ghosts`, and its `distance_m` for an LD2420, or `motion` and `off` for a camera (`off`: switched off or in its `off_hours`, which also counts as blind). Published when any of that changes except a distance, at most once a second, and at least every 30 seconds. |
 | `…/pi/presence/distance` | pi → | metres to the nearest person, with two decimal places, such as `2.10`, or empty when nobody is in a zone. Only with an LD2420 input. Published when it goes between empty and a number, or moves by at least `presence.distance_report_m` (0.1 by default), at most once a second. Not retained. |
 | `…/pi/presence/<input id>` | pi → | `ON` \| `OFF` (retained): that one input's own answer, or empty when it has none (no reading yet, failed or blind). Only with more than one presence input. The ids `detail`, `distance` and `people` can't be used for an input. |
 | `…/pi/presence/people` | pi → | the number of people a camera input sees, a whole number. In the contract, but only published once a camera input can detect people (coming later). Not retained. |
@@ -706,6 +706,8 @@ The base is `wallcal/<display_id>/`.
 | `…/pi/cpu_temperature` | pi → | the Pi's CPU temperature in °C, to one decimal place, such as `48.3`. Published every minute (diagnostics interval); not published where it can't be read. |
 | `…/pi/uptime` | pi → | seconds since the Pi booted, a whole number. Published every diagnostics interval. |
 | `…/pi/screen/set` | app → pi | `on` \| `off` (retained): the display's `screen` state, published on every change and every connect. The agent then turns the panel on or off. |
+| `…/pi/camera/set` | app or HA → pi | `ON` \| `OFF` (not retained): the camera switch, from Home Assistant (later the app). A retained or empty message is ignored. Off closes the camera device. The agent saves the choice in `/var/lib/wallcal-agent/state.json` and keeps it across restarts. Only with a camera input. |
+| `…/pi/camera/state` | pi → | `ON` \| `OFF` (retained): the switch itself, not the camera's `off_hours`. Published on every connect and every request. |
 | `…/pi/screen/state` | pi → | `on` \| `off` (retained): the actual panel state as far as the back end can tell (see §8.3) |
 | `…/availability`, `…/pi/availability` | both | `online` / `offline` (MQTT last-will). The app's is also read by the agent, for the offline fallback (§10). |
 
@@ -1114,6 +1116,7 @@ wall-display/
 | Photo provider down | Rotate through the existing cache. |
 | Special day art missing or fails to load | The tile tint, palette and greeting still show. Only the picture is left out. |
 | No internet on the server | Fonts and icons are bundled, so the display looks the same. Only Google-hosted calendars and photos stop updating. |
+| Camera off, blind or failed | The camera input says nothing, never "nobody": the other inputs decide, and in `confirm` mode `unconfirmable` applies. Off is the switch (`…/pi/camera/set`) or the input's `off_hours`; the detail's `off` tells it from blind. |
 | Pi reboots | Kiosk and agent auto-start. State comes back from retained MQTT messages and the server. |
 
 Tip: run Mosquitto on the home server rather than as an HA add-on if you want button and presence to keep working when HA is down.

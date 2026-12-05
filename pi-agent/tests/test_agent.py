@@ -1,9 +1,11 @@
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from paho.mqtt.client import MQTTMessage
@@ -443,8 +445,13 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     radar.radar.push(True, distance_m=1.5)
     radar.wait(1.0)
 
+    # The camera switch's state is only published when there is a camera.
+    camera = CameraRig(config, rig.system, rig.screen)
+
     names = {
-        topic_name(p.topic) for p in rig.client.publishes + radar.client.publishes if p.topic.startswith("wallcal/")
+        topic_name(p.topic)
+        for p in rig.client.publishes + radar.client.publishes + camera.client.publishes
+        if p.topic.startswith("wallcal/")
     }
     assert names == set(topics.PUBLISHED)
 
@@ -4910,6 +4917,13 @@ class FakeCameraInput(FakeEvidenceInput):
     def __init__(self, clock: FakeClock) -> None:
         super().__init__(clock)
         self.lux: list[tuple[float, float]] = []
+        # Every `set_switch` call, in order, and whether the input had been started at the time of each.
+        self.switch_calls: list[bool] = []
+        self.switch_before_start: list[bool] = []
+
+    def set_switch(self, on: bool) -> None:
+        self.switch_calls.append(on)
+        self.switch_before_start.append(self._on_evidence is None)
 
     def note_lux(self, lux: float, at: float) -> None:
         self.lux.append((lux, at))
@@ -4931,7 +4945,15 @@ class FakeCameraInput(FakeEvidenceInput):
 class CameraRig:
     """A camera input (`camera`) and a gpio one (`door`), and a light sensor, connected."""
 
-    def __init__(self, config: Config, system: FakeSystemInfo, screen: FakeScreen, with_light: bool = True) -> None:
+    def __init__(
+        self,
+        config: Config,
+        system: FakeSystemInfo,
+        screen: FakeScreen,
+        with_light: bool = True,
+        state_path: str | None = None,
+        connect: bool = True,
+    ) -> None:
         self.client = FakeMqttClient()
         self.clock = FakeClock()
         self.door = FakePresence()
@@ -4962,9 +4984,11 @@ class CameraRig:
             presence_worker=False,
             light_worker=False,
             fallback_worker=False,
+            state_path=state_path,
         )
         self.agent.start()
-        self.client.broker_accepts()
+        if connect:
+            self.client.broker_accepts()
 
     def _factory(self, client_id: str) -> FakeMqttClient:
         self.client.client_id = client_id
@@ -4977,8 +5001,8 @@ class CameraRig:
 
 
 @pytest.fixture
-def camera_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen) -> CameraRig:
-    return CameraRig(config, system, screen)
+def camera_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen, state_file: str) -> CameraRig:
+    return CameraRig(config, system, screen, state_path=state_file)
 
 
 def test_a_camera_input_is_used_as_it_is_and_takes_the_light(camera_rig: CameraRig) -> None:
@@ -5036,3 +5060,267 @@ def test_the_detail_has_the_cameras_motion(camera_rig: CameraRig) -> None:
 
     assert detail["inputs"]["camera"]["motion"] == 0.123
     assert "motion" not in detail["inputs"]["door"]
+
+
+# The camera switch. `pi/camera/set` is saved, handed to the camera input and answered with the retained state.
+
+CAMERA_SET = "wallcal/hallway/pi/camera/set"
+CAMERA_STATE = "wallcal/hallway/pi/camera/state"
+CAMERA_DISCOVERY = "homeassistant/switch/wallcal_pi_hallway/camera/config"
+
+
+def camera_states(client: FakeMqttClient) -> list[Published]:
+    return [p for p in client.publishes if p.topic == CAMERA_STATE]
+
+
+def say_camera(rig: CameraRig, payload: str, retain: bool = False) -> None:
+    rig.client.message_arrives(CAMERA_SET, payload, retain=retain)
+
+
+def saved(path: str) -> dict:
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def test_the_agent_subscribes_to_the_camera_switch_on_every_connect(camera_rig: CameraRig) -> None:
+    assert (CAMERA_SET, 1) in camera_rig.client.subscriptions
+
+    camera_rig.client.subscriptions.clear()
+    camera_rig.client.connection_drops()
+    camera_rig.client.broker_accepts()
+
+    assert (CAMERA_SET, 1) in camera_rig.client.subscriptions
+
+
+def test_the_camera_state_is_published_retained_on_every_connect(camera_rig: CameraRig) -> None:
+    assert camera_states(camera_rig.client) == [Published(CAMERA_STATE, "ON", 1, True)]
+
+    camera_rig.client.clear()
+    camera_rig.client.connection_drops()
+    camera_rig.client.broker_accepts()
+
+    assert camera_states(camera_rig.client) == [Published(CAMERA_STATE, "ON", 1, True)]
+
+
+def test_the_camera_discovery_config_is_published_when_there_is_a_camera(camera_rig: CameraRig) -> None:
+    published = by_topic(camera_rig.client)[CAMERA_DISCOVERY]
+
+    config = json.loads(published.payload or "")
+    assert published.retain is True
+    assert config["command_topic"] == CAMERA_SET
+    assert config["state_topic"] == CAMERA_STATE
+
+
+def test_switching_the_camera_off_is_saved_applied_and_published(camera_rig: CameraRig, state_file: str) -> None:
+    camera_rig.client.clear()
+
+    say_camera(camera_rig, "OFF")
+
+    assert saved(state_file) == {"camera": "OFF"}
+    assert camera_rig.camera.switch_calls[-1] is False
+    assert camera_states(camera_rig.client) == [Published(CAMERA_STATE, "OFF", 1, True)]
+
+
+def test_switching_the_camera_back_on_is_saved_applied_and_published(camera_rig: CameraRig, state_file: str) -> None:
+    say_camera(camera_rig, "OFF")
+    camera_rig.client.clear()
+
+    say_camera(camera_rig, "ON")
+
+    assert saved(state_file) == {"camera": "ON"}
+    assert camera_rig.camera.switch_calls[-1] is True
+    assert camera_states(camera_rig.client) == [Published(CAMERA_STATE, "ON", 1, True)]
+
+
+def test_a_request_that_changes_nothing_is_not_saved_or_applied_again_but_is_answered(
+    camera_rig: CameraRig, state_file: str
+) -> None:
+    calls = list(camera_rig.camera.switch_calls)
+    camera_rig.client.clear()
+
+    say_camera(camera_rig, "ON")
+
+    assert camera_rig.camera.switch_calls == calls
+    assert not os.path.exists(state_file)
+    assert camera_states(camera_rig.client) == [Published(CAMERA_STATE, "ON", 1, True)]
+
+
+def test_the_switch_is_logged_when_it_changes(camera_rig: CameraRig, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        say_camera(camera_rig, "OFF")
+
+    assert "Camera switched off from MQTT" in caplog.text
+
+
+def test_a_retained_camera_request_is_ignored_and_logged(
+    camera_rig: CameraRig, state_file: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls = list(camera_rig.camera.switch_calls)
+    camera_rig.client.clear()
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        say_camera(camera_rig, "OFF", retain=True)
+
+    assert camera_rig.camera.switch_calls == calls
+    assert not os.path.exists(state_file)
+    assert camera_states(camera_rig.client) == []
+    assert [r.levelno for r in caplog.records if "retained pi/camera/set" in r.getMessage()] == [logging.INFO]
+
+
+def test_an_empty_camera_request_is_ignored_silently(camera_rig: CameraRig, caplog: pytest.LogCaptureFixture) -> None:
+    camera_rig.client.clear()
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.agent"):
+        say_camera(camera_rig, "")
+        say_camera(camera_rig, "", retain=True)
+
+    assert camera_states(camera_rig.client) == []
+    assert "camera" not in caplog.text.lower()
+
+
+@pytest.mark.parametrize("payload", ["on", "off", "true", "1", " ON", "ON ", "{}"])
+def test_an_invalid_camera_request_is_a_warning_each_time_and_changes_nothing(
+    camera_rig: CameraRig, state_file: str, caplog: pytest.LogCaptureFixture, payload: str
+) -> None:
+    calls = list(camera_rig.camera.switch_calls)
+    camera_rig.client.clear()
+
+    with caplog.at_level(logging.WARNING, logger="wallcal_agent.agent"):
+        say_camera(camera_rig, payload)
+        say_camera(camera_rig, payload)
+
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
+    assert 'expected "ON" or "OFF"' in caplog.text
+    assert camera_rig.camera.switch_calls == calls
+    assert not os.path.exists(state_file)
+    assert camera_states(camera_rig.client) == []
+
+
+def test_a_long_invalid_camera_request_is_cut_in_the_log(
+    camera_rig: CameraRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="wallcal_agent.agent"):
+        say_camera(camera_rig, "x" * 500)
+
+    assert "x" * 500 not in caplog.text
+
+
+def test_the_choice_is_saved_and_a_new_agent_starts_with_it(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, state_file: str
+) -> None:
+    first = CameraRig(config, system, screen, state_path=state_file)
+    say_camera(first, "OFF")
+    first.agent.stop()
+
+    second = CameraRig(config, system, screen, state_path=state_file)
+
+    # The input is given the saved choice before it starts, and the state says so from the first connect.
+    assert second.camera.switch_calls == [False]
+    assert second.camera.switch_before_start == [True]
+    assert camera_states(second.client) == [Published(CAMERA_STATE, "OFF", 1, True)]
+
+
+def test_with_nothing_saved_the_camera_starts_on_and_the_input_is_told_before_it_starts(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, state_file: str
+) -> None:
+    rig = CameraRig(config, system, screen, state_path=state_file)
+
+    assert rig.camera.switch_calls == [True]
+    assert rig.camera.switch_before_start == [True]
+
+
+def test_a_bad_saved_file_starts_the_camera_on_with_a_warning(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, state_file: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with open(state_file, "w", encoding="utf-8") as handle:
+        handle.write("{not json")
+
+    with caplog.at_level(logging.WARNING):
+        rig = CameraRig(config, system, screen, state_path=state_file)
+
+    assert rig.camera.switch_calls == [True]
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+
+
+def test_a_failed_save_is_a_warning_but_the_switch_still_applies(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = CameraRig(config, system, screen, state_path=str(tmp_path / "missing" / "state.json"))
+    rig.client.clear()
+
+    with caplog.at_level(logging.WARNING, logger="wallcal_agent.agent"):
+        say_camera(rig, "OFF")
+
+    assert "Could not save the camera switch" in caplog.text
+    assert rig.camera.switch_calls[-1] is False
+    assert camera_states(rig.client) == [Published(CAMERA_STATE, "OFF", 1, True)]
+
+
+def test_a_camera_input_that_fails_to_take_the_switch_does_not_stop_the_state(
+    camera_rig: CameraRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    def explode(on: bool) -> None:
+        raise RuntimeError("boom")
+
+    camera_rig.camera.set_switch = explode  # type: ignore[method-assign]
+    camera_rig.client.clear()
+
+    with caplog.at_level(logging.ERROR, logger="wallcal_agent.agent"):
+        say_camera(camera_rig, "OFF")
+
+    assert "failed to take the switch" in caplog.text
+    assert camera_states(camera_rig.client) == [Published(CAMERA_STATE, "OFF", 1, True)]
+
+
+def test_the_camera_state_is_not_published_while_the_broker_is_away(camera_rig: CameraRig, state_file: str) -> None:
+    camera_rig.client.connection_drops()
+    camera_rig.client.clear()
+
+    say_camera(camera_rig, "OFF")
+
+    assert saved(state_file) == {"camera": "OFF"}
+    assert camera_states(camera_rig.client) == []
+
+    camera_rig.client.broker_accepts()
+    assert camera_states(camera_rig.client) == [Published(CAMERA_STATE, "OFF", 1, True)]
+
+
+def test_only_the_camera_input_is_given_the_switch(camera_rig: CameraRig) -> None:
+    assert camera_rig.agent._switch_listeners == [camera_rig.camera]
+
+
+def test_without_a_camera_there_is_no_switch(rig: AgentRig, presence_rig: AgentRig, radar_rig: RadarRig) -> None:
+    for built in (rig, presence_rig):
+        built.client.broker_accepts()
+    radar_rig.client.broker_accepts()
+
+    for client in (rig.client, presence_rig.client, radar_rig.client):
+        assert (CAMERA_SET, 1) not in client.subscriptions
+        assert [p for p in client.publishes if "camera" in p.topic and p.topic.startswith("wallcal/")] == []
+        assert by_topic(client)[CAMERA_DISCOVERY].payload == ""
+
+
+def test_a_camera_request_is_ignored_without_a_camera(
+    presence_rig: AgentRig, state_file: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    presence_rig.client.broker_accepts()
+    presence_rig.client.clear()
+
+    with caplog.at_level(logging.INFO):
+        presence_rig.client.message_arrives(CAMERA_SET, "OFF")
+
+    assert presence_rig.client.publishes == []
+    assert not os.path.exists(state_file)
+
+
+def test_the_cameras_detail_says_when_it_is_off(camera_rig: CameraRig) -> None:
+    camera_rig.camera._on_evidence(  # type: ignore[misc]
+        Evidence(present=None, confidence=0.0, healthy=True, at=camera_rig.clock.now, blind=True, off=True)
+    )
+    camera_rig.wait(1.0)
+
+    detail = details(camera_rig.client)[-1]
+
+    assert detail["inputs"]["camera"]["off"] is True
+    assert detail["inputs"]["camera"]["present"] is None
+    assert detail["inputs"]["door"].get("off") is None

@@ -11,6 +11,7 @@ from paho.mqtt.client import MQTTMessage
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
+from wallcal_agent import agent as agent_module
 from wallcal_agent.agent import Agent
 from wallcal_agent.config import Config, MqttConfig, SensorsConfig
 from wallcal_agent.hardware import Hardware
@@ -23,6 +24,15 @@ NOT_AUTHORISED = ReasonCode(PacketTypes.CONNACK, "Not authorized")
 NORMAL_DISCONNECT = ReasonCode(PacketTypes.DISCONNECT, "Normal disconnection")
 
 PASSWORD = "s3cret-hunter2"
+
+
+@pytest.fixture(autouse=True)
+def state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Where every Agent saves the camera switch, unless a test gives it a path: a temporary one, so that no test can
+    read or write /var/lib/wallcal-agent. Returned so a test can look at the file."""
+    path = str(tmp_path / "state.json")
+    monkeypatch.setattr(agent_module, "STATE_PATH", path)
+    return path
 
 
 @pytest.fixture(scope="session")
@@ -184,7 +194,7 @@ class AgentRig:
 
 
 @pytest.fixture
-def make_agent(system: FakeSystemInfo, screen: FakeScreen) -> Callable[[Config], AgentRig]:
+def make_agent(system: FakeSystemInfo, screen: FakeScreen, state_file: str) -> Callable[[Config], AgentRig]:
     """Builds an Agent wired to a FakeMqttClient and the fake hardware.
 
     The agent has no worker threads: a test makes the screen work happen by calling `run_screen_work()` (or
@@ -215,6 +225,7 @@ def make_agent(system: FakeSystemInfo, screen: FakeScreen) -> Callable[[Config],
             presence_worker=False,
             light_worker=False,
             fallback_worker=False,
+            state_path=state_file,
         )
         return AgentRig(
             agent=agent,

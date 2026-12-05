@@ -87,6 +87,10 @@ class Evidence:
     # A yes from motion alone (a camera that saw something move but no person yet). It can start an arrival, but never
     # confirm one or keep presence on.
     motion_only: bool = False
+    # Switched off by the camera switch or by its off_hours. It comes with blind=True and present None, so the fusion
+    # leaves the input out exactly as it does a blind one: switched off is "don't know", never "nobody". Only the
+    # wording of the reasons and the detail differ.
+    off: bool = False
 
 
 @dataclass(frozen=True)
@@ -142,6 +146,8 @@ class InputSnapshot:
     present: bool | None
     healthy: bool
     blind: bool
+    # Switched off (the camera switch, or its off_hours). It is blind too.
+    off: bool
     # Triggers that nothing confirmed, plus times it was vetoed.
     ghosts: int
     # What the latest evidence says, only while the input is healthy (a failed input's last reading is stale). None
@@ -280,6 +286,8 @@ class _Input:
         # Left out because it went quiet for `stale_after` (and not because it said it was broken, or was forgotten).
         self.stale = False
         self.blind = False
+        # Switched off on purpose. Like blind, it is left out of the answer.
+        self.off = False
         # The latest evidence, and the latest healthy yes in it (it keeps the distance, people and motion_only of the
         # last time the input saw someone, which is what the reasons and the score go by once it has stopped).
         self.evidence: Evidence | None = None
@@ -360,6 +368,8 @@ class _Input:
         """Why it can't see."""
         if not self.healthy:
             return "failed"
+        if self.off:
+            return "switched off"
         return "blind" if self.blind else "has no reading"
 
 
@@ -466,6 +476,7 @@ class PresenceFusion:
                     present=item.filter.state if item.live else None,
                     healthy=item.healthy,
                     blind=item.blind,
+                    off=item.off,
                     ghosts=self._ghosts[item.id],
                     distance_m=None if evidence is None else evidence.distance_m,
                     people=None if evidence is None else evidence.people,
@@ -483,9 +494,10 @@ class PresenceFusion:
         if item is None:
             return
         self._last = max(self._last, evidence.at)
-        if (evidence.healthy, evidence.blind) != (item.healthy, item.blind):
+        if (evidence.healthy, evidence.blind, evidence.off) != (item.healthy, item.blind, item.off):
             item.healthy = evidence.healthy
             item.blind = evidence.blind
+            item.off = evidence.off
             self._due = evidence.at
         item.evidence = evidence
         if evidence.healthy:

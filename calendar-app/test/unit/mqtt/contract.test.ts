@@ -148,9 +148,10 @@ describe('the topics', () => {
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
 
-  it('has pi/screen/set as the only topic for the app to publish to the pi agent, retained', () => {
-    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual([PI_SCREEN_TOPIC])
+  it('has pi/camera/set and pi/screen/set as the topics to publish to the pi agent, the screen request retained and the camera switch not', () => {
+    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual(['pi/camera/set', PI_SCREEN_TOPIC])
     expect(contract.topics[PI_SCREEN_TOPIC]!.retained).toBe(true)
+    expect(contract.topics['pi/camera/set']!.retained).toBe(false)
   })
 
   it('has the pi agent\'s topics under pi/', () => {

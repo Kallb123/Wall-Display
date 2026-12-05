@@ -310,6 +310,13 @@ function hideCamera() {
 
         <RemoteMessage :overlay="overlay" :until="overlayUntil" :send="send" />
 
+        <RemotePresence
+          v-if="displayId"
+          :display-id="displayId"
+          :auto-presence="state?.auto_presence ?? false"
+          :send="send"
+        />
+
         <RemoteMore :level="state?.brightness ?? 100" :send="send" />
       </div>
     </main>

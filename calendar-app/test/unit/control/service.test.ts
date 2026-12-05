@@ -179,6 +179,18 @@ describe('applying commands', () => {
     expect(stateUpdates).not.toHaveBeenCalled()
   })
 
+  it('announces set_presence_camera to the bus, without a state change', () => {
+    const { control, bus, stateUpdates } = setup()
+    const switched = vi.fn()
+    bus.on('presence_camera.set', switched)
+
+    control.applyCommand('kitchen', { type: 'set_presence_camera', on: false })
+    control.applyCommand('hallway', { type: 'set_presence_camera', on: true })
+
+    expect(switched.mock.calls).toEqual([[{ displayId: 'kitchen', on: false }], [{ displayId: 'hallway', on: true }]])
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
   it('toggle_photo flips between the photo frame and the view it replaced, announcing each change', () => {
     const { control, stateUpdates } = setup()
     control.applyCommand('hallway', { type: 'set_view', view: 'week' })

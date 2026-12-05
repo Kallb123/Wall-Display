@@ -1,6 +1,8 @@
 import { commandSchema, currentMonth, currentWeek, scheduleIdSchema } from '../../shared/display'
 import type { Command, DisplayState } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
+import { presenceDetailSchema } from '../../shared/presence'
+import type { PresenceDetail } from '../../shared/presence'
 
 // The topics the app uses and what their payloads mean (architecture §7.3).
 // Pure: no I/O. contracts/mqtt.json is the same table for other programs, and
@@ -63,6 +65,15 @@ export type ButtonGesture = (typeof BUTTON_GESTURES)[number]
 
 /** Whether the Pi agent's mmWave sensor sees someone: `ON` or `OFF`. Under `pi/` like the button, and not a command topic: the `policies.auto_presence` rules decide what it does. Unlike a button press it is a state, so it is retained, and the retained value is how the app learns the current one when it connects. */
 export const PI_PRESENCE_TOPIC = 'pi/presence'
+
+/** Why the Pi agent's presence answer is what it is (presence-sensing-plan §6): a JSON object with the combined state, the mode, a reason and each input's own reading. Under `pi/` like `pi/presence`, and not a command topic: the app only shows it (the Displays tab and the remote). Not retained, because a detail replayed to a late subscriber is old news; the agent sends one when it changes and at least every 30 seconds. */
+export const PI_PRESENCE_DETAIL_TOPIC = 'pi/presence/detail'
+
+/** The camera switch the Pi agent reports: `ON` when the camera is allowed to run, `OFF` when it has been switched off. Retained, so the app learns it at once when it connects. It is the saved choice and not whether the device is open right now. Only published when a camera input is configured. */
+export const PI_CAMERA_STATE_TOPIC = 'pi/camera/state'
+
+/** Switches the Pi agent's camera on or off, `ON` or `OFF`. For the agent, so under `pi/`. Not retained, because a request replayed after a restart of the agent or the broker would undo what someone chose at the wall. Home Assistant's Camera switch sends it too. */
+export const PI_CAMERA_SET_TOPIC = 'pi/camera/set'
 
 /** How bright the room is, in lux, from the Pi agent's light sensor: a non-negative number as text, such as `12.5`. Under `pi/` like the button and presence, and not a command topic: the `policies.auto_brightness` rules decide what it does. A reading is a measurement, so it is not retained: one replayed to a late subscriber is stale, and worse than none. The agent sends one when the light changes and at least every 30 seconds. */
 export const PI_ILLUMINANCE_TOPIC = 'pi/illuminance'
@@ -192,6 +203,16 @@ export function presencePayloadReason(payload: string): string {
   return `${PI_PRESENCE_TOPIC}: must be ON or OFF (got ${quote(payload)})`
 }
 
+/** The warning reason for a `pi/presence/detail` payload that is not a detail the contract allows: names the topic and quotes at most 60 characters of the payload, like the button's. */
+export function presenceDetailPayloadReason(payload: string): string {
+  return `${PI_PRESENCE_DETAIL_TOPIC}: must be a JSON object as the contract describes (got ${quote(payload)})`
+}
+
+/** The warning reason for a `pi/camera/state` payload that is not `ON` or `OFF`: names the topic and quotes at most 60 characters of the payload, like the button's. */
+export function cameraStatePayloadReason(payload: string): string {
+  return `${PI_CAMERA_STATE_TOPIC}: must be ON or OFF (got ${quote(payload)})`
+}
+
 /** The warning reason for a `pi/illuminance` payload that is not a number of lux: names the topic and quotes at most 60 characters of the payload, like the button's. */
 export function illuminancePayloadReason(payload: string): string {
   return `${PI_ILLUMINANCE_TOPIC}: must be a number of lux such as 12.5 (got ${quote(payload)})`
@@ -235,6 +256,30 @@ export function parsePresencePayload(payload: string): boolean | null {
   if (payload === 'ON') return true
   if (payload === 'OFF') return false
   return null
+}
+
+/** The detail a `pi/presence/detail` payload carries, or null for anything that is not JSON or not a detail as the contract has it (an unknown key, a state that is not ON, OFF or null, no inputs). */
+export function parsePresenceDetailPayload(payload: string): PresenceDetail | null {
+  let json: unknown
+  try {
+    json = JSON.parse(payload)
+  } catch {
+    return null
+  }
+  const parsed = presenceDetailSchema.safeParse(json)
+  return parsed.success ? parsed.data : null
+}
+
+/** Whether a `pi/camera/state` payload says the camera is allowed to run (`on`) or has been switched off (`off`), or null for anything else. An exact match, like the contract: `on` and `OFF ` are not states. */
+export function parseCameraStatePayload(payload: string): 'on' | 'off' | null {
+  if (payload === 'ON') return 'on'
+  if (payload === 'OFF') return 'off'
+  return null
+}
+
+/** What `pi/camera/set` carries: `ON` to allow the camera to run, `OFF` to switch it off. */
+export function cameraSetPayload(on: boolean): 'ON' | 'OFF' {
+  return on ? 'ON' : 'OFF'
 }
 
 /** A `pi/illuminance` payload as the contract allows it: a plain decimal number, with no sign, no exponent, no leading zeros and no comma. */

@@ -10,7 +10,7 @@ import type { EventBus } from '../../../server/events/bus'
 import { createMqttBridge, MAX_RECONNECT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
-import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, PI_BUTTON_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
+import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
 
 // The bridge with a fake MQTT client and fake timers: no network. The fake
 // records what is published and subscribed, and the test plays the broker by
@@ -97,8 +97,8 @@ class FakeClient extends EventEmitter implements MqttLink {
   }
 }
 
-/** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence and light sensor. */
-const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_ILLUMINANCE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
+/** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch) and light sensor. */
+const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
 
 const bridges: MqttBridge[] = []
 
@@ -671,6 +671,193 @@ describe('the Pi agent\'s button', () => {
 
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not apply the single press of the button: no such display')
     expect(control.applyCommand).not.toHaveBeenCalled()
+  })
+})
+
+const DETAIL = JSON.stringify({
+  state: 'ON',
+  mode: 'confirm',
+  reason: 'radar at 2.1 m, confirmed by camera: 1 person',
+  failed: false,
+  inputs: {
+    radar: { present: true, healthy: true, blind: false, ghosts: 0, distance_m: 2.1 },
+    camera: { present: true, healthy: true, blind: false, ghosts: 0, people: 1, motion: 0.25 },
+  },
+})
+
+describe('what the Pi agent says about presence, for the API', () => {
+  const PRESENCE = 'wallcal/hallway/pi/presence'
+  const DETAIL_TOPIC = `wallcal/hallway/${PI_PRESENCE_DETAIL_TOPIC}`
+  const CAMERA_STATE = `wallcal/hallway/${PI_CAMERA_STATE_TOPIC}`
+  const CAMERA_SET = `wallcal/hallway/${PI_CAMERA_SET_TOPIC}`
+  const NOTHING = { present: null, camera: null, detail: null }
+
+  it('subscribes to the detail and the camera state, in the same call as the other topics', () => {
+    const { client } = setup({ config: { ...CONFIG, discovery: false } })
+
+    client().up()
+
+    expect(client().subscribed).toHaveLength(1)
+    expect(client().subscribed[0]!.topics).toEqual(expect.arrayContaining([DETAIL_TOPIC, CAMERA_STATE]))
+  })
+
+  it('knows nothing for a display it has not heard from, and for one it does not have', () => {
+    const { bridge, client } = setup()
+    client().up()
+
+    expect(bridge.presence('hallway')).toEqual(NOTHING)
+    expect(bridge.presence('nowhere')).toEqual(NOTHING)
+  })
+
+  it('keeps the presence, the camera and the detail, with the detail\'s age counted from when it arrived', () => {
+    const report = vi.fn()
+    const { bridge, client } = setup({ presence: { report } })
+    client().up()
+
+    client().message(PRESENCE, 'ON', true)
+    client().message(CAMERA_STATE, 'OFF', true)
+    client().message(DETAIL_TOPIC, DETAIL)
+    vi.advanceTimersByTime(12_900)
+
+    expect(report).toHaveBeenCalledWith('hallway', true)
+    const status = bridge.presence('hallway')
+    expect(status.present).toBe(true)
+    expect(status.camera).toBe('off')
+    expect(status.detail).toMatchObject({ state: 'ON', mode: 'confirm', failed: false, age_seconds: 12 })
+    expect(status.detail!.inputs.map(input => input.id)).toEqual(['radar', 'camera'])
+    expect(status.detail!.inputs[0]).toMatchObject({ id: 'radar', present: true, distance_m: 2.1 })
+  })
+
+  it('follows each message, an empty presence or camera state clearing what it said', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+    client().message(PRESENCE, 'ON', true)
+    client().message(CAMERA_STATE, 'ON', true)
+
+    client().message(PRESENCE, 'OFF', true)
+    client().message(CAMERA_STATE, 'OFF', true)
+    expect(bridge.presence('hallway')).toMatchObject({ present: false, camera: 'off' })
+
+    client().message(PRESENCE, '', true)
+    client().message(CAMERA_STATE, '', true)
+    expect(bridge.presence('hallway')).toEqual(NOTHING)
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it('warns about a detail or camera state that is not valid, and keeps what it had', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+    client().message(CAMERA_STATE, 'ON', true)
+    client().message(DETAIL_TOPIC, DETAIL)
+
+    client().message(DETAIL_TOPIC, 'not json')
+    client().message(DETAIL_TOPIC, JSON.stringify({ ...JSON.parse(DETAIL), extra: 1 }))
+    client().message(CAMERA_STATE, 'on', true)
+
+    expect(log.warn.mock.calls.map(call => call[0])).toEqual([
+      '[mqtt] hallway: ignored a message: pi/presence/detail: must be a JSON object as the contract describes (got "not json")',
+      expect.stringContaining('ignored a message: pi/presence/detail: must be a JSON object'),
+      '[mqtt] hallway: ignored a message: pi/camera/state: must be ON or OFF (got "on")',
+    ])
+    expect(bridge.presence('hallway').camera).toBe('on')
+    expect(bridge.presence('hallway').detail).toMatchObject({ state: 'ON', reason: 'radar at 2.1 m, confirmed by camera: 1 person' })
+  })
+
+  it('ignores a retained detail with a warning, as it is old news', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+
+    client().message(DETAIL_TOPIC, DETAIL, true)
+
+    expect(bridge.presence('hallway').detail).toBeNull()
+    expect(log.warn).toHaveBeenCalledTimes(1)
+    expect(log.warn.mock.calls[0]![0]).toContain('ignored the retained message on wallcal/hallway/pi/presence/detail')
+  })
+
+  it('keeps the detail and the camera when the connection drops and comes back', () => {
+    const { bridge, client } = setup()
+    client().up()
+    client().message(CAMERA_STATE, 'ON', true)
+    client().message(DETAIL_TOPIC, DETAIL)
+
+    client().down()
+    vi.advanceTimersByTime(MAX_RECONNECT_MS)
+    client().up()
+
+    expect(bridge.presence('hallway')).toMatchObject({ camera: 'on', detail: { state: 'ON' } })
+  })
+
+  it('keeps each display\'s own, and ignores another display\'s topics', () => {
+    const { bridge, client } = setup({ displays: ['hallway', 'kitchen'] })
+    client('hallway').up()
+    client('kitchen').up()
+
+    client('hallway').message('wallcal/kitchen/pi/camera/state', 'ON', true)
+    client('kitchen').message('wallcal/kitchen/pi/camera/state', 'OFF', true)
+
+    expect(bridge.presence('hallway').camera).toBeNull()
+    expect(bridge.presence('kitchen').camera).toBe('off')
+  })
+
+  it('sends ON or OFF on pi/camera/set at QoS 1, not retained, while the display is connected', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+    client().clear()
+
+    expect(bridge.setCamera('hallway', false)).toBe(true)
+    expect(bridge.setCamera('hallway', true)).toBe(true)
+
+    expect(client().published).toEqual([
+      { topic: CAMERA_SET, payload: 'OFF', qos: 1, retain: false },
+      { topic: CAMERA_SET, payload: 'ON', qos: 1, retain: false },
+    ])
+    expect(log.info).toHaveBeenCalledWith('[mqtt] hallway: asked the Pi agent to switch the camera off')
+  })
+
+  it('sends nothing when the display is not connected, is not one of its own, or the bridge has stopped', async () => {
+    const { bridge, client } = setup()
+    expect(bridge.isConnected('hallway')).toBe(false)
+    expect(bridge.setCamera('hallway', true)).toBe(false)
+    client().up()
+    expect(bridge.isConnected('hallway')).toBe(true)
+    expect(bridge.isConnected('nowhere')).toBe(false)
+    expect(bridge.setCamera('nowhere', true)).toBe(false)
+    client().down()
+    expect(bridge.setCamera('hallway', true)).toBe(false)
+    client().connected = true
+    client().emit('connect')
+    client().clear()
+
+    await bridge.stop()
+
+    expect(bridge.setCamera('hallway', true)).toBe(false)
+    expect(client().published.filter(message => message.topic === CAMERA_SET)).toEqual([])
+  })
+
+  it('switches the camera when the bus says so, and warns when it cannot', () => {
+    const { bus, client, log } = setup()
+    bus.emit('presence_camera.set', { displayId: 'hallway', on: true })
+    expect(log.warn).toHaveBeenCalledWith('[mqtt] hallway: could not switch the camera on: MQTT is not connected')
+
+    client().up()
+    client().clear()
+    bus.emit('presence_camera.set', { displayId: 'hallway', on: false })
+
+    expect(client().published).toEqual([{ topic: CAMERA_SET, payload: 'OFF', qos: 1, retain: false }])
+    expect(log.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops listening to the bus when it stops', async () => {
+    const { bridge, bus, client, log } = setup()
+    client().up()
+    client().clear()
+
+    await bridge.stop()
+    log.warn.mockClear()
+    bus.emit('presence_camera.set', { displayId: 'hallway', on: true })
+
+    expect(client().published.filter(message => message.topic === CAMERA_SET)).toEqual([])
+    expect(log.warn).not.toHaveBeenCalled()
   })
 })
 

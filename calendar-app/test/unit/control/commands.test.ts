@@ -421,6 +421,11 @@ describe('the other commands', () => {
     expect(reduceCommand(start, { type: 'set_screen', screen: 'off' }, ctx())).toEqual({ ...start, screen: 'off' })
   })
 
+  it('set_presence_camera changes nothing: the switch is the Pi agent\'s', () => {
+    const start = defaultDisplayState()
+    expect(reduceCommand(start, { type: 'set_presence_camera', on: false }, ctx())).toEqual(start)
+  })
+
   it('photo_next and refresh change nothing', () => {
     const start = pinned('2026-12')
 

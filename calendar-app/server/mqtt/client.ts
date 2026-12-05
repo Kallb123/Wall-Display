@@ -2,13 +2,15 @@ import { connect as mqttConnect } from 'mqtt'
 import type { IClientOptions } from 'mqtt'
 import type { DisplayState } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
+import { NO_PRESENCE, presenceDetailStatus } from '../../shared/presence'
+import type { PresenceDetail, PresenceStatus } from '../../shared/presence'
 import { DEFAULT_BUTTON } from '../config/schema'
 import type { ButtonConfig, MqttConfig } from '../config/schema'
 import { buttonCommand } from '../control/button'
 import type { DisplayControl } from '../control/service'
 import type { EventBus } from '../events/bus'
 import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, OFFLINE, ONLINE, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresencePayload, parseSchedulePayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, piScreenPayload, presencePayloadReason, schedulePayloads, scheduleTopic, SPECIAL_DAY_TOPIC, specialDayPayload, statePayloads, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, piScreenPayload, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, SPECIAL_DAY_TOPIC, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -21,7 +23,11 @@ import { AVAILABILITY_TOPIC, buttonPayloadReason, COMMAND_TOPICS, illuminancePay
 // commands, for its mmWave sensor on `pi/presence`, which it hands on to the
 // auto presence policy (control/presence.ts), and for its light sensor on
 // `pi/illuminance`, which it hands on to the auto brightness policy
-// (control/brightness.ts). Each of a display's built-in schedules (architecture §7.8) has a
+// (control/brightness.ts). It also keeps what the agent says about presence
+// beyond that (why, in `pi/presence/detail`, and whether the camera may run,
+// in `pi/camera/state`) for `presence()`, which the API shows on the settings
+// page and the remote, and switches the agent's camera with `setCamera()`
+// (`pi/camera/set`, not retained) when the bus says someone asked. Each of a display's built-in schedules (architecture §7.8) has a
 // switch topic in each direction: `schedule/<id>/set` in, `schedule/<id>/state` out. This file decides when to connect, retry and publish; the topics
 // and payloads are in topics.ts and discovery.ts, and the MQTT client itself
 // is injected, so a test drives it with a fake and fake timers. A broker that
@@ -96,6 +102,12 @@ export interface MqttBridge {
    * published for, and none when discovery is off.
    */
   republishDiscovery: () => string[]
+  /** What the Pi agent last said about presence on this display: `NO_PRESENCE` when the display is not one of the bridge's, or nothing has been heard. The detail's age is counted from when it arrived here. */
+  presence: (displayId: string) => PresenceStatus
+  /** Whether the display's connection to the broker is up, which is when `setCamera` can send. False for a display that is not one of the bridge's. */
+  isConnected: (displayId: string) => boolean
+  /** Asks the Pi agent to switch its camera on or off, on `pi/camera/set` (not retained). Returns false, and sends nothing, when the display's connection is not up or the bridge has stopped. True means it was handed to the broker, not that the agent acted: `pi/camera/state` says that. */
+  setCamera: (displayId: string, on: boolean) => boolean
   /** Publishes `offline`, ends every connection and cancels the timers. Resolves within a few seconds even if the broker is gone. */
   stop: () => Promise<void>
 }
@@ -143,6 +155,12 @@ interface Link {
   /** Whether this run of failures has been logged yet. Only the first of a run is. */
   reported: boolean
   retry: ReturnType<typeof setTimeout> | undefined
+  /** What `pi/presence` last said, or null when it has not or the retained message was cleared. Kept across reconnects. */
+  present: boolean | null
+  /** The latest valid `pi/presence/detail`, and when it arrived (ms). Kept across reconnects, and aged by `presence()`. */
+  detail: { detail: PresenceDetail, receivedAt: number } | null
+  /** The last `pi/camera/state`, or null when it has not been said or was cleared. Kept across reconnects, as the camera's retained value arrives again on connect anyway. */
+  camera: 'on' | 'off' | null
 }
 
 export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
@@ -172,11 +190,14 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     connectedAt: 0,
     reported: false,
     retry: undefined,
+    present: null,
+    detail: null,
+    camera: null,
   }))
 
-  /** Publishes retained at QoS 1 on `topic`, which is the whole topic. `name` is what a warning calls it. */
-  function send(link: Link, topic: string, name: string, payload: string, onError?: () => void): void {
-    link.client!.publish(topic, payload, { qos: 1, retain: true }, (error) => {
+  /** Publishes at QoS 1 on `topic`, which is the whole topic, retained unless `retain` says not. `name` is what a warning calls it. */
+  function send(link: Link, topic: string, name: string, payload: string, onError?: () => void, retain = true): void {
+    link.client!.publish(topic, payload, { qos: 1, retain }, (error) => {
       if (!error) return
       // A publish that was still waiting when the connection dropped. The reconnect publishes everything again.
       onError?.()
@@ -270,7 +291,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
     publish(link, AVAILABILITY_TOPIC, ONLINE)
     if (config.discovery) publishDiscovery(link)
-    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_ILLUMINANCE_TOPIC].map(suffix => topicFor(link.displayId, suffix))
+    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC].map(suffix => topicFor(link.displayId, suffix))
     // One wildcard rather than a topic per schedule: a switch published for an id the display doesn't have (a typo, or a
     // schedule since removed from the config) then gets a warning, where a topic per schedule would drop it silently.
     // Without schedules there is nothing to switch, so nothing is subscribed.
@@ -279,7 +300,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     if (config.discovery) topics.push(birthTopic(config.discovery_prefix))
     client.subscribe(topics, { qos: 1 }, (error, granted) => {
       if (error) {
-        if (!stopped) log.warn(`[mqtt] ${link.displayId}: could not subscribe to the command, button, presence and illuminance topics: ${describe(error)}`)
+        if (!stopped) log.warn(`[mqtt] ${link.displayId}: could not subscribe to the command, button, presence, camera and illuminance topics: ${describe(error)}`)
         return
       }
       // A broker that refuses a topic (its access rules) grants QoS 128 for it.
@@ -345,11 +366,36 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       log.warn(`[mqtt] ${link.displayId}: ignored a message: ${presencePayloadReason(payload)}`)
       return
     }
+    link.present = present
     try {
       presence?.report(link.displayId, present)
     } catch (error) {
       log.error(`[mqtt] ${link.displayId}: could not act on the presence: ${describe(error)}`)
     }
+  }
+
+  /** Why the agent's presence answer is what it is. The agent never retains it (an old detail is not the state now), so a retained one is someone else's and is ignored with a warning, like a retained reading. One that is not a detail is warned about and ignored, and the last good one stays. */
+  function onPresenceDetail(link: Link, topic: string, payload: string, retained: boolean): void {
+    if (retained) {
+      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
+      return
+    }
+    const detail = parsePresenceDetailPayload(payload)
+    if (!detail) {
+      log.warn(`[mqtt] ${link.displayId}: ignored a message: ${presenceDetailPayloadReason(payload)}`)
+      return
+    }
+    link.detail = { detail, receivedAt: now().getTime() }
+  }
+
+  /** The camera switch the agent reports. Retained, so a retained message is the current one and is taken. An empty one is the retained message being cleared: it is not known, which is not worth a warning. One that is not ON or OFF is warned about and ignored, and the last good one stays. */
+  function onCameraState(link: Link, payload: string): void {
+    const camera = payload === '' ? null : parseCameraStatePayload(payload)
+    if (camera === null && payload !== '') {
+      log.warn(`[mqtt] ${link.displayId}: ignored a message: ${cameraStatePayloadReason(payload)}`)
+      return
+    }
+    link.camera = camera
   }
 
   /** What the Pi agent's light sensor reads. A reading is a measurement and the agent never retains one, so a retained message is someone else's and old news, which must not be taken for the light now. It is ignored with a warning, as a retained press is. An empty message says nothing, and is ignored without a warning. */
@@ -426,6 +472,14 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
     if (topic === topicFor(link.displayId, PI_PRESENCE_TOPIC)) {
       onPresence(link, payload.toString('utf8'))
+      return
+    }
+    if (topic === topicFor(link.displayId, PI_PRESENCE_DETAIL_TOPIC)) {
+      onPresenceDetail(link, topic, payload.toString('utf8'), retained)
+      return
+    }
+    if (topic === topicFor(link.displayId, PI_CAMERA_STATE_TOPIC)) {
+      onCameraState(link, payload.toString('utf8'))
       return
     }
     if (topic === topicFor(link.displayId, PI_ILLUMINANCE_TOPIC)) {
@@ -517,8 +571,25 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       publishState(link)
     }
   })
+  // Someone asked for the Pi agent's camera to be switched (the remote, or a trigger).
+  const unsubscribeCamera = bus.on('presence_camera.set', ({ displayId, on }) => {
+    if (!setCamera(displayId, on)) log.warn(`[mqtt] ${displayId}: could not switch the camera ${on ? 'on' : 'off'}: MQTT is not connected`)
+  })
   const recheck = setInterval(() => links.forEach(publishState), RECHECK_MS)
   recheck.unref()
+
+  function isConnected(displayId: string): boolean {
+    return !stopped && links.some(link => link.displayId === displayId && link.state === 'connected')
+  }
+
+  function setCamera(displayId: string, on: boolean): boolean {
+    const link = links.find(candidate => candidate.displayId === displayId)
+    if (!link || !isConnected(displayId)) return false
+    // Not retained: a request replayed after the agent or the broker restarts would undo what someone chose at the wall.
+    send(link, topicFor(displayId, PI_CAMERA_SET_TOPIC), PI_CAMERA_SET_TOPIC, cameraSetPayload(on), undefined, false)
+    log.info(`[mqtt] ${displayId}: asked the Pi agent to switch the camera ${on ? 'on' : 'off'}`)
+    return true
+  }
 
   /** Resolves when `start`'s callback is called, or after `STOP_WAIT_MS`, whichever is first. */
   function within(start: (done: () => void) => void): Promise<void> {
@@ -563,6 +634,20 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       return connected.map(link => link.displayId)
     },
 
+    presence(displayId) {
+      const link = links.find(candidate => candidate.displayId === displayId)
+      if (!link) return NO_PRESENCE
+      return {
+        present: link.present,
+        camera: link.camera,
+        detail: link.detail ? presenceDetailStatus(link.detail.detail, (now().getTime() - link.detail.receivedAt) / 1000) : null,
+      }
+    },
+
+    isConnected,
+
+    setCamera,
+
     stop() {
       stopping ??= (async () => {
         // Before anything is awaited, so nothing new is published or retried.
@@ -571,6 +656,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
         unsubscribeSync()
         unsubscribeSpecialDays()
         unsubscribeLayouts()
+        unsubscribeCamera()
         clearInterval(recheck)
         await Promise.all(links.map(close))
       })()

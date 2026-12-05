@@ -27,11 +27,10 @@ def test_published_retains_availability_the_panel_state_and_presence_only() -> N
         "pi/illuminance": False,
         "pi/presence/detail": False,
         "pi/presence/distance": False,
+        "pi/presence/people": False,
         "pi/presence/{input_id}": True,
     }
-    # people is published from P.9, so it is a topic name but not published yet.
     assert topics.PRESENCE_PEOPLE == "pi/presence/people"
-    assert topics.PRESENCE_PEOPLE not in topics.PUBLISHED
 
 
 def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
@@ -229,6 +228,22 @@ def test_distance_refuses_a_value_that_is_negative_or_not_a_number(bad: float) -
         topics.presence_distance_payload(bad)
 
 
+@pytest.mark.parametrize(("people", "text"), [(0, "0"), (1, "1"), (2, "2"), (10, "10"), (100, "100")])
+def test_people_is_a_whole_number(people: int, text: str) -> None:
+    assert topics.presence_people_payload(people) == text
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, 2.0, True, None, "2"])
+def test_people_refuses_what_is_not_a_count(bad: object) -> None:
+    with pytest.raises(ValueError, match="cannot format a people count"):
+        topics.presence_people_payload(bad)  # type: ignore[arg-type]
+
+
+def test_people_is_a_topic_of_its_own_and_is_not_retained() -> None:
+    assert topics.topic_for("hall", topics.PRESENCE_PEOPLE) == "wallcal/hall/pi/presence/people"
+    assert topics.PUBLISHED[topics.PRESENCE_PEOPLE] is False
+
+
 def _ev(present: bool | None, at: float, **more: object) -> Evidence:
     return Evidence(present=present, confidence=1.0, healthy=more.pop("healthy", True), at=at, **more)  # type: ignore[arg-type]
 
@@ -328,6 +343,7 @@ def test_a_detail_has_the_motion_of_a_camera_to_three_decimals_and_null_when_it_
         "blind": False,
         "ghosts": 0,
         "motion": 0.123,
+        "people": None,
         "off": False,
     }
     assert "motion" not in detail["inputs"]["pin"]
@@ -336,6 +352,27 @@ def test_a_detail_has_the_motion_of_a_camera_to_three_decimals_and_null_when_it_
     fusion.tick(2.0)
     failed = json.loads(topics.presence_detail_payload(fusion.snapshot()))
     assert failed["inputs"]["camera"]["motion"] is None
+
+
+def test_a_detail_has_the_people_a_camera_counted_and_null_when_it_has_none() -> None:
+    fusion = PresenceFusion(
+        [FusionInput(id="camera", hold=0.0, type="camera"), FusionInput(id="pin", hold=0.0)],
+        FusionSettings(mode="any"),
+    )
+    fusion.update("camera", _ev(True, 1.0, people=2, motion=0.2))
+    fusion.update("pin", _ev(False, 1.0))
+    fusion.tick(1.0)
+    detail = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+    assert detail["inputs"]["camera"]["people"] == 2
+    assert "people" not in detail["inputs"]["pin"]
+
+    fusion.update("camera", _ev(False, 2.0, people=0))
+    assert json.loads(topics.presence_detail_payload(fusion.snapshot()))["inputs"]["camera"]["people"] == 0
+
+    fusion.update("camera", _ev(None, 3.0, healthy=False, people=3))
+    fusion.tick(3.0)
+    failed = json.loads(topics.presence_detail_payload(fusion.snapshot()))
+    assert failed["inputs"]["camera"]["people"] is None
 
 
 def test_a_camera_that_has_not_reported_has_a_null_motion() -> None:
@@ -387,5 +424,6 @@ def test_a_detail_says_a_camera_is_off() -> None:
         "blind": True,
         "ghosts": 0,
         "motion": None,
+        "people": None,
         "off": True,
     }

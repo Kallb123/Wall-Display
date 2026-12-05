@@ -14,8 +14,14 @@ confirm one or keep presence on), so this module only has to be honest about it:
 
 - Something moving is a yes from motion alone, 0.4 sure.
 - Nothing moving is *not* a no for a while. A person sitting still reads a book. So for `QUIET_S` after the last motion
-  the answer stays a (motion only) yes, and only then does it become a no. Person detection (a later PR) is what will
-  see someone who sits still.
+  the answer stays a (motion only) yes, and only then does it become a no.
+- A person seen is a yes that is not from motion alone (`motion_only` is False): in `confirm` mode that is what lets
+  the camera confirm a radar and keep presence on. The person detector (in the service, see vision/gate.py) looks when
+  something moves, and every `person.still_interval_s` while presence is on, so someone who sits still is found by it
+  and not by motion. The report carries its latest count while that is current (twice the still interval), and this
+  module passes the count on as `Evidence.people`. With person detection on and working, "no person and no motion for
+  twice the still interval" is the no, because a person who sits still is looked for that often; without it (switched
+  off, or the service says it can't work: no model, no runtime) it is `QUIET_S` of no motion, as before.
 - A camera that can't see (too dark by its own brightness, or by the light sensor, which sees a dark room sooner) is
   blind: "don't know", never "nobody". So is one that has just connected, or has just come out of the dark, until it
   has watched `QUIET_S` of a lit room and seen nothing move.
@@ -28,6 +34,11 @@ whether the camera is allowed, which is the switch being on and the time not bei
 service with the `enabled` message: it is sent with the settings on every connection, and again each time the answer
 changes. The service opens nothing until it has been told true, and closes the device at once when told false, so a
 camera that is switched off is not merely ignored: it is not open, and nothing can read from it.
+
+The service is also told the agent's fused presence (`note_presence`, from the agent whenever the answer changes, and
+once at the start), with the `presence` message: it is what makes the person detector keep looking every
+`person.still_interval_s` while the room is occupied and nothing moves, and not look at all while it is empty and
+nothing moves. It is sent with the settings and `enabled` on every connection, and again each time it changes.
 
 What it says while it is switched off is "don't know", never "nobody": `Evidence.off`, which comes with blind and no
 reading. A camera someone has switched off is not a room that has been seen empty, so the fusion leaves it out as it
@@ -52,20 +63,22 @@ from .vision.protocol import (
     SILENCE_SECONDS,
     SOCKET_GROUP,
     SOCKET_PATH,
+    CameraPerson,
     CameraSettings,
     LineReader,
     ProtocolError,
     VisionReport,
     decode_report,
     encode_enabled,
+    encode_presence,
     encode_settings,
 )
 
 logger = logging.getLogger(__name__)
 
 # How long after the last motion, or after being able to see again, a still room has to be before it counts as nobody
-# there. Seconds. The person detector (a later PR) will tie this to twice its own interval, because someone sitting
-# still is found by that and not by motion.
+# there, when motion is all the camera has. Seconds. With person detection working it is twice the person detector's
+# `still_interval_s` instead, because someone sitting still is found by that and not by motion.
 QUIET_S = 30.0
 # How sure a yes from motion alone is. The most the fusion will take from it anyway.
 MOTION_CONFIDENCE = 0.4
@@ -90,15 +103,30 @@ class CameraEvidence:
     unable to say anything (blind, switched off, unhealthy, a new connection) forgets the last motion: a movement from
     before the dark is not a reason to think someone is there after it.
 
+    With person detection on and working (`person.enabled`, and the latest report has no `person_error`) the quiet
+    time is twice `person.still_interval_s`, which is how long a count stays current in the report. A report that
+    counts someone (`people` 1 or more) is a yes that is not motion only, so the camera confirms and holds. A person
+    seen also counts as activity: for `quiet_s` after the last report that counted someone (the service repeats its
+    latest count in every report until a new look replaces it), a report that counts nobody is still a (person) yes,
+    so one look in which the detector misses a reader who sits still doesn't turn the camera to nobody before the next
+    look. The camera says nobody only once it has seen no person and no motion for `quiet_s`.
+    A person who walks out moves as they go, so the quiet time runs from then, and the next look (every
+    `still_interval_s` while presence is on) counts nobody. People are passed on as `Evidence.people` from every report
+    of a camera that can see (None when the detector has no current answer, and for a camera that can't see).
+
     It also knows whether the camera is allowed (the switch is on and it is not in its off hours), which the input
     tells it with `allow`. While it is not, every report gives off evidence, whatever the report says.
     """
 
-    def __init__(self, dark_lux: float, quiet_s: float = QUIET_S) -> None:
+    def __init__(self, dark_lux: float, quiet_s: float = QUIET_S, person: CameraPerson | None = None) -> None:
         self._dark_lux = dark_lux
         self._quiet_s = quiet_s
+        self._person = person
         self._report: VisionReport | None = None
         self._last_motion: float | None = None
+        # When a report last counted someone, and how sure that count was.
+        self._last_person: float | None = None
+        self._last_person_conf = MOTION_CONFIDENCE
         # When the camera started to see (healthy, not blind), for a camera that has seen no motion yet.
         self._calm_since: float | None = None
         self._lux: float | None = None
@@ -109,6 +137,7 @@ class CameraEvidence:
         """A new connection: nothing is known until its first report."""
         self._report = None
         self._last_motion = None
+        self._last_person = None
         self._calm_since = None
 
     def unhealthy(self, at: float) -> Evidence:
@@ -120,6 +149,7 @@ class CameraEvidence:
         """The camera is switched off, by its switch or its off hours. That is "don't know", never "nobody": it is
         blind as well, so the fusion leaves it out, and it forgets the last motion as blindness does."""
         self._last_motion = None
+        self._last_person = None
         self._calm_since = None
         return Evidence(present=None, confidence=0.0, healthy=True, at=at, blind=True, off=True)
 
@@ -151,6 +181,14 @@ class CameraEvidence:
         """Whether the light sensor says the room is too dark for the camera: only a reading that is recent counts."""
         return self._lux is not None and at - self._lux_at <= LUX_MAX_AGE_S and self._lux < self._dark_lux
 
+    def _quiet_for(self, report: VisionReport) -> float:
+        """How long a still room must be seen before it is a no: twice the person detector's still interval when it is
+        on and not failing, else `quiet_s`."""
+        person = self._person
+        if person is not None and person.enabled and report.person_error is None:
+            return 2 * person.still_interval_s
+        return self._quiet_s
+
     def evidence(self, at: float) -> Evidence:
         """What the camera says at `at`, from the latest report. Call it with the same report as time passes and a yes
         from motion becomes a no after `quiet_s`; the service reports every second, so that happens by itself."""
@@ -164,27 +202,60 @@ class CameraEvidence:
             return self.unhealthy(at)
         if report.blind or self._dark(at):
             self._last_motion = None
+            self._last_person = None
             self._calm_since = None
             return Evidence(present=None, confidence=0.0, healthy=True, at=at, blind=True, motion=report.motion)
+        quiet_s = self._quiet_for(report)
         if report.moving:
             self._last_motion = at
             self._calm_since = at
-            return self._motion_yes(report, at)
-        if self._calm_since is None:
+        elif self._calm_since is None:
             self._calm_since = at
+        # A person seen is a yes in its own right, and not from motion alone, so it confirms and holds.
+        if report.people is not None and report.people >= 1:
+            self._last_person = at
+            self._last_person_conf = report.person_conf if report.person_conf is not None else MOTION_CONFIDENCE
+            return self._person_yes(report, at, self._last_person_conf)
+        # Someone was counted a moment ago and nothing has said they left: a missed look is not an empty room.
+        if self._last_person is not None and at - self._last_person < quiet_s:
+            return self._person_yes(report, at, self._last_person_conf)
+        if report.moving:
+            return self._motion_yes(report, at)
         if self._last_motion is not None:
-            if at - self._last_motion < self._quiet_s:
+            if at - self._last_motion < quiet_s:
                 return self._motion_yes(report, at)
-            return Evidence(present=False, confidence=1.0, healthy=True, at=at, motion=report.motion)
+            return self._no(report, at)
         # No motion seen since it could see: a no only once it has looked at a still room for long enough.
-        if at - self._calm_since >= self._quiet_s:
-            return Evidence(present=False, confidence=1.0, healthy=True, at=at, motion=report.motion)
-        return Evidence(present=None, confidence=0.0, healthy=True, at=at, motion=report.motion)
+        if at - self._calm_since >= quiet_s:
+            return self._no(report, at)
+        return Evidence(present=None, confidence=0.0, healthy=True, at=at, people=report.people, motion=report.motion)
+
+    @staticmethod
+    def _person_yes(report: VisionReport, at: float, confidence: float) -> Evidence:
+        return Evidence(
+            present=True,
+            confidence=confidence,
+            healthy=True,
+            at=at,
+            people=report.people,
+            motion=report.motion,
+            motion_only=False,
+        )
+
+    @staticmethod
+    def _no(report: VisionReport, at: float) -> Evidence:
+        return Evidence(present=False, confidence=1.0, healthy=True, at=at, people=report.people, motion=report.motion)
 
     @staticmethod
     def _motion_yes(report: VisionReport, at: float) -> Evidence:
         return Evidence(
-            present=True, confidence=MOTION_CONFIDENCE, healthy=True, at=at, motion=report.motion, motion_only=True
+            present=True,
+            confidence=MOTION_CONFIDENCE,
+            healthy=True,
+            at=at,
+            people=report.people,
+            motion=report.motion,
+            motion_only=True,
         )
 
 
@@ -207,8 +278,17 @@ class CameraInput:
     is not inside `off_hours`. `set_switch` only records the wish, under the lock, and may be called from any thread at
     any time, before `start` as well, so it never blocks the caller (the MQTT thread). The thread looks at it every
     `poll`, and when "allowed" differs from what the service was last told it sends the new `enabled` message and hands
-    in fresh evidence, so every use of the socket stays on the one thread. A new connection is sent the settings and
-    then `enabled`, in one write.
+    in fresh evidence, so every use of the socket stays on the one thread. A new connection is sent the settings, then
+    `enabled`, then the fused presence, in one write.
+
+    `note_presence` is the same for the agent's fused presence (True, False or None before there is one): it records it,
+    under the lock, from any thread, and the thread sends the `presence` message when it differs from what this
+    connection was last sent. The agent calls it each time the fused answer changes, and with the current one at the
+    start.
+
+    When a report says person detection can't work (`person_error`: no model, no runtime, wrong shapes) that is a
+    warning, once for each text, and the camera carries on with motion alone; when the detector has counted again that
+    is said once, at info.
 
     `silence` is how long without the service connecting, or without a report, makes the input unhealthy; `poll` is how
     often the thread looks at the time. Both are there for tests, as is `wall_clock`.
@@ -238,16 +318,21 @@ class CameraInput:
         self._wall_clock = wall_clock
         # The switch, which `set_switch` sets from any thread, under the lock. On until something says otherwise.
         self._switch = True
+        # The agent's fused presence, which `note_presence` sets from any thread, under the lock. None until it has one.
+        self._presence: bool | None = None
         # Used by the thread only, once it runs: what the service was last told (None: nothing, on this connection),
         # what the evidence has been told, and what was last logged, so a change is one line.
         self._sent: bool | None = None
+        # What the service was last told of the fused presence, as a one-item tuple (so that None, "unknown", is a
+        # value too), or None: nothing, on this connection.
+        self._sent_presence: tuple[bool | None] | None = None
         self._evidence_allowed = True
         self._logged_switch = True
         self._logged_in_hours = False
         # `_evidence` is used by the thread and by `note_lux` (the agent's light worker), so its lock guards it. The
         # evidence is handed in outside the lock.
         self._lock = threading.Lock()
-        self._evidence = CameraEvidence(settings.dark_lux)
+        self._evidence = CameraEvidence(settings.dark_lux, person=settings.person)
         self._on_evidence: Callable[[Evidence], None] = lambda evidence: None
         self._thread: threading.Thread | None = None
         self._stopping = threading.Event()
@@ -259,6 +344,8 @@ class CameraInput:
         self._last_report_at = 0.0
         # What is wrong, as it was last warned about, so it is a warning once and not every second. None: nothing.
         self._problem: str | None = None
+        # The person detector's problem, as it was last warned about (None: none, or it has not been in trouble).
+        self._person_problem: str | None = None
 
     @property
     def socket_path(self) -> str:
@@ -270,13 +357,15 @@ class CameraInput:
         self._listener = self._listen()
         self._on_evidence = on_evidence
         self._problem = None
+        self._person_problem = None
         self._started_at = self._clock()
         self._sent = None
+        self._sent_presence = None
         self._evidence_allowed = True
         self._logged_switch = True
         self._logged_in_hours = False
         with self._lock:
-            self._evidence = CameraEvidence(self._settings.dark_lux)
+            self._evidence = CameraEvidence(self._settings.dark_lux, person=self._settings.person)
         self._stopping = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(self._stopping,), name="wallcal-camera", daemon=True)
         self._thread.start()
@@ -301,6 +390,14 @@ class CameraInput:
         blocks and is safe from any thread. Before `start` it sets the value the input starts with."""
         with self._lock:
             self._switch = on
+
+    def note_presence(self, present: bool | None) -> None:
+        """The agent's fused presence, which the person detector's gate uses: with presence on and nothing moving it
+        looks every `still_interval_s`, with presence off it doesn't. Like `set_switch` it only records the value, and
+        the thread sends it within `poll` seconds, so it never blocks and is safe from any thread, before `start` too.
+        """
+        with self._lock:
+            self._presence = present
 
     def note_lux(self, lux: float, at: float) -> None:
         """The room's light, from the agent's light sensor, so a camera in a dark room counts as blind (`dark_lux`).
@@ -379,10 +476,13 @@ class CameraInput:
         # A newer connection replaces an older one: the service has restarted, and the old one is dead or about to be.
         self._close_connection()
         allowed = self._allowed()
+        with self._lock:
+            presence = self._presence
         try:
             conn.settimeout(SEND_TIMEOUT_S)
-            # The service opens nothing until it has been told it may, so the answer goes with the settings.
-            conn.sendall(encode_settings(self._settings) + encode_enabled(allowed))
+            # The service opens nothing until it has been told it may, so the answer goes with the settings, and the
+            # fused presence after them, so its gate knows what to do from the first frame.
+            conn.sendall(encode_settings(self._settings) + encode_enabled(allowed) + encode_presence(presence))
         except (OSError, ProtocolError) as error:
             _close(conn)
             self._lost(f"the vision service went away as it connected: {error}")
@@ -390,6 +490,7 @@ class CameraInput:
         conn.settimeout(None)
         self._conn = conn
         self._sent = allowed
+        self._sent_presence = (presence,)
         self._reader = LineReader()
         now = self._clock()
         self._last_report_at = now
@@ -436,17 +537,26 @@ class CameraInput:
             with self._lock:
                 evidence = self._evidence.allow(allowed, self._clock())
         conn = self._conn
-        if conn is None or allowed == self._sent:
+        if conn is None:
             return
+        with self._lock:
+            presence = (self._presence,)
+        tell_enabled = allowed != self._sent
+        if not tell_enabled and presence == self._sent_presence:
+            return
+        message = (encode_enabled(allowed) if tell_enabled else b"") + (
+            encode_presence(presence[0]) if presence != self._sent_presence else b""
+        )
         try:
             conn.settimeout(SEND_TIMEOUT_S)
-            conn.sendall(encode_enabled(allowed))
+            conn.sendall(message)
             conn.settimeout(None)
         except OSError as error:
             self._lost(f"the vision service went away: {error}")
             return
         self._sent = allowed
-        if evidence is not None:
+        self._sent_presence = presence
+        if tell_enabled and evidence is not None:
             self._report(evidence)
 
     def _read(self, conn: socket.socket) -> None:
@@ -481,7 +591,23 @@ class CameraInput:
         else:
             # The service says why, in its own words, which are not trusted as more than text for the log.
             self._complain(f"the camera is not working: {report.error or 'no reason given'}")
+        self._note_person(report)
         self._report(evidence)
+
+    def _note_person(self, report: VisionReport) -> None:
+        """A warning, once for each text, when the person detector can't work, and a line at info, once, when it has
+        counted again. Motion carries on either way, which the warning says."""
+        if report.person_error is not None:
+            if report.person_error != self._person_problem:
+                self._person_problem = report.person_error
+                logger.warning(
+                    "Camera input %s: person detection is not working: %s; using motion only",
+                    self._id,
+                    report.person_error,
+                )
+        elif self._person_problem is not None and report.people is not None:
+            self._person_problem = None
+            logger.info("Camera input %s: person detection is working again", self._id)
 
     def _lost(self, text: str) -> None:
         """The connection is over (or never worked). Unhealthy at once, with one warning."""

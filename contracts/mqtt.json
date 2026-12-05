@@ -697,7 +697,7 @@
     "pi/presence/detail": {
       "direction": "from_pi",
       "retained": false,
-      "description": "Why presence is what it is, as JSON: the fused answer (state, ON or OFF, or null before there has been one), the mode the inputs are combined in (any, confirm or score; one input is always any), the reason in words (never empty), whether every input has failed (the last state then stands), and each input in config order under its id. An input has present (its own confirmed state, null when it has no reading, has failed or is blind: what pi/presence/{input_id} carries), healthy, blind and ghosts (readings nothing confirmed, 0 or more). An LD2420 input also has distance_m (metres, two decimals, or null). A camera input also has motion (the share of the watched area that moved, three decimals, or null), off (true while the camera is switched off with pi/camera/set or inside its off_hours; it is then also blind and has no state, which means don't know, never nobody), and will have people later. Published when anything but a distance changes, at most once a second, and at least every 30 seconds so a subscriber is never more than that out of date. Not retained, because a stale reading is worse than none.",
+      "description": "Why presence is what it is, as JSON: the fused answer (state, ON or OFF, or null before there has been one), the mode the inputs are combined in (any, confirm or score; one input is always any), the reason in words (never empty), whether every input has failed (the last state then stands), and each input in config order under its id. An input has present (its own confirmed state, null when it has no reading, has failed or is blind: what pi/presence/{input_id} carries), healthy, blind and ghosts (readings nothing confirmed, 0 or more). An LD2420 input also has distance_m (metres, two decimals, or null). A camera input also has motion (the share of the watched area that moved, three decimals, or null), off (true while the camera is switched off with pi/camera/set or inside its off_hours; it is then also blind and has no state, which means don't know, never nobody), and people (how many people the camera's person detector counted in its latest run, a whole number, or null when it has no current count: person detection is off or not working, or the camera can't see). Published when anything but a distance or the people count changes, at most once a second, and at least every 30 seconds so a subscriber is never more than that out of date. Not retained, because a stale reading is worse than none.",
       "payload": {
         "encoding": "json",
         "schema": {
@@ -885,7 +885,7 @@
     "pi/presence/people": {
       "direction": "from_pi",
       "retained": false,
-      "description": "How many people a camera sees, a whole number. Published once there is a camera that can count people (from P.9), not before. Not retained, because a stale reading is worse than none.",
+      "description": "How many people a camera sees, a whole number (0 is a count: the camera looked and saw nobody). Published only when there is a camera input with person detection on, once it has counted at least once, whenever the count changes (at most once a second) and again after every connect; never empty, so while the camera has no current count (it can't see, is switched off, or its latest run is too old) the last number stands and the detail's people for the camera is null. Not retained, because a stale reading is worse than none.",
       "payload": {
         "encoding": "text",
         "schema": {

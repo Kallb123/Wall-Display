@@ -19,17 +19,28 @@ from .fusion import DEFAULT_DECAY_S, DEFAULT_ROLES, FUSION_MODES, ROLES, UNCONFI
 from .mqtt_input import MqttValue, values_match
 from .off_hours import OffHours, parse_clock
 from .vision.protocol import (
+    ACTIVE_INTERVAL_RANGE,
     DARK_LUMA_RANGE,
     DARK_LUX_RANGE,
+    DEFAULT_MODEL_PATH,
     FPS_RANGE,
     LEARN_RATE_RANGE,
     LIGHT_JUMP_RANGE,
     MAX_DEVICE_LENGTH,
     MAX_MASK_POLYGONS,
+    MAX_MODEL_PATH_LENGTH,
+    MAX_PER_MINUTE_RANGE,
     MAX_POLYGON_POINTS,
     MIN_AREA_RANGE,
+    MIN_CONFIDENCE_RANGE,
     MIN_FRAMES_RANGE,
+    PERSON_FORMATS,
+    PERSON_RUNTIMES,
+    PERSON_SIZE_RANGE,
+    PERSON_SIZE_STEP,
+    STILL_INTERVAL_RANGE,
     CameraMotion,
+    CameraPerson,
     CameraSettings,
     Polygon,
     ProtocolError,
@@ -652,7 +663,7 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         "ld2410_uart": ("device", "baud"),
         "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
         "mqtt": ("topic", "json_path", "on", "off", "stale_after_s"),
-        "camera": ("device", "dark_luma", "dark_lux", "motion", "off_hours"),
+        "camera": ("device", "dark_luma", "dark_lux", "motion", "person", "off_hours"),
     }[kind]
     fusion_keys = ("roles", "weight", "decay_s")
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
@@ -722,6 +733,7 @@ def _parse_camera(section: dict[Any, Any], path: str) -> CameraSettings:
         dark_luma=dark_luma,
         dark_lux=dark_lux,
         motion=_parse_camera_motion(section.get("motion"), f"{path}.motion"),
+        person=_parse_camera_person(section.get("person"), f"{path}.person"),
     )
     try:
         check_settings(camera)
@@ -786,6 +798,86 @@ def _parse_camera_motion(data: Any, path: str) -> CameraMotion:
         min_frames=min_frames,
         light_jump=_bounded(section, "light_jump", path, defaults.light_jump, LIGHT_JUMP_RANGE, "a share"),
         mask=_parse_camera_mask(section.get("mask"), f"{path}.mask"),
+    )
+
+
+def _parse_camera_person(data: Any, path: str) -> CameraPerson:
+    """The camera's optional `person:` block, for the person detector in `wallcal-vision`. Every value is checked
+    even with `enabled: false`, so a mistake shows now and not the day someone switches it on. The limits are the
+    protocol's. Whether the model file is there is not checked: the service reads it, in its sandbox, and says in its
+    reports (and so in the agent's log) when it can't."""
+    defaults = CameraPerson()
+    if data is None:
+        return defaults
+    section = _mapping(data, path)
+    _check_keys(
+        section,
+        path,
+        (
+            "enabled",
+            "model",
+            "model_format",
+            "size",
+            "runtime",
+            "min_confidence",
+            "active_interval_s",
+            "still_interval_s",
+            "max_per_minute",
+        ),
+    )
+    model = _text(section, "model", f"{path}.model")
+    if model is None:
+        model = defaults.model
+    if (
+        not PurePosixPath(model).is_absolute()
+        or model.endswith("/")
+        or "\0" in model
+        or "\n" in model
+        or len(model) > MAX_MODEL_PATH_LENGTH
+    ):
+        raise ConfigError(f"{path}.model: must be the absolute path of a model file, such as {DEFAULT_MODEL_PATH}")
+    model_format = _text(section, "model_format", f"{path}.model_format")
+    if model_format is None:
+        model_format = defaults.model_format
+    if model_format not in PERSON_FORMATS:
+        raise ConfigError(f"{path}.model_format: must be one of {', '.join(PERSON_FORMATS)}")
+    runtime = _text(section, "runtime", f"{path}.runtime")
+    if runtime is None:
+        runtime = defaults.runtime
+    if runtime not in PERSON_RUNTIMES:
+        raise ConfigError(f"{path}.runtime: must be one of {', '.join(PERSON_RUNTIMES)}")
+    low, high = PERSON_SIZE_RANGE
+    size_message = f"must be a multiple of {PERSON_SIZE_STEP} pixels, {low} to {high}"
+    size = _whole_number(section, "size", f"{path}.size", defaults.size, size_message)
+    if not low <= size <= high or size % PERSON_SIZE_STEP:
+        raise ConfigError(f"{path}.size: {size_message}")
+    low, high = MAX_PER_MINUTE_RANGE
+    runs_message = f"must be a whole number of runs, {low} to {high}"
+    max_per_minute = _whole_number(
+        section, "max_per_minute", f"{path}.max_per_minute", defaults.max_per_minute, runs_message
+    )
+    if not low <= max_per_minute <= high:
+        raise ConfigError(f"{path}.max_per_minute: {runs_message}")
+    active = _bounded(
+        section, "active_interval_s", path, defaults.active_interval_s, ACTIVE_INTERVAL_RANGE, "a number of seconds"
+    )
+    still = _bounded(
+        section, "still_interval_s", path, defaults.still_interval_s, STILL_INTERVAL_RANGE, "a number of seconds"
+    )
+    if active > still:
+        raise ConfigError(f"{path}.active_interval_s: must not be more than still_interval_s ({still:g})")
+    return CameraPerson(
+        enabled=_flag(section, "enabled", f"{path}.enabled", defaults.enabled),
+        model=model,
+        model_format=model_format,
+        size=size,
+        runtime=runtime,
+        min_confidence=_bounded(
+            section, "min_confidence", path, defaults.min_confidence, MIN_CONFIDENCE_RANGE, "a score"
+        ),
+        active_interval_s=active,
+        still_interval_s=still,
+        max_per_minute=max_per_minute,
     )
 
 

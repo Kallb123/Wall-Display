@@ -12,10 +12,19 @@ ILLUMINANCE_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/illuminance/config"
 DETAIL_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_detail/config"
 DISTANCE_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_distance/config"
 CAMERA_TOPIC = "homeassistant/switch/wallcal_pi_hallway/camera/config"
+PEOPLE_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_people/config"
 RADAR_TOPIC = "homeassistant/binary_sensor/wallcal_pi_hallway/presence_input_radar/config"
 PIN_TOPIC = "homeassistant/binary_sensor/wallcal_pi_hallway/presence_input_pin/config"
 # What the entities that do not depend on the extra presence parameters are, in order, when presence is on.
-BASE_TOPICS = [BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC, DETAIL_TOPIC, DISTANCE_TOPIC, CAMERA_TOPIC]
+BASE_TOPICS = [
+    BUTTON_TOPIC,
+    PRESENCE_TOPIC,
+    ILLUMINANCE_TOPIC,
+    DETAIL_TOPIC,
+    DISTANCE_TOPIC,
+    CAMERA_TOPIC,
+    PEOPLE_TOPIC,
+]
 DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/cpu_temperature/config",
     "homeassistant/sensor/wallcal_pi_hallway/uptime/config",
@@ -49,7 +58,7 @@ def test_topics_and_order() -> None:
     assert list(configs()) == [*DIAGNOSTIC_TOPICS, BUTTON_TOPIC, PRESENCE_TOPIC, ILLUMINANCE_TOPIC, DETAIL_TOPIC]
     assert [m.topic for m in messages()] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
     # The distance and the inputs come with the parameters that ask for them, in that order.
-    full = configs(presence_inputs=["radar", "pin"], presence_distance=True, camera=True)
+    full = configs(presence_inputs=["radar", "pin"], presence_distance=True, camera=True, people=True)
     assert list(full) == [
         *DIAGNOSTIC_TOPICS,
         BUTTON_TOPIC,
@@ -58,6 +67,7 @@ def test_topics_and_order() -> None:
         DETAIL_TOPIC,
         DISTANCE_TOPIC,
         CAMERA_TOPIC,
+        PEOPLE_TOPIC,
         RADAR_TOPIC,
         PIN_TOPIC,
     ]
@@ -187,11 +197,13 @@ def test_without_presence_the_entity_is_removed_with_an_empty_retained_message()
     assert sent[4].payload == ""
     assert sent[:4] == messages()[:4]
     assert sent[5:6] == messages()[5:6]
-    # The detail and the distance go with presence, and so does every input's entity.
-    assert [m.payload for m in sent[6:]] == ["", "", ""]
-    with_inputs = messages(presence=False, presence_inputs=["radar", "pin"], presence_distance=True, camera=True)
-    assert [m.topic for m in with_inputs[9:]] == []
-    assert [m.payload for m in with_inputs[6:]] == ["", "", ""]
+    # The detail, the distance, the camera's switch and its people go with presence, and so does every input's entity.
+    assert [m.payload for m in sent[6:]] == ["", "", "", ""]
+    with_inputs = messages(
+        presence=False, presence_inputs=["radar", "pin"], presence_distance=True, camera=True, people=True
+    )
+    assert [m.topic for m in with_inputs[10:]] == []
+    assert [m.payload for m in with_inputs[6:]] == ["", "", "", ""]
 
 
 def test_without_a_light_sensor_the_entity_is_removed_with_an_empty_retained_message() -> None:
@@ -206,20 +218,21 @@ def test_without_a_light_sensor_the_entity_is_removed_with_an_empty_retained_mes
 def test_without_any_sensor_all_three_are_removed_and_the_diagnostics_stay() -> None:
     sent = messages(button=False, presence=False, light=False)
 
-    assert [m.payload for m in sent[3:]] == ["", "", "", "", "", ""]
+    assert [m.payload for m in sent[3:]] == ["", "", "", "", "", "", ""]
     assert sent[:3] == messages()[:3]
 
 
 def test_the_entities_are_removed_from_the_right_place_for_the_prefix_and_display() -> None:
     sent = messages(prefix="ha/custom", display_id="den", button=False, presence=False, light=False)
 
-    assert sent[-6:] == [
+    assert sent[-7:] == [
         DiscoveryMessage("ha/custom/event/wallcal_pi_den/button/config", ""),
         DiscoveryMessage("ha/custom/binary_sensor/wallcal_pi_den/presence/config", ""),
         DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/illuminance/config", ""),
         DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/presence_detail/config", ""),
         DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/presence_distance/config", ""),
         DiscoveryMessage("ha/custom/switch/wallcal_pi_den/camera/config", ""),
+        DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/presence_people/config", ""),
     ]
 
 
@@ -391,7 +404,7 @@ def test_the_camera_switch_is_a_switch_entity_after_the_distance_and_before_the_
     topics_in_order = [m.topic for m in sent]
 
     assert topics_in_order.index(DISTANCE_TOPIC) + 1 == topics_in_order.index(CAMERA_TOPIC)
-    assert topics_in_order.index(CAMERA_TOPIC) + 1 == topics_in_order.index(RADAR_TOPIC)
+    assert topics_in_order.index(CAMERA_TOPIC) < topics_in_order.index(RADAR_TOPIC)
 
 
 def test_without_a_camera_the_switch_is_removed_with_an_empty_retained_message() -> None:
@@ -402,3 +415,42 @@ def test_without_a_camera_the_switch_is_removed_with_an_empty_retained_message()
 
 def test_without_presence_the_camera_switch_is_removed_even_with_a_camera() -> None:
     assert DiscoveryMessage(CAMERA_TOPIC, "") in messages(presence=False, camera=True)
+
+
+def test_people_in_view_config() -> None:
+    config = configs(people=True)[PEOPLE_TOPIC]
+
+    assert config["name"] == "People in view"
+    assert config["unique_id"] == "wallcal_pi_hallway_presence_people"
+    assert config["state_topic"] == "wallcal/hallway/pi/presence/people"
+    assert config["state_class"] == "measurement"
+    assert config["icon"] == "mdi:account-group"
+    assert config["availability_topic"] == "wallcal/hallway/pi/availability"
+    assert config["qos"] == 1
+    # A whole number with no unit, and never empty, so no template and no device class.
+    assert "unit_of_measurement" not in config
+    assert "device_class" not in config
+    assert "value_template" not in config
+    # Published when it changes and can stay put while someone sits still, so it does not expire; it is not diagnostic.
+    assert "expire_after" not in config
+    assert "entity_category" not in config
+
+
+def test_people_in_view_is_a_sensor_after_the_camera_switch_and_before_the_inputs() -> None:
+    sent = messages(presence_inputs=["radar", "pin"], presence_distance=True, camera=True, people=True)
+    topics_in_order = [m.topic for m in sent]
+
+    assert topics_in_order.index(CAMERA_TOPIC) + 1 == topics_in_order.index(PEOPLE_TOPIC)
+    assert topics_in_order.index(PEOPLE_TOPIC) + 1 == topics_in_order.index(RADAR_TOPIC)
+
+
+def test_without_person_detection_the_people_sensor_is_removed_with_an_empty_retained_message() -> None:
+    assert DiscoveryMessage(PEOPLE_TOPIC, "") in messages()
+    assert PEOPLE_TOPIC not in configs()
+    # A camera on its own does not count people: that is the person detector's setting.
+    assert PEOPLE_TOPIC not in configs(camera=True)
+    assert PEOPLE_TOPIC in configs(camera=True, people=True)
+
+
+def test_without_presence_the_people_sensor_is_removed_even_with_person_detection() -> None:
+    assert DiscoveryMessage(PEOPLE_TOPIC, "") in messages(presence=False, camera=True, people=True)

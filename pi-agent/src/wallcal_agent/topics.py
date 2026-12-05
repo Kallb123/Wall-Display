@@ -36,8 +36,8 @@ BUTTON = "pi/button"
 PRESENCE = "pi/presence"
 # More about presence, for people who want more than yes or no (the detail goes to Home Assistant as attributes):
 # the fused answer with why and each input's state, as JSON; the distance in metres to the nearest person an LD2420
-# sees; and how many people a camera sees (published from P.9). All measurements, so none is retained: a stale one is
-# worse than none, and the agent publishes the detail again every 30 s at the most.
+# sees; and how many people a camera sees (only with a camera input that has person detection on). All measurements, so
+# none is retained: a stale one is worse than none, and the agent publishes the detail again every 30 s at the most.
 PRESENCE_DETAIL = "pi/presence/detail"
 PRESENCE_DISTANCE = "pi/presence/distance"
 PRESENCE_PEOPLE = "pi/presence/people"
@@ -76,7 +76,7 @@ OFFLINE = "offline"
 # a stale one, which is worse than none, so it is not retained. The agent publishes it again every few seconds anyway.
 # The same goes for the presence detail and distance. One input's own state is a state like PRESENCE, so it is retained.
 # The camera switch's state is a state like the panel's: it only changes when someone asks, so it is retained.
-# `people` is published from P.9, so it is not here yet (the contract has it, and test_contract.py lists it as later).
+# The people count is a measurement like the distance, so it is not retained.
 PUBLISHED: dict[str, bool] = {
     AVAILABILITY: True,
     CPU_TEMPERATURE: False,
@@ -88,6 +88,7 @@ PUBLISHED: dict[str, bool] = {
     ILLUMINANCE: False,
     PRESENCE_DETAIL: False,
     PRESENCE_DISTANCE: False,
+    PRESENCE_PEOPLE: False,
     PRESENCE_INPUT: True,
 }
 
@@ -215,6 +216,14 @@ def presence_distance_payload(metres: float | None) -> str:
     return format(Decimal(repr(metres)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
 
 
+def presence_people_payload(people: int) -> str:
+    """How many people the camera sees, as a whole number ("0", "2"). Never empty: a camera that has not counted, or
+    can't, publishes nothing. A count below zero, or one that is not a whole number, is a bug and raises."""
+    if isinstance(people, bool) or not isinstance(people, int) or people < 0:
+        raise ValueError(f"cannot format a people count of {people!r}")
+    return str(people)
+
+
 # The contract's longest reason. The fusion's are short, so this only guards the limit.
 MAX_REASON_LENGTH = 500
 # What the detail says when the fusion has no answer yet, so `reason` is never empty.
@@ -229,8 +238,9 @@ def presence_detail_payload(snapshot: "FusionSnapshot") -> str:
 
     Every input has `present` (its own state, null when it has no reading, failed or blind: what `pi/presence/<id>`
     carries), `healthy`, `blind` and `ghosts`. An `ld2420_uart` input also has `distance_m` (two decimals, or null), and
-    a `camera` input has `motion` (the share of the watched area that moved, three decimals, or null). The schema has
-    room for `people` too, for the camera, but that is not published until the person detector exists.
+    a `camera` input has `motion` (the share of the watched area that moved, three decimals, or null), `off` and
+    `people` (how many people its person detector counted in its latest current run, or null: it has no current answer,
+    or person detection is off or not working).
     """
     inputs: dict[str, dict[str, Any]] = {}
     for item in snapshot.inputs:
@@ -244,6 +254,7 @@ def presence_detail_payload(snapshot: "FusionSnapshot") -> str:
             entry["distance_m"] = _rounded_distance(item.distance_m)
         elif item.type in _MOTION_TYPES:
             entry["motion"] = None if item.motion is None else round(item.motion, 3)
+            entry["people"] = item.people
             entry["off"] = item.off
         inputs[item.id] = entry
     detail = {

@@ -33,6 +33,7 @@ from wallcal_agent.fallback import FallbackPolicy
 from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import Hardware, PresenceError
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
+from wallcal_agent.vision.protocol import CameraPerson, CameraSettings
 
 from .conftest import PASSWORD, AgentRig, FakeClock, FakeMessageInfo, FakeMqttClient, Published
 
@@ -445,8 +446,10 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     radar.radar.push(True, distance_m=1.5)
     radar.wait(1.0)
 
-    # The camera switch's state is only published when there is a camera.
+    # The camera switch's state is only published when there is a camera, and the people count when it has counted.
     camera = CameraRig(config, rig.system, rig.screen)
+    camera.camera.push_people(2)
+    camera.wait(1.0)
 
     names = {
         topic_name(p.topic)
@@ -4920,6 +4923,13 @@ class FakeCameraInput(FakeEvidenceInput):
         # Every `set_switch` call, in order, and whether the input had been started at the time of each.
         self.switch_calls: list[bool] = []
         self.switch_before_start: list[bool] = []
+        # Every `note_presence` call, in order, and whether the input had been started at the time of each.
+        self.presence_calls: list[bool | None] = []
+        self.presence_before_start: list[bool] = []
+
+    def note_presence(self, present: bool | None) -> None:
+        self.presence_calls.append(present)
+        self.presence_before_start.append(self._on_evidence is None)
 
     def set_switch(self, on: bool) -> None:
         self.switch_calls.append(on)
@@ -4941,9 +4951,24 @@ class FakeCameraInput(FakeEvidenceInput):
             )
         )
 
+    def push_people(self, people: int | None, *, present: bool | None = True, healthy: bool = True) -> None:
+        """Evidence from a camera whose person detector counted `people` (None: it has no current count)."""
+        assert self._on_evidence is not None
+        self._on_evidence(
+            Evidence(
+                present=present,
+                confidence=0.8,
+                healthy=healthy,
+                people=people if healthy else None,
+                motion=0.0,
+                at=self._clock.now,
+            )
+        )
+
 
 class CameraRig:
-    """A camera input (`camera`) and a gpio one (`door`), and a light sensor, connected."""
+    """A camera input (`camera`) and a gpio one (`door`), and a light sensor, connected. `person` is the camera's
+    person detector setting (the default one counts people)."""
 
     def __init__(
         self,
@@ -4953,6 +4978,7 @@ class CameraRig:
         with_light: bool = True,
         state_path: str | None = None,
         connect: bool = True,
+        person: CameraPerson | None = None,
     ) -> None:
         self.client = FakeMqttClient()
         self.clock = FakeClock()
@@ -4964,7 +4990,11 @@ class CameraRig:
             sensors=SensorsConfig(presence=True, light=with_light),
             presence=PresenceConfig(
                 inputs=(
-                    PresenceInputConfig(id="camera", type="camera"),
+                    PresenceInputConfig(
+                        id="camera",
+                        type="camera",
+                        camera=CameraSettings() if person is None else CameraSettings(person=person),
+                    ),
                     PresenceInputConfig(id="door", type="gpio", pin=22),
                 )
             ),
@@ -5060,6 +5090,205 @@ def test_the_detail_has_the_cameras_motion(camera_rig: CameraRig) -> None:
 
     assert detail["inputs"]["camera"]["motion"] == 0.123
     assert "motion" not in detail["inputs"]["door"]
+
+
+# The camera's person detector. The agent tells the camera input the fused presence, and publishes the people it counts.
+
+PEOPLE = "wallcal/hallway/pi/presence/people"
+PEOPLE_DISCOVERY = "homeassistant/sensor/wallcal_pi_hallway/presence_people/config"
+
+
+def test_the_camera_is_told_the_fused_presence_before_it_starts_and_whenever_it_changes(camera_rig: CameraRig) -> None:
+    # What there is at the start: nothing yet. It is told before the input starts, as the switch is.
+    assert camera_rig.camera.presence_calls == [None]
+    assert camera_rig.camera.presence_before_start == [True]
+
+    camera_rig.door.set(True)
+    camera_rig.wait(1.0)
+    assert camera_rig.camera.presence_calls == [None, True]
+    assert camera_rig.camera.presence_before_start[-1] is False
+
+    # Nothing new while it stays that way.
+    camera_rig.wait(5.0)
+    assert camera_rig.camera.presence_calls == [None, True]
+
+    camera_rig.door.set(False)
+    camera_rig.wait(1.0)
+    assert camera_rig.camera.presence_calls == [None, True, False]
+
+
+def test_the_camera_is_told_a_presence_that_was_there_before_a_restart_of_the_input_only_by_the_agent(
+    camera_rig: CameraRig,
+) -> None:
+    # The agent tells the input only what it has itself: a reconnect to the broker is not a change of presence.
+    camera_rig.door.set(True)
+    camera_rig.wait(1.0)
+    camera_rig.client.connection_drops()
+    camera_rig.client.broker_accepts()
+
+    assert camera_rig.camera.presence_calls == [None, True]
+
+
+def test_an_input_that_cannot_take_the_presence_does_not_stop_the_presence_worker(
+    camera_rig: CameraRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    def explode(present: bool | None) -> None:
+        raise RuntimeError("boom")
+
+    camera_rig.camera.note_presence = explode  # type: ignore[method-assign]
+
+    with caplog.at_level(logging.ERROR, logger="wallcal_agent.agent"):
+        camera_rig.door.set(True)
+        camera_rig.wait(1.0)
+
+    assert [p.payload for p in presence_publishes(camera_rig.client)][-1] == "ON"
+    assert "failed to take the presence" in caplog.text
+
+
+def test_an_input_without_note_presence_is_not_told_the_presence(radar_rig: RadarRig) -> None:
+    assert radar_rig.agent._presence_listeners == []
+
+
+def test_the_camera_input_is_the_one_told_the_presence(camera_rig: CameraRig) -> None:
+    assert camera_rig.agent._presence_listeners == [camera_rig.camera]
+
+
+def test_people_are_published_when_the_camera_counts_not_retained_at_qos_1(camera_rig: CameraRig) -> None:
+    assert sent(camera_rig.client, PEOPLE) == []
+
+    camera_rig.camera.push_people(2)
+    camera_rig.wait(0.0)
+
+    assert sent(camera_rig.client, PEOPLE) == [Published(PEOPLE, "2", 1, False)]
+
+
+def test_a_count_of_zero_is_published(camera_rig: CameraRig) -> None:
+    camera_rig.camera.push_people(0, present=False)
+    camera_rig.wait(0.0)
+
+    assert payloads(camera_rig.client, PEOPLE) == ["0"]
+
+
+def test_people_are_published_when_they_change_and_not_when_they_do_not(camera_rig: CameraRig) -> None:
+    camera_rig.camera.push_people(1)
+    camera_rig.wait(0.0)
+    camera_rig.camera.push_people(1)
+    camera_rig.wait(1.0)
+    assert payloads(camera_rig.client, PEOPLE) == ["1"]
+
+    camera_rig.camera.push_people(3)
+    camera_rig.wait(1.0)
+    camera_rig.camera.push_people(0, present=False)
+    camera_rig.wait(1.0)
+    assert payloads(camera_rig.client, PEOPLE) == ["1", "3", "0"]
+
+
+def test_people_are_published_at_most_once_a_second_with_the_count_at_that_time(camera_rig: CameraRig) -> None:
+    camera_rig.camera.push_people(1)
+    camera_rig.wait(0.0)
+
+    camera_rig.camera.push_people(2)
+    camera_rig.wait(0.4)
+    camera_rig.camera.push_people(3)
+    camera_rig.wait(0.4)
+    assert payloads(camera_rig.client, PEOPLE) == ["1"]
+
+    camera_rig.wait(0.2)
+    assert payloads(camera_rig.client, PEOPLE) == ["1", "3"]
+
+
+def test_nothing_is_published_while_the_camera_has_no_count_and_never_an_empty_payload(camera_rig: CameraRig) -> None:
+    camera_rig.camera.push_people(None)
+    camera_rig.wait(1.0)
+    assert sent(camera_rig.client, PEOPLE) == []
+
+    camera_rig.camera.push_people(2)
+    camera_rig.wait(1.0)
+    # It loses its count (the camera can't see, or the count is too old) and then fails: the last count stands.
+    camera_rig.camera.push_people(None)
+    camera_rig.wait(1.0)
+    camera_rig.camera.push_people(None, present=None, healthy=False)
+    camera_rig.wait(1.0)
+
+    assert payloads(camera_rig.client, PEOPLE) == ["2"]
+
+
+def test_the_count_is_published_again_after_every_connect(camera_rig: CameraRig) -> None:
+    camera_rig.camera.push_people(2)
+    camera_rig.wait(1.0)
+    camera_rig.client.clear()
+
+    camera_rig.client.connection_drops()
+    camera_rig.clock.advance(1.0)
+    camera_rig.client.broker_accepts()
+
+    assert sent(camera_rig.client, PEOPLE) == [Published(PEOPLE, "2", 1, False)]
+
+
+def test_no_people_are_published_while_the_broker_is_away_and_the_count_then_is_the_one_published(
+    camera_rig: CameraRig,
+) -> None:
+    camera_rig.client.connection_drops()
+    camera_rig.camera.push_people(4)
+    camera_rig.wait(1.0)
+    assert sent(camera_rig.client, PEOPLE) == []
+
+    camera_rig.client.broker_accepts()
+
+    assert payloads(camera_rig.client, PEOPLE) == ["4"]
+
+
+def test_a_change_of_the_people_alone_does_not_publish_the_detail_but_the_next_detail_has_it(
+    camera_rig: CameraRig,
+) -> None:
+    camera_rig.camera.push_people(1)
+    camera_rig.wait(1.0)
+    before = len(details(camera_rig.client))
+
+    camera_rig.camera.push_people(2)
+    camera_rig.wait(1.0)
+    assert len(details(camera_rig.client)) == before
+
+    camera_rig.wait(30.0)
+    assert details(camera_rig.client)[-1]["inputs"]["camera"]["people"] == 2
+
+
+def test_no_people_are_published_when_person_detection_is_off(
+    config: Config, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    rig = CameraRig(config, system, screen, person=CameraPerson(enabled=False))
+    rig.camera.push_people(2)
+    rig.wait(2.0)
+
+    assert sent(rig.client, PEOPLE) == []
+    # Discovery removes the sensor instead of adding it.
+    assert by_topic(rig.client)[PEOPLE_DISCOVERY].payload == ""
+
+
+def test_the_people_sensor_is_discovered_when_the_camera_counts_people(camera_rig: CameraRig) -> None:
+    published = by_topic(camera_rig.client)[PEOPLE_DISCOVERY]
+
+    config = json.loads(published.payload or "")
+    assert published.retain is True
+    assert config["state_topic"] == PEOPLE
+    assert config["name"] == "People in view"
+
+
+def test_no_people_sensor_is_discovered_without_a_camera(rig: AgentRig, radar_rig: RadarRig) -> None:
+    rig.client.broker_accepts()
+    for client in (rig.client, radar_rig.client):
+        assert by_topic(client)[PEOPLE_DISCOVERY].payload == ""
+        assert sent(client, PEOPLE) == []
+
+
+def test_the_detail_has_the_cameras_people(camera_rig: CameraRig) -> None:
+    camera_rig.camera.push_people(3)
+    camera_rig.wait(1.0)
+
+    detail = details(camera_rig.client)[-1]
+
+    assert detail["inputs"]["camera"]["people"] == 3
+    assert "people" not in detail["inputs"]["door"]
 
 
 # The camera switch. `pi/camera/set` is saved, handed to the camera input and answered with the retained state.

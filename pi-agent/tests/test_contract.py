@@ -24,7 +24,7 @@ from .test_agent import CameraRig, RadarRig
 
 # Contract topics the agent does not handle yet, with the pull request that will. Listed so that a new pi/ topic in
 # the contract fails these tests until someone decides what the agent does with it.
-FROM_PI_LATER: dict[str, str] = {topics.PRESENCE_PEOPLE: "P.9"}
+FROM_PI_LATER: dict[str, str] = {}
 TO_PI_LATER: dict[str, str] = {}
 
 TEMPERATURES = [-20.04, -0.04, 0, 0.05, 48.25, 48.35, 99.99, 105, -5.5, 0.0, 12.0, 1234.56]
@@ -198,12 +198,11 @@ def test_the_presence_detail_topics_are_described(contract: dict[str, Any]) -> N
     assert contract["topics"][topics.PRESENCE_DETAIL]["payload"]["encoding"] == "json"
     for name in (topics.PRESENCE_DISTANCE, topics.PRESENCE_PEOPLE, topics.PRESENCE_INPUT):
         assert contract["topics"][name]["payload"]["encoding"] == "text"
-    # The agent publishes these three; the people count waits for person detection.
+    # The agent publishes all four.
     assert topics.PUBLISHED[topics.PRESENCE_DETAIL] is False
     assert topics.PUBLISHED[topics.PRESENCE_DISTANCE] is False
+    assert topics.PUBLISHED[topics.PRESENCE_PEOPLE] is False
     assert topics.PUBLISHED[topics.PRESENCE_INPUT] is True
-    assert topics.PRESENCE_PEOPLE not in topics.PUBLISHED
-    assert FROM_PI_LATER[topics.PRESENCE_PEOPLE] == "P.9"
 
 
 def test_the_presence_topic_says_it_is_the_fused_answer(contract: dict[str, Any]) -> None:
@@ -461,6 +460,7 @@ def test_discovery_topics_are_contract_topics_for_this_display(contract: dict[st
         presence_inputs=["radar", "pin"],
         presence_distance=True,
         camera=True,
+        people=True,
     ):
         config = json.loads(message.payload)
         for key in ("state_topic", "availability_topic"):
@@ -486,7 +486,7 @@ def contract_name_of(topic: str, display_id: str = "hallway") -> str:
 
 
 def presence_detail_configs() -> dict[str, dict[str, Any]]:
-    """The presence detail, distance and per-input entities, keyed by their object id."""
+    """The presence detail, distance, people and per-input entities, keyed by their object id."""
     found = {}
     for message in discovery_messages(
         "homeassistant",
@@ -499,6 +499,7 @@ def presence_detail_configs() -> dict[str, dict[str, Any]]:
         light_report_seconds=30,
         presence_inputs=["radar", "pin"],
         presence_distance=True,
+        people=True,
     ):
         object_id = message.topic.split("/")[-2]
         if object_id.startswith("presence_"):
@@ -533,6 +534,16 @@ def test_the_presence_distance_entity_is_on_the_contracts_topic_and_turns_empty_
     assert "'None'" in config["value_template"]
     for example in contract["topics"][topics.PRESENCE_DISTANCE]["examples"]:
         assert accepts(contract, topics.PRESENCE_DISTANCE, example)
+
+
+def test_the_people_entity_is_on_the_contracts_topic_and_is_a_whole_number(contract: dict[str, Any]) -> None:
+    config = presence_detail_configs()["presence_people"]
+
+    assert name_of(config["state_topic"]) == topics.PRESENCE_PEOPLE
+    assert contract["topics"][topics.PRESENCE_PEOPLE]["retained"] is False
+    assert "unit_of_measurement" not in config and "value_template" not in config
+    for example in contract["topics"][topics.PRESENCE_PEOPLE]["examples"]:
+        assert accepts(contract, topics.PRESENCE_PEOPLE, example)
 
 
 def test_the_input_entities_are_on_the_contracts_input_topic_with_the_contracts_payloads(
@@ -609,8 +620,11 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     play_radar(radar)
     radar.agent.stop()
 
-    # A camera input: its switch's state, and the requests that change it.
+    # A camera input: its switch's state, the requests that change it and the people it counts.
     camera = CameraRig(config, rig.system, rig.screen)
+    for count in (2, 0):
+        camera.camera.push_people(count)
+        camera.wait(1.0)
     for payload in contract["topics"][topics.CAMERA_SET]["examples"]:
         camera.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SET}", payload)
     camera.agent.stop()
@@ -812,6 +826,7 @@ def test_the_people_examples_are_whole_numbers_and_the_invalid_ones_are_not(cont
     for payload in topic["examples"]:
         assert accepts(contract, topics.PRESENCE_PEOPLE, payload)
         assert str(int(payload)) == payload
+        assert topics.presence_people_payload(int(payload)) == payload
     for payload in topic["invalid_examples"]:
         assert not accepts(contract, topics.PRESENCE_PEOPLE, payload)
 

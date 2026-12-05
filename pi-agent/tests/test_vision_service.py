@@ -18,13 +18,16 @@ cv2 = pytest.importorskip("cv2")
 
 from wallcal_agent.vision import service as service_module  # noqa: E402
 from wallcal_agent.vision.capture import CameraError  # noqa: E402
+from wallcal_agent.vision.detector import ModelError, PersonResult  # noqa: E402
 from wallcal_agent.vision.motion import MotionResult  # noqa: E402
 from wallcal_agent.vision.protocol import (  # noqa: E402
     CameraMotion,
+    CameraPerson,
     CameraSettings,
     VisionReport,
     decode_report,
     encode_enabled,
+    encode_presence,
     encode_settings,
 )
 from wallcal_agent.vision.service import (  # noqa: E402
@@ -42,6 +45,19 @@ FRAME_S = 1 / 30  # the camera gives a frame this often
 SETTINGS = CameraSettings(motion=CameraMotion(fps=5.0, idle_fps=2.0))
 
 
+class FakeFrame:
+    """What `capture.Frame` offers: the luma, and the colour picture only when asked for (and counted)."""
+
+    bgr_calls = 0
+
+    def __init__(self, luma: Any = None) -> None:
+        self.luma = np.full((240, 320), 173, dtype=np.uint8) if luma is None else luma
+
+    def bgr(self) -> Any:
+        FakeFrame.bgr_calls += 1
+        return np.full((240, 320, 3), 77, dtype=np.uint8)
+
+
 class FakeCamera:
     """What `capture.Camera` offers. `ok` says whether it gives frames; the frames are a recognisable flat grey."""
 
@@ -57,9 +73,9 @@ class FakeCamera:
     def grab(self) -> bool:
         return self.ok
 
-    def read_luma(self) -> Any:
+    def read_frame(self) -> Any:
         self.reads += 1
-        return np.full((240, 320), 173, dtype=np.uint8) if self.ok else None
+        return FakeFrame() if self.ok else None
 
     def close(self) -> None:
         self.closed = True
@@ -81,6 +97,22 @@ class FakeDetector:
         return MotionResult(at, self.motion, self.moving, False, self.blind, 90.0, 12)
 
 
+class FakePerson:
+    """A person detector that gives whatever the test has set, and notes when it was asked and with what."""
+
+    def __init__(self, harness: "Harness") -> None:
+        self.harness = harness
+        self.calls: list[float] = []
+        self.shapes: list[tuple[int, ...]] = []
+
+    def detect(self, frame_bgr: Any) -> PersonResult:
+        self.calls.append(self.harness.now)
+        self.shapes.append(frame_bgr.shape)
+        if self.harness.person_raises:
+            raise ModelError("the model failed to run: boom")
+        return self.harness.person_result
+
+
 class Harness:
     def __init__(self) -> None:
         self.now = 1000.0
@@ -91,11 +123,16 @@ class Harness:
         self.detectors: list[FakeDetector] = []
         self.open_errors: list[str] = []  # raised in turn by the next opens
         self.received = bytearray()
+        self.persons: list[FakePerson] = []
+        self.person_result = PersonResult(0, 0.1, None)
+        self.person_raises = False
+        self.person_load_errors: list[str] = []  # raised in turn by the next loads
         self.service = VisionService(
             "/run/test/vision.sock",
             connect=self._connect,
             open_camera=self._open,
             detector_factory=self._detector,
+            person_detector_factory=self._person,
             clock=lambda: self.now,
             sleep=lambda seconds: None,
         )
@@ -121,6 +158,17 @@ class Harness:
         detector = FakeDetector(settings)
         self.detectors.append(detector)
         return detector
+
+    def _person(self, settings: CameraSettings) -> FakePerson:
+        if self.person_load_errors:
+            raise ModelError(self.person_load_errors.pop(0))
+        person = FakePerson(self)
+        self.persons.append(person)
+        return person
+
+    @property
+    def person(self) -> FakePerson:
+        return self.persons[-1]
 
     @property
     def camera(self) -> FakeCamera:
@@ -277,8 +325,21 @@ def test_reports_carry_numbers_and_never_a_frame(h: Harness):
     assert lines
     for line in lines:
         message = json.loads(line)
-        assert set(message) == {"type", "healthy", "enabled", "blind", "motion", "moving", "luma", "error"}
-        assert len(line) < 200
+        assert set(message) == {
+            "type",
+            "healthy",
+            "enabled",
+            "blind",
+            "motion",
+            "moving",
+            "luma",
+            "error",
+            "people",
+            "person_conf",
+            "largest_box",
+            "person_error",
+        }
+        assert len(line) < 300
         assert b"173" not in line  # the fake camera's pixel value
 
 
@@ -397,7 +458,7 @@ def test_a_few_failed_grabs_are_forgiven(h: Harness):
 def test_frames_that_cannot_be_read_are_a_failure_too(h: Harness):
     h.start()
     camera = h.camera
-    camera.read_luma = lambda: None  # type: ignore[method-assign]
+    camera.read_frame = lambda: None  # type: ignore[method-assign]
     h.run(NO_FRAMES_S + OPEN_RETRY_S, dt=0.05)
     assert camera.closed or len(h.cameras) > 1
 
@@ -649,7 +710,292 @@ def test_reports_while_switched_off_carry_no_numbers(h: Harness):
             "moving": False,
             "luma": None,
             "error": None,
+            "people": None,
+            "person_conf": None,
+            "largest_box": None,
+            "person_error": None,
         }
+
+
+# --- Person detection ---
+
+
+def test_motion_starting_runs_the_person_detector_at_once_on_a_colour_frame_and_reports_the_count(h: Harness):
+    h.person_result = PersonResult(2, 0.83, 0.41)
+    h.start()
+    h.run(0.5)
+    h.reports()
+    assert h.person.calls == []  # nothing moves: it has not looked
+    h.detector.moving = True
+    h.run(0.3)  # the next processed frame
+    assert len(h.person.calls) == 1
+    assert h.person.shapes == [(240, 320, 3)]
+    reports = h.reports()
+    assert len(reports) == 1  # `moving` and `people` changed together: one report, at once
+    assert (reports[0].people, reports[0].person_conf, reports[0].largest_box) == (2, 0.83, 0.41)
+    assert reports[0].person_error is None
+
+
+def test_a_change_in_people_is_reported_at_once(h: Harness):
+    h.start()
+    h.detector.moving = True
+    h.run(0.5)
+    h.reports()
+    h.person_result = PersonResult(1, 0.7, 0.3)
+    h.run(2.2)  # the next look is 2 seconds after the last
+    changed = [r for r in h.reports() if r.people == 1]
+    assert len(changed) == 1
+    assert changed[0].largest_box == 0.3
+
+
+def test_the_colour_picture_is_only_made_when_the_detector_runs(h: Harness):
+    FakeFrame.bgr_calls = 0
+    h.start()
+    h.run(5.0)  # nothing moves and presence is unknown: the gate says never
+    assert FakeFrame.bgr_calls == 0
+    assert h.person.calls == []
+    h.detector.moving = True
+    h.run(0.2)
+    assert FakeFrame.bgr_calls == len(h.person.calls) == 1
+
+
+def test_while_motion_goes_on_with_nobody_seen_it_looks_every_active_interval(h: Harness):
+    h.start()
+    h.detector.moving = True
+    h.run(10.0)
+    gaps = [b - a for a, b in itertools.pairwise(h.person.calls)]
+    assert 5 <= len(h.person.calls) <= 6
+    assert all(2.0 <= gap <= 2.2 for gap in gaps)
+
+
+def test_once_someone_is_seen_it_looks_only_every_still_interval(h: Harness):
+    h.person_result = PersonResult(1, 0.9, 0.5)
+    h.start()
+    h.detector.moving = True
+    h.run(32.0)
+    gaps = [b - a for a, b in itertools.pairwise(h.person.calls)]
+    assert len(h.person.calls) == 3  # at the start, then 15 and 30 seconds in
+    assert all(15.0 <= gap <= 15.2 for gap in gaps)
+
+
+def test_with_presence_on_and_nothing_moving_it_looks_every_still_interval_and_at_once_at_first(h: Harness):
+    h.start()
+    h.send(encode_presence(True))
+    h.run(0.2)
+    assert len(h.person.calls) == 1  # it had not run since the camera could see
+    h.run(31.0)
+    assert len(h.person.calls) == 3
+
+
+@pytest.mark.parametrize("present", [False, None])
+def test_with_presence_off_or_unknown_and_nothing_moving_it_never_looks(h: Harness, present: bool | None):
+    h.start()
+    h.send(encode_presence(present))
+    h.run(60.0, dt=0.1)
+    assert h.person.calls == []
+
+
+def test_a_presence_message_that_changes_is_used_from_then_on(h: Harness):
+    h.start()
+    h.send(encode_presence(True))
+    h.run(0.2)
+    first = len(h.person.calls)
+    h.send(encode_presence(False))
+    h.run(60.0, dt=0.1)
+    assert len(h.person.calls) == first
+
+
+def test_the_result_expires_after_twice_the_still_interval(h: Harness):
+    h.person_result = PersonResult(1, 0.9, 0.5)
+    h.start()
+    h.detector.moving = True
+    h.run(0.5)
+    h.detector.moving = False
+    h.run(0.5)
+    assert h.reports()[-1].people == 1
+    h.run(28.0, dt=0.1)  # presence is unknown: no more looks, and the answer is still current
+    assert h.reports()[-1].people == 1
+    h.run(3.0, dt=0.1)
+    reports = h.reports()
+    assert reports[-1].people is None
+    assert reports[-1].person_conf is None
+    assert reports[-1].largest_box is None
+    assert len([r for r in reports if r.people is None]) >= 1
+
+
+def test_going_blind_drops_the_answer_and_resets_the_gate(h: Harness):
+    h.person_result = PersonResult(1, 0.9, 0.5)
+    h.start()
+    h.detector.moving = True
+    h.run(1.0)
+    assert h.reports()[-1].people == 1
+    calls = len(h.person.calls)
+    h.detector.blind = True
+    h.run(1.0)
+    reports = h.reports()
+    assert reports[-1].blind
+    assert reports[-1].people is None
+    assert len(h.person.calls) == calls  # never consulted while blind
+    h.detector.blind = False
+    h.run(0.5)
+    assert len(h.person.calls) == calls + 1  # motion goes on and nothing is owed to the old episode, but it looks
+
+
+def test_a_closed_camera_and_a_switched_off_one_have_no_answer_and_no_looks(h: Harness):
+    h.person_result = PersonResult(1, 0.9, 0.5)
+    h.start()
+    h.detector.moving = True
+    h.run(1.0)
+    calls = len(h.person.calls)
+    h.send(encode_enabled(False))
+    h.run(3.0)
+    assert len(h.person.calls) == calls
+    assert h.reports()[-1] == VisionReport(healthy=True, enabled=False)
+    h.send(encode_enabled(True))
+    h.run(0.5)
+    reports = h.reports()
+    assert reports[0].people is None  # what it saw before the switch-off is not remembered
+    assert h.cameras[-1] is not h.cameras[0]
+
+
+def test_a_camera_that_stops_giving_frames_loses_the_answer(h: Harness):
+    h.person_result = PersonResult(1, 0.9, 0.5)
+    h.start()
+    h.detector.moving = True
+    h.run(1.0)
+    h.camera.ok = False
+    h.run(NO_FRAMES_S + 1.0)
+    last = h.reports()[-1]
+    assert not last.healthy
+    assert last.people is None
+
+
+def test_a_new_connection_forgets_the_answer_and_loads_the_detector_again(h: Harness):
+    h.person_result = PersonResult(1, 0.9, 0.5)
+    h.start()
+    h.detector.moving = True
+    h.run(1.0)
+    assert len(h.persons) == 1
+    assert h.agent is not None
+    h.agent.close()
+    h.tick(0.1)
+    h.run(CONNECT_RETRY_S + 0.5, dt=0.1)
+    h.send(encode_settings(SETTINGS) + encode_enabled(True))
+    h.run(0.05)
+    assert len(h.persons) == 2
+    reports = h.reports()
+    assert reports[0].people is None
+
+
+def test_person_detection_switched_off_never_loads_or_runs_the_detector(h: Harness):
+    h.start(replace(SETTINGS, person=CameraPerson(enabled=False)))
+    h.detector.moving = True
+    h.send(encode_presence(True))
+    h.run(5.0)
+    assert h.persons == []
+    reports = h.reports()
+    assert all(r.people is None and r.person_error is None for r in reports)
+
+
+def test_a_model_that_will_not_load_is_a_person_error_logged_once_and_motion_carries_on(
+    h: Harness, caplog: pytest.LogCaptureFixture
+):
+    h.person_load_errors = ["no model at /m/person.onnx; see 'Getting a model' in the pi-agent README"]
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.vision.service"):
+        h.start()
+        h.detector.moving = True
+        h.send(encode_presence(True))
+        h.run(5.0)
+    reports = h.reports()
+    assert reports
+    assert all(
+        r.person_error == "no model at /m/person.onnx; see 'Getting a model' in the pi-agent README" for r in reports
+    )
+    assert all(r.people is None for r in reports)
+    assert any(r.moving for r in reports)
+    assert h.persons == []
+    warnings = [r for r in caplog.records if "Person detection is not working" in r.message]
+    assert len(warnings) == 1
+    assert "using motion only" in warnings[0].message
+
+
+def test_the_load_is_tried_again_on_the_next_connection(h: Harness):
+    h.person_load_errors = ["no model at /m/person.onnx; see 'Getting a model' in the pi-agent README"]
+    h.start()
+    h.run(1.5)
+    assert h.reports()[-1].person_error is not None
+    assert h.agent is not None
+    h.agent.close()
+    h.tick(0.1)
+    h.run(CONNECT_RETRY_S + 0.5, dt=0.1)
+    h.send(encode_settings(SETTINGS) + encode_enabled(True))
+    h.run(1.5)
+    assert len(h.persons) == 1
+    assert h.reports()[-1].person_error is None
+
+
+def test_a_load_that_raises_something_else_is_still_a_person_error(h: Harness):
+    def explode(settings: CameraSettings) -> FakePerson:
+        raise RuntimeError("weird")
+
+    h.service._person_factory = explode  # type: ignore[assignment]
+    h.start()
+    h.run(1.5)
+    assert h.reports()[-1].person_error == "RuntimeError: weird"
+
+
+def test_a_run_that_raises_is_a_person_error_logged_once_and_the_detector_stops(
+    h: Harness, caplog: pytest.LogCaptureFixture
+):
+    h.person_raises = True
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.vision.service"):
+        h.start()
+        h.detector.moving = True
+        h.run(10.0)
+    assert len(h.person.calls) == 1
+    reports = h.reports()
+    assert reports[-1].person_error == "the model failed to run: boom"
+    assert reports[-1].people is None
+    assert reports[-1].moving
+    assert len([r for r in caplog.records if "Person detection is not working" in r.message]) == 1
+
+
+def test_a_switched_off_camera_reports_no_person_error(h: Harness):
+    h.person_load_errors = ["no model at /m/person.onnx; see 'Getting a model' in the pi-agent README"]
+    h.start(enabled=False)
+    h.run(2.5)
+    assert all(r == VisionReport(healthy=True, enabled=False) for r in h.reports())
+    h.send(encode_enabled(True))
+    h.run(1.5)
+    assert h.reports()[-1].person_error is not None
+
+
+def test_new_person_settings_load_the_detector_again_and_the_same_ones_do_not(h: Harness):
+    h.start()
+    assert len(h.persons) == 1
+    h.send(encode_settings(replace(SETTINGS, dark_luma=30.0)))  # not a person setting
+    h.run(0.2)
+    assert len(h.persons) == 1
+    h.send(encode_settings(replace(SETTINGS, person=CameraPerson(size=416, min_confidence=0.6))))
+    h.run(0.2)
+    assert len(h.persons) == 2
+
+
+def test_the_cap_holds_the_detector_back_whatever_asks(h: Harness):
+    h.start(replace(SETTINGS, person=CameraPerson(active_interval_s=0.5, still_interval_s=1.0, max_per_minute=4)))
+    h.detector.moving = True
+    h.run(30.0)
+    assert len(h.person.calls) == 4
+
+
+def test_a_report_with_a_count_never_carries_a_frame(h: Harness):
+    h.person_result = PersonResult(1, 0.9, 0.5)
+    h.start()
+    h.detector.moving = True
+    h.run(2.5)
+    lines = h.lines()
+    assert any(json.loads(line)["people"] == 1 for line in lines)
+    assert all(len(line) < 300 and b"77" not in line for line in lines)  # 77 is the fake colour frame's value
 
 
 # --- The real detector and the loop ---
@@ -663,14 +1009,14 @@ def test_with_the_real_detector_a_moving_block_is_reported_as_moving():
     state = {"frame": 0}
 
     class Scene(FakeCamera):
-        def read_luma(self) -> Any:
+        def read_frame(self) -> Any:
             state["frame"] += 1
             frame = np.full((240, 320), 100, dtype=np.float32) + rng.normal(0, 2, (240, 320))
             frame = np.clip(frame, 0, 255).astype(np.uint8)
             if state["frame"] > 10:
                 x = 10 + (state["frame"] - 10) * 20
                 frame[80:160, x % 240 : x % 240 + 60] = 230
-            return frame
+            return FakeFrame(frame)
 
     service = VisionService(
         connect=lambda path: theirs,
@@ -678,7 +1024,7 @@ def test_with_the_real_detector_a_moving_block_is_reported_as_moving():
         clock=lambda: now[0],
         sleep=lambda s: None,
     )
-    ours.sendall(encode_settings(SETTINGS) + encode_enabled(True))
+    ours.sendall(encode_settings(replace(SETTINGS, person=CameraPerson(enabled=False))) + encode_enabled(True))
     seen: list[VisionReport] = []
     for _ in range(300):
         now[0] += FRAME_S

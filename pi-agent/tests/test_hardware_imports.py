@@ -25,6 +25,7 @@ import sys
 for name in ("yaml", "numpy", "cv2"):
     sys.modules[name] = None
 import wallcal_agent.vision
+import wallcal_agent.vision.gate
 import wallcal_agent.vision.protocol
 import wallcal_agent.camera_input
 """

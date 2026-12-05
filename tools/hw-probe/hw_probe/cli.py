@@ -24,6 +24,7 @@ PROBES: dict[str, str] = {
     "button": "hw_probe.button",
     "mmwave": "hw_probe.mmwave",
     "ld2420": "hw_probe.ld2420",
+    "presence": "hw_probe.presence",
     "light": "hw_probe.light",
     "camera": "hw_probe.camera",
 }
@@ -36,6 +37,7 @@ HELP_SUMMARIES = {
     "button": "tune the button's single, double and long press timings",
     "mmwave": "watch the mmWave presence sensor (OUT pin and, optionally, its gate energies over UART)",
     "ld2420": "read the LD2420 radar over UART: firmware, frame layouts, live distance and gate energies",
+    "presence": "run the presence inputs and fusion live, and record them to replay with wallcal-agent replay",
     "light": "log the light sensor's lux readings to choose thresholds",
     "camera": "time a USB webcam's modes, its motion detector and the person detector, optionally under render load",
 }

@@ -63,6 +63,7 @@ def test_registry_names_the_probes():
         "button": "hw_probe.button",
         "mmwave": "hw_probe.mmwave",
         "ld2420": "hw_probe.ld2420",
+        "presence": "hw_probe.presence",
         "light": "hw_probe.light",
         "camera": "hw_probe.camera",
     }

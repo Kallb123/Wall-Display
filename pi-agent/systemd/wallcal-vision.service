@@ -1,5 +1,5 @@
 [Unit]
-Description=Wall Calendar Pi camera (motion detection for presence)
+Description=Wall Calendar Pi camera (motion and person detection for presence)
 Documentation=https://github.com/kallb123/wall-display/tree/main/pi-agent
 # Started after the agent, which listens on the socket it connects to. If the agent isn't there yet it retries, so this
 # is only about a tidy start-up.
@@ -20,7 +20,9 @@ Environment=PYTHONUNBUFFERED=1
 # The camera must never slow the kiosk's browser down.
 Nice=10
 CPUQuota=60%
-MemoryMax=300M
+# 450M, not 300M: onnxruntime and the person-detection model (a few tens of MB, plus the runtime's own working memory)
+# are loaded into this process when a model is installed. Motion alone needs far less.
+MemoryMax=450M
 # No network at all: frames can't leave the Pi even if this process were taken over. Connecting to the agent's socket
 # still works, because it is a path socket on the filesystem and not a network address, and connecting to a Unix
 # socket works on a read-only mount.
@@ -46,8 +48,8 @@ LockPersonality=yes
 SystemCallArchitectures=native
 CapabilityBoundingSet=
 UMask=0077
-# MemoryDenyWriteExecute is left off on purpose: the person detector's runtime (onnxruntime, a later release) needs
-# executable memory.
+# MemoryDenyWriteExecute is left off on purpose: the person detector's runtime (onnxruntime, loaded when a model is
+# installed) needs executable memory.
 
 [Install]
 WantedBy=multi-user.target

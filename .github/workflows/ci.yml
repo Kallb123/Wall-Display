@@ -167,9 +167,11 @@ jobs:
           cache-dependency-path: pi-agent/pyproject.toml
 
       - run: pip install -e '.[dev]'
-      # For the vision service's tests, which run the motion detector on synthetic frames. On the Pi the [vision]
-      # extra brings them in (install.sh --vision). No person-detection model is downloaded.
-      - run: pip install numpy opencv-python-headless
+      # For the vision service's tests, which run the motion detector on synthetic frames, and the person detector on
+      # tiny synthetic models. On the Pi the [vision] extra brings in all but onnx (install.sh --vision); onnx is only
+      # here to build those models. No person-detection model is downloaded: the one test that runs a real model is
+      # skipped unless WALLCAL_PERSON_MODEL points at one.
+      - run: pip install numpy opencv-python-headless onnxruntime onnx
       - run: ruff check .
       - run: ruff format --check .
       # The tests include the contract tests against contracts/mqtt.json, and the install script's.

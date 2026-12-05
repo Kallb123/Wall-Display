@@ -26,7 +26,13 @@ from wallcal_agent.config import (
     parse_config,
 )
 from wallcal_agent.off_hours import OffHours
-from wallcal_agent.vision.protocol import CameraMotion, CameraSettings, decode_settings, encode_settings
+from wallcal_agent.vision.protocol import (
+    CameraMotion,
+    CameraPerson,
+    CameraSettings,
+    decode_settings,
+    encode_settings,
+)
 
 EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "config.example.yaml"
 
@@ -2415,7 +2421,117 @@ def test_a_camera_refuses_keys_that_belong_to_other_types(key: str) -> None:
     assert _refused(_camera(**{key: 1})).startswith(f"presence.inputs[0].{key}: unknown key")
 
 
-@pytest.mark.parametrize("key", ["dark_luma", "dark_lux", "motion"])
+def test_a_camera_has_the_default_person_detector_unless_it_says_otherwise() -> None:
+    item = _camera_item()
+
+    assert item.camera.person == CameraPerson()
+    assert item.camera.person.enabled is True
+    assert item.camera.person.model == "/var/lib/wallcal-agent/models/person.onnx"
+    assert (item.camera.person.model_format, item.camera.person.size, item.camera.person.runtime) == (
+        "yolov8",
+        320,
+        "onnxruntime",
+    )
+    assert (item.camera.person.min_confidence, item.camera.person.max_per_minute) == (0.45, 30)
+    assert (item.camera.person.active_interval_s, item.camera.person.still_interval_s) == (2.0, 15.0)
+    assert _camera_item(person={}).camera.person == CameraPerson()
+    assert _camera_item(person=None).camera.person == CameraPerson()
+
+
+def test_a_camera_reads_every_person_key() -> None:
+    item = _camera_item(
+        person={
+            "enabled": False,
+            "model": "/srv/models/yolox_nano.onnx",
+            "model_format": "yolox",
+            "size": 416,
+            "runtime": "opencv",
+            "min_confidence": 0.6,
+            "active_interval_s": 1,
+            "still_interval_s": 20.5,
+            "max_per_minute": 12,
+        }
+    )
+
+    assert item.camera.person == CameraPerson(
+        enabled=False,
+        model="/srv/models/yolox_nano.onnx",
+        model_format="yolox",
+        size=416,
+        runtime="opencv",
+        min_confidence=0.6,
+        active_interval_s=1,
+        still_interval_s=20.5,
+        max_per_minute=12,
+    )
+    assert decode_settings(encode_settings(item.camera)) == item.camera
+
+
+def test_a_camera_with_a_person_block_still_encodes_with_the_rest_of_its_settings() -> None:
+    item = _camera_item(motion={"fps": 4}, person={"size": 256})
+
+    assert decode_settings(encode_settings(item.camera)) == item.camera
+    assert item.camera.motion.fps == 4 and item.camera.person.size == 256
+
+
+@pytest.mark.parametrize(
+    ("person", "message"),
+    [
+        ({"enabled": "yes"}, "person.enabled: must be true or false"),
+        ({"enabled": 1}, "person.enabled: must be true or false"),
+        ({"model": 5}, "person.model: must be text"),
+        ({"model": "person.onnx"}, "person.model: must be the absolute path of a model file"),
+        ({"model": "/var/lib/wallcal-agent/models/"}, "person.model: must be the absolute path of a model file"),
+        ({"model": "/" + "m" * 256}, "person.model: must be the absolute path of a model file"),
+        ({"model": "/a\nb.onnx"}, "person.model: must be the absolute path of a model file"),
+        ({"model_format": "yolov5"}, "person.model_format: must be one of yolov8, yolox"),
+        ({"model_format": 8}, "person.model_format: must be text"),
+        ({"runtime": "tflite"}, "person.runtime: must be one of onnxruntime, opencv"),
+        ({"size": 100}, "person.size: must be a multiple of 32 pixels, 128 to 640"),
+        ({"size": 330}, "person.size: must be a multiple of 32 pixels, 128 to 640"),
+        ({"size": 672}, "person.size: must be a multiple of 32 pixels, 128 to 640"),
+        ({"size": 320.0}, "person.size: must be a multiple of 32 pixels, 128 to 640"),
+        ({"size": True}, "person.size: must be a multiple of 32 pixels, 128 to 640"),
+        ({"min_confidence": 0.04}, "person.min_confidence: must be a score, 0.05 to 0.99"),
+        ({"min_confidence": 1}, "person.min_confidence: must be a score, 0.05 to 0.99"),
+        ({"min_confidence": "high"}, "person.min_confidence: must be a score, 0.05 to 0.99"),
+        ({"min_confidence": float("nan")}, "person.min_confidence: must be a score, 0.05 to 0.99"),
+        ({"active_interval_s": 0.4}, "person.active_interval_s: must be a number of seconds, 0.5 to 60"),
+        ({"active_interval_s": 61}, "person.active_interval_s: must be a number of seconds, 0.5 to 60"),
+        ({"still_interval_s": 0.9}, "person.still_interval_s: must be a number of seconds, 1 to 600"),
+        ({"still_interval_s": 601}, "person.still_interval_s: must be a number of seconds, 1 to 600"),
+        (
+            {"active_interval_s": 10, "still_interval_s": 5},
+            "person.active_interval_s: must not be more than still_interval_s (5)",
+        ),
+        ({"max_per_minute": 0}, "person.max_per_minute: must be a whole number of runs, 1 to 600"),
+        ({"max_per_minute": 601}, "person.max_per_minute: must be a whole number of runs, 1 to 600"),
+        ({"max_per_minute": 2.5}, "person.max_per_minute: must be a whole number of runs, 1 to 600"),
+        ({"max_per_minute": True}, "person.max_per_minute: must be a whole number of runs, 1 to 600"),
+        ({"speed": 1}, "person.speed: unknown key (allowed here: enabled, model, "),
+    ],
+)
+def test_each_person_setting_is_checked_and_the_error_names_its_key(person: dict[str, Any], message: str) -> None:
+    assert _refused(_camera(person=person)).startswith("presence.inputs[0]." + message)
+
+
+def test_the_person_block_must_be_a_mapping() -> None:
+    assert _refused(_camera(person=5)) == "presence.inputs[0].person: must be a mapping of settings"
+    assert _refused(_camera(person=["yolov8"])) == "presence.inputs[0].person: must be a mapping of settings"
+
+
+def test_the_person_settings_are_checked_even_when_person_detection_is_off() -> None:
+    assert _refused(_camera(person={"enabled": False, "size": 100})).startswith("presence.inputs[0].person.size:")
+    assert _camera_item(person={"enabled": False}).camera.person.enabled is False
+
+
+def test_the_person_model_is_not_looked_for_by_the_agent() -> None:
+    # The service reads it, in its sandbox; the agent has no business with the file, and a config can be checked
+    # on a machine that has no model.
+    assert _camera_item(person={"model": "/nonexistent/person.onnx"}).camera.person.model == "/nonexistent/person.onnx"
+
+
+@pytest.mark.parametrize("key", ["dark_luma", "dark_lux", "motion", "person"])
 def test_other_input_types_refuse_the_camera_keys(key: str) -> None:
     data = _with_inputs({"id": "radar", "type": "ld2420_uart", key: 1})
 

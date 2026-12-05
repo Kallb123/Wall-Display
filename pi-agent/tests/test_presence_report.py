@@ -9,7 +9,9 @@ from wallcal_agent.presence_report import (
     DistanceReporter,
     Due,
     InputReporter,
+    PeopleReporter,
     PresenceReporter,
+    camera_people,
     detail_key,
     distance_known,
     nearest_distance,
@@ -37,6 +39,17 @@ def radar(
 
 def pin(*, id: str = "pin", present: bool | None = None, ghosts: int = 0) -> InputSnapshot:
     return InputSnapshot(id, "gpio", present, True, False, False, ghosts, None, None, None, True)
+
+
+def camera(
+    people: int | None = None,
+    *,
+    id: str = "camera",
+    present: bool | None = None,
+    healthy: bool = True,
+    seen: bool = True,
+) -> InputSnapshot:
+    return InputSnapshot(id, "camera", present, healthy, False, False, 0, None, people, 0.0, seen)
 
 
 # nearest_distance and distance_known
@@ -426,3 +439,127 @@ def test_a_run_with_real_fusion_snapshots() -> None:
     assert reporter.due(shot, 1.0) == Due(
         inputs=(("radar", True), ("pin", None)), distance=DistanceReport(1.0), detail=True
     )
+
+
+# camera_people
+
+
+def test_the_cameras_people_are_what_its_snapshot_says() -> None:
+    assert camera_people(snap(pin(), camera(2))) == 2
+    assert camera_people(snap(camera(0))) == 0
+
+
+def test_a_camera_with_no_count_or_no_camera_has_no_people() -> None:
+    assert camera_people(snap(camera(None))) is None
+    assert camera_people(snap(pin(), radar(2.0))) is None
+    assert camera_people(snap()) is None
+
+
+# PeopleReporter
+
+
+def test_no_count_is_never_due() -> None:
+    reporter = PeopleReporter()
+    assert reporter.next_due(None, 5.0) is None
+    assert reporter.due(None, 5.0) is False
+    reporter.mark_published(2, 5.0)
+    assert reporter.due(None, 50.0) is False
+
+
+def test_the_first_count_is_due_at_once_and_zero_is_a_count() -> None:
+    assert PeopleReporter().next_due(2, 5.0) == 5.0
+    assert PeopleReporter().due(0, 5.0) is True
+
+
+def test_a_count_is_due_when_it_differs_from_the_one_published_and_not_otherwise() -> None:
+    reporter = PeopleReporter()
+    reporter.mark_published(1, 10.0)
+    assert reporter.next_due(1, 20.0) is None
+    assert reporter.due(2, 20.0) is True
+    assert reporter.due(0, 20.0) is True
+
+
+def test_a_change_inside_the_second_waits_for_the_second_to_be_up_and_is_published_with_the_count_then() -> None:
+    reporter = PeopleReporter()
+    reporter.mark_published(1, 10.0)
+    assert reporter.next_due(2, 10.25) == 11.0
+    assert reporter.due(2, 10.999) is False
+    assert reporter.due(2, 11.0) is True
+    # By 11.0 it is back to one: nothing to publish.
+    assert reporter.next_due(1, 11.0) is None
+
+
+def test_a_reset_makes_the_current_count_due_again_within_the_rate_limit() -> None:
+    reporter = PeopleReporter()
+    reporter.mark_published(1, 10.0)
+    reporter.reset()
+    assert reporter.next_due(1, 10.2) == 11.0
+    assert reporter.due(1, 12.0) is True
+
+
+# PresenceReporter, with a camera that counts people
+
+
+def test_people_are_reported_only_when_asked_for() -> None:
+    shot = snap(camera(2))
+    assert PresenceReporter(0.1, report_inputs=False, report_distance=False).due(shot, 5.0).people is None
+    assert (
+        PresenceReporter(0.1, report_inputs=False, report_distance=False, report_people=True).due(shot, 5.0).people == 2
+    )
+
+
+def test_nothing_about_people_is_due_until_the_camera_has_counted() -> None:
+    reporter = PresenceReporter(0.1, report_inputs=False, report_distance=False, report_people=True)
+    reporter.mark_detail(snap(camera(None)), 0.0)
+    assert reporter.due(snap(camera(None)), 0.5).people is None
+    assert not reporter.due(snap(camera(None)), 0.5)
+    assert reporter.due(snap(camera(0)), 0.5).people == 0
+    assert reporter.due(snap(camera(0)), 0.5)
+
+
+def test_a_count_that_goes_unknown_publishes_nothing_and_leaves_the_last_one_standing() -> None:
+    reporter = PresenceReporter(0.1, report_inputs=False, report_distance=False, report_people=True)
+    reporter.mark_people(2, 10.0)
+    assert reporter.due(snap(camera(None)), 20.0).people is None
+    # And it is not published again when it comes back to the same number.
+    assert reporter.due(snap(camera(2)), 21.0).people is None
+    assert reporter.due(snap(camera(1)), 21.0).people == 1
+
+
+def test_a_published_count_is_not_due_again_and_a_changed_one_is_limited_to_one_a_second() -> None:
+    reporter = PresenceReporter(0.1, report_inputs=False, report_distance=False, report_people=True)
+    reporter.mark_people(1, 10.0)
+    assert reporter.due(snap(camera(1)), 10.5).people is None
+    assert reporter.due(snap(camera(2)), 10.5).people is None
+    assert reporter.due(snap(camera(2)), 11.0).people == 2
+
+
+def test_a_connect_makes_the_count_due_again() -> None:
+    reporter = PresenceReporter(0.1, report_inputs=False, report_distance=False, report_people=True)
+    shot = snap(camera(1))
+    reporter.mark_people(1, 10.0)
+    reporter.mark_detail(shot, 10.0)
+    assert reporter.due(shot, 10.2).people is None
+    reporter.reset()
+    assert reporter.due(shot, 10.2).people is None
+    assert reporter.due(shot, 11.0).people == 1
+    assert reporter.due(shot, 11.0).detail is True
+
+
+def test_a_due_with_only_a_count_is_due() -> None:
+    assert Due(people=0)
+    assert not Due()
+
+
+def test_next_due_includes_the_people_count() -> None:
+    reporter = PresenceReporter(0.1, report_inputs=False, report_distance=False, report_people=True)
+    shot = snap(camera(1))
+    reporter.mark_people(1, 10.0)
+    reporter.mark_detail(shot, 10.0)
+    assert reporter.next_due(shot, 10.1) == 40.0
+    assert reporter.next_due(snap(camera(2)), 10.1) == 11.0
+    assert reporter.next_due(snap(camera(2)), 12.0) == 12.0
+
+
+def test_a_change_of_the_people_alone_does_not_make_the_detail_due() -> None:
+    assert detail_key(snap(camera(1, present=True))) == detail_key(snap(camera(3, present=True)))

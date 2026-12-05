@@ -13,6 +13,8 @@ from wallcal_agent.vision.capture import (  # noqa: E402
     FIRST_FRAME_TRIES,
     Camera,
     CameraError,
+    Frame,
+    bgr_of,
     luma_of,
     open_camera,
     video_capture,
@@ -260,3 +262,96 @@ def test_camera_class_is_constructible_directly():
     capture = FakeCapture()
     camera = Camera(capture, "YUYV", 320, 240, raw_yuyv=True)
     assert camera.describe() == "YUYV 320x240"
+
+
+# --- One retrieve, luma and colour ---
+
+
+def test_read_frame_gives_the_luma_and_a_colour_picture_from_the_same_retrieve():
+    capture = FakeCapture()
+    retrieves = []
+    real = capture.retrieve
+
+    def counting() -> tuple[bool, Any]:
+        retrieves.append(1)
+        return real()
+
+    capture.retrieve = counting  # type: ignore[method-assign]
+    camera = open_camera("/dev/video0", opener(capture))
+    retrieves.clear()
+    frame = camera.read_frame()
+    assert frame is not None
+    assert (frame.luma == 100).all()
+    bgr = frame.bgr()
+    assert bgr.shape == (240, 320, 3)
+    assert bgr.dtype == np.uint8
+    assert frame.bgr() is bgr  # worked out once
+    assert len(retrieves) == 1
+
+
+def test_the_colour_picture_is_not_made_until_asked_for(monkeypatch: pytest.MonkeyPatch):
+    calls = []
+    monkeypatch.setattr(cv2, "cvtColor", lambda *args: calls.append(args))
+    yuyv = np.zeros((4, 6, 2), dtype=np.uint8)
+    frame = Frame(yuyv, 6, 4, raw_yuyv=True)
+    assert frame.luma.shape == (4, 6)
+    assert calls == []
+
+
+def test_raw_yuyv_is_converted_with_the_yuyv_code_so_grey_stays_grey_and_colour_is_not_swapped():
+    yuyv = np.zeros((4, 6, 2), dtype=np.uint8)
+    yuyv[:, :, 0] = 100
+    yuyv[:, :, 1] = 128  # no colour
+    bgr = bgr_of(yuyv, 6, 4, raw_yuyv=True)
+    assert bgr.shape == (4, 6, 3)
+    assert np.abs(bgr.astype(int) - 100).max() <= 3  # OpenCV treats Y as limited range, so a shade darker
+    # A red-ish pixel pair: high V (the second chroma byte of each pair) and low U makes red the largest channel.
+    yuyv[:, 0::2, 1] = 90  # U
+    yuyv[:, 1::2, 1] = 240  # V
+    red = bgr_of(yuyv, 6, 4, raw_yuyv=True)
+    assert (red[:, :, 2] > red[:, :, 1]).all()
+    assert (red[:, :, 2] > red[:, :, 0]).all()
+
+
+def test_a_raw_buffer_handed_back_flat_gives_a_colour_picture_too():
+    camera = open_camera("/dev/video0", opener(FakeCapture(flat=True)))
+    frame = camera.read_frame()
+    assert frame is not None
+    assert frame.bgr().shape == (240, 320, 3)
+
+
+def test_an_mjpg_frame_is_already_bgr_and_is_passed_through():
+    camera = open_camera("/dev/video0", opener(FakeCapture(formats=("MJPG",)), FakeCapture(formats=("MJPG",))))
+    frame = camera.read_frame()
+    assert frame is not None
+    bgr = frame.bgr()
+    assert bgr.shape == (240, 320, 3)
+    assert (bgr == 60).all()
+
+
+def test_bgr_of_variants():
+    grey = np.full((4, 6), 90, dtype=np.uint8)
+    assert bgr_of(grey, 6, 4, raw_yuyv=False).shape == (4, 6, 3)
+    assert bgr_of(grey[:, :, None], 6, 4, raw_yuyv=False).shape == (4, 6, 3)
+    bgra = np.full((4, 6, 4), 90, dtype=np.uint8)
+    assert bgr_of(bgra, 6, 4, raw_yuyv=False).shape == (4, 6, 3)
+    with pytest.raises(ValueError):
+        bgr_of(np.zeros((4, 6, 5), dtype=np.uint8), 6, 4, raw_yuyv=False)
+    with pytest.raises(ValueError):
+        bgr_of(np.zeros((3, 3), dtype=np.uint8), 6, 4, raw_yuyv=True)
+
+
+def test_a_frame_that_is_not_a_picture_is_refused_at_once():
+    with pytest.raises(ValueError):
+        Frame(np.zeros((4, 6, 5), dtype=np.uint8), 6, 4, raw_yuyv=False)
+
+
+def test_read_frame_is_none_when_closed_or_unreadable():
+    capture = FakeCapture()
+    camera = open_camera("/dev/video0", opener(capture))
+    camera.close()
+    assert camera.read_frame() is None
+    broken = Camera(FakeCapture(), "MJPG", 320, 240, raw_yuyv=False)
+    broken._capture.retrieve = lambda: (True, np.zeros((2, 2, 5), dtype=np.uint8))  # type: ignore[union-attr, method-assign]
+    assert broken.read_frame() is None
+    assert broken.read_luma() is None

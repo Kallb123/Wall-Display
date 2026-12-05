@@ -41,18 +41,21 @@ as its own user in a sandbox and reads the camera, and the input is the agent's 
 The service sends numbers (whether it can see, how much moved), never a frame, and the input turns them into evidence
 for the fusion, on its own thread. Motion alone is weak evidence, and a camera that can't see is blind, not empty. The
 input is also told each light sensor reading (`note_lux`, from the light worker), so that a dark room counts as blind
-sooner than the camera's own brightness shows it.
+sooner than the camera's own brightness shows it, and the fused presence each time it changes (`note_presence`, and the
+current one at the start), which the service's person detector uses to decide when to look. With person detection on the
+camera also counts people: the count goes to `pi/presence/people`, and is in the detail under the camera.
 
 The same worker also says more about presence (presence_report.py decides when, and this module only publishes what
 it is told is due). With several inputs each one's own state goes to `pi/presence/<id>`, retained, as soon as it
 changes. With an LD2420 the distance to the nearest person goes to `pi/presence/distance` when it moves enough, at most
-once a second. `pi/presence/detail` has everything in one JSON (the fused answer, its reason and every input's state
-and health), when anything but a distance changes, at most once a second, and at least every 30 seconds. The detail
-and the distance are not retained, so nothing is saved while the broker is away: a connect makes whatever is current
-due again, and the worker publishes it. The worker's wait includes these reporters' deadlines, but only while
-connected (they would be due at once, for ever, with nobody to tell). The LD2420 reports ten times a second and a
-distance change does not move the fusion's deadline, so a reading wakes the worker only when it makes something due
-sooner than the worker is sleeping for.
+once a second, and a camera with person detection on has its count of people go to `pi/presence/people` when it
+changes, at most once a second and never empty. `pi/presence/detail` has everything in one JSON (the fused answer, its
+reason and every input's state and health), when anything but a distance changes, at most once a second, and at least
+every 30 seconds. The detail, the distance and the people count are not retained, so nothing is saved while the broker
+is away: a connect makes whatever is current due again, and the worker publishes it. The worker's wait includes these
+reporters' deadlines, but only while connected (they would be due at once, for ever, with nobody to tell). The LD2420
+reports ten times a second and a distance change does not move the fusion's deadline, so a reading wakes the worker only
+when it makes something due sooner than the worker is sleeping for.
 
 The light sensor is read, not watched, so its worker thread (a fourth) simply reads it every `light.sample_ms`. A
 reading is a measurement, not a state: a stale one replayed to a late subscriber is worse than none, so it is never
@@ -185,6 +188,12 @@ class Agent:
         self._camera_lock = threading.Lock()
         # The inputs that take the switch (the camera's `set_switch`), found when presence starts.
         self._switch_listeners: list[Any] = []
+        # The inputs that are told the fused presence (the camera's `note_presence`), found when presence starts.
+        self._presence_listeners: list[Any] = []
+        # A camera input with person detection on: only then is there a people count to publish and a sensor for it.
+        self._people_configured = config.sensors.presence and any(
+            item.type == "camera" and item.camera.person.enabled for item in config.presence.inputs
+        )
 
         # The panel. `_screen_cond` guards everything in this block, and wakes the worker thread when there is
         # something for it to do. The worker is what runs the screen commands; tests turn it off (`screen_worker`)
@@ -393,6 +402,7 @@ class Agent:
             presence_inputs=[item.id for item in inputs] if sensors.presence and len(inputs) > 1 else (),
             presence_distance=sensors.presence and any(item.type in DISTANCE_TYPES for item in inputs),
             camera=self._camera_configured,
+            people=self._people_configured,
         )
         for message in messages:
             client.publish(message.topic, message.payload, qos=1, retain=True)
@@ -863,6 +873,7 @@ class Agent:
             distance_report_m=settings.distance_report_m,
             report_inputs=len(configured) > 1,
             report_distance=any(item.type in DISTANCE_TYPES for item in configured),
+            report_people=self._people_configured,
         )
         with self._presence_cond:
             self._presence_fusion = fusion
@@ -879,6 +890,12 @@ class Agent:
             switch = getattr(source, "set_switch", None)
             if callable(switch):
                 switch(self._camera_on)
+            # The same for the fused presence, which is what it has so far (nothing, unless this is a restart).
+            noter = getattr(source, "note_presence", None)
+            if callable(noter):
+                with self._presence_cond:
+                    present = self._presence_state
+                noter(present)
             try:
                 source.start(lambda evidence, input_id=item.id: self._on_presence_evidence(input_id, evidence))
             except PresenceError as error:
@@ -907,6 +924,7 @@ class Agent:
         self._presence_inputs = opened
         self._lux_listeners = [source for _, source in opened if callable(getattr(source, "note_lux", None))]
         self._switch_listeners = [source for _, source in opened if callable(getattr(source, "set_switch", None))]
+        self._presence_listeners = [source for _, source in opened if callable(getattr(source, "note_presence", None))]
         self._mqtt_inputs = {item.id: source for item, source in opened if isinstance(source, MqttPresenceInput)}
         if len(opened) > 1:
             joined = {"any": "any of", "confirm": "confirm with", "score": "score of"}[fusion.mode]
@@ -1008,6 +1026,7 @@ class Agent:
         if changed is None:
             self._publish_presence_reports(now)
             return
+        self._note_presence(changed)
         words = "someone is there" if changed else "nobody"
         if len(fusion.input_ids) > 1 and reason:
             logger.info("Presence: %s (%s)", words, reason)
@@ -1017,6 +1036,15 @@ class Agent:
         self._publish_presence()
         # After the presence lock is let go: the agent never holds two of its locks at once.
         self._feed_presence(changed, now)
+
+    def _note_presence(self, present: bool) -> None:
+        """Tells the inputs that use the fused presence (the camera's person detector) about a change. They only note
+        it, but they must not make the presence worker fail, whatever they do."""
+        for source in self._presence_listeners:
+            try:
+                source.note_presence(present)
+            except Exception:
+                logger.exception("A presence input failed to take the presence")
 
     def _log_stale_changes(self, before: tuple[str, ...], after: tuple[str, ...], healthy: set[str]) -> None:
         """Says when an mqtt input has gone quiet for its `stale_after_s`, and when it is heard from again.
@@ -1038,7 +1066,7 @@ class Agent:
                 logger.info("Presence input %s: heard from again", input_id)
 
     def _publish_presence_reports(self, now: float) -> None:
-        """Publishes what the reporter says is due: each input's state, the distance and the detail.
+        """Publishes what the reporter says is due: each input's state, the distance, the people count and the detail.
 
         Called after every turn of the worker and on every connect. Nothing is published while disconnected, and
         the reporter is only told about what was published, so the next call asks again for the rest. Under the
@@ -1074,6 +1102,12 @@ class Agent:
                     )
                     with self._presence_cond:
                         reporter.mark_distance(metres, now)
+                if due.people is not None:
+                    client.publish(
+                        self._topic(topics.PRESENCE_PEOPLE), topics.presence_people_payload(due.people), qos=1
+                    )
+                    with self._presence_cond:
+                        reporter.mark_people(due.people, now)
                 if due.detail:
                     client.publish(self._topic(topics.PRESENCE_DETAIL), topics.presence_detail_payload(snapshot), qos=1)
                     with self._presence_cond:

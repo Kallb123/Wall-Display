@@ -1,6 +1,7 @@
 """The camera input: `CameraEvidence`, which is pure and told the time, and `CameraInput`, the socket and its thread,
 which is played against a real Unix socket in a short directory and a client standing in for `wallcal-vision`."""
 
+import json
 import logging
 import os
 import shutil
@@ -21,10 +22,12 @@ from wallcal_agent.hardware import PresenceError
 from wallcal_agent.off_hours import OffHours
 from wallcal_agent.vision.protocol import (
     CameraMotion,
+    CameraPerson,
     CameraSettings,
     LineReader,
     VisionReport,
     decode_enabled,
+    decode_presence,
     decode_settings,
     encode_report,
 )
@@ -32,8 +35,38 @@ from wallcal_agent.vision.protocol import (
 # --- CameraEvidence ---
 
 
-def report(*, moving: bool = False, blind: bool = False, healthy: bool = True, motion: float = 0.0) -> VisionReport:
-    return VisionReport(healthy=healthy, blind=blind, motion=motion, moving=moving, luma=90.0)
+def report(
+    *,
+    moving: bool = False,
+    blind: bool = False,
+    healthy: bool = True,
+    motion: float = 0.0,
+    people: int | None = None,
+    person_conf: float | None = None,
+    largest_box: float | None = None,
+    person_error: str | None = None,
+) -> VisionReport:
+    return VisionReport(
+        healthy=healthy,
+        blind=blind,
+        motion=motion,
+        moving=moving,
+        luma=90.0,
+        people=people,
+        person_conf=person_conf,
+        largest_box=largest_box,
+        person_error=person_error,
+    )
+
+
+def seen(count: int = 1) -> VisionReport:
+    """A report with `count` people in it (a still room: nothing moves)."""
+    return report(people=count, person_conf=0.8, largest_box=0.3 if count else None)
+
+
+def nobody() -> VisionReport:
+    """A report whose latest run saw nobody: a count of 0, which is not the same as no count."""
+    return report(people=0, person_conf=0.12)
 
 
 def test_the_quiet_time_is_thirty_seconds() -> None:
@@ -170,6 +203,159 @@ def test_reset_forgets_everything_but_the_light() -> None:
     assert camera.report(report(), 1.0).present is None
 
 
+# --- CameraEvidence with the person detector ---
+
+PERSON = CameraPerson()
+
+
+def test_a_person_seen_is_a_yes_that_is_not_motion_only_with_the_count_and_the_confidence() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+
+    assert camera.report(
+        report(moving=True, motion=0.12, people=2, person_conf=0.81, largest_box=0.4), 10.0
+    ) == Evidence(present=True, confidence=0.81, healthy=True, people=2, motion=0.12, at=10.0, motion_only=False)
+
+
+def test_a_person_seen_by_a_still_room_is_a_yes_too_and_a_confirmer() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+
+    evidence = camera.report(seen(), 10.0)
+
+    assert (evidence.present, evidence.confidence, evidence.people, evidence.motion_only) == (True, 0.8, 1, False)
+
+
+def test_a_still_reader_is_held_by_a_check_every_fifteen_seconds_and_is_a_no_thirty_seconds_after_the_last() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+    # Nothing ever moves. The service looks every 15 s and repeats its latest count in every report; the looks at 0, 15,
+    # 30 and 45 found the reader, so the reports count them up to 59.9.
+    for at in (0.0, 1.0, 14.9, 15.0, 29.9, 30.0, 44.9, 45.0, 59.0):
+        evidence = camera.report(seen(), at)
+        assert (evidence.present, evidence.motion_only, evidence.people) == (True, False, 1), at
+    # The look at 60 found nobody. The last report to count someone was at 59, so it is still a (person) yes until
+    # 30 s after that, carrying the count it has now, and then a no.
+    for at in (60.0, 88.9):
+        evidence = camera.report(nobody(), at)
+        assert (evidence.present, evidence.confidence, evidence.motion_only, evidence.people) == (True, 0.8, False, 0)
+    for at in (89.0, 90.0, 300.0):
+        evidence = camera.report(nobody(), at)
+        assert (evidence.present, evidence.confidence, evidence.people) == (False, 1.0, 0), at
+
+
+def test_one_look_that_misses_a_still_reader_does_not_make_the_camera_say_nobody() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+    camera.report(seen(), 0.0)
+
+    # The look at 15 misses them, the one at 30 finds them again: a yes all the way through, never motion only.
+    for at, sent in ((15.0, nobody()), (29.9, nobody()), (30.0, seen()), (59.9, nobody())):
+        evidence = camera.report(sent, at)
+        assert (evidence.present, evidence.motion_only) == (True, False), at
+    assert camera.report(nobody(), 60.0).present is False
+
+
+def test_a_count_that_has_expired_still_holds_for_the_quiet_time_after_it() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+    camera.report(seen(), 100.0)
+
+    # No count at all (the service stopped looking and let it expire) is not a person seen, but not a no either yet.
+    evidence = camera.report(report(), 120.0)
+    assert (evidence.present, evidence.motion_only, evidence.people) == (True, False, None)
+    assert camera.report(report(), 129.9).present is True
+    assert camera.report(report(), 130.0).present is False
+
+
+def test_blindness_forgets_the_last_person_seen() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+    camera.report(seen(), 100.0)
+    assert camera.report(report(blind=True), 101.0).present is None
+
+    # Lit again with nobody counted: not a yes from the person seen before the dark.
+    assert camera.report(nobody(), 102.0).present is None
+
+
+def test_no_person_and_no_motion_for_twice_the_still_interval_is_a_no() -> None:
+    camera = CameraEvidence(dark_lux=3, person=CameraPerson(still_interval_s=20.0))
+    camera.report(report(moving=True, motion=0.1, people=0, person_conf=0.2), 100.0)
+
+    for at in (101.0, 120.0, 139.9):
+        evidence = camera.report(nobody(), at)
+        assert (evidence.present, evidence.confidence, evidence.motion_only, evidence.people) == (True, 0.4, True, 0), (
+            at
+        )
+    for at in (140.0, 141.0, 500.0):
+        evidence = camera.report(nobody(), at)
+        assert (evidence.present, evidence.confidence, evidence.motion_only, evidence.people) == (
+            False,
+            1.0,
+            False,
+            0,
+        ), at
+
+
+def test_a_new_connection_with_the_detector_waits_twice_the_still_interval_before_a_no() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+
+    assert camera.report(report(), 5.0).present is None
+    assert camera.report(report(), 34.9).present is None
+    assert camera.report(report(), 35.0).present is False
+
+
+def test_a_person_error_falls_back_to_motion_alone_with_the_quiet_time() -> None:
+    camera = CameraEvidence(dark_lux=3, person=CameraPerson(still_interval_s=60.0))
+    broken = report(person_error="no model at /var/lib/wallcal-agent/models/person.onnx")
+    camera.report(report(moving=True, person_error=broken.person_error), 0.0)
+
+    assert camera.report(broken, 29.9).present is True
+    evidence = camera.report(broken, 30.0)
+    assert (evidence.present, evidence.people) == (False, None)
+    # Working again, it is twice the (long) still interval, so a camera that had just given up is not given up on: the
+    # motion at 40 holds it until 40 + 120.
+    camera.report(report(moving=True), 40.0)
+    assert camera.report(report(people=0, person_conf=0.1), 159.9).present is True
+    assert camera.report(report(people=0, person_conf=0.1), 160.0).present is False
+
+
+def test_with_person_detection_off_the_quiet_time_is_what_motion_alone_has() -> None:
+    camera = CameraEvidence(dark_lux=3, person=CameraPerson(enabled=False, still_interval_s=60.0))
+    camera.report(report(moving=True), 0.0)
+
+    assert camera.report(report(), 29.9).present is True
+    assert camera.report(report(), 30.0).present is False
+
+
+def test_with_no_person_settings_the_quiet_time_is_the_default() -> None:
+    camera = CameraEvidence(dark_lux=3)
+    camera.report(report(moving=True), 0.0)
+
+    assert camera.report(report(), 29.9).present is True
+    assert camera.report(report(), 30.0).present is False
+
+
+def test_the_count_is_carried_on_every_evidence_from_a_camera_that_can_see() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+
+    # A new connection that has not counted yet: no count, whatever the evidence says.
+    assert camera.report(report(), 0.0).people is None
+    assert camera.report(report(moving=True), 1.0).people is None
+    assert camera.report(nobody(), 2.0).people == 0
+    assert camera.report(report(moving=True, people=0, person_conf=0.3), 3.0).people == 0
+    assert camera.report(report(people=3, person_conf=0.7, largest_box=0.2), 4.0).people == 3
+    assert camera.report(report(people=0, person_conf=0.3), 40.0).people == 0
+
+
+def test_blind_off_and_unhealthy_evidence_carries_no_count() -> None:
+    camera = CameraEvidence(dark_lux=3, person=PERSON)
+
+    assert camera.report(report(blind=True), 1.0).people is None
+    assert camera.report(report(healthy=False), 2.0).people is None
+    assert camera.report(off_report(), 3.0).people is None
+    assert camera.unhealthy(4.0).people is None
+    assert camera.off(5.0).people is None
+    camera.report(seen(), 6.0)
+    assert camera.note_lux(0.5, 7.0) == Evidence(
+        present=None, confidence=0.0, healthy=True, at=7.0, blind=True, motion=0.0
+    )
+
+
 # --- CameraInput, against a real socket ---
 
 SETTINGS = CameraSettings(device="/dev/video2", dark_lux=4.0, motion=CameraMotion(fps=4.0, idle_fps=1.0))
@@ -199,29 +385,50 @@ class Evidences:
 
 
 class Service:
-    """Stands in for wallcal-vision: connects, reads the settings line and then the enabled line, and sends lines."""
+    """Stands in for wallcal-vision: connects, reads the settings, enabled and presence lines, and sends lines.
+
+    Each kind of line is read in its own order, so a test that only cares about the enabled messages is not troubled by
+    the presence messages that come with them, and the other way round."""
 
     def __init__(self, path: str) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(5.0)
         self.sock.connect(path)
         self._reader = LineReader()
-        self._lines: list[bytes] = []
+        self._lines: dict[str, list[bytes]] = {"settings": [], "enabled": [], "presence": []}
 
-    def line(self) -> bytes:
-        while not self._lines:
+    def line(self, kind: str) -> bytes:
+        while not self._lines[kind]:
             data = self.sock.recv(4096)
             assert data, "the agent closed the connection"
-            self._lines += self._reader.feed(data)
-        return self._lines.pop(0)
+            for line in self._reader.feed(data):
+                self._lines[json.loads(line)["type"]].append(line)
+        return self._lines[kind].pop(0)
 
     def settings(self) -> CameraSettings:
-        return decode_settings(self.line())
+        return decode_settings(self.line("settings"))
 
     def enabled(self) -> bool:
-        """The next line, which must be an enabled message: the one after the settings on a new connection, or the one
-        sent when the answer changes."""
-        return decode_enabled(self.line()).enabled
+        """The next enabled message: the one after the settings on a new connection, or the one sent when the answer
+        changes."""
+        return decode_enabled(self.line("enabled")).enabled
+
+    def presence(self) -> bool | None:
+        """The next presence message: the one after the enabled message on a new connection, or the one sent when the
+        fused presence changes."""
+        return decode_presence(self.line("presence")).present
+
+    def nothing_more(self, kind: str, wait: float = 0.15) -> bool:
+        """Whether no more lines of `kind` arrive in `wait` seconds (it waits a little, as the tests that send nothing
+        always do)."""
+        self.sock.settimeout(wait)
+        try:
+            self.line(kind)
+        except TimeoutError:
+            return True
+        finally:
+            self.sock.settimeout(5.0)
+        return False
 
     def send(self, data: VisionReport | bytes) -> None:
         self.sock.sendall(encode_report(data) if isinstance(data, VisionReport) else data)
@@ -553,7 +760,7 @@ def test_a_missing_group_is_not_a_problem(sock_dir: str, caplog: pytest.LogCaptu
 
 def test_the_settings_in_use_are_the_ones_sent(make_input: Callable[..., tuple[CameraInput, Evidences]]) -> None:
     # replace() keeps this honest: a CameraSettings field added later must be in the line too.
-    assert decode_settings(Service(make_input()[0].socket_path).line()) == replace(SETTINGS)
+    assert Service(make_input()[0].socket_path).settings() == replace(SETTINGS)
 
 
 # --- The switch and the off hours ---
@@ -797,3 +1004,181 @@ def test_set_switch_never_blocks_and_can_be_called_from_another_thread(
 
     assert not thread.is_alive()
     assert service.enabled() is False
+
+
+# --- CameraInput and the vision service's person detector ---
+
+
+def test_the_fused_presence_is_sent_with_the_settings_and_enabled_when_the_service_connects(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    camera.note_presence(True)
+    service = Service(camera.socket_path)
+
+    assert service.settings() == SETTINGS
+    assert service.enabled() is True
+    assert service.presence() is True
+
+
+def test_a_service_that_connects_before_there_is_a_fused_presence_is_told_it_is_unknown(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+
+    assert service.presence() is None
+
+
+def test_a_change_of_the_fused_presence_is_sent_and_the_same_one_again_is_not(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    assert service.presence() is None
+
+    camera.note_presence(True)
+    camera.note_presence(True)
+    assert service.presence() is True
+    assert service.nothing_more("presence")
+    camera.note_presence(False)
+    assert service.presence() is False
+    camera.note_presence(None)
+    assert service.presence() is None
+    assert service.nothing_more("presence")
+
+
+def test_note_presence_never_blocks_and_can_be_called_from_another_thread(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    service.presence()
+
+    thread = threading.Thread(target=camera.note_presence, args=(True,))
+    thread.start()
+    thread.join(timeout=1.0)
+
+    assert not thread.is_alive()
+    assert service.presence() is True
+
+
+def test_note_presence_before_the_start_is_what_the_input_starts_with(sock_dir: str) -> None:
+    camera = CameraInput(
+        "camera", SETTINGS, time.monotonic, os.path.join(sock_dir, "v.sock"), "no-such-group-wallcal", poll=0.02
+    )
+    camera.note_presence(False)
+    camera.start(Evidences())
+    try:
+        service = Service(camera.socket_path)
+        service.settings()
+        assert service.presence() is False
+    finally:
+        camera.stop()
+
+
+def test_a_service_that_comes_back_is_told_the_presence_as_it_is_then(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    camera.note_presence(True)
+    assert service.presence() is None
+    assert service.presence() is True
+    service.hang_up()
+    evidences.wait_for(1)
+    camera.note_presence(False)
+
+    again = Service(camera.socket_path)
+    again.settings()
+    assert again.enabled() is True
+    assert again.presence() is False
+    assert again.nothing_more("presence")
+
+
+def test_the_presence_and_the_enabled_message_can_change_together(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    service.enabled()
+    service.presence()
+
+    camera.set_switch(False)
+    camera.note_presence(True)
+
+    assert service.enabled() is False
+    assert service.presence() is True
+
+
+def test_the_people_a_report_counts_are_on_the_evidence(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+
+    service.send(seen(2))
+    service.send(nobody())
+    service.send(report(moving=True))
+
+    people, none, unknown = evidences.wait_for(3)
+    assert (people.present, people.people, people.motion_only, people.confidence) == (True, 2, False, 0.8)
+    assert (none.people, unknown.people) == (0, None)
+
+
+def test_a_person_error_is_one_warning_and_working_again_is_one_line(
+    make_input: Callable[..., tuple[CameraInput, Evidences]], caplog: pytest.LogCaptureFixture
+) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    broken = report(moving=True, person_error="no model at /var/lib/wallcal-agent/models/person.onnx")
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.camera_input"):
+        service.send(broken)
+        service.send(broken)
+        service.send(report(person_error="the model won't load: bad file"))
+        service.send(broken)
+        # Not counted yet (no error, no count): it is not working again until it has counted.
+        service.send(report())
+        service.send(nobody())
+        service.send(nobody())
+        evidences.wait_for(7)
+
+    messages = [(r.levelno, r.getMessage()) for r in caplog.records]
+    no_model = (
+        "Camera input camera: person detection is not working: no model at /var/lib/wallcal-agent/models/person.onnx; "
+        "using motion only"
+    )
+    assert messages == [
+        (logging.WARNING, no_model),
+        (
+            logging.WARNING,
+            "Camera input camera: person detection is not working: the model won't load: bad file; using motion only",
+        ),
+        (logging.WARNING, no_model),
+        (logging.INFO, "Camera input camera: person detection is working again"),
+    ]
+    # Motion carried on through it.
+    assert evidences.items[0].present is True and evidences.items[0].motion_only is True
+
+
+def test_a_camera_that_never_had_a_person_error_says_nothing_about_person_detection(
+    make_input: Callable[..., tuple[CameraInput, Evidences]], caplog: pytest.LogCaptureFixture
+) -> None:
+    camera, evidences = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.camera_input"):
+        service.send(nobody())
+        service.send(seen())
+        evidences.wait_for(2)
+
+    assert [r.getMessage() for r in caplog.records] == []

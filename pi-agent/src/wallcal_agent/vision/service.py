@@ -1,16 +1,31 @@
-"""`wallcal-vision`: watches the webcam for motion and tells the agent over a Unix socket.
+"""`wallcal-vision`: watches the webcam for motion and people and tells the agent over a Unix socket.
 
 This is the separate, sandboxed process of docs/presence-sensing-plan.md section 4.2. The agent listens on the socket
 and this service connects (see `protocol.py` for the messages). The agent sends the camera's settings as soon as the
 service connects, and then says whether the camera may run (the camera switch and the off hours). Only when it has both,
 and the answer is yes, does the service open the camera, look at it a few times a second and report what it sees:
-healthy, blind (too dark to see) or moving, as a line on change and otherwise once a second. A frame never leaves this
-process: it is reduced to a few numbers by the motion detector, and nothing else is logged, written or sent.
+healthy, blind (too dark to see) or moving, and how many people it can see, as a line on change and otherwise once a
+second. A frame never leaves this process: it is reduced to a few numbers by the motion detector and the person
+detector, and nothing else is logged, written or sent.
 
 Off is the default, and it is the privacy point: a new connection starts switched off, so no camera device is opened
 until the agent has said `enabled: true` on it, and the moment it says `false` the device is closed (a webcam's
 activity light goes off). While switched off the service keeps reporting once a second, `healthy` and not `enabled`,
 with no numbers, so the agent can tell "switched off" from a stuck service.
+
+**Person detection** (docs/presence-sensing-plan.md section 4.4) is the model that says whether what moved was a person.
+It is loaded when the settings arrive, if `person.enabled` (a new connection loads it afresh, which is also how a model
+that was missing gets another try). It is expensive, so the `DetectorGate` in `gate.py` decides after each processed
+frame whether it runs on this one: at once when motion starts, now and then while motion goes on, every
+`still_interval_s` while the agent's fused presence (the **presence** message) says someone is there and nothing moves,
+never when it says nobody is or doesn't know, and never more than `max_per_minute` times a minute. The colour picture
+the model needs is converted from the frame only for those runs. The result is kept and goes in the report as `people`,
+`person_conf` and `largest_box` while it is current: it expires when it is older than twice `still_interval_s`, and is
+forgotten when the camera closes, goes blind or is switched off. A report goes out at once when `people` changes.
+
+If person detection can't work (no model file, no onnxruntime, a model whose shapes don't fit the format and size, or a
+run that raised) the report carries `person_error` instead, the reason is logged once as a warning, and motion carries
+on as before. The detector then stays off until the next connection, when it is loaded again.
 
 The service holds no state worth keeping, so every failure has the same answer, which is to close what is broken and
 start again:
@@ -44,11 +59,13 @@ from collections.abc import Callable, Sequence
 from types import FrameType
 from typing import TYPE_CHECKING, Any, Protocol
 
+from .gate import DetectorGate
 from .protocol import (
     REPORT_INTERVAL_S,
     SOCKET_PATH,
     CameraSettings,
     Enabled,
+    FusedPresence,
     LineReader,
     ProtocolError,
     VisionReport,
@@ -57,7 +74,8 @@ from .protocol import (
 )
 
 if TYPE_CHECKING:
-    from .capture import Camera
+    from .capture import Camera, Frame
+    from .detector import PersonResult
     from .motion import MotionResult
 
 logger = logging.getLogger(__name__)
@@ -94,9 +112,15 @@ class Detector(Protocol):
     def process(self, gray: Any, at: float) -> "MotionResult": ...
 
 
+class PersonDetector(Protocol):
+    def detect(self, frame_bgr: Any) -> "PersonResult": ...
+
+
 ConnectFunction = Callable[[str], Connection]
 OpenCameraFunction = Callable[[str], "Camera"]
 DetectorFactory = Callable[[CameraSettings], Detector]
+# Opens the person detector for a camera's settings. Raises an exception, with a short text, when it can't.
+PersonDetectorFactory = Callable[[CameraSettings], PersonDetector]
 
 
 def connect_unix(path: str) -> Connection:
@@ -122,6 +146,23 @@ def _detector(settings: CameraSettings) -> Detector:
     return MotionDetector(motion_settings(settings))
 
 
+def _person_detector(settings: CameraSettings) -> PersonDetector:
+    from .detector import open_person_detector
+
+    return open_person_detector(settings)
+
+
+def _error_text(error: Exception) -> str:
+    """Why person detection failed, short, for the report and the log. A `ModelError`'s text is already for people."""
+    try:
+        from .detector import ModelError
+    except ImportError:
+        return f"{type(error).__name__}: {error}"
+    if isinstance(error, ModelError):
+        return str(error)
+    return f"{type(error).__name__}: {error}"
+
+
 class VisionService:
     """Connects to the agent, runs the camera and the motion detector, and reports. One thread, no real waiting inside
     `step`, except for the camera's own wait for its next frame."""
@@ -133,6 +174,7 @@ class VisionService:
         connect: ConnectFunction = connect_unix,
         open_camera: OpenCameraFunction = _open_camera,
         detector_factory: DetectorFactory = _detector,
+        person_detector_factory: PersonDetectorFactory = _person_detector,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -140,6 +182,7 @@ class VisionService:
         self._connect = connect
         self._open_camera = open_camera
         self._detector_factory = detector_factory
+        self._person_factory = person_detector_factory
         self._clock = clock
         self._sleep = sleep
         self._stopping = False
@@ -164,7 +207,15 @@ class VisionService:
         self._last_active = 0.0
         self._result: MotionResult | None = None
 
-        self._last_sent: tuple[bool, bool, bool, bool] | None = None
+        self._presence: bool | None = None  # the agent's fused presence, as last told on this connection
+        self._person: PersonDetector | None = None  # None: off, failed to load, or failed to run
+        self._person_gate: DetectorGate | None = None
+        self._person_result: PersonResult | None = None
+        self._person_at = 0.0
+        self._person_error: str | None = None
+        self._person_note: str | None = None  # the last person_error logged, so each is logged once
+
+        self._last_sent: tuple[bool, bool, bool, bool, int | None] | None = None
         self._last_sent_at = 0.0
 
     # --- Running ---
@@ -229,6 +280,7 @@ class VisionService:
         self._connect_note = None
         self._connected_at = now
         self._enabled = False
+        self._presence = None
         self._next_open = 0.0
         self._reader = LineReader()
         self._outbox.clear()
@@ -251,6 +303,8 @@ class VisionService:
         self._result = None
         self._error = None
         self._open_note = None
+        self._presence = None
+        self._unload_person()
         self._outbox.clear()
         self._next_connect = (self._clock() if now is None else now) + CONNECT_RETRY_S
 
@@ -273,6 +327,8 @@ class VisionService:
                 message = decode_from_agent(line)
                 if isinstance(message, Enabled):
                     self._apply_enabled(message.enabled, now)
+                elif isinstance(message, FusedPresence):
+                    self._presence = message.present
                 else:
                     self._apply_settings(message, now)
         except ProtocolError as error:
@@ -288,6 +344,8 @@ class VisionService:
         self._detector = self._detector_factory(settings)
         self._result = None
         self._last_active = now
+        if previous is None or previous.person != settings.person or previous.motion.mask != settings.motion.mask:
+            self._load_person(settings)
         if previous is None:
             logger.info("Got the camera's settings: %s", settings.device)
         else:
@@ -312,6 +370,65 @@ class VisionService:
         self._open_note = None
         self._failures = 0
 
+    # --- The person detector ---
+
+    def _unload_person(self) -> None:
+        self._person = None
+        self._person_gate = None
+        self._person_error = None
+        self._person_note = None
+        self._forget_person()
+
+    def _forget_person(self) -> None:
+        """Drops the latest person result and starts the gate afresh: the camera can't see (closed, blind, off), or is
+        new, so what it saw before no longer says anything."""
+        self._person_result = None
+        if self._person_gate is not None:
+            self._person_gate.reset()
+
+    def _load_person(self, settings: CameraSettings) -> None:
+        """Loads the person detector for these settings if it is switched on, and notes why if it can't be."""
+        self._unload_person()
+        person = settings.person
+        self._person_gate = DetectorGate(person.active_interval_s, person.still_interval_s, person.max_per_minute)
+        if not person.enabled:
+            return
+        try:
+            self._person = self._person_factory(settings)
+        except Exception as error:
+            self._person_failed(_error_text(error))
+            return
+        logger.info(
+            "Person detector ready: %s %s at %d (%s)", person.model_format, person.model, person.size, person.runtime
+        )
+
+    def _person_failed(self, text: str) -> None:
+        """Person detection can't work: said once as a warning, shown in the report, and the detector is let go."""
+        self._person = None
+        self._person_result = None
+        self._person_error = text
+        if text != self._person_note:
+            self._person_note = text
+            logger.warning("Person detection is not working: %s; using motion only", text)
+
+    def _look_for_people(self, frame: "Frame", result: "MotionResult", now: float) -> None:
+        """Runs the person detector on this frame if the gate says it is time. Blind frames never reach the gate."""
+        if self._person is None or self._person_gate is None:
+            return
+        if result.blind:
+            self._forget_person()
+            return
+        if not self._person_gate.take(now, moving=result.moving, present=self._presence):
+            return
+        try:
+            found = self._person.detect(frame.bgr())
+        except Exception as error:
+            self._person_failed(_error_text(error))
+            return
+        self._person_result = found
+        self._person_at = now
+        self._person_gate.saw(found.people)
+
     def _send(self, line: bytes) -> bool:
         """Queues a line and writes as much as the socket takes. False if the connection broke."""
         assert self._connection is not None
@@ -333,6 +450,7 @@ class VisionService:
 
     def _close_camera(self, reason: str | None = None) -> None:
         camera, self._camera = self._camera, None
+        self._forget_person()
         if camera is not None:
             camera.close()
             logger.info("Camera closed: %s", reason) if reason else logger.info("Camera closed")
@@ -351,13 +469,14 @@ class VisionService:
         self._last_good = now
         if now < self._next_process:
             return 0.0
-        gray = camera.read_luma()
-        if gray is None:
+        frame = camera.read_frame()
+        if frame is None:
             self._failures += 1
             return self._check_failures(now, 0.0)
         self._failures = 0
-        result = self._detector.process(gray, now)
+        result = self._detector.process(frame.luma, now)
         self._result = result
+        self._look_for_people(frame, result, now)
         motion = self._settings.motion
         if result.moving or result.motion > motion.min_area:
             self._last_active = now
@@ -378,6 +497,7 @@ class VisionService:
             logger.warning("Camera %s: %s", self._settings.device if self._settings else "", error)
         self._error = error
         self._result = None
+        self._forget_person()
         self._next_open = now + OPEN_RETRY_S
 
     def _try_open(self, now: float) -> float:
@@ -397,11 +517,20 @@ class VisionService:
         self._next_process = now
         self._last_active = now
         self._result = None
+        self._forget_person()
         self._detector = self._detector_factory(self._settings)
         logger.info("Camera %s opened: %s", self._settings.device, camera.describe())
         return 0.0
 
     # --- Reporting ---
+
+    def _current_person(self, now: float) -> "PersonResult | None":
+        """The latest person result while it is current: older than twice `still_interval_s` it has expired."""
+        if self._person_result is None or self._settings is None:
+            return None
+        if now - self._person_at > 2 * self._settings.person.still_interval_s:
+            return None
+        return self._person_result
 
     def _report(self, now: float) -> None:
         enabled = self._enabled
@@ -410,7 +539,8 @@ class VisionService:
         result = self._result if self._camera is not None else None
         blind = result.blind if result is not None else False
         moving = result.moving if result is not None else False
-        state = (healthy, enabled, blind, moving)
+        person = self._current_person(now) if result is not None and not blind else None
+        state = (healthy, enabled, blind, moving, None if person is None else person.people)
         if state == self._last_sent and now - self._last_sent_at < REPORT_INTERVAL_S:
             return
         report = VisionReport(
@@ -421,6 +551,13 @@ class VisionService:
             moving=moving,
             luma=min(max(result.luma, 0.0), 255.0) if result is not None else None,
             error=None if healthy else (self._error or "the camera is not open yet"),
+            people=None if person is None else person.people,
+            person_conf=None if person is None else min(max(person.confidence, 0.0), 1.0),
+            largest_box=None
+            if person is None or person.largest_box is None
+            else min(max(person.largest_box, 0.0), 1.0),
+            # Switched off, there is nothing to say: the report carries no numbers and no complaints.
+            person_error=self._person_error if enabled else None,
         )
         if self._send(encode_report(report)):
             self._last_sent = state
@@ -430,8 +567,8 @@ class VisionService:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wallcal-vision",
-        description="The Wall Display's camera service: watches a webcam for motion and tells the agent over a Unix "
-        "socket. The agent sends it the camera's settings. No frame is ever logged, written or sent.",
+        description="The Wall Display's camera service: watches a webcam for motion and people and tells the agent "
+        "over a Unix socket. The agent sends it the camera's settings. No frame is ever logged, written or sent.",
     )
     parser.add_argument(
         "--socket",

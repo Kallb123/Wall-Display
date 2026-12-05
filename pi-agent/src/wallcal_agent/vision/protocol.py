@@ -3,33 +3,48 @@
 Pure and standard library only, because the agent imports it and the agent must not need numpy or OpenCV. It imports
 nothing from `config` either (so no PyYAML), like the other modules the `hw-probe` sensor probes load.
 
-The agent listens on `SOCKET_PATH` and the service connects. Three messages exist:
+The agent listens on `SOCKET_PATH` and the service connects. Four messages exist:
 
 - **settings**, agent to service, sent as soon as the service connects (and only then):
-  `{"type": "settings", "version": 1, "device": "/dev/video0", "dark_luma": 25, "dark_lux": 3, "motion": {"fps": 5,
+  `{"type": "settings", "version": 3, "device": "/dev/video0", "dark_luma": 25, "dark_lux": 3, "motion": {"fps": 5,
   "idle_fps": 2, "learn_rate": 0.05, "min_area": 0.005, "min_frames": 2, "light_jump": 0.2, "mask": [[[0.7, 0], [1,
-  0], [1, 0.45]]]}}`. The camera's whole config, checked by the agent's config loader. The service doesn't read the
-  agent's config file (it holds the MQTT password); it opens no camera until it has these.
+  0], [1, 0.45]]]}, "person": {"enabled": true, "model": "/var/lib/wallcal-agent/models/person.onnx",
+  "model_format": "yolov8", "size": 320, "runtime": "onnxruntime", "min_confidence": 0.45, "active_interval_s": 2,
+  "still_interval_s": 15, "max_per_minute": 30}}`. The camera's whole config, checked by the agent's config loader.
+  The service doesn't read the agent's config file (it holds the MQTT password); it opens no camera until it has these.
 - **enabled**, agent to service, sent straight after the settings and again whenever it changes:
   `{"type": "enabled", "enabled": false}`. Whether the camera may run: the camera switch (`pi/camera/set`) and the
   camera's `off_hours`, as the agent works them out. While it is false the service keeps the camera device **closed**
   (so a webcam with an activity light shows it is off), and it opens nothing on a new connection until it has been told
   `true`: off is the default.
-- **report**, service to agent, when `healthy`, `blind` or `moving` changes, and otherwise once a second
+- **presence**, agent to service, sent straight after the enabled message and again whenever it changes:
+  `{"type": "presence", "present": true}`. The agent's fused presence (`pi/presence`), null before there is one. The
+  person detector's gate uses it: with presence on and nothing moving, the detector looks every `still_interval_s` to
+  see whether someone is still there; with presence off and nothing moving it never runs.
+- **report**, service to agent, when `healthy`, `blind`, `moving` or `people` changes, and otherwise once a second
   (`REPORT_INTERVAL_S`), so silence means the service is stuck: `{"type": "report", "healthy": true, "enabled": true,
-  "blind": false, "motion": 0.0812, "moving": true, "luma": 87.2, "error": null}`. Numbers only: a report never carries
-  a frame or any part of one. `error` is a short text saying why the camera isn't healthy (for the agent's log), else
-  null. `enabled` is false while the camera is closed because it was switched off; the service is then healthy (it is
-  doing what it was told), and blind, moving, motion, luma and error are false, 0, null and null. It is also sent when
+  "blind": false, "motion": 0.0812, "moving": true, "luma": 87.2, "error": null, "people": 1, "person_conf": 0.81,
+  "largest_box": 0.34, "person_error": null}`. Numbers only: a report never carries a frame or any part of one.
+  `error` is a short text saying why the camera isn't healthy (for the agent's log), else null. `enabled` is false
+  while the camera is closed because it was switched off; the service is then healthy (it is doing what it was told),
+  and blind, moving, motion, luma, error and the person fields are false, 0, null, null and null. It is also sent when
   `healthy`, `enabled`, `blind` or `moving` changes.
+
+  The person fields are the person detector's (see `VisionReport`): `people` is how many people its latest run saw,
+  null while it has no current answer (person detection is off or not working, it hasn't run since the camera could
+  see, or its latest run is older than twice `still_interval_s`); `person_conf` is the best person score of that run
+  (it may be below `min_confidence` when `people` is 0), null with `people`; `largest_box` is the height of the biggest
+  person found as a share of the frame (a rough "how close"), null unless `people` is 1 or more; and `person_error`
+  says why person detection is not working (no model at the path, the model's shapes are wrong, no runtime), else
+  null, and `people` is then null. Motion keeps working when person detection doesn't.
 
 A line longer than `MAX_LINE_BYTES` is an error, and so is one that isn't a known message with sound values. Each side
 treats a bad line as a broken peer: it is logged and the connection is closed.
 
-Later PRs add to this: P.9 the person detector's numbers in the report and the fused presence for its gate. A decoder
-ignores keys it doesn't know in a report (and a report without `enabled` is enabled), so a newer service can talk to an
-older agent; what the agent sends is checked strictly, because both ends are always installed together. Version 2 added
-the enabled message.
+A decoder ignores keys it doesn't know in a report (and a report without `enabled` is enabled, one without the person
+fields has them null), so a newer service can talk to an older agent; what the agent sends is checked strictly, because
+both ends are always installed together. Version 2 added the enabled message, and version 3 the person settings, the
+presence message and the person fields of the report.
 """
 
 import json
@@ -41,7 +56,7 @@ from typing import Any
 SOCKET_PATH = "/run/wallcal-agent/vision.sock"
 # The group the socket is given, so the service (running as its own user, in this group) may connect and nobody else.
 SOCKET_GROUP = "wallcal-vision"
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 # Settings with a full mask are the longest message, a few kilobytes at most.
 MAX_LINE_BYTES = 65536
 # The service reports at least this often.
@@ -62,6 +77,19 @@ LIGHT_JUMP_RANGE = (0.01, 10.0)
 MAX_MASK_POLYGONS = 16
 MAX_POLYGON_POINTS = 64
 MAX_DEVICE_LENGTH = 256
+# The person detector's limits. The model's square input is a multiple of 32 (the YOLO strides are 8, 16 and 32).
+PERSON_FORMATS = ("yolov8", "yolox")
+PERSON_RUNTIMES = ("onnxruntime", "opencv")
+PERSON_SIZE_RANGE = (128, 640)
+PERSON_SIZE_STEP = 32
+MIN_CONFIDENCE_RANGE = (0.05, 0.99)
+ACTIVE_INTERVAL_RANGE = (0.5, 60.0)
+STILL_INTERVAL_RANGE = (1.0, 600.0)
+MAX_PER_MINUTE_RANGE = (1, 600)
+MAX_MODEL_PATH_LENGTH = 256
+DEFAULT_MODEL_PATH = "/var/lib/wallcal-agent/models/person.onnx"
+# The most people a report may count. Far more than a room holds; it only bounds a bad value.
+MAX_PEOPLE = 100
 
 # A polygon to ignore, as (x, y) points in fractions of the frame, (0, 0) at the top left. At least three points.
 Polygon = tuple[tuple[float, float], ...]
@@ -90,6 +118,30 @@ class CameraMotion:
 
 
 @dataclass(frozen=True)
+class CameraPerson:
+    """How the person detector runs (presence-sensing-plan section 4.4). The defaults are the plan's."""
+
+    # False: motion only. The detector is never loaded.
+    enabled: bool = True
+    # The ONNX model file. Not shipped: the user downloads or exports one (see the README).
+    model: str = DEFAULT_MODEL_PATH
+    # The layout of the model's output: one of PERSON_FORMATS.
+    model_format: str = "yolov8"
+    # The model's square input, in pixels: a multiple of 32 within PERSON_SIZE_RANGE.
+    size: int = 320
+    # What runs the model: one of PERSON_RUNTIMES.
+    runtime: str = "onnxruntime"
+    # A person counts at or above this score, after non-maximum suppression.
+    min_confidence: float = 0.45
+    # While something moves and no person has been seen, the detector looks this often. Seconds.
+    active_interval_s: float = 2.0
+    # With presence on and nothing moving, it looks this often to see whether someone is still there. Seconds.
+    still_interval_s: float = 15.0
+    # The most runs in any 60 seconds, whatever else asks.
+    max_per_minute: int = 30
+
+
+@dataclass(frozen=True)
 class CameraSettings:
     """A camera input's settings, as the agent's config gives them and the service receives them."""
 
@@ -100,6 +152,7 @@ class CameraSettings:
     # With the light sensor on, the agent also counts the camera blind below this many lux. The service ignores it.
     dark_lux: float = 3.0
     motion: CameraMotion = field(default_factory=CameraMotion)
+    person: CameraPerson = field(default_factory=CameraPerson)
 
 
 @dataclass(frozen=True)
@@ -121,6 +174,16 @@ class VisionReport:
     luma: float | None = None
     # Why it isn't healthy, short, for the agent's log.
     error: str | None = None
+    # How many people the person detector's latest current run saw. None: no current answer (off, not working, not
+    # run since the camera could see, or the run is older than twice `still_interval_s`).
+    people: int | None = None
+    # The best person score in that run, 0 to 1, even when it is below `min_confidence`. None with `people`.
+    person_conf: float | None = None
+    # The height of the largest person found, as a share of the frame, 0 to 1. None unless `people` is 1 or more.
+    largest_box: float | None = None
+    # Why person detection isn't working (no model, wrong shapes, no runtime), short, for the agent's log. `people` is
+    # None with it.
+    person_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -128,6 +191,13 @@ class Enabled:
     """The enabled message: whether the camera may run at all."""
 
     enabled: bool
+
+
+@dataclass(frozen=True)
+class FusedPresence:
+    """The presence message: the agent's fused presence, None before there is one."""
+
+    present: bool | None
 
 
 # --- Encoding ---
@@ -144,6 +214,7 @@ def encode_settings(settings: CameraSettings) -> bytes:
     """One line, newline included. Raises ProtocolError if the settings are out of range (see `check_settings`)."""
     check_settings(settings)
     motion = settings.motion
+    person = settings.person
     return _line(
         {
             "type": "settings",
@@ -160,6 +231,17 @@ def encode_settings(settings: CameraSettings) -> bytes:
                 "light_jump": motion.light_jump,
                 "mask": [[[x, y] for x, y in polygon] for polygon in motion.mask],
             },
+            "person": {
+                "enabled": person.enabled,
+                "model": person.model,
+                "model_format": person.model_format,
+                "size": person.size,
+                "runtime": person.runtime,
+                "min_confidence": person.min_confidence,
+                "active_interval_s": person.active_interval_s,
+                "still_interval_s": person.still_interval_s,
+                "max_per_minute": person.max_per_minute,
+            },
         }
     )
 
@@ -169,12 +251,20 @@ def encode_enabled(enabled: bool) -> bytes:
     return _line({"type": "enabled", "enabled": bool(enabled)})
 
 
+def encode_presence(present: bool | None) -> bytes:
+    """One line, newline included: the presence message."""
+    return _line({"type": "presence", "present": None if present is None else bool(present)})
+
+
+def _cut(text: str | None) -> str | None:
+    if text is not None and len(text) > MAX_ERROR_LENGTH:
+        return text[: MAX_ERROR_LENGTH - 3] + "..."
+    return text
+
+
 def encode_report(report: VisionReport) -> bytes:
     """One line, newline included. Raises ProtocolError for values out of range."""
     _check_report(report)
-    error = report.error
-    if error is not None and len(error) > MAX_ERROR_LENGTH:
-        error = error[: MAX_ERROR_LENGTH - 3] + "..."
     return _line(
         {
             "type": "report",
@@ -184,7 +274,11 @@ def encode_report(report: VisionReport) -> bytes:
             "motion": round(report.motion, 4),
             "moving": report.moving,
             "luma": None if report.luma is None else round(report.luma, 1),
-            "error": error,
+            "error": _cut(report.error),
+            "people": report.people,
+            "person_conf": None if report.person_conf is None else round(report.person_conf, 3),
+            "largest_box": None if report.largest_box is None else round(report.largest_box, 3),
+            "person_error": _cut(report.person_error),
         }
     )
 
@@ -229,6 +323,38 @@ def check_settings(settings: CameraSettings) -> None:
         raise ProtocolError(f"motion.mask must have at most {MAX_MASK_POLYGONS} polygons")
     for index, polygon in enumerate(motion.mask):
         check_polygon(polygon, f"motion.mask[{index}]")
+    check_person(settings.person)
+
+
+def check_model_path(path: str, name: str = "person.model") -> None:
+    """Raises ProtocolError unless `path` is an absolute path, not a directory, of at most MAX_MODEL_PATH_LENGTH."""
+    if (
+        not path.startswith("/")
+        or path.endswith("/")
+        or len(path) > MAX_MODEL_PATH_LENGTH
+        or any(c in path for c in "\0\n")
+    ):
+        raise ProtocolError(f"{name} must be the absolute path of a model file")
+
+
+def check_person(person: CameraPerson) -> None:
+    """Raises ProtocolError naming the first person setting out of range."""
+    check_model_path(person.model)
+    if person.model_format not in PERSON_FORMATS:
+        raise ProtocolError(f"person.model_format must be one of {', '.join(PERSON_FORMATS)}")
+    low, high = PERSON_SIZE_RANGE
+    if not low <= person.size <= high or person.size % PERSON_SIZE_STEP:
+        raise ProtocolError(f"person.size must be a multiple of {PERSON_SIZE_STEP} from {low} to {high}")
+    if person.runtime not in PERSON_RUNTIMES:
+        raise ProtocolError(f"person.runtime must be one of {', '.join(PERSON_RUNTIMES)}")
+    _check_range(person.min_confidence, MIN_CONFIDENCE_RANGE, "person.min_confidence")
+    _check_range(person.active_interval_s, ACTIVE_INTERVAL_RANGE, "person.active_interval_s")
+    _check_range(person.still_interval_s, STILL_INTERVAL_RANGE, "person.still_interval_s")
+    if person.active_interval_s > person.still_interval_s:
+        raise ProtocolError("person.active_interval_s must not be more than person.still_interval_s")
+    low, high = MAX_PER_MINUTE_RANGE
+    if not low <= person.max_per_minute <= high:
+        raise ProtocolError(f"person.max_per_minute must be {low} to {high}, got {person.max_per_minute!r}")
 
 
 def _check_report(report: VisionReport) -> None:
@@ -239,11 +365,31 @@ def _check_report(report: VisionReport) -> None:
         and report.motion == 0.0
         and report.luma is None
         and report.error is None
+        and report.people is None
+        and report.person_error is None
     ):
         raise ProtocolError("a camera that is switched off is healthy and reports nothing else")
     _check_range(report.motion, (0.0, 1.0), "motion")
     if report.luma is not None:
         _check_range(report.luma, (0.0, 255.0), "luma")
+    if report.people is None:
+        if report.person_conf is not None or report.largest_box is not None:
+            raise ProtocolError("person_conf and largest_box come only with people")
+    else:
+        if isinstance(report.people, bool) or not 0 <= report.people <= MAX_PEOPLE:
+            raise ProtocolError(f"people must be 0 to {MAX_PEOPLE}")
+        if report.person_error is not None:
+            raise ProtocolError("people is null while there is a person_error")
+        if report.person_conf is None:
+            raise ProtocolError("person_conf comes with people")
+        _check_range(report.person_conf, (0.0, 1.0), "person_conf")
+        if report.people == 0:
+            if report.largest_box is not None:
+                raise ProtocolError("largest_box is null when people is 0")
+        else:
+            if report.largest_box is None:
+                raise ProtocolError("largest_box comes with people above 0")
+            _check_range(report.largest_box, (0.0, 1.0), "largest_box")
 
 
 # --- Decoding ---
@@ -309,7 +455,7 @@ def decode_settings(line: bytes) -> CameraSettings:
         raise ProtocolError("not a settings message")
     if message.get("version") != PROTOCOL_VERSION:
         raise ProtocolError(f"protocol version {message.get('version')!r}, expected {PROTOCOL_VERSION}")
-    _keys(message, ("type", "version", "device", "dark_luma", "dark_lux", "motion"), "settings")
+    _keys(message, ("type", "version", "device", "dark_luma", "dark_lux", "motion", "person"), "settings")
     device = message.get("device")
     if not isinstance(device, str):
         raise ProtocolError("device must be text")
@@ -335,9 +481,47 @@ def decode_settings(line: bytes) -> CameraSettings:
             light_jump=_float(motion, "light_jump"),
             mask=tuple(_polygon(polygon, f"motion.mask[{index}]") for index, polygon in enumerate(mask)),
         ),
+        person=_decode_person(message.get("person")),
     )
     check_settings(settings)
     return settings
+
+
+def _decode_person(person: Any) -> CameraPerson:
+    if not isinstance(person, dict):
+        raise ProtocolError("person must be an object")
+    _keys(
+        person,
+        (
+            "enabled",
+            "model",
+            "model_format",
+            "size",
+            "runtime",
+            "min_confidence",
+            "active_interval_s",
+            "still_interval_s",
+            "max_per_minute",
+        ),
+        "person",
+    )
+    texts = {}
+    for key in ("model", "model_format", "runtime"):
+        value = person.get(key)
+        if not isinstance(value, str):
+            raise ProtocolError(f"person.{key} must be text")
+        texts[key] = value
+    return CameraPerson(
+        enabled=_bool(person, "enabled"),
+        model=texts["model"],
+        model_format=texts["model_format"],
+        size=_int(person, "size"),
+        runtime=texts["runtime"],
+        min_confidence=_float(person, "min_confidence"),
+        active_interval_s=_float(person, "active_interval_s"),
+        still_interval_s=_float(person, "still_interval_s"),
+        max_per_minute=_int(person, "max_per_minute"),
+    )
 
 
 def decode_enabled(line: bytes) -> Enabled:
@@ -349,14 +533,37 @@ def decode_enabled(line: bytes) -> Enabled:
     return Enabled(enabled=_bool(message, "enabled"))
 
 
-def decode_from_agent(line: bytes) -> CameraSettings | Enabled:
-    """Whichever of the agent's two messages the line is, or ProtocolError."""
+def decode_presence(line: bytes) -> FusedPresence:
+    """The presence message in one line, or ProtocolError. Strict, like the settings."""
+    message = _object(line)
+    if message.get("type") != "presence":
+        raise ProtocolError("not a presence message")
+    _keys(message, ("type", "present"), "presence")
+    if "present" not in message:
+        raise ProtocolError("present must be true, false or null")
+    present = message["present"]
+    if present is not None and not isinstance(present, bool):
+        raise ProtocolError("present must be true, false or null")
+    return FusedPresence(present=present)
+
+
+def decode_from_agent(line: bytes) -> CameraSettings | Enabled | FusedPresence:
+    """Whichever of the agent's three messages the line is, or ProtocolError."""
     kind = _object(line).get("type")
     if kind == "settings":
         return decode_settings(line)
     if kind == "enabled":
         return decode_enabled(line)
+    if kind == "presence":
+        return decode_presence(line)
     raise ProtocolError("not a message from the agent")
+
+
+def _optional_text(message: dict[str, Any], key: str) -> str | None:
+    value = message.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ProtocolError(f"{key} must be text or null")
+    return _cut(value)
 
 
 def decode_report(line: bytes) -> VisionReport:
@@ -365,11 +572,6 @@ def decode_report(line: bytes) -> VisionReport:
     if message.get("type") != "report":
         raise ProtocolError("not a report")
     luma = message.get("luma")
-    error = message.get("error")
-    if error is not None and not isinstance(error, str):
-        raise ProtocolError("error must be text or null")
-    if error is not None and len(error) > MAX_ERROR_LENGTH:
-        error = error[: MAX_ERROR_LENGTH - 3] + "..."
     report = VisionReport(
         healthy=_bool(message, "healthy"),
         enabled=_bool(message, "enabled", True),
@@ -377,7 +579,11 @@ def decode_report(line: bytes) -> VisionReport:
         motion=_float(message, "motion"),
         moving=_bool(message, "moving"),
         luma=None if luma is None else _float(message, "luma"),
-        error=error,
+        error=_optional_text(message, "error"),
+        people=None if message.get("people") is None else _int(message, "people"),
+        person_conf=None if message.get("person_conf") is None else _float(message, "person_conf"),
+        largest_box=None if message.get("largest_box") is None else _float(message, "largest_box"),
+        person_error=_optional_text(message, "person_error"),
     )
     _check_report(report)
     return report

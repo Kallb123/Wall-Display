@@ -135,11 +135,14 @@ presence:
 #       off: [false, "OFF"]    # optional, these are the defaults
 #       stale_after_s: 600     # optional, 1 to 86400; default none, never stale
 
-# A USB webcam as an input (type camera): motion only for now, so it can trigger an arrival and hold presence on, but
-# never confirms one. Needs the vision service: sudo ./install.sh --vision. That service gets everything below from the
-# agent and never reads this file; frames never leave it. Only one camera input is allowed. The camera is blind, which
-# means unknown and never nobody, when the picture is darker than dark_luma on average, or, with sensors.light on, when
-# the room is darker than dark_lux. Motion counts as someone being there until 30 seconds after the last of it.
+# A USB webcam as an input (type camera). Motion alone can trigger an arrival and hold presence on, but never confirms
+# one; with a person-detection model (see "Getting a model" in pi-agent/README.md; none is included) a person it sees
+# confirms and holds too. Needs the vision service: sudo ./install.sh --vision. That service gets everything below from
+# the agent and never reads this file; frames never leave it. Only one camera input is allowed. The camera is blind,
+# which means unknown and never nobody, when the picture is darker than dark_luma on average, or, with sensors.light
+# on, when the room is darker than dark_lux. Without person detection, motion counts as someone being there until 30
+# seconds after the last of it; with it, a no needs no person and no motion for twice person.still_interval_s.
+# Person detection that can't work (no model file, a model that doesn't fit) falls back to motion, with one warning.
 # presence:
 #   inputs:
 #     - id: radar
@@ -160,6 +163,16 @@ presence:
 #         mask:                  # default none; areas to ignore (a window, a TV): at most 16 polygons of 3 to 64 points,
 #                                # each an [x, y] in fractions of the picture, 0,0 at the top left
 #           - [[0.70, 0.00], [1.00, 0.00], [1.00, 0.45], [0.70, 0.45]]
+#       person:                  # all checked, even with enabled: false; unknown keys are errors
+#         enabled: true          # default true; false: motion only. With no model file it falls back to motion anyway
+#         model: /var/lib/wallcal-agent/models/person.onnx   # default; an ONNX file the wallcal-vision user can read
+#         model_format: yolov8   # default yolov8 (also YOLO11); or yolox (YOLOX-Nano, not exported with --decode_in_inference)
+#         size: 320              # default 320, 128 to 640, a multiple of 32; the model's input size (416 for the official yolox_nano.onnx)
+#         runtime: onnxruntime   # default onnxruntime; or opencv (OpenCV's own, slower)
+#         min_confidence: 0.45   # default 0.45, 0.05 to 0.99; a box scoring less than this is not a person
+#         active_interval_s: 2   # default 2, 0.5 to 60; while something moves and no person has been seen, run this often
+#         still_interval_s: 15   # default 15, 1 to 600, at least active_interval_s; how often to check on someone who is still
+#         max_per_minute: 30     # default 30, 1 to 600; the most runs in any 60 seconds, whatever else asks
 
 # The ambient light sensor (a VEML7700 or a BH1750 on the I2C bus), used when sensors.light is true. The agent publishes
 # the room's brightness in lux to pi/illuminance, and the app's auto brightness policy can dim the display with it.

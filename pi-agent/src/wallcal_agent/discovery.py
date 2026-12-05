@@ -14,7 +14,11 @@ health of every input), expiring after three of the detail's 30 s keep-alives. "
 nearest person an LD2420 sees, and goes unknown (not 0) when nobody is in a zone. "Presence <id>" is a diagnostic
 binary sensor for each input, only when there are several, with unknown for an input that has no reading, has failed
 or is blind. A "Camera" switch comes after "Presence distance", when there is a camera input: Home Assistant's way to
-turn the camera off (and back on), with the agent's own retained state, so it neither expires nor is diagnostic. An
+turn the camera off (and back on), with the agent's own retained state, so it neither expires nor is diagnostic. After
+the switch comes "People in view", a measurement sensor with how many people the camera counts, only when the camera
+input has person detection on (`people`): it has no unit, is not diagnostic, and neither expires (the count is
+published when it changes, and can stay put while someone sits still) nor goes unknown, because the agent never
+publishes an empty count. An
 input removed from the config leaves its entity behind in Home Assistant until someone deletes it there, because the
 agent no longer knows its id to clear it. Pure: no I/O. agent.py publishes these on every connect, and again when Home
 Assistant says it has restarted.
@@ -70,6 +74,7 @@ def discovery_messages(
     presence_inputs: Sequence[str] = (),
     presence_distance: bool = False,
     camera: bool = False,
+    people: bool = False,
 ) -> list[DiscoveryMessage]:
     """Every discovery message for one Pi, in a fixed order, at `<prefix>/<kind>/wallcal_pi_<id>/<object>/config`.
 
@@ -79,11 +84,12 @@ def discovery_messages(
     the least, which is what its entity's expiry is counted in.
 
     After the illuminance come "Presence detail" (present whenever `presence` is), "Presence distance" (when
-    `presence` and `presence_distance` are), "Camera" (a switch, when `presence` and `camera` are) and one "Presence
-    <id>" for each id in `presence_inputs` (the ids of the inputs, given only when there is more than one; ignored
-    without `presence`). With `presence` false the first two and the switch are empty messages as above, and so is the
-    switch without a camera input. The per-input ones are only emitted for the ids given: nothing names the ones that
-    have gone from the config.
+    `presence` and `presence_distance` are), "Camera" (a switch, when `presence` and `camera` are), "People in view" (a
+    sensor, when `presence` and `people` are: the camera input has person detection on) and one "Presence <id>" for
+    each id in `presence_inputs` (the ids of the inputs, given only when there is more than one; ignored without
+    `presence`). With `presence` false the first two, the switch and "People in view" are empty messages as above, and
+    so are the switch without a camera input and "People in view" without one that has person detection on. The
+    per-input ones are only emitted for the ids given: nothing names the ones that have gone from the config.
     """
     node = f"wallcal_pi_{display_id}"
     device = {
@@ -259,6 +265,25 @@ def discovery_messages(
                 "icon": "mdi:cctv",
             }
             if presence and camera
+            else None,
+        )
+    )
+    # How many people the camera counts. A plain measurement: `pi/presence/people` is a whole number, never empty, and
+    # not retained, so there is no expiry (it is published on a change and can stay put while someone sits still).
+    # Empty config without a camera input that has person detection on.
+    entities.append(
+        (
+            "sensor",
+            "presence_people",
+            "People in view",
+            None,
+            False,
+            {
+                "state_topic": topics.topic_for(display_id, topics.PRESENCE_PEOPLE),
+                "state_class": "measurement",
+                "icon": "mdi:account-group",
+            }
+            if presence and people
             else None,
         )
     )

@@ -24,9 +24,11 @@ dev = [
   "ruff==0.17.6",
 ]
 # The camera: only for `wallcal-vision`, installed by `install.sh --vision`. The agent never imports these.
+# onnxruntime runs the person-detection model, if you give it one; without a model the camera uses motion only.
 vision = [
   "numpy>=1.24",
   "opencv-python-headless>=4.8",
+  "onnxruntime>=1.17",
 ]
 
 [project.scripts]

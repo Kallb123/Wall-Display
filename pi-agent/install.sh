@@ -2,7 +2,7 @@
 # Installs the Wall Calendar Pi agent on a Raspberry Pi: a system user, a Python venv,
 # a config file and a systemd service. Run it with sudo on the Pi. See pi-agent/README.md.
 #
-# With --vision it also installs the camera's motion detection (wallcal-vision), a second, sandboxed service.
+# With --vision it also installs the camera's motion and person detection (wallcal-vision), a second, sandboxed service.
 #
 # Hidden test hook (not in --help): --target DIR prefixes every path with DIR and skips
 # everything that needs root or a real system (root check, apt, useradd, usermod, chown,
@@ -20,6 +20,9 @@ UNIT_FILE=/etc/systemd/system/wallcal-agent.service
 # password). The socket the agent listens on is given this group, so the agent's user joins it.
 VISION_USER=wallcal-vision
 VISION_UNIT_FILE=/etc/systemd/system/wallcal-vision.service
+# Where the person-detection model goes. No model is shipped or downloaded; this is only the folder, readable by
+# everyone so that the wallcal-vision user can read the file you put in it.
+MODELS_DIR=/var/lib/wallcal-agent/models
 # Groups that give access to the hardware: the GPIO for the button and the presence sensor's OUT pin (gpio), the
 # serial port for the presence sensor's uart source (dialout), /dev/cec* (video) for the cec screen back end, and
 # /dev/i2c-* (i2c) for the light sensor. Only those that exist are used.
@@ -42,10 +45,12 @@ The first run leaves the service stopped, because the config needs your MQTT det
 Edit the file, then start it with 'sudo systemctl restart wallcal-agent'.
 Later runs upgrade the agent, keep your config and restart the service.
 
---vision  also installs the camera's motion detection: OpenCV and numpy in the venv, a
-          wallcal-vision user and service, and the group that lets the agent talk to it.
-          Use it for a presence input of type camera. Without it nothing about the camera
-          is touched.
+--vision  also installs the camera's motion and person detection: OpenCV, numpy and
+          onnxruntime in the venv, a wallcal-vision user and service, the group that lets
+          the agent talk to it, and the folder /var/lib/wallcal-agent/models for a person
+          model (none is installed: see "Getting a model" in pi-agent/README.md). Use it
+          for a presence input of type camera. Without it nothing about the camera is
+          touched.
 EOF
 }
 
@@ -173,7 +178,7 @@ install_agent() {
   in_target && return 0
   [[ -x $VENV_DIR/bin/python ]] || python3 -m venv --system-site-packages "$VENV_DIR"
   enable_system_site_packages "$VENV_DIR/pyvenv.cfg"
-  # The [vision] extra is numpy and OpenCV, which are large, so only a camera set-up gets them.
+  # The [vision] extra is numpy, OpenCV and onnxruntime, which are large, so only a camera set-up gets them.
   if ((VISION)); then
     "$VENV_DIR/bin/pip" install --upgrade "${SRC_DIR}[vision]"
   else
@@ -208,6 +213,14 @@ install_service() {
     return 0
   fi
   run_system systemctl restart wallcal-agent
+}
+
+# The folder for the person-detection model. Nothing is put in it: the model is the user's to get (see the README),
+# and without one the camera simply uses motion alone. World-readable, because wallcal-vision is not the owner and
+# it only needs to read the file. Made as root, so the sandboxed service can't change what is in it.
+create_models_dir() {
+  step "Creating the model folder $MODELS_DIR"
+  install -d -m 0755 "$(path "$MODELS_DIR")"
 }
 
 # Restarted after the agent, which listens on the socket. The agent is restarted by install_service (except on a first
@@ -250,6 +263,12 @@ EOF
 Camera: wallcal-vision is installed and running. Add a presence input of type camera to
 the config (see the Camera section of pi-agent/README.md), then restart the agent.
 Logs: journalctl -u wallcal-vision -f
+
+The camera detects movement as it is. To count people too it needs a person-detection
+model, which is not included and not downloaded. Get one (see "Getting a model" in the
+README), then put it where the service reads it:
+  sudo install -D -m 0644 person.onnx /var/lib/wallcal-agent/models/person.onnx
+Without one, person detection says so once in the log and the camera uses movement only.
 EOF
   else
     printf '\nFor a camera as a presence input, run this again with --vision.\n'
@@ -266,7 +285,7 @@ main() {
   install_agent
   install_config
   install_service
-  if ((VISION)); then install_vision_service; fi
+  if ((VISION)); then create_models_dir; install_vision_service; fi
   print_summary
 }
 

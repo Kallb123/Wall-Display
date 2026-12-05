@@ -8,22 +8,29 @@ from typing import Any
 import pytest
 
 from wallcal_agent.vision.protocol import (
+    DEFAULT_MODEL_PATH,
     MAX_ERROR_LENGTH,
     MAX_LINE_BYTES,
+    MAX_PEOPLE,
     PROTOCOL_VERSION,
     CameraMotion,
+    CameraPerson,
     CameraSettings,
     Enabled,
+    FusedPresence,
     LineReader,
     ProtocolError,
     VisionReport,
+    check_person,
     check_polygon,
     check_settings,
     decode_enabled,
     decode_from_agent,
+    decode_presence,
     decode_report,
     decode_settings,
     encode_enabled,
+    encode_presence,
     encode_report,
     encode_settings,
 )
@@ -38,6 +45,17 @@ def full_settings() -> CameraSettings:
         dark_lux=5.0,
         motion=CameraMotion(
             fps=8.0, idle_fps=1.0, learn_rate=0.1, min_area=0.01, min_frames=3, light_jump=0.3, mask=(SQUARE, SQUARE)
+        ),
+        person=CameraPerson(
+            enabled=False,
+            model="/home/pi/models/yolox_nano.onnx",
+            model_format="yolox",
+            size=256,
+            runtime="opencv",
+            min_confidence=0.6,
+            active_interval_s=1.5,
+            still_interval_s=20.0,
+            max_per_minute=12,
         ),
     )
 
@@ -174,8 +192,8 @@ def test_overlong_lines_are_refused():
 # --- The enabled message ---
 
 
-def test_the_protocol_version_is_two():
-    assert PROTOCOL_VERSION == 2
+def test_the_protocol_version_is_three():
+    assert PROTOCOL_VERSION == 3
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -199,11 +217,13 @@ def test_decode_enabled_is_strict():
         decode_enabled(b"{nope")
 
 
-def test_decode_from_agent_tells_the_two_messages_apart():
+def test_decode_from_agent_tells_the_three_messages_apart():
     settings = full_settings()
     assert decode_from_agent(encode_settings(settings).strip()) == settings
     assert decode_from_agent(encode_enabled(False).strip()) == Enabled(False)
     assert decode_from_agent(encode_enabled(True).strip()) == Enabled(True)
+    for present in (True, False, None):
+        assert decode_from_agent(encode_presence(present).strip()) == FusedPresence(present)
 
 
 def test_decode_from_agent_refuses_anything_else():
@@ -220,6 +240,127 @@ def test_decode_from_agent_refuses_anything_else():
         decode_from_agent(line(settings_message(extra=1)))
     with pytest.raises(ProtocolError, match="enabled has unknown keys: extra"):
         decode_from_agent(line({"type": "enabled", "enabled": True, "extra": 1}))
+    with pytest.raises(ProtocolError, match="presence has unknown keys: extra"):
+        decode_from_agent(line({"type": "presence", "present": True, "extra": 1}))
+
+
+# --- The person settings ---
+
+
+def test_the_person_defaults_are_the_plans():
+    person = CameraPerson()
+    assert person.enabled is True
+    assert person.model == DEFAULT_MODEL_PATH == "/var/lib/wallcal-agent/models/person.onnx"
+    assert (person.model_format, person.size, person.runtime) == ("yolov8", 320, "onnxruntime")
+    assert person.min_confidence == 0.45
+    assert (person.active_interval_s, person.still_interval_s, person.max_per_minute) == (2.0, 15.0, 30)
+    assert CameraSettings().person == person
+
+
+def test_the_person_settings_are_encoded_in_full():
+    message = json.loads(encode_settings(full_settings()))
+    assert message["person"] == {
+        "enabled": False,
+        "model": "/home/pi/models/yolox_nano.onnx",
+        "model_format": "yolox",
+        "size": 256,
+        "runtime": "opencv",
+        "min_confidence": 0.6,
+        "active_interval_s": 1.5,
+        "still_interval_s": 20.0,
+        "max_per_minute": 12,
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"model": "models/person.onnx"}, "person.model must be the absolute path of a model file"),
+        ({"model": "/var/lib/models/"}, "person.model must be the absolute path of a model file"),
+        ({"model": "/" + "x" * 300}, "person.model must be the absolute path of a model file"),
+        ({"model": "/a\nb.onnx"}, "person.model must be the absolute path of a model file"),
+        ({"model_format": "yolov5"}, "person.model_format must be one of yolov8, yolox"),
+        ({"size": 96}, "person.size must be a multiple of 32 from 128 to 640"),
+        ({"size": 672}, "person.size must be a multiple of 32 from 128 to 640"),
+        ({"size": 300}, "person.size must be a multiple of 32 from 128 to 640"),
+        ({"runtime": "ncnn"}, "person.runtime must be one of onnxruntime, opencv"),
+        ({"min_confidence": 0.01}, "person.min_confidence must be 0.05 to 0.99"),
+        ({"min_confidence": 1.0}, "person.min_confidence must be 0.05 to 0.99"),
+        ({"active_interval_s": 0.1}, "person.active_interval_s must be 0.5 to 60"),
+        ({"still_interval_s": 0.5}, "person.still_interval_s must be 1 to 600"),
+        ({"still_interval_s": 1.0}, "person.active_interval_s must not be more than person.still_interval_s"),
+        ({"max_per_minute": 0}, "person.max_per_minute must be 1 to 600"),
+        ({"max_per_minute": 601}, "person.max_per_minute must be 1 to 600"),
+    ],
+)
+def test_check_person_names_what_is_wrong(changes: dict[str, Any], message: str):
+    bad = replace(CameraPerson(), **changes)
+    with pytest.raises(ProtocolError, match=re.escape(message)):
+        check_person(bad)
+    with pytest.raises(ProtocolError, match=re.escape(message)):
+        check_settings(CameraSettings(person=bad))
+
+
+def test_check_person_accepts_the_edges():
+    for changes in (
+        {"size": 128},
+        {"size": 640},
+        {"min_confidence": 0.05},
+        {"min_confidence": 0.99},
+        {"active_interval_s": 15.0},
+        {"max_per_minute": 1},
+        {"max_per_minute": 600},
+    ):
+        check_person(replace(CameraPerson(), **changes))
+
+
+def test_decode_settings_is_strict_about_the_person_settings():
+    good = settings_message()
+    del good["person"]
+    with pytest.raises(ProtocolError, match="person must be an object"):
+        decode_settings(line(good))
+    with pytest.raises(ProtocolError, match="person has unknown keys: extra"):
+        decode_settings(line(settings_message(person={**settings_message()["person"], "extra": 1})))
+    person = settings_message()["person"]
+    for key, bad, message in (
+        ("enabled", "yes", "enabled must be true or false"),
+        ("model", 5, "person.model must be text"),
+        ("model_format", None, "person.model_format must be text"),
+        ("runtime", ["onnxruntime"], "person.runtime must be text"),
+        ("size", 320.0, "size must be a whole number"),
+        ("size", True, "size must be a whole number"),
+        ("min_confidence", "high", "min_confidence must be a number"),
+        ("max_per_minute", 1.5, "max_per_minute must be a whole number"),
+        ("size", 100, "person.size must be a multiple of 32"),
+    ):
+        with pytest.raises(ProtocolError, match=re.escape(message)):
+            decode_settings(line(settings_message(person={**person, key: bad})))
+    missing = dict(person)
+    del missing["still_interval_s"]
+    with pytest.raises(ProtocolError, match="still_interval_s must be a number"):
+        decode_settings(line(settings_message(person=missing)))
+
+
+# --- The presence message ---
+
+
+@pytest.mark.parametrize("present", [True, False, None])
+def test_presence_round_trip(present: bool | None):
+    data = encode_presence(present)
+    assert data == json.dumps({"type": "presence", "present": present}, separators=(",", ":")).encode() + b"\n"
+    assert decode_presence(data.strip()) == FusedPresence(present)
+
+
+def test_decode_presence_is_strict():
+    with pytest.raises(ProtocolError, match="not a presence message"):
+        decode_presence(line({"type": "enabled", "enabled": True}))
+    with pytest.raises(ProtocolError, match="presence has unknown keys: extra"):
+        decode_presence(line({"type": "presence", "present": True, "extra": 1}))
+    for bad in (1, 0, "true", "ON"):
+        with pytest.raises(ProtocolError, match="present must be true, false or null"):
+            decode_presence(line({"type": "presence", "present": bad}))
+    with pytest.raises(ProtocolError, match="present must be true, false or null"):
+        decode_presence(line({"type": "presence"}))
 
 
 # --- Reports ---
@@ -231,6 +372,9 @@ def test_report_round_trip():
         VisionReport(healthy=True, blind=False, motion=0.0812, moving=True, luma=87.2),
         VisionReport(healthy=True, blind=True, luma=3.5),
         VisionReport(healthy=False, error="no camera"),
+        VisionReport(healthy=True, moving=True, luma=90.0, people=2, person_conf=0.812, largest_box=0.341),
+        VisionReport(healthy=True, luma=90.0, people=0, person_conf=0.2),
+        VisionReport(healthy=True, luma=90.0, person_error="no model at /var/lib/wallcal-agent/models/person.onnx"),
     ):
         data = encode_report(report)
         assert data.endswith(b"\n")
@@ -267,6 +411,8 @@ def test_decode_report_refuses_a_non_boolean_enabled():
         {"motion": 0.2},
         {"luma": 50.0},
         {"error": "something"},
+        {"people": 0, "person_conf": 0.1},
+        {"person_error": "no model"},
     ],
 )
 def test_a_switched_off_report_is_healthy_and_carries_nothing_else(changes: dict[str, Any]):
@@ -291,7 +437,49 @@ def test_report_numbers_are_rounded_and_carry_nothing_else():
         "moving": False,
         "luma": 87.3,
         "error": None,
+        "people": None,
+        "person_conf": None,
+        "largest_box": None,
+        "person_error": None,
     }
+    message = json.loads(
+        encode_report(VisionReport(healthy=True, luma=80.0, people=1, person_conf=0.81234, largest_box=0.33333))
+    )
+    assert (message["people"], message["person_conf"], message["largest_box"]) == (1, 0.812, 0.333)
+
+
+def test_person_errors_are_cut_to_length_on_both_ends():
+    long = "y" * 500
+    encoded = encode_report(VisionReport(healthy=True, person_error=long))
+    error = json.loads(encoded)["person_error"]
+    assert len(error) == MAX_ERROR_LENGTH
+    assert error.endswith("...")
+    message = json.loads(encoded)
+    message["person_error"] = long
+    assert decode_report(line(message)).person_error == error
+
+
+@pytest.mark.parametrize(
+    ("report", "message"),
+    [
+        (VisionReport(healthy=True, person_conf=0.5), "person_conf and largest_box come only with people"),
+        (VisionReport(healthy=True, largest_box=0.5), "person_conf and largest_box come only with people"),
+        (VisionReport(healthy=True, people=-1, person_conf=0.5), f"people must be 0 to {MAX_PEOPLE}"),
+        (VisionReport(healthy=True, people=MAX_PEOPLE + 1, person_conf=0.5, largest_box=0.5), "people must be 0"),
+        (VisionReport(healthy=True, people=1), "person_conf comes with people"),
+        (VisionReport(healthy=True, people=1, person_conf=1.5, largest_box=0.5), "person_conf must be 0 to 1"),
+        (VisionReport(healthy=True, people=0, person_conf=0.5, largest_box=0.5), "largest_box is null when people"),
+        (VisionReport(healthy=True, people=2, person_conf=0.5), "largest_box comes with people above 0"),
+        (VisionReport(healthy=True, people=1, person_conf=0.5, largest_box=2.0), "largest_box must be 0 to 1"),
+        (
+            VisionReport(healthy=True, people=0, person_conf=0.1, person_error="broken"),
+            "people is null while there is a person_error",
+        ),
+    ],
+)
+def test_person_fields_must_agree(report: VisionReport, message: str):
+    with pytest.raises(ProtocolError, match=re.escape(message)):
+        encode_report(report)
 
 
 def test_report_errors_are_cut_to_length_on_both_ends():
@@ -316,8 +504,15 @@ def test_encoding_refuses_values_out_of_range():
 
 def test_decode_report_ignores_keys_it_does_not_know():
     message = json.loads(encode_report(VisionReport(healthy=True, moving=True)))
-    message["people"] = 2
-    message["person_conf"] = 0.8
+    message["faces"] = 2
+    message["colour"] = "red"
+    assert decode_report(line(message)) == VisionReport(healthy=True, moving=True)
+
+
+def test_a_report_without_the_person_fields_has_them_null():
+    message = json.loads(encode_report(VisionReport(healthy=True, moving=True)))
+    for key in ("people", "person_conf", "largest_box", "person_error"):
+        del message[key]
     assert decode_report(line(message)) == VisionReport(healthy=True, moving=True)
 
 
@@ -337,6 +532,12 @@ def test_decode_report_refuses_bad_ones():
         decode_report(line({**good, "luma": -1}))
     with pytest.raises(ProtocolError, match="error must be text or null"):
         decode_report(line({**good, "error": 5}))
+    with pytest.raises(ProtocolError, match="person_error must be text or null"):
+        decode_report(line({**good, "person_error": 5}))
+    with pytest.raises(ProtocolError, match="people must be a whole number"):
+        decode_report(line({**good, "people": 1.5, "person_conf": 0.5, "largest_box": 0.2}))
+    with pytest.raises(ProtocolError, match="person_conf must be a number"):
+        decode_report(line({**good, "people": 1, "person_conf": "high", "largest_box": 0.2}))
     missing = dict(good)
     del missing["moving"]
     with pytest.raises(ProtocolError, match="moving must be true or false"):

@@ -1,4 +1,5 @@
-"""When the agent publishes the presence detail: `pi/presence/<id>`, `pi/presence/distance` and `pi/presence/detail`.
+"""When the agent publishes the presence detail: `pi/presence/<id>`, `pi/presence/distance`, `pi/presence/people` and
+`pi/presence/detail`.
 
 Pure, like fusion.py: no I/O, no clock of its own, no threads and no config. Every call is told the time (seconds, from
 the same monotonic clock the fusion is given), so a test can play any sequence with exact times and the agent's worker
@@ -15,9 +16,15 @@ The rules (docs/presence-sensing-plan.md section 5.4)
   `distance_report_m` from the last distance published, at most once a second (a change inside the second waits for
   the second to be up and is published with the value then). Nothing is published until an LD2420 has reported at
   least once, so a start-up is not announced as "nobody".
-* `pi/presence/detail`: published when anything except the distance changes (the fused state, `failed`, the mode, and
-  every input's present, healthy, blind and ghosts: see `detail_key`), at most once a second, and at least every
-  30 seconds so that a subscriber is never more than that out of date.
+* `pi/presence/people` (only with a camera input that has person detection on): how many people the camera counted,
+  from the camera input's latest healthy evidence. Published when it is a number (not None) that differs from the
+  last one published, at most once a second, and again after every connect. It is never published empty: nothing is
+  published until the camera has counted once, and while it has no current count (it can't see, it is switched off, or
+  its latest run is too old) the last number stands, as the distance's "no news" does. The detail has the same count
+  under the camera's entry.
+* `pi/presence/detail`: published when anything except the distance and the people count changes (the fused state,
+  `failed`, the mode, and every input's present, healthy, blind and ghosts: see `detail_key`), at most once a second,
+  and at least every 30 seconds so that a subscriber is never more than that out of date.
 * After a connect (`reset`), what is current is due again, still within the one-a-second limit, which is counted from
   the last publish whether or not it was on this connection.
 * Nothing is published while disconnected. That is the agent's rule: it does not call `mark_*` for a publish it did
@@ -25,9 +32,10 @@ The rules (docs/presence-sensing-plan.md section 5.4)
 
 The API, all on `PresenceReporter`
 
-    reporter = PresenceReporter(distance_report_m=0.1, report_inputs=True, report_distance=True)
+    reporter = PresenceReporter(distance_report_m=0.1, report_inputs=True, report_distance=True, report_people=True)
 
-`report_inputs` is True when there is more than one input, `report_distance` when any input is `ld2420_uart`.
+`report_inputs` is True when there is more than one input, `report_distance` when any input is `ld2420_uart`, and
+`report_people` (False by default) when there is a camera input with person detection on.
 
     reporter.reset()                       # on every connect (and so before the first publish)
     due = reporter.due(snapshot, now)      # what to publish right now: a `Due`
@@ -35,24 +43,26 @@ The API, all on `PresenceReporter`
 
 `Due` has `inputs`, a tuple of (input id, state) with the state True, False or None, to publish with
 `topics.presence_input_topic` and `topics.presence_input_payload`; `distance`, a `DistanceReport` (with `.metres`, None
-for nobody) to publish with `topics.presence_distance_payload`, or None when no distance is due; and `detail`, True when
-the detail is due, to publish with `topics.presence_detail_payload(snapshot)`. After each message has really been
-published, the agent says so:
+for nobody) to publish with `topics.presence_distance_payload`, or None when no distance is due; `people`, the count to
+publish with `topics.presence_people_payload`, or None when none is due; and `detail`, True when the detail is due, to
+publish with `topics.presence_detail_payload(snapshot)`. After each message has really been published, the agent says
+so:
 
     reporter.mark_input(input_id, state)
     reporter.mark_distance(metres, now)    # `metres`: what `due.distance.metres` was
+    reporter.mark_people(people, now)      # `people`: what `due.people` was
     reporter.mark_detail(snapshot, now)
 
 A message that was due but not published (the connection dropped) is simply asked for again by the next `due`.
-`next_due` is the earliest time of the three, never before `now` (it is `now` when something is due already). There
+`next_due` is the earliest time of them, never before `now` (it is `now` when something is due already). There
 is always one, because the detail has a keep-alive. The worker's wait is the earliest of that and the fusion's own
 deadline. While disconnected nothing can be published, so the agent leaves `next_due` out of its wait (it would be
 `now` for ever); a connect calls `reset` and wakes the worker. A change of the distance alone does not move the
 fusion's deadline, so on every piece of evidence the agent also compares `next_due` with the time the worker is
 sleeping until, and wakes it if it is earlier.
 
-`nearest_distance` and `distance_known` turn a snapshot into what the distance reporter works with; `due` and
-`next_due` call them, and they are public so a test or the agent can too.
+`nearest_distance`, `distance_known` and `camera_people` turn a snapshot into what the distance and people reporters
+work with; `due` and `next_due` call them, and they are public so a test or the agent can too.
 """
 
 from collections.abc import Hashable
@@ -64,6 +74,8 @@ if TYPE_CHECKING:
 
 # The input types that have a distance to report. Keyed by type, like fusion.DEFAULT_ROLES.
 DISTANCE_TYPES = ("ld2420_uart",)
+# The input types that have a people count to report.
+PEOPLE_TYPES = ("camera",)
 # The most often anything is published, seconds.
 MIN_INTERVAL = 1.0
 # The longest the detail goes without being published, so a subscriber can tell a steady room from a dead agent.
@@ -86,6 +98,16 @@ def nearest_distance(snapshot: "FusionSnapshot") -> float | None:
 def distance_known(snapshot: "FusionSnapshot") -> bool:
     """Whether any LD2420 input has reported at all yet, so that "nobody" is an answer and not just no news."""
     return any(item.type in DISTANCE_TYPES and item.has_evidence for item in snapshot.inputs)
+
+
+def camera_people(snapshot: "FusionSnapshot") -> int | None:
+    """How many people the camera counted, from its latest healthy evidence (`InputSnapshot.people` is already None for
+    an input that is not healthy). None: it has no current count, or there is no camera. There is one camera input at
+    most, so the first one with a count is the answer."""
+    for item in snapshot.inputs:
+        if item.type in PEOPLE_TYPES and item.people is not None:
+            return item.people
+    return None
 
 
 def detail_key(snapshot: "FusionSnapshot") -> Hashable:
@@ -116,10 +138,12 @@ class Due:
     # (input id, state) for each input whose state is not what was last published, in config order.
     inputs: tuple[tuple[str, bool | None], ...] = ()
     distance: DistanceReport | None = None
+    # How many people the camera counted (0 is a count), or None when no count is due.
+    people: int | None = None
     detail: bool = False
 
     def __bool__(self) -> bool:
-        return bool(self.inputs) or self.distance is not None or self.detail
+        return bool(self.inputs) or self.distance is not None or self.people is not None or self.detail
 
 
 class DistanceReporter:
@@ -164,6 +188,44 @@ class DistanceReporter:
         return at is not None and at <= now
 
     def mark_published(self, value: float | None, now: float) -> None:
+        self._sent = value
+        self._sent_valid = True
+        self._sent_at = now
+
+
+class PeopleReporter:
+    """Throttles `pi/presence/people`. See the module docstring for the rules."""
+
+    def __init__(self, min_interval: float = MIN_INTERVAL) -> None:
+        self._interval = min_interval
+        # What was last published, and whether there is such a thing (not since a reset).
+        self._sent: int | None = None
+        self._sent_valid = False
+        self._sent_at: float | None = None
+
+    def reset(self) -> None:
+        """Makes the current count due again (a connect). The last publish time stands, for the rate limit."""
+        self._sent_valid = False
+
+    def wanted(self, value: int | None) -> bool:
+        """Whether `value` is worth publishing, ignoring the rate limit. A count that is not known never is."""
+        if value is None:
+            return False
+        return not self._sent_valid or value != self._sent
+
+    def next_due(self, value: int | None, now: float) -> float | None:
+        """When to publish `value`: `now` if it can go at once, later if the rate limit says wait, else None."""
+        if not self.wanted(value):
+            return None
+        if self._sent_at is None:
+            return now
+        return max(now, self._sent_at + self._interval)
+
+    def due(self, value: int | None, now: float) -> bool:
+        at = self.next_due(value, now)
+        return at is not None and at <= now
+
+    def mark_published(self, value: int, now: float) -> None:
         self._sent = value
         self._sent_valid = True
         self._sent_at = now
@@ -223,19 +285,24 @@ class InputReporter:
 
 
 class PresenceReporter:
-    """The three throttles together, for the agent. See the module docstring."""
+    """The throttles together, for the agent. See the module docstring."""
 
-    def __init__(self, distance_report_m: float, report_inputs: bool, report_distance: bool) -> None:
+    def __init__(
+        self, distance_report_m: float, report_inputs: bool, report_distance: bool, report_people: bool = False
+    ) -> None:
         self._report_inputs = report_inputs
         self._report_distance = report_distance
+        self._report_people = report_people
         self._inputs = InputReporter()
         self._distance = DistanceReporter(distance_report_m)
+        self._people = PeopleReporter()
         self._detail = DetailReporter()
 
     def reset(self) -> None:
         """Call on every connect: everything current is due again, within the rate limits."""
         self._inputs.reset()
         self._distance.reset()
+        self._people.reset()
         self._detail.reset()
 
     def _pending_inputs(self, snapshot: "FusionSnapshot") -> tuple[tuple[str, bool | None], ...]:
@@ -250,9 +317,15 @@ class PresenceReporter:
             value = nearest_distance(snapshot)
             if self._distance.due(value, distance_known(snapshot), now):
                 distance = DistanceReport(value)
+        people = None
+        if self._report_people:
+            count = camera_people(snapshot)
+            if self._people.due(count, now):
+                people = count
         return Due(
             inputs=self._pending_inputs(snapshot),
             distance=distance,
+            people=people,
             detail=self._detail.due(detail_key(snapshot), now),
         )
 
@@ -268,6 +341,10 @@ class PresenceReporter:
             at = self._distance.next_due(nearest_distance(snapshot), distance_known(snapshot), now)
             if at is not None:
                 times.append(at)
+        if self._report_people:
+            at = self._people.next_due(camera_people(snapshot), now)
+            if at is not None:
+                times.append(at)
         return min(times)
 
     def mark_input(self, input_id: str, state: bool | None) -> None:
@@ -275,6 +352,9 @@ class PresenceReporter:
 
     def mark_distance(self, metres: float | None, now: float) -> None:
         self._distance.mark_published(metres, now)
+
+    def mark_people(self, people: int, now: float) -> None:
+        self._people.mark_published(people, now)
 
     def mark_detail(self, snapshot: "FusionSnapshot", now: float) -> None:
         self._detail.mark_published(detail_key(snapshot), now)
@@ -284,12 +364,15 @@ __all__ = [
     "DETAIL_KEEPALIVE",
     "DISTANCE_TYPES",
     "MIN_INTERVAL",
+    "PEOPLE_TYPES",
     "DetailReporter",
     "DistanceReport",
     "DistanceReporter",
     "Due",
     "InputReporter",
+    "PeopleReporter",
     "PresenceReporter",
+    "camera_people",
     "detail_key",
     "distance_known",
     "nearest_distance",

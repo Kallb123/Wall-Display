@@ -431,6 +431,8 @@ describe('the Setup tab\'s labels', () => {
   it('words a trigger\'s commands', () => {
     expect(commandLabel({ type: 'set_camera', camera: 'door', seconds: 60, wake: false }, () => 'Front door')).toBe('Show the camera Front door for 1 minute')
     expect(commandLabel({ type: 'set_camera', camera: null, seconds: 60, wake: true })).toBe('Take the camera down')
+    expect(commandLabel({ type: 'set_presence_camera', on: true })).toBe('Switch the presence camera on')
+    expect(commandLabel({ type: 'set_presence_camera', on: false })).toBe('Switch the presence camera off')
     expect(commandLabel({ type: 'set_view', view: 'week_parts' })).toBe('Switch to the Week by part of day view')
     expect(commandLabel({ type: 'set_screen', screen: 'on' })).toBe('Turn the screen on')
     expect(commandLabel({ type: 'set_overlay', overlay: null })).toBe('Clear the message')

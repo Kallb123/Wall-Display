@@ -449,3 +449,78 @@ test('Refresh now asks for the PIN, then refreshes with it', async ({ page }) =>
   // The PIN is kept under the remote's key, so the remote on this browser won't ask again.
   expect(await page.evaluate(() => localStorage.getItem('wallcal.remote.pin'))).toBe('4821')
 })
+
+// The presence panel on the hallway's card (presence-sensing-plan §7), from what the Pi said.
+const presenceOk = {
+  present: true,
+  camera: 'on',
+  detail: {
+    state: 'ON',
+    mode: 'confirm',
+    reason: 'radar at 2.1 m, confirmed by camera: 1 person',
+    failed: false,
+    age_seconds: 4,
+    inputs: [
+      { id: 'radar', present: true, healthy: true, blind: false, ghosts: 3, distance_m: 2.1 },
+      { id: 'camera', present: true, healthy: true, blind: false, ghosts: 0, people: 1, motion: 0.025 },
+    ],
+  },
+}
+
+// Every sensor failed and the Pi went quiet five minutes ago; the camera is blind because it is switched off.
+const presenceTrouble = {
+  present: true,
+  camera: 'off',
+  detail: {
+    state: 'ON',
+    mode: 'confirm',
+    reason: 'no input can say, so the last state stands',
+    failed: true,
+    age_seconds: 300,
+    inputs: [
+      { id: 'radar', present: null, healthy: false, blind: false, ghosts: 0, distance_m: null },
+      { id: 'camera', present: null, healthy: true, blind: true, off: true, ghosts: 0 },
+    ],
+  },
+}
+
+async function openPresence(page: Page, status: object) {
+  await page.route('**/api/displays/hallway/presence', route => route.fulfill({ json: status }))
+  await openDisplays(page)
+  const panel = page.getByTestId('display-presence')
+  await expect(panel).toBeVisible()
+  await expect(page.getByTestId('presence-input')).toHaveCount(2)
+  return panel
+}
+
+test.describe('the presence panel', () => {
+  test('shows why the wall thinks someone is there, and each sensor', async ({ page }) => {
+    const panel = await openPresence(page, presenceOk)
+
+    await expect(panel).toHaveScreenshot('presence.png')
+  })
+
+  test('says so when every sensor has failed and the Pi has gone quiet', async ({ page }) => {
+    const panel = await openPresence(page, presenceTrouble)
+
+    await expect(page.getByTestId('presence-failed')).toBeVisible()
+    await expect(page.getByTestId('presence-stale')).toBeVisible()
+    await expect(panel).toHaveScreenshot('presence-trouble.png')
+  })
+
+  test.describe('on a phone, dark', () => {
+    test.use({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' })
+
+    test('shows why the wall thinks someone is there, and each sensor', async ({ page }) => {
+      const panel = await openPresence(page, presenceOk)
+
+      await expect(panel).toHaveScreenshot('presence-phone-dark.png')
+    })
+
+    test('says so when every sensor has failed and the Pi has gone quiet', async ({ page }) => {
+      const panel = await openPresence(page, presenceTrouble)
+
+      await expect(panel).toHaveScreenshot('presence-trouble-phone-dark.png')
+    })
+  })
+})

@@ -17,13 +17,19 @@ import {
   OFFLINE,
   ONLINE,
   parseButtonPayload,
+  parseCameraStatePayload,
   parseCommandPayload,
   parseIlluminancePayload,
   parseLayoutPayload,
+  parsePresenceDetailPayload,
   parsePresencePayload,
   parseSchedulePayload,
   parseScheduleTopic,
   PI_BUTTON_TOPIC,
+  PI_CAMERA_SET_TOPIC,
+  PI_CAMERA_STATE_TOPIC,
+  PI_PRESENCE_DETAIL_TOPIC,
+  cameraSetPayload,
   PI_ILLUMINANCE_TOPIC,
   PI_PRESENCE_TOPIC,
   PI_SCREEN_TOPIC,
@@ -342,6 +348,47 @@ describe('the pi agent\'s presence', () => {
   it('is parsed for every example and not for any invalid example', () => {
     for (const payload of topic.examples) expect(parsePresencePayload(payload), `example ${JSON.stringify(payload)}`).not.toBeNull()
     for (const payload of topic.invalid_examples) expect(parsePresencePayload(payload), `invalid example ${JSON.stringify(payload)}`).toBeNull()
+  })
+})
+
+describe('the pi agent\'s presence detail', () => {
+  const topic = contract.topics[PI_PRESENCE_DETAIL_TOPIC]!
+
+  it('comes from the pi agent and is not retained, as an old detail is not news', () => {
+    expect(topic.direction).toBe('from_pi')
+    expect(topic.retained).toBe(false)
+  })
+
+  it('is parsed for every example and not for any invalid example', () => {
+    expect(topic.examples.length).toBeGreaterThan(0)
+    for (const payload of topic.examples) expect(parsePresenceDetailPayload(payload), `example ${JSON.stringify(payload)}`).not.toBeNull()
+    for (const payload of topic.invalid_examples) expect(parsePresenceDetailPayload(payload), `invalid example ${JSON.stringify(payload)}`).toBeNull()
+  })
+})
+
+describe('the pi agent\'s camera switch', () => {
+  const state = contract.topics[PI_CAMERA_STATE_TOPIC]!
+  const set = contract.topics[PI_CAMERA_SET_TOPIC]!
+
+  it('is reported by the pi agent retained, and asked for not retained', () => {
+    expect(state.direction).toBe('from_pi')
+    expect(state.retained).toBe(true)
+    expect(set.direction).toBe('to_pi')
+    expect(set.retained).toBe(false)
+  })
+
+  it('has ON and OFF, and no others', () => {
+    expect((state.payload.schema as { enum: string[] }).enum).toEqual(['ON', 'OFF'])
+    expect((set.payload.schema as { enum: string[] }).enum).toEqual(['ON', 'OFF'])
+  })
+
+  it('reads every state example and no invalid example', () => {
+    for (const payload of state.examples) expect(parseCameraStatePayload(payload), `example ${JSON.stringify(payload)}`).not.toBeNull()
+    for (const payload of state.invalid_examples) expect(parseCameraStatePayload(payload), `invalid example ${JSON.stringify(payload)}`).toBeNull()
+  })
+
+  it('sends what the set topic allows', () => {
+    for (const on of [true, false]) expect(set.examples).toContain(cameraSetPayload(on))
   })
 })
 

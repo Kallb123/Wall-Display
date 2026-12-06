@@ -9,12 +9,20 @@ import {
   displayBase,
   parseButtonPayload,
   parseCommandPayload,
+  parseCameraStatePayload,
   parseCommandTopic,
+  parsePresenceDetailPayload,
   parseIlluminancePayload,
   parsePresencePayload,
   parseSchedulePayload,
   parseScheduleTopic,
   PI_BUTTON_TOPIC,
+  PI_CAMERA_SET_TOPIC,
+  PI_CAMERA_STATE_TOPIC,
+  PI_PRESENCE_DETAIL_TOPIC,
+  cameraSetPayload,
+  cameraStatePayloadReason,
+  presenceDetailPayloadReason,
   PI_ILLUMINANCE_TOPIC,
   PI_PRESENCE_TOPIC,
   illuminancePayloadReason,
@@ -138,6 +146,60 @@ describe('parsePresencePayload', () => {
     expect(presencePayloadReason('on')).toBe('pi/presence: must be ON or OFF (got "on")')
     expect(presencePayloadReason('a\nb')).toBe('pi/presence: must be ON or OFF (got "a\\nb")')
     expect(presencePayloadReason('x'.repeat(61))).toBe(`pi/presence: must be ON or OFF (got "${'x'.repeat(60)}…")`)
+  })
+})
+
+describe('the presence detail topic', () => {
+  const detail = { state: 'ON', mode: 'any', reason: 'presence', failed: false, inputs: { presence: { present: true, healthy: true, blind: false, ghosts: 0 } } }
+
+  it('is under pi/, for the display, and is not a command topic', () => {
+    expect(PI_PRESENCE_DETAIL_TOPIC).toBe('pi/presence/detail')
+    expect(topicFor('hallway', PI_PRESENCE_DETAIL_TOPIC)).toBe('wallcal/hallway/pi/presence/detail')
+    expect(parseCommandTopic(topicFor('hallway', PI_PRESENCE_DETAIL_TOPIC))).toBeNull()
+  })
+
+  it('reads a detail as the contract has it', () => {
+    expect(parsePresenceDetailPayload(JSON.stringify(detail))).toEqual(detail)
+    expect(parsePresenceDetailPayload(JSON.stringify({ ...detail, state: null }))?.state).toBeNull()
+  })
+
+  it('takes nothing else: not JSON, not an object, an unknown key, a bad state, no inputs', () => {
+    for (const payload of ['', 'nope', '[]', 'null', '{}', JSON.stringify({ ...detail, extra: 1 }), JSON.stringify({ ...detail, state: 'on' }), JSON.stringify({ ...detail, inputs: {} })]) {
+      expect(parsePresenceDetailPayload(payload), JSON.stringify(payload)).toBeNull()
+    }
+  })
+
+  it('has a reason that names the topic and quotes at most 60 characters of the payload', () => {
+    expect(presenceDetailPayloadReason('nope')).toBe('pi/presence/detail: must be a JSON object as the contract describes (got "nope")')
+    expect(presenceDetailPayloadReason('x'.repeat(61))).toBe(`pi/presence/detail: must be a JSON object as the contract describes (got "${'x'.repeat(60)}…")`)
+  })
+})
+
+describe('the camera topics', () => {
+  it('are under pi/, for the display, and are not command topics', () => {
+    expect(PI_CAMERA_STATE_TOPIC).toBe('pi/camera/state')
+    expect(PI_CAMERA_SET_TOPIC).toBe('pi/camera/set')
+    expect(topicFor('hallway', PI_CAMERA_SET_TOPIC)).toBe('wallcal/hallway/pi/camera/set')
+    expect(parseCommandTopic(topicFor('hallway', PI_CAMERA_SET_TOPIC))).toBeNull()
+    expect(parseCommandTopic(topicFor('hallway', PI_CAMERA_STATE_TOPIC))).toBeNull()
+  })
+
+  it('reads ON as on and OFF as off, and takes nothing else', () => {
+    expect(parseCameraStatePayload('ON')).toBe('on')
+    expect(parseCameraStatePayload('OFF')).toBe('off')
+    for (const payload of ['on', 'Off', 'ON ', 'ON\n', 'true', '1', '', ' ', 'toString']) {
+      expect(parseCameraStatePayload(payload), JSON.stringify(payload)).toBeNull()
+    }
+  })
+
+  it('sends ON to switch the camera on and OFF to switch it off', () => {
+    expect(cameraSetPayload(true)).toBe('ON')
+    expect(cameraSetPayload(false)).toBe('OFF')
+  })
+
+  it('has a reason that names the topic and quotes at most 60 characters of the payload', () => {
+    expect(cameraStatePayloadReason('on')).toBe('pi/camera/state: must be ON or OFF (got "on")')
+    expect(cameraStatePayloadReason('x'.repeat(61))).toBe(`pi/camera/state: must be ON or OFF (got "${'x'.repeat(60)}…")`)
   })
 })
 

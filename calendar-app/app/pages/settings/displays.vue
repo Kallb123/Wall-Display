@@ -244,6 +244,8 @@ function overlayOf(display: DisplayStatus) {
         </section>
       </div>
 
+      <SettingsPresencePanel :display-id="display.id" />
+
       <SettingsOpenOnDevice :id="display.id" :name="display.name" />
 
       <section v-if="entryFor(display.id)" class="panel" aria-label="Preferences" data-testid="display-preferences">

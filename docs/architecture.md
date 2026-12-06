@@ -1143,9 +1143,9 @@ A **special days** track (model, art uploads, display takeover, admin page) can 
 - Where should the mmWave sensor go so it covers the area in front of the calendar but not the next room?
 - Where does the MQTT broker live: server container or HA add-on? (See §10.)
 - The home server runs Ubuntu 18.04, which is past standard support. This doesn't block anything, because containers bring their own userland. Plan an OS upgrade at some point anyway.
-- Month style: Soft is the default here because the special days work was designed on it. Do we still want Classic as an option, or can it be dropped?
+- Month style: ~~Do we still want Classic as an option, or can it be dropped?~~ Kept, and widened: every calendar view and layout component gets a Classic style alongside Soft, chosen per display, per view and per layout pane (implementation plan, PRs 5.7 to 5.7d).
 - Takeover art: is a full-wall layer behind solid tiles (§6.3) right, or should the art only fill the side panel's lower area, as in the mock?
-- Tile tint: the mock tints a birthday with the child's colour, but the admin page has no colour picker. This doc takes the tint from the palette. Should a special day be linkable to a person instead? A day's `who` (§6.1) is free text for now, but matching it to a configured person's name or alias would be a natural way to do it.
+- Tile tint: the mock tints a birthday with the child's colour, but the admin page has no colour picker. This doc takes the tint from the palette. Should a special day be linkable to a person instead? A day's `who` (§6.1) is free text for now, but matching it to a configured person's name or alias would be a natural way to do it. *Planned:* PR S.5 links a day to a configured person, whose colour then tints its tile.
 - Month picker: is 15 minutes the right time before the wall goes back to the current month?
 - Designs still to do: agenda, week, night and photo frame views, the scenes half of the special days editor (mock 3a only has days), the brightness and refresh controls on the remote, and the other settings tabs.
 - Google OAuth redirects to the app's existing local HTTPS hostname. This works as long as that hostname is under a public domain; Google rejects `.local`, `.lan` and bare IPs. Google never needs to reach the server, because the redirect happens in the browser.

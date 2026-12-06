@@ -964,7 +964,7 @@
     "pi/camera/set": {
       "direction": "to_pi",
       "retained": false,
-      "description": "Switches the camera on or off: the pi agent saves the choice, so it survives a restart, and tells the camera's vision service, which closes the device when it is off. Sent by Home Assistant's Camera switch (and later by the app). Not retained, because a replayed request after a restart of the agent or the broker would undo what someone chose at the wall. The agent ignores a retained one. Only acted on when a camera input is configured. The camera is also off during the input's off_hours whatever this says.",
+      "description": "Switches the camera on or off: the pi agent saves the choice, so it survives a restart, and tells the camera's vision service, which closes the device when it is off. Sent by Home Assistant's Camera switch, and by the app (the remote's Camera switch, or a trigger's set_presence_camera). Not retained, because a replayed request after a restart of the agent or the broker would undo what someone chose at the wall. The agent ignores a retained one. Only acted on when a camera input is configured. The camera is also off during the input's off_hours whatever this says.",
       "payload": {
         "encoding": "text",
         "schema": {

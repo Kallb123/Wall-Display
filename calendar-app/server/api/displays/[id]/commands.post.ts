@@ -1,6 +1,7 @@
 import { commandSchema } from '../../../../shared/display'
 import type { DisplayState } from '../../../../shared/display'
 import { UnknownCameraError, UnknownLayoutError } from '../../../control/service'
+import { getMqttBridge } from '../../../mqtt/state'
 import { getScene } from '../../../special-days/scenes'
 import { getSpecialDay } from '../../../special-days/store'
 
@@ -29,6 +30,11 @@ export default defineEventHandler(async (event): Promise<DisplayState> => {
 
   if (command.type === 'set_schedule' && !control.hasSchedule(id, command.schedule)) {
     throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Display "${id}" has no schedule "${command.schedule}"` })
+  }
+
+  // The switch is the Pi agent's, reached over MQTT, so with no broker it can't be sent. Better to say so than to look as if it worked.
+  if (command.type === 'set_presence_camera' && !getMqttBridge()?.isConnected(id)) {
+    throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'MQTT isn\'t connected, so the camera can\'t be switched' })
   }
 
   try {

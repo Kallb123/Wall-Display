@@ -207,7 +207,7 @@ describe('the settings API, with Home Assistant and a broker that are not there,
   })
 
   it('includes no token, password, PIN or feed address in any GET response', async () => {
-    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/setup', '/api/displays', '/api/displays/hallway/state', '/api/remote', '/api/health', '/api/events?from=2026-10-01&to=2026-11-30']
+    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/setup', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/events?from=2026-10-01&to=2026-11-30']
     for (const path of paths) {
       const response = await fetch(path)
       expect(response.status, path).toBe(200)

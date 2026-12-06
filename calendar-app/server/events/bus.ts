@@ -20,6 +20,8 @@ export interface BusEvents {
   'state.updated': { displayId: string, state: DisplayState }
   /** Someone asked the display to show the next photo. */
   'photo.next': { displayId: string }
+  /** Someone asked for the Pi agent's camera (presence sensing) to be switched on or off: the remote's Camera switch, or a trigger's `set_presence_camera`. The MQTT bridge sends it to the Pi on `pi/camera/set`. */
+  'presence_camera.set': { displayId: string, on: boolean }
   /** A calendar synced successfully, whether or not its events changed. */
   'sync.succeeded': { calendarId: string }
   /** The weather changed, or the displays' copy is due a refresh. `weather` is the whole new snapshot. */

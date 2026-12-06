@@ -386,6 +386,7 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
       if (command.camera === null) return 'Take the camera down'
       return `Show the camera ${cameraName(command.camera)} for ${lengthLabel(command.seconds)}${command.wake ? ', waking the screen' : ''}`
     }
+    case 'set_presence_camera': return `Switch the presence camera ${command.on ? 'on' : 'off'}`
     case 'photo_next': return 'Go to the next photo'
     case 'toggle_photo': return 'Turn the photo frame on or off'
     case 'refresh': return 'Reload the wall'

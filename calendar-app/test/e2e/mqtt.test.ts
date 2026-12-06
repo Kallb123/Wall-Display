@@ -44,4 +44,14 @@ describe('the app with an MQTT broker that is not there', async () => {
 
     expect(state.view).toBe('agenda')
   })
+
+  it('knows nothing about presence, and says so', async () => {
+    expect(await $fetch('/api/displays/hallway/presence')).toEqual({ present: null, camera: null, detail: null })
+    await expect($fetch('/api/displays/garage/presence')).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('refuses to switch the presence camera, as there is no connection to send it on', async () => {
+    await expect($fetch('/api/displays/hallway/commands', { method: 'POST', body: { type: 'set_presence_camera', on: false } }))
+      .rejects.toMatchObject({ statusCode: 409, data: { message: 'MQTT isn\'t connected, so the camera can\'t be switched' } })
+  })
 })

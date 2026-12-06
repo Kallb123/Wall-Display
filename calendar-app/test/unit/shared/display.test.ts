@@ -120,6 +120,8 @@ describe('the command schema', () => {
     [{ type: 'set_overlay', overlay: { text: 'Bins out tonight' } }],
     [{ type: 'set_overlay', overlay: { text: 'Bins out tonight', icon: 'trash', ttl: 3600 } }],
     [{ type: 'set_overlay', overlay: null }],
+    [{ type: 'set_presence_camera', on: true }],
+    [{ type: 'set_presence_camera', on: false }],
     [{ type: 'photo_next' }],
     [{ type: 'toggle_photo' }],
     [{ type: 'refresh' }],
@@ -176,6 +178,8 @@ describe('the command schema', () => {
     ['a preview over 600 seconds', { type: 'preview_special_day', id: 'christmas', seconds: 601 }],
     ['a fractional preview length', { type: 'preview_special_day', id: 'christmas', seconds: 5.5 }],
     ['a preview length as a string', { type: 'preview_special_day', id: 'christmas', seconds: '60' }],
+    ['a presence camera switch with no state', { type: 'set_presence_camera' }],
+    ['a presence camera switch as text', { type: 'set_presence_camera', on: 'ON' }],
     ['a misspelt preview key', { type: 'preview_special_day', special_day: 'christmas' }],
   ])('rejects %s', (_name, command) => {
     expect(commandSchema.safeParse(command).success).toBe(false)

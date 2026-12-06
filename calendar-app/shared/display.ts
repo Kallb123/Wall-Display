@@ -341,6 +341,8 @@ export const commandSchema = z.discriminatedUnion('type', [
       .default(DEFAULT_CAMERA_SECONDS),
     wake: z.boolean().default(true),
   }),
+  // Switches the Pi agent's camera (the one that senses presence) on or off, by `pi/camera/set`. Nothing in the display's state changes. Not to be confused with `set_camera`, which shows a camera feed over the view.
+  z.strictObject({ type: z.literal('set_presence_camera'), on: z.boolean() }),
   z.strictObject({ type: z.literal('photo_next') }),
   // The photo frame if it isn't on, otherwise the view it replaced (`last_calendar_view`). The button's double press, not an MQTT topic.
   z.strictObject({ type: z.literal('toggle_photo') }),
@@ -356,7 +358,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .max(MAX_PREVIEW_SECONDS, `must be from ${MIN_PREVIEW_SECONDS} to ${MAX_PREVIEW_SECONDS}`)
       .default(DEFAULT_PREVIEW_SECONDS),
   }).refine(command => (command.id === undefined) !== (command.scene === undefined), { message: 'needs exactly one of id and scene' }),
-], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, photo_next, toggle_photo, refresh or preview_special_day' })
+], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, photo_next, toggle_photo, refresh or preview_special_day' })
 
 export type Command = z.output<typeof commandSchema>
 /** A command as it is sent, before the schema fills in the defaults (`set_camera`'s `seconds` and `wake`, say). */

@@ -534,3 +534,70 @@ test('shows this week in the picker, with no way back, when none is pinned', asy
   await expect(page.getByTestId('week-select')).toHaveValue('2026-10-26')
   await expect(page.getByTestId('week-current')).toHaveCount(0)
 })
+
+// The Presence section (presence-sensing-plan §7): Auto presence, and the camera switch when the Pi has a camera.
+const presenceWithCamera = {
+  present: true,
+  camera: 'on',
+  detail: {
+    state: 'ON',
+    mode: 'confirm',
+    reason: 'radar at 2.1 m, confirmed by camera: 1 person',
+    failed: false,
+    age_seconds: 4,
+    inputs: [
+      { id: 'radar', present: true, healthy: true, blind: false, ghosts: 3, distance_m: 2.1 },
+      { id: 'camera', present: true, healthy: true, blind: false, ghosts: 0, people: 1, motion: 0.025 },
+    ],
+  },
+}
+const presenceNoCamera = {
+  present: true,
+  camera: null,
+  detail: {
+    state: 'ON',
+    mode: 'any',
+    reason: 'radar at 2.1 m',
+    failed: false,
+    age_seconds: 4,
+    inputs: [{ id: 'radar', present: true, healthy: true, blind: false, ghosts: 0, distance_m: 2.1 }],
+  },
+}
+
+async function openPresence(page: Page, status: object) {
+  await page.route('**/api/displays/hallway/presence', route => route.fulfill({ json: status }))
+  await openRemote(page, { view: 'agenda', brightness: 80 })
+  const section = page.getByTestId('presence-section')
+  await expect(section).toBeVisible()
+  return section
+}
+
+test.describe('presence', () => {
+  test('has Auto presence and the camera switch', async ({ page }) => {
+    const section = await openPresence(page, presenceWithCamera)
+
+    await expect(section).toHaveScreenshot('presence.png')
+  })
+
+  test('has only Auto presence when the Pi has no camera', async ({ page }) => {
+    const section = await openPresence(page, presenceNoCamera)
+
+    await expect(section).toHaveScreenshot('presence-no-camera.png')
+  })
+
+  test.describe('dark', () => {
+    test.use({ colorScheme: 'dark' })
+
+    test('has Auto presence and the camera switch', async ({ page }) => {
+      const section = await openPresence(page, presenceWithCamera)
+
+      await expect(section).toHaveScreenshot('presence-dark.png')
+    })
+
+    test('has only Auto presence when the Pi has no camera', async ({ page }) => {
+      const section = await openPresence(page, presenceNoCamera)
+
+      await expect(section).toHaveScreenshot('presence-no-camera-dark.png')
+    })
+  })
+})

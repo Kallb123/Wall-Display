@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/organic-b7c8e5cf-1b74-40ce-b592-4fc0cbde078f/styles.css">
+<script src="_ds/organic-b7c8e5cf-1b74-40ce-b592-4fc0cbde078f/_ds_bundle.js"></script>
+<style>body{margin:0}a{color:var(--color-accent)}a:hover{color:var(--color-accent-600)}</style>
+</helmet>
+<div data-screen-label="Star chart · Classic" style="width:100%;height:100%;box-sizing:border-box;padding:{{ pad }};background:{{ t.bg }};color:{{ t.text }};font-family:var(--font-body);overflow:hidden;display:flex;flex-direction:column">
+  <sc-if value="{{ showTitle }}" hint-placeholder-val="{{ true }}">
+    <div style="flex:none;box-sizing:border-box;height:{{ titleH }};padding:0 16px;overflow:hidden">
+      <div style="display:flex;align-items:baseline;gap:20px;white-space:nowrap">
+        <div style="font-family:var(--font-heading);font-size:{{ titleSize }};line-height:1;letter-spacing:-0.02em">Stars</div>
+        <div style="font-family:var(--font-heading);font-size:{{ rangeSize }};line-height:1;color:{{ t.muted }}">{{ range }}</div>
+      </div>
+      <sc-if value="{{ hasGreeting }}" hint-placeholder-val="{{ false }}"><div style="font-family:var(--font-heading);font-size:56px;line-height:1;color:var(--color-accent-300);margin-top:8px">Happy Halloween</div></sc-if>
+    </div>
+  </sc-if>
+  <div style="flex:1;min-height:0;display:grid;grid-template-columns:{{ cols }};grid-template-rows:{{ rowsCss }}">
+    <sc-for list="{{ sections }}" as="s" hint-placeholder-count="3">
+      <div style="position:relative;box-sizing:border-box;min-width:0;min-height:0;overflow:hidden;border-top:{{ s.bTop }};border-left:{{ s.bLeft }};padding:20px;display:flex;flex-direction:column;gap:16px">
+        <div style="position:absolute;inset:4px;border-radius:24px;background:{{ s.band }}"></div>
+        <div style="position:relative;flex:none;height:84px;display:flex;align-items:center;gap:16px;min-width:0">
+          <div style="flex:none;width:28px;height:28px;border-radius:999px;margin:0 4px;background:{{ s.color }}"></div>
+          <div style="flex:none;font-size:34px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">{{ s.name }}</div>
+          <sc-if value="{{ s.reached }}" hint-placeholder-val="{{ false }}"><div style="flex:none;width:40px;height:40px;border-radius:999px;background:{{ s.color }};display:grid;place-items:center"><svg viewBox="0 0 24 24" width="26" height="26" style="flex:none;fill:none;stroke:var(--color-neutral-900);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round"><path d="M20 6 9 17l-5-5"></path></svg></div></sc-if>
+          <div style="flex:1"></div>
+          <div style="flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+            <div style="display:flex;align-items:center;gap:8px;line-height:1;font-family:var(--font-heading)">
+              <div style="font-size:56px;font-variant-numeric:tabular-nums">{{ s.total }}</div>
+              <div style="font-size:34px;color:{{ t.muted }}">/ {{ s.goal }}</div>
+              <svg viewBox="0 0 24 24" width="40" height="40" style="flex:none;overflow:visible;fill:{{ s.color }};stroke:{{ s.color }};stroke-width:2.2;stroke-linejoin:round"><polygon points="{{ s.iconPts }}"></polygon></svg>
+            </div>
+            <div style="font-size:22px;font-weight:700;letter-spacing:0.1em;line-height:24px;color:{{ t.muted }}">{{ s.period }}</div>
+          </div>
+        </div>
+        <div style="position:relative;flex:1;min-height:48px;min-width:0;display:flex;align-items:center;justify-content:center;gap:14px">
+          <sc-if value="{{ s.isIcons }}" hint-placeholder-val="{{ true }}">
+            <div style="flex:none;width:{{ s.iconW }}px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:{{ s.iconGap }}px">
+              <sc-for list="{{ s.icons }}" as="i" hint-placeholder-count="10">
+                <sc-if value="{{ i.on }}" hint-placeholder-val="{{ true }}"><svg viewBox="0 0 24 24" width="{{ s.iconSize }}" height="{{ s.iconSize }}" style="flex:none;overflow:visible;fill:{{ s.color }};stroke:{{ s.color }};stroke-width:{{ s.iconSw }};stroke-linejoin:round"><polygon points="{{ s.iconPts }}"></polygon></svg></sc-if>
+                <sc-if value="{{ i.off }}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 24 24" width="{{ s.iconSize }}" height="{{ s.iconSize }}" style="flex:none;overflow:visible;fill:none;stroke:{{ t.faint }};stroke-width:{{ s.iconSw }};stroke-linejoin:round"><polygon points="{{ s.iconPts }}"></polygon></svg></sc-if>
+              </sc-for>
+            </div>
+          </sc-if>
+          <sc-if value="{{ s.isBar }}" hint-placeholder-val="{{ false }}">
+            <div style="flex:1;height:24px;border-radius:999px;background:{{ t.line }};overflow:hidden"><div style="width:{{ s.pct }};height:100%;border-radius:999px;background:{{ s.color }}"></div></div>
+          </sc-if>
+          <sc-if value="{{ s.hasExtra }}" hint-placeholder-val="{{ false }}"><div style="flex:none;width:56px;white-space:nowrap;color:{{ t.accentInk }};font-size:34px;font-weight:700">{{ s.extra }}</div></sc-if>
+        </div>
+        <sc-if value="{{ showWeek }}" hint-placeholder-val="{{ true }}">
+          <div style="position:relative;flex:none;height:96px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">
+            <sc-for list="{{ s.week }}" as="d" hint-placeholder-count="7">
+              <div style="display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-width:0;padding:8px 0;border-radius:24px;background:{{ d.tint }};opacity:{{ d.op }}">
+                <div style="font-size:22px;font-weight:700;line-height:26px;color:{{ t.muted }}">{{ d.wd }}</div>
+                <div style="min-width:40px;height:40px;box-sizing:border-box;border-radius:999px;display:grid;place-items:center;background:{{ d.discBg }};font-size:30px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums">
+                  <sc-if value="{{ d.notMet }}" hint-placeholder-val="{{ true }}"><div>{{ d.count }}</div></sc-if>
+                  <sc-if value="{{ d.met }}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 24 24" width="24" height="24" style="flex:none;fill:none;stroke:var(--color-neutral-900);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:2560,&quot;height&quot;:1440},&quot;rows&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:1,&quot;max&quot;:6,&quot;default&quot;:1,&quot;tsType&quot;:&quot;number&quot;},&quot;columns&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:1,&quot;max&quot;:6,&quot;default&quot;:3,&quot;tsType&quot;:&quot;number&quot;},&quot;orientation&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;landscape&quot;,&quot;portrait&quot;],&quot;default&quot;:&quot;landscape&quot;,&quot;tsType&quot;:&quot;&#x27;landscape&#x27;|&#x27;portrait&#x27;&quot;},&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;light&quot;,&quot;dark&quot;],&quot;default&quot;:&quot;light&quot;,&quot;tsType&quot;:&quot;&#x27;light&#x27;|&#x27;dark&#x27;&quot;},&quot;occasion&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;none&quot;,&quot;halloween&quot;],&quot;default&quot;:&quot;none&quot;,&quot;tsType&quot;:&quot;&#x27;none&#x27;|&#x27;halloween&#x27;&quot;},&quot;title&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;on&quot;,&quot;off&quot;],&quot;default&quot;:&quot;on&quot;,&quot;tsType&quot;:&quot;&#x27;on&#x27;|&#x27;off&#x27;&quot;},&quot;pane&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;stage&quot;,&quot;pane&quot;],&quot;default&quot;:&quot;stage&quot;,&quot;tsType&quot;:&quot;&#x27;stage&#x27;|&#x27;pane&#x27;&quot;},&quot;width&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:200,&quot;max&quot;:4000,&quot;default&quot;:2560,&quot;tsType&quot;:&quot;number&quot;},&quot;height&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:200,&quot;max&quot;:4000,&quot;default&quot;:1440,&quot;tsType&quot;:&quot;number&quot;}}">
+class Component extends DCLogic {
+  state = { m: null };
+  componentDidMount() { import('./classic-grid-data.js').then(m => this.setState({ m })); }
+  renderVals() {
+    const p = this.props, m = this.state.m;
+    if (!m) return { t: {}, sections: [], pad: '0', cols: '1fr', rowsCss: '1fr' };
+    const portrait = p.orientation === 'portrait';
+    const o = { rows: p.rows ?? 1, columns: p.columns ?? 3, orientation: p.orientation ?? 'landscape', theme: p.theme ?? 'light', occasion: p.occasion ?? 'none', title: p.title ?? 'on', pane: (p.pane ?? 'stage') === 'pane', width: p.width ?? (portrait ? 1440 : 2560), height: p.height ?? (portrait ? 2560 : 1440) };
+    const k = JSON.stringify(o);
+    if (this._k !== k) { this._k = k; this._d = m.buildStarChart(o); }
+    return this._d;
+  }
+}
+</script>
+</body>
+</html>

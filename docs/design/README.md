@@ -25,4 +25,10 @@ The pictures show what each mock looks like. Where the docs and a mock disagree,
    node docs/design/render-mocks.js docs/design/source docs/design/mocks /tmp/mock-deps/node_modules
    ```
 
+   To write only some mocks, name the canvas and the ids (or id prefixes) after the deps folder. This keeps the pictures of the other mocks as they are, which matters because a different Chromium build draws slightly different pixels:
+
+   ```bash
+   node docs/design/render-mocks.js docs/design/source docs/design/mocks /tmp/mock-deps/node_modules "Wall Display.dc.html" 5,6
+   ```
+
 3. Add any new mock ids to the table in architecture §4.3, and update the export date above.

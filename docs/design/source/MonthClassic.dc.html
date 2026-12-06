@@ -122,7 +122,7 @@ class Component extends DCLogic {
     const m = this.state.m;
     if (!m) return { t: {}, weeks: [], agenda: [], forecast: [], isHalloweenDay: false };
     const k = theme + hw + fill;
-    if (this._k !== k) { this._k = k; this._d = { ...m.buildClassicMonth(theme, { today: hw ? '2026-10-31' : undefined, fill, decor: hw, halloween: hw }), isHalloweenDay: hw }; }
+    if (this._k !== k) { this._k = k; this._d = { ...m.buildClassicMonth(theme, { today: hw ? '2026-10-31' : undefined, fill, decor: true, halloween: hw }), isHalloweenDay: hw }; }
     return this._d;
   }
 }

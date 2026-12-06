@@ -56,7 +56,8 @@ export function buildClassicWeek(name = 'light', o = {}) {
     if (lateEvs.length) anyLate = true;
     const tint = isToday ? T.todayCell : SPECIAL[s] ? `color-mix(in oklch, ${SPECIAL[s]} 16%, ${T.bg})` : 'transparent';
     const ring = tint === 'transparent' ? T.bg : tint;
-    const doneOf = e => past || (isToday && e.m + e.dur <= NOW_M);
+    // Past days are dimmed by their veil alone (veil plus 0.45 made them unreadable); on today, ended events are at 0.45.
+    const doneOf = e => isToday && e.m + e.dur <= NOW_M;
     const peopleOf = e => SHARED[e.t] || [e.c];
     const ends = [], placed = [];
     let cluster = [], cEnd = -1;

@@ -5,6 +5,9 @@ A self-hosted smart wall calendar, similar to a Skylight calendar but running on
 - [Architecture](docs/architecture.md)
 - [Home Assistant](docs/home-assistant.md)
 - [Implementation plan](docs/implementation-plan.md)
+  - [Presence sensing](docs/presence-sensing-plan.md)
+  - [Videos and animations in the photo views](docs/photo-video-plan.md)
+  - [The Pi in Docker](docs/pi-docker-plan.md)
 
 ## Development
 

@@ -20,6 +20,7 @@ This plan turns [architecture.md](architecture.md) into milestones and pull requ
 | Special days | Edited in `/settings`, stored in SQLite, with art in `/data/special-days/`. They are not in YAML. A look (art, palette, greeting, lead, takeover) can be kept as a **scene** and used by many days, and each day can change any part of it for itself, add an extra art layer, and fill the greeting's `{who}`, `{years}` and `{nth}`. So every birthday shares one Birthday scene and differs only where it needs to. A day can be linked to one of the configured people, so a birthday takes that person's colour and name (PR S.5). They are built in their own track (S.1–S.5) once the month view and the settings shell exist. |
 | Orientation | Landscape (2560×1440) is the design target. Portrait (1440×2560) is a per-display `orientation` preference (`auto`, `landscape` or `portrait`), built view by view in Milestone 5 (PRs 5.9 to 5.15), with views that have no portrait layout yet shown letterboxed. |
 | Weather | Moved from Polish into Milestone 2 (PR 2.7), because the month view's side panel is designed around it. Views leave it out when no weather entity is set up. |
+| Casting | The Pi is to be an **AirPlay** target: UxPlay for screen mirroring, video and music, and optionally Shairport Sync as an AirPlay 2 speaker, each in Docker as a profile of the Pi's Compose project. It **can't be a Google Cast** target, because Cast receivers need a certificate Google issues only to hardware makers. Android phones use the M80F's own apps instead, and the agent takes the screen back over CEC (the [Casting track](#casting-track), [casting-plan.md](casting-plan.md)). |
 | Cross-language contract | `contracts/mqtt.json` defines topics and payloads. The Vitest and pytest suites both check against it. |
 
 ---
@@ -65,12 +66,15 @@ PR sizes: **S** is under a day, **M** is 1–3 days, **L** is 3–5 days.
 | H.3 | LD2420 probe | S | `hw-probe ld2420`: asks you to confirm 3.3 V wiring, finds the baud rate, reads the firmware version and the sensor's own gate thresholds, switches to energy mode, shows live distance and a bar per gate as you walk about, and records an empty-room baseline with suggested `arrive` and `stay` thresholds. The report records the firmware and the frame layouts it saw. The parser (`hw_probe/ld2420_protocol.py`) is written so P.2 lifts it into `pi-agent`. See [presence-sensing-plan.md](presence-sensing-plan.md). |
 | H.4 | Camera probe | M | `hw-probe camera`: lists UVC devices and their modes, measures capture fps and CPU per mode, runs the motion detector live (motion value, the lighting guard, blindness), times the person detector on each runtime at 256 and 320, and with `--with-render` repeats the timings while `hw-probe render` runs, so Pi 4 and Pi 5 can be compared under the real load. `--snapshot FILE` saves one frame with the mask drawn on it; nothing else ever writes a frame. The motion detector (`hw_probe/motion.py`) and detector code (`hw_probe/detector.py`) are written so P.7 and P.9 lift them. |
 | H.5 | Video playback probe | S | `hw-probe render --video`: plays generated test clips (720p, 1080p, 1440p and 2160p; H.264, and HEVC on a Pi 5) in the kiosk's Chromium flags, alone and crossfading to and from a photo under the overlay pill, and records dropped frames, CPU and memory. It chooses the default `photos.video.max_height` and any Chromium flag the kiosk needs for PR 4.7. See [photo-video-plan.md](photo-video-plan.md) §6. |
+| H.6 | AirPlay probe | S | UxPlay on a Pi 4 (hardware H.264) and a Pi 5 (software), natively and in a container, over the running kiosk: mirroring from an iPhone and an iPad at 1080p and 1440p, the YouTube app, Photos and Music. Records latency, dropped frames, CPU and memory, how `labwc` stacks the window, sound through PipeWire to the M80F's speakers, the decoder's device numbers, and whether CEC Active Source brings the M80F back from its own apps. Chooses PR C.2's defaults. See [casting-plan.md](casting-plan.md) §9. |
 
 **How it feeds the app:** none of the app PRs wait on these results. PR 3.2 builds all three screen back ends against fakes, and the findings only choose the default. The render numbers settle the Pi 4 vs Pi 5 choice and set the baseline that PR 4.2 is checked against.
 
 **More presence sensors:** [presence-sensing-plan.md](presence-sensing-plan.md) adds two presence paths alongside the LD2410 ones (an LD2420 read over UART for distance and gate energies, and a USB webcam with OpenCV motion detection and on-demand YOLO person detection) and a fusion step in `pi-agent` that combines any mix of sensors into the one `pi/presence` the app already reads. It adds two probes to this track, H.3 (LD2420) and H.4 (camera, timed alongside `hw-probe render`), and its own Presence track of PRs (P.1–P.11), which starts once PR 3.4 is in.
 
 **Videos on the Pi:** [photo-video-plan.md](photo-video-plan.md) adds H.5, which measures how well the Pi's Chromium plays video before PR 4.7 sets its defaults. Like the other probes, nothing waits on it.
+
+**Casting:** [casting-plan.md](casting-plan.md) adds H.6, which measures AirPlay mirroring on both Pis before PR C.2 sets its defaults.
 
 ---
 
@@ -272,6 +276,23 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 ---
 
+## Casting track
+
+**Goal:** the wall is an AirPlay target. An iPhone mirrors to it, plays YouTube or music on it, and, optionally, uses it as an AirPlay 2 speaker alongside HomePods. The screen wakes for a cast and stays on while it lasts, the wall shows a pairing code and a Now playing card, and Home Assistant sees what is playing. The receivers run in Docker as profiles of the Pi's Compose project (`airplay`, `airplay-speaker`), and the kiosk gets PipeWire and a window rule from `setup.sh`. Google Cast isn't possible on the Pi, so for Android phones the agent takes the screen back from the M80F's own apps over CEC. The design, the security of the host-network containers, why not Google Cast, the risks and the exit criteria are in [casting-plan.md](casting-plan.md).
+
+| PR | Title | Size | Contents |
+|---|---|---|---|
+| C.1 | Sound and the cast window in the kiosk | S | `setup.sh --audio`: PipeWire and WirePlumber in the kiosk session, HDMI out to the M80F's speakers, a volume cap, and every capture device turned off. A `labwc` window rule that keeps UxPlay's window fullscreen and on top. The launcher's socket ACLs generalised to a list of container uids, each given only the sockets it needs. |
+| C.2 | AirPlay screen receiver | M | The `pi-uxplay` image (UxPlay from a pinned release on Debian trixie, non-root, no capabilities) and the `airplay` service: host network, the kiosk's Wayland and PipeWire sockets, the GPU and (on a Pi 4) the H.264 decoder, fixed ports, and access by a code shown on the wall, a password, or open. The decoder chosen per Pi. `doctor` checks and CI that it advertises and listens. |
+| C.3 | Cast state in the agent | M | The receivers write their state, metadata and cover to a shared volume. The agent publishes `pi/cast/state`, `pi/cast/now_playing`, `pi/cast/art` and `pi/cast/pin` (in the contract), and HA discovery for Casting, Now playing and the cover. Never the device's name. |
+| C.4 | The wall reacts to casting | M | `policies.cast`: a screen cast wakes the screen (even in quiet hours), holds off presence and night actions, pauses burn-in shifting and the display's own work, and starts the presence wait when it ends. The Now playing card and the pairing code overlay, in both styles and orientations. The remote's Casting chip. |
+| C.5 | AirPlay 2 speaker | S | Profile `airplay-speaker` with the pinned Shairport Sync image: host network, the host's Avahi over D-Bus, NQPTP's ports, PipeWire, and its metadata pipe read by the agent. Joins multi-room groups and the Home app. |
+| C.6 | Take the screen back over CEC | S | CEC Active Source after `on` (`screen.cec_take_input`), a `WALL` payload on `pi/screen/set`, and **Show the wall** in HA, on the remote and as a button action, so the wall comes back after the M80F's own AirPlay, apps or Smart View. Needs CEC to work with the M80F (H.1). |
+
+**Exit criteria:** with `airplay` in `COMPOSE_PROFILES` and `setup.sh --audio` run once, an iPhone pairs with the code on the wall and mirrors with sound and no visible stutter; the screen wakes for it and stays on until the mirror ends; music shows the Now playing card, and HA shows the casting state and the cover. With `airplay-speaker` too, the wall plays in sync with a HomePod. With CEC, Show the wall brings the Pi's picture back from the M80F's own apps. No receiver can open the presence camera or a microphone.
+
+---
+
 ## Backlog (not scheduled)
 
 - **Soft day grid and star chart in a pane.** `paneFit` counts a `days` or `stars` pane as columns × tile with no padding, but Soft keeps its 24px margin and gaps in a pane, so a Soft tile at the minimum is drawn smaller than the minimum (about 514×160 for a star card) and can clip. Classic is drawn flush in a pane (PR 5.7d). Either draw Soft flush too or count the padding in `paneFit`; both change Soft baselines.
@@ -285,6 +306,8 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 - **More starter scenes.** Birthday, Christmas and Easter ship (architecture §6.6). Halloween, Bonfire Night and New Year would each need their art drawn and a line in `shared/starter-scenes.ts`.
 - **More palettes.** For example Easter or spring. Each one needs a contrast check.
 - **Sound for videos.** Videos play silently everywhere for now ([photo-video-plan.md](photo-video-plan.md) §1). If sound is wanted, it could be a per-display switch, off by default.
+- **YouTube "cast to TV" receiver.** The YouTube app's cast button can list devices that answer YouTube's TV pairing protocol (DIAL), which open-source code can do, with the video played in the wall's Chromium. It's the closest the Pi can get to Google Cast, but the protocol is unofficial and could break with any YouTube update ([casting-plan.md](casting-plan.md) §7.2).
+- **Spotify Connect.** The wall as a Spotify speaker from any phone, with librespot in a container next to the AirPlay speaker. Unofficial too, and needs Premium.
 - **Style from Home Assistant.** A select for each display's style, if switching styles from an automation turns out to be useful.
 
 ---
@@ -309,6 +332,7 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 | Classic for every view doubles the drawing and the visual baselines | Mocks first (PR 5.7), one layout engine per view, Classic built view by view, and every Classic PR leaves the Soft baselines unchanged. |
 | Videos stutter on the Pi, load the server or fill the disk | H.5 measures playback first; H.264 at 1080p by default; one decoder at a time; one transcode at a time; videos are opt-in for each source and count against the cache cap. See [photo-video-plan.md](photo-video-plan.md) §8. |
 | Device access in Docker differs between Pi models and kernels | Measured on a Pi 4 and a Pi 5, with `.env` overrides for device majors that move and `wallcal-agent doctor` to say what's missing. See [pi-docker-plan.md](pi-docker-plan.md) §11. |
+| AirPlay mirroring stutters on the Pi, or a new iOS drops what UxPlay relies on | H.6 measures it on both Pis first, the display pauses its own work while covered, and the resolution can be lowered. The receivers are optional profiles with pinned versions, so the rest of the wall doesn't depend on them. See [casting-plan.md](casting-plan.md) §8. |
 
 ---
 
@@ -316,4 +340,4 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 Milestones 0 → 1 → 2 are sequential. The **hardware track** is independent and can start whenever the Pi and the screen arrive. Ideally it finishes before PR 3.2 merges, so the right default back end ships, but nothing is blocked if it doesn't. Once PR 2.1 (the MQTT contract) is merged, **Milestone 3 (Python) and Milestone 4 (photos) can go in parallel**, because they touch separate parts of the code. The **special days track** can start once PRs 1.7 and 2.5 are in, and runs alongside both. If you want it ready for a particular date, such as Christmas, start it early. Milestone 5 PRs are independent of each other and can be picked in any order. PR 5.3 (burn-in) is worth doing soon after the display is on the wall. The exceptions are the portrait PRs: 5.9 and 5.10 come before 5.11 to 5.15, and 5.14 before 5.15 (see the note on portrait). PR 5.16 (week by part of day) stands alone: the week view (5.1) and the portrait stage (5.10) it builds on are already in. PR 5.8 stands alone and is the quickest way to show the wall on another device.
 
-The reworked PR 5.7 goes 5.7 (the mocks), then 5.7a (the styles model and the Classic month), then 5.7b to 5.7d in any order. PR S.5 needs only the special days track, which is in. If it lands before 5.7a, its Classic dot comes with 5.7a. The video PRs (H.5 on the Pi, then 4.6, 4.7, and 4.8 and 4.9 in either order) touch only the photo code, so they can run alongside the styles work. The **Pi in Docker track** touches only `pi-agent/`, the new `pi/` folder, one line of the kiosk and the workflows, so it can run alongside everything else, in the order D.1, D.2, then D.3 and D.4, then D.5.
+The reworked PR 5.7 goes 5.7 (the mocks), then 5.7a (the styles model and the Classic month), then 5.7b to 5.7d in any order. PR S.5 needs only the special days track, which is in. If it lands before 5.7a, its Classic dot comes with 5.7a. The video PRs (H.5 on the Pi, then 4.6, 4.7, and 4.8 and 4.9 in either order) touch only the photo code, so they can run alongside the styles work. The **Pi in Docker track** touches only `pi-agent/`, the new `pi/` folder, one line of the kiosk and the workflows, so it can run alongside everything else, in the order D.1, D.2, then D.3 and D.4, then D.5. The **casting track** starts with H.6, with C.1 alongside it. C.2 needs D.2, then C.3, then C.4; C.5 needs C.3. C.6 needs only PR 3.2's `cec` back end and H.1, so it can go any time.

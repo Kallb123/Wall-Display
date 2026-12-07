@@ -1196,6 +1196,7 @@ A **special days** track (model, art uploads, display takeover, admin page) can 
 ## 12. Open questions / test early
 
 - Does the M80F respond to HDMI-CEC standby and wake from a Pi? Does it support DDC/CI brightness?
+- Can the Pi mirror AirPlay smoothly over the kiosk, and does CEC Active Source bring the M80F back from its own apps? The Pi can be an AirPlay target but not a Google Cast one ([casting-plan.md](casting-plan.md)); H.6 measures it.
 - Pi 4 or Pi 5: is 1440p smooth enough with photo crossfades, or is a Pi 5 needed?
 - Where should the mmWave sensor go so it covers the area in front of the calendar but not the next room?
 - Where does the MQTT broker live: server container or HA add-on? (See §10.)

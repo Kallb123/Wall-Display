@@ -8,6 +8,7 @@ A self-hosted smart wall calendar, similar to a Skylight calendar but running on
   - [Presence sensing](docs/presence-sensing-plan.md)
   - [Videos and animations in the photo views](docs/photo-video-plan.md)
   - [The Pi in Docker](docs/pi-docker-plan.md)
+  - [Casting to the wall: AirPlay, and why not Google Cast](docs/casting-plan.md)
 
 ## Development
 

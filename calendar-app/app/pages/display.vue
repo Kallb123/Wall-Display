@@ -6,11 +6,14 @@ import type { DisplaySettings, DisplayState, NextAlarm, View, WallTimer } from '
 import { DEFAULT_PANE_OPTIONS, layoutSummary, paneOptions } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import type { StarChart } from '../../shared/stars'
+import { ALL_SOFT } from '../../shared/styles'
 import { specialDayArtUrl } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
 import type { CalendarEvent, EventsResponse } from '../../shared/types/events'
 import type { WeatherSnapshot } from '../../shared/weather'
+import AgendaClassicView from '~/components/views/AgendaClassicView.vue'
 import AgendaView from '~/components/views/AgendaView.vue'
+import MonthClassicView from '~/components/views/MonthClassicView.vue'
 import MonthSoftView from '~/components/views/MonthSoftView.vue'
 import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
 import NightView from '~/components/views/NightView.vue'
@@ -28,7 +31,7 @@ import { photoPills } from '~/utils/photoOverlay'
 import { deviceOrientation, orientationQuery, stageFit } from '~/utils/stage'
 import { activePreview, isEvening, takeoverArt, takeoverArtOver, takeoverInForce } from '~/utils/specialDays'
 import { themeStyle, themeTokens } from '~/utils/themes'
-import { NO_SPECIAL_DAYS, stageFor } from '~/utils/views'
+import { NO_SPECIAL_DAYS, stageFor, styleOf } from '~/utils/views'
 import type { ViewProps } from '~/utils/views'
 
 // The wall. A fixed stage scaled to fit the window, showing the view the server
@@ -55,9 +58,8 @@ import type { ViewProps } from '~/utils/views'
 // a slow orbit, and the photo frame's pill is told which corner to be in.
 useHead({ title: 'Display' })
 
-// Each view.
+// Each view. The month and the agenda are two components each, one per style (`styles.month`, `styles.agenda`); the week, the week by part of day, the day grid and the star chart draw both styles themselves, and the week pane of `week_photo` follows `styles.week`.
 const viewComponents: Record<View, Component> = {
-  // The Soft style, which is the one with a portrait layout (PR 5.12). The Classic one arrives in PR 5.7, will be chosen here by `month_style`, and would need a portrait layout of its own.
   month: MonthSoftView,
   week: WeekView,
   week_parts: WeekPartsView,
@@ -67,7 +69,14 @@ const viewComponents: Record<View, Component> = {
   night: NightView,
   custom: CustomLayoutView,
 }
-const viewFor = (view: View): Component => viewComponents[view]
+const classicComponents: Record<'month' | 'agenda', Component> = {
+  month: MonthClassicView,
+  agenda: AgendaClassicView,
+}
+const viewFor = (view: View): Component => {
+  if (view === 'month' || view === 'agenda') return styleOf({ styles: viewStyles.value }, view) === 'classic' ? classicComponents[view] : viewComponents[view]
+  return viewComponents[view]
+}
 
 const route = useRoute()
 const storage = browserStorage()
@@ -77,6 +86,8 @@ const viewport = useViewport()
 const requestedId = [route.query.id].flat()[0] || null
 const displayId = ref<string | null>(null)
 const settings = ref<DisplaySettings | null>(null)
+/** The style of every view. Settings cached before styles existed lack it, and are all Soft. */
+const viewStyles = computed(() => settings.value?.styles ?? ALL_SOFT)
 const state = ref<DisplayState>(displayStateSchema.parse({}))
 const events = ref<CalendarEvent[]>([])
 const weather = ref<WeatherSnapshot | null>(null)
@@ -266,6 +277,7 @@ const viewProps = computed<ViewProps | null>(() => {
     weatherOnDates: display.weather_on_dates ?? DEFAULT_WEATHER_ON_DATES,
     // Settings cached before show_locations existed lack it, and count as on.
     showLocations: display.show_locations ?? true,
+    styles: viewStyles.value,
     weekOf: weekDate,
     weather: weather.value,
     specialDays: activeSpecialDays.value ? { tiles: activeSpecialDays.value.tiles, takeover: takeover.value } : NO_SPECIAL_DAYS,

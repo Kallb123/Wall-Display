@@ -1,5 +1,7 @@
 import type { DayParts, Motion, NightText, Orientation, TakeoverArtPlace, Theme, WeatherOnDates, WeekHours } from '../../shared/display'
 import type { NightAction, PreferencesUpdate, QuietHours } from '../../shared/settings'
+import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS } from '../../shared/styles'
+import type { Style, StyleOverrides, StyledComponent, ViewStyles } from '../../shared/styles'
 import { requestFailure } from './remote'
 
 // The Displays tab's editable preferences (PR 5.6): the helpers the two forms
@@ -8,7 +10,6 @@ import { requestFailure } from './remote'
 // `reset`, so the server drops its saved change and the config's value is back.
 
 export const THEME_LABELS: Record<Theme, string> = { light: 'Light', dark: 'Dark' }
-export const MONTH_STYLE_LABELS = { soft: 'Soft', classic: 'Classic' } as const
 export const WEEK_START_LABELS = { monday: 'Monday', sunday: 'Sunday' } as const
 export const NIGHT_TEXT_LABELS: Record<NightText, string> = { none: 'None', first_event: 'First event', next_alarm: 'Next alarm' }
 export const ORIENTATION_LABELS: Record<Orientation, string> = { auto: 'Auto', landscape: 'Landscape', portrait: 'Portrait' }
@@ -20,6 +21,22 @@ export const NIGHT_ACTION_LABELS: Record<NightAction, string> = { none: 'Nothing
 export const WEATHER_ON_DATES_KEYS = ['month', 'week', 'week_parts', 'agenda'] as const
 export const WEATHER_ON_DATES_LABELS: Record<(typeof WEATHER_ON_DATES_KEYS)[number], string> = { month: 'Month', week: 'Week', week_parts: 'Day parts', agenda: 'Agenda' }
 
+/** The per-view styles in words, for "Reset to …": each view that has a style of its own, or "Same as display" for none. */
+export function stylesText(styles: StyleOverrides): string {
+  const set = STYLED_COMPONENTS.filter(component => styles[component] !== undefined)
+  if (set.length === 0) return 'Same as display'
+  return set.map(component => `${STYLED_COMPONENT_LABELS[component]} ${STYLE_LABELS[styles[component]!].toLowerCase()}`).join(', ')
+}
+
+/** A display's style in a few words, for the status line: "Soft style", or "Classic style, Soft month" when one view differs, or how many when more do. */
+export function styleSummary(style: Style, styles: ViewStyles): string {
+  const differing = STYLED_COMPONENTS.filter((component): component is StyledComponent => styles[component] !== style)
+  const base = `${STYLE_LABELS[style]} style`
+  if (differing.length === 0) return base
+  if (differing.length === 1) return `${base}, ${STYLE_LABELS[styles[differing[0]!]]} ${STYLED_COMPONENT_LABELS[differing[0]!].toLowerCase()}`
+  return `${base}, ${differing.length} views differ`
+}
+
 /** `07:00`, for a whole hour of the day (24 is the end of it). */
 export function hourLabel(hour: number): string {
   return `${String(hour).padStart(2, '0')}:00`
@@ -30,7 +47,8 @@ export function preferenceText(key: string, value: unknown): string {
   if (value === null || value === undefined) return key === 'night_above_lux' ? 'twice the dark level' : 'none'
   switch (key) {
     case 'theme': return THEME_LABELS[value as Theme] ?? String(value)
-    case 'month_style': return MONTH_STYLE_LABELS[value as keyof typeof MONTH_STYLE_LABELS] ?? String(value)
+    case 'style': return STYLE_LABELS[value as Style] ?? String(value)
+    case 'styles': return stylesText(value as StyleOverrides)
     case 'week_start': return WEEK_START_LABELS[value as keyof typeof WEEK_START_LABELS] ?? String(value)
     case 'night_text': return NIGHT_TEXT_LABELS[value as NightText] ?? String(value)
     case 'orientation': return ORIENTATION_LABELS[value as Orientation] ?? String(value)

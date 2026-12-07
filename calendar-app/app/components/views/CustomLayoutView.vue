@@ -7,9 +7,14 @@ import { bleeds, edgeBleed, NO_BLEED, PANE_RADIUS, paneClipPath } from '../../ut
 import type { Bleed } from '../../utils/bleed'
 import { layoutPanes, paneFit } from '../../utils/layouts'
 import type { PaneBox, RoundedCorners } from '../../utils/layouts'
+import { ALL_SOFT, isStyledComponent, paneStyle } from '../../../shared/styles'
+import type { Style } from '../../../shared/styles'
+import { styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
+import AgendaClassicView from './AgendaClassicView.vue'
 import AgendaView from './AgendaView.vue'
 import DayGridView from './DayGridView.vue'
+import MonthClassicView from './MonthClassicView.vue'
 import MonthSoftView from './MonthSoftView.vue'
 import PhotoView from './PhotoView.vue'
 import StarChartView from './StarChartView.vue'
@@ -49,6 +54,13 @@ const components: Record<LayoutComponent, Component> = {
   stars: StarChartView,
 }
 
+/** The month and the agenda are a component for each style; the others draw both styles themselves, from the `styles` their pane is given. */
+const componentFor = (component: LayoutComponent, style: Style): Component => {
+  if (style === 'classic' && component === 'month') return MonthClassicView
+  if (style === 'classic' && component === 'agenda') return AgendaClassicView
+  return components[component]
+}
+
 const arrangement = computed(() => {
   const layout = props.layout
   if (!layout) return null
@@ -60,7 +72,10 @@ const panes = computed(() => {
   return layoutPanes(arrangement.value, props.stage).map((box) => {
     const options = paneOptions(props.layout, box.component)
     const bleed = box.component === 'photo' ? edgeBleed(box, props.stage, props.burnIn ?? false) : NO_BLEED
-    return { box, options, bleed, fit: paneFit(box.component, box, box.grid, options, box.starGrid) }
+    // The pane's `style` option decides for its own component: `display` follows the wall, and the other components keep the wall's styles.
+    const style = isStyledComponent(box.component) ? paneStyle(styleOf(props, box.component), options.style) : 'soft'
+    const styles = isStyledComponent(box.component) ? { ...(props.styles ?? ALL_SOFT), [box.component]: style } : props.styles
+    return { box, options, bleed, styles, view: componentFor(box.component, style), fit: paneFit(box.component, box, box.grid, options, box.starGrid) }
   })
 })
 
@@ -92,7 +107,7 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
 <template>
   <section v-if="panes.length" class="view" :class="{ bleeding: anyBleed }" data-testid="custom-layout-view">
     <div
-      v-for="{ box, fit, options, bleed } in panes"
+      v-for="{ box, fit, options, bleed, styles, view } in panes"
       :key="box.component"
       class="pane"
       :class="{ photo: box.component === 'photo', bleeding: bleeds(bleed) }"
@@ -104,7 +119,7 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
         :style="{ width: `${fit.stage.width}px`, height: `${fit.stage.height}px`, transform: fit.scale === 1 ? undefined : `scale(${fit.scale})` }"
         :data-scale="fit.scale"
       >
-        <component :is="components[box.component]" v-bind="props" :view="viewOf(box.component)" :stage="fit.stage" :pane="!single" :day-grid="box.grid" :star-grid="box.starGrid" :pane-options="options" :bleed="bleeds(bleed) ? bleed : undefined" />
+        <component :is="view" v-bind="props" :styles="styles" :view="viewOf(box.component)" :stage="fit.stage" :pane="!single" :day-grid="box.grid" :star-grid="box.starGrid" :pane-options="options" :bleed="bleeds(bleed) ? bleed : undefined" />
       </div>
     </div>
   </section>

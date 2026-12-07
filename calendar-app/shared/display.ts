@@ -3,6 +3,7 @@ import { addDays, dayOfWeek, todayIn } from './dates'
 import type { CustomLayout } from './layouts'
 import type { SpecialDaysResolution } from './special-days'
 import type { StarChart } from './stars'
+import { STYLES } from './styles'
 import type { WeatherSnapshot } from './weather'
 
 // What a display is showing (the state document) and the commands that change
@@ -413,7 +414,10 @@ export const displaySettingsSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   theme: z.enum(THEMES),
-  month_style: z.enum(['soft', 'classic']),
+  /** The style the wall is drawn in (PR 5.7a). The client takes settings cached before it existed as Soft. */
+  style: z.enum(STYLES),
+  /** The style of every view, with the display's per-view choices resolved by the server. Cached settings without it are `ALL_SOFT`. */
+  styles: z.object({ month: z.enum(STYLES), week: z.enum(STYLES), week_parts: z.enum(STYLES), agenda: z.enum(STYLES), days: z.enum(STYLES), stars: z.enum(STYLES) }),
   week_start: z.enum(['monday', 'sunday']),
   timezone: z.string().min(1),
   /** Whether the wall shifts its content in a slow orbit and moves the photo frame's pill between corners, against burn-in (PR 5.3). */

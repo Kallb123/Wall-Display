@@ -2,7 +2,7 @@
 import { tileArt } from '~/utils/specialDays'
 import { paletteAccent, PORTRAIT_WEEK_TILE_TINT, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
-import { showsLocations, showsWeatherOnDates } from '../../utils/views'
+import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { blockGapFor, gridRowsOf, paneTitle, splitTitle } from '~/utils/weekView'
 import type { DayForecast } from '~/utils/weekView'
@@ -162,7 +162,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
 </script>
 
 <template>
-  <section ref="root" class="view" :class="{ 'portrait': portrait, pane, 'no-hours': !options.show_hours }" data-testid="week-view">
+  <section ref="root" class="view" :class="{ 'portrait': portrait, pane, 'no-hours': !options.show_hours }" data-testid="week-view" :data-style="styleOf(props, 'week')">
     <WeekHeader
       v-if="showHeader"
       :show-title="options.show_title"

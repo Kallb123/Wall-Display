@@ -5,6 +5,7 @@ import {
   starHeaderHeight, starIconRow, starProgressArea, starTileHeight, starTileWidth, starWeekFits, starsAsIcons,
 } from '../../utils/starChart'
 import type { StarIconRow } from '../../utils/starChart'
+import { styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID } from '../../../shared/layouts'
 import { starChartLayout } from '../../../shared/star-chart-layout'
@@ -92,7 +93,7 @@ const cssVars = computed(() => ({
 </script>
 
 <template>
-  <section class="view" :style="cssVars" data-testid="star-chart-view">
+  <section class="view" :style="cssVars" data-testid="star-chart-view" :data-style="styleOf(props, 'stars')">
     <header v-if="options.show_title" class="title" data-testid="star-title">
       <h2>{{ layout.title }}</h2>
       <span class="range">This week · {{ layout.weekRange }}</span>

@@ -6,6 +6,8 @@ import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
 import type { StarChart } from '../../shared/stars'
+import { resolveStyles } from '../../shared/styles'
+import type { Style, StyleOverrides } from '../../shared/styles'
 import { resolvePreview } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
 import type { CalendarEvent } from '../../shared/types/events'
@@ -66,6 +68,15 @@ export interface PlayOptions {
   layouts?: CustomLayout[]
   /** The star chart the server sends on every connect, after the layouts. Left out, none is sent, as with a server that has not got to it. */
   stars?: StarChart
+  /**
+   * Shows every display in this style, without changing config.visual.yaml
+   * (more displays there would change the settings baselines). `playServer` then
+   * answers /api/displays with the real response and each display's `style`
+   * and resolved `styles` replaced. `Soft` for the views `styles` does not name.
+   */
+  style?: Style
+  /** A style for single views, over `style` (or over Soft when that is not given), as a display's `styles` is. See `style`. */
+  styles?: StyleOverrides
 }
 
 /**
@@ -103,6 +114,14 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
     if (!resolution) return route.fulfill({ status: 404, json: { message: 'Unknown' } })
     await route.fulfill({ json: { special_days: resolution } })
   })
+  if (options.style !== undefined || options.styles !== undefined) {
+    const style = options.style ?? 'soft'
+    await page.route(url => url.pathname === '/api/displays', async (route) => {
+      const response = await route.fetch()
+      const displays = await response.json() as Record<string, unknown>[]
+      await route.fulfill({ response, json: displays.map(display => ({ ...display, style, styles: resolveStyles(style, options.styles) })) })
+    })
+  }
   await page.route('**/api/events**', async (route) => {
     const url = new URL(route.request().url())
     await route.fulfill({ json: { from: url.searchParams.get('from'), to: url.searchParams.get('to'), events: served } })

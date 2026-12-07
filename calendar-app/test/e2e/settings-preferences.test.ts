@@ -59,8 +59,8 @@ describe('the preferences API', async () => {
       {
         id: 'hallway',
         name: 'Hallway',
-        values: { theme: 'light', month_style: 'soft', week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto' },
-        config: { theme: 'light', month_style: 'soft', week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto' },
+        values: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto' },
+        config: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto' },
         changed: [],
       },
     ])
@@ -157,6 +157,20 @@ describe('the preferences API', async () => {
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ show_locations: true })
   })
 
+  it('PUT .../displays/:id saves a style and per-view styles, and GET /api/displays shows them resolved', async () => {
+    const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { style: 'classic', styles: { week: 'soft' } } } })
+
+    expect(status.displays[0]).toMatchObject({ values: { style: 'classic', styles: { week: 'soft' } }, config: { style: 'soft', styles: {} }, changed: expect.arrayContaining(['style', 'styles']) })
+    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' } })
+    expect((await $fetch<{ style: string, styles: object }[]>('/api/settings/displays'))[0]).toMatchObject({ style: 'classic', styles: { week: 'soft', month: 'classic' } })
+
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { styles: {} } } })
+    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.styles.week).toBe('classic')
+
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['style', 'styles'] } })
+    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' } })
+  })
+
   it('PUT .../displays/:id answers 404 for an unknown display, and 400 with data.fields for a bad body, saving nothing', async () => {
     await expect($fetch('/api/settings/preferences/displays/garage', { method: 'PUT', headers: right, body: { set: { theme: 'dark' } } })).rejects.toMatchObject(reason(404, 'Unknown display'))
 
@@ -169,6 +183,9 @@ describe('the preferences API', async () => {
       [{ set: { day_parts: { afternoon: 17, evening: 12 } } }, { day_parts: expect.stringContaining('before') }],
       [{ set: { weather_on_dates: { month: 'yes' } } }, { weather_on_dates: 'month must be a boolean' }],
       [{ set: { show_locations: 'yes' } }, { show_locations: 'must be a boolean' }],
+      [{ set: { month_style: 'classic' } }, { month_style: expect.stringContaining('not a preference') }],
+      [{ set: { styles: { photo: 'classic' } } }, { styles: expect.stringContaining('photo') }],
+      [{ set: { style: 'chunky' } }, { style: expect.stringContaining('soft, classic') }],
       [{ set: { theme: 'dark' }, reset: ['theme'] }, { theme: expect.stringContaining('both') }],
       [{ set: { night_text: 'next_alarm' } }, { night_text: expect.stringContaining('alarm') }],
       [[1], { _: expect.any(String) }],

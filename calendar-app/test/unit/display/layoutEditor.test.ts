@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, customLayoutInputSchema } from '../../../shared/layouts'
 import type { CustomLayoutInput, LayoutArrangement, LayoutComponent } from '../../../shared/layouts'
-import { componentsOf, editorErrors, findPane, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS } from '../../../app/utils/layoutEditor'
+import { componentsOf, editorErrors, findPane, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS } from '../../../app/utils/layoutEditor'
 
 const arrangement = (...rows: [number, ...[LayoutComponent, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component, size: paneSize })) })),
@@ -484,6 +484,25 @@ describe('pane options', () => {
 
     expect(back.options).toEqual({ week: { show_hours: false } })
     expect(setPaneOption(back, 'week', 'show_hours', true).options).toEqual({})
+  })
+
+  it('sets a pane\'s style, keeping only what differs from the default', () => {
+    const input = newLayoutInput('X')
+    const classic = setPaneStyle(input, 'week', 'classic')
+
+    expect(classic.options).toEqual({ week: { style: 'classic' } })
+    valid(classic)
+    expect(setPaneStyle(classic, 'week', 'classic')).toBe(classic)
+    expect(setPaneStyle(setPaneOption(classic, 'week', 'show_hours', false), 'week', 'display').options).toEqual({ week: { show_hours: false } })
+    expect(setPaneStyle(classic, 'week', 'display').options).toEqual({})
+  })
+
+  it('sets no style on the photo, or on a component the layout does not show', () => {
+    const input = newLayoutInput('X')
+    const photo = toggleComponent(input, 'photo', true)
+
+    expect(setPaneStyle(photo, 'photo', 'classic')).toBe(photo)
+    expect(setPaneStyle(input, 'stars', 'classic')).toBe(input)
   })
 
   it('sets where the photo frame\'s overlays sit, keeping only what differs from the default', () => {

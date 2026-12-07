@@ -199,6 +199,48 @@ describe('the settings store', () => {
     }
   })
 
+  it('reads a row saved with the older month_style as styles.month, and never writes month_style again', () => {
+    const { db, open } = setup()
+    db.insert(preferenceOverrides).values({ scope: 'display:hallway', values: { theme: 'dark', month_style: 'classic' } }).run()
+    const store = open()
+
+    expect(store.config().displays[0]).toMatchObject({ theme: 'dark', styles: { month: 'classic' } })
+    expect(store.status().displays[0]).toMatchObject({ values: { styles: { month: 'classic' } }, changed: ['theme', 'styles'] })
+
+    // Any save rewrites the row from what was read, so the old key goes with it.
+    store.updateDisplay('hallway', { set: { burn_in: false } })
+
+    expect(db.select().from(preferenceOverrides).all().find(row => row.scope === 'display:hallway')!.values).toEqual({ theme: 'dark', styles: { month: 'classic' }, burn_in: false })
+  })
+
+  it('lets saving styles replace the old month_style, and an empty styles clear every per-view choice', () => {
+    const { db, open, events } = setup()
+    db.insert(preferenceOverrides).values({ scope: 'display:hallway', values: { month_style: 'classic' } }).run()
+    const store = open()
+
+    store.updateDisplay('hallway', { set: { style: 'classic', styles: { week: 'soft' } } })
+
+    expect(store.config().displays[0]).toMatchObject({ style: 'classic', styles: { week: 'soft' } })
+    expect(db.select().from(preferenceOverrides).all()[0]!.values).toEqual({ style: 'classic', styles: { week: 'soft' } })
+    expect(events.at(-1)).toEqual({ displayIds: ['hallway'], shared: false })
+
+    store.updateDisplay('hallway', { set: { styles: {} } })
+
+    expect(store.config().displays[0]).toMatchObject({ style: 'classic', styles: {} })
+    expect(store.status().displays[0]!.values.styles).toEqual({})
+  })
+
+  it('resets styles to what the config says, which drops a stored month_style too', () => {
+    const { db, open } = setup()
+    db.insert(preferenceOverrides).values({ scope: 'display:hallway', values: { month_style: 'classic' } }).run()
+    const store = open()
+
+    store.updateDisplay('hallway', { reset: ['styles'] })
+
+    expect(store.status().displays[0]).toMatchObject({ values: { styles: {} }, changed: [] })
+    expect(db.select().from(preferenceOverrides).all()).toEqual([])
+  })
+
   it('ignores a row that is not an object, and leaves rows for displays that are gone alone', () => {
     const { db, open, log } = setup()
     db.insert(preferenceOverrides).values({ scope: 'display:hallway', values: [1] as unknown as Record<string, unknown> }).run()

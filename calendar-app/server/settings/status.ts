@@ -1,6 +1,7 @@
 import type { DisplayState, SocketRole } from '../../shared/display'
 import type { PhotoPool } from '../../shared/photoPools'
 import type { CalendarStatus, ConnectionsStatus, DisplayStatus, MqttLinkState, PhotoProviderSettings, PhotosSettingsStatus, SettingsPerson } from '../../shared/settings'
+import { resolveStyles } from '../../shared/styles'
 import type { AppConfig, CalendarConfig, DisplayConfig, MqttConfig, PhotosConfig, UnsplashConfig } from '../config/schema'
 import type { Db } from '../db/client'
 import { syncStatus } from '../db/schema'
@@ -56,7 +57,7 @@ export function calendarStatuses({ db, config, now, canSync }: CalendarStatusArg
 }
 
 export interface DisplayStatusArgs {
-  displays: readonly Pick<DisplayConfig, 'id' | 'name' | 'theme' | 'month_style'>[]
+  displays: readonly Pick<DisplayConfig, 'id' | 'name' | 'theme' | 'style' | 'styles'>[]
   getState: (displayId: string) => DisplayState
   counts: (displayId: string) => Record<SocketRole, number>
   /** The MQTT bridge's status, or undefined when there is no bridge (no `mqtt` block). */
@@ -65,14 +66,15 @@ export interface DisplayStatusArgs {
 
 /** One entry per display in the config, in config order. */
 export function displayStatuses({ displays, getState, counts, mqtt }: DisplayStatusArgs): DisplayStatus[] {
-  return displays.map(({ id, name, theme, month_style }) => {
+  return displays.map(({ id, name, theme, style, styles }) => {
     const link = mqtt?.find(candidate => candidate.displayId === id)
     const mqttState: MqttLinkState = link?.state ?? 'off'
     return {
       id,
       name,
       theme,
-      month_style,
+      style,
+      styles: resolveStyles(style, styles),
       state: getState(id),
       sockets: counts(id),
       mqtt: mqttState,

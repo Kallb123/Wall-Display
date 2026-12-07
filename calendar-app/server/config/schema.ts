@@ -3,6 +3,7 @@ import { isSingleEmoji } from '../../shared/emoji'
 import { CAMERA_KINDS, commandSchema, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
 import type { CameraKind } from '../../shared/display'
 import { photoFeedIdSchema } from '../../shared/photos'
+import { STYLES } from '../../shared/styles'
 import { isSourceName, photoFeedIdsOf, resolveImmich } from '../photos/feeds'
 
 // The shape of config.yaml. Keys stay snake_case, as written in the YAML.
@@ -279,7 +280,17 @@ const trigger = z.strictObject({
 // schemas, so the ranges and messages are the config's.
 export const displayFields = {
   theme: z.enum(['light', 'dark']),
-  month_style: z.enum(['soft', 'classic']),
+  /** The style every view is drawn in (PR 5.7a): Soft, or Classic's ruled rows and dots. */
+  style: z.enum(STYLES),
+  /** A style for single views, which each follow `style` when left out. */
+  styles: z.strictObject({
+    month: z.enum(STYLES).optional(),
+    week: z.enum(STYLES).optional(),
+    week_parts: z.enum(STYLES).optional(),
+    agenda: z.enum(STYLES).optional(),
+    days: z.enum(STYLES).optional(),
+    stars: z.enum(STYLES).optional(),
+  }),
   month_return_minutes: z.number().int().min(1).max(1440),
   week_start: z.enum(['monday', 'sunday']),
   /** Shift the content in a slow orbit and move the photo frame's pill between corners, against burn-in (PR 5.3). */
@@ -338,7 +349,10 @@ const display = z.strictObject({
   id: slug,
   name: text,
   theme: displayFields.theme.default('light'),
-  month_style: displayFields.month_style.default('soft'),
+  style: displayFields.style.default('soft'),
+  styles: displayFields.styles.default({}),
+  /** The older name of `styles.month`, which it still means. It is folded into `styles` after parsing, so nothing else reads it. */
+  month_style: displayFields.styles.shape.month,
   month_return_minutes: displayFields.month_return_minutes.default(15),
   week_start: displayFields.week_start.default('monday'),
   burn_in: displayFields.burn_in.default(true),
@@ -352,7 +366,13 @@ const display = z.strictObject({
   show_locations: displayFields.show_locations.default(true),
   /** Built-in schedules (PR 5.4): rules that change the view at set times. Each can be turned off from Home Assistant. */
   schedules: z.array(schedule).default([]),
-})
+}).superRefine((value, ctx) => {
+  if (value.month_style !== undefined && value.styles.month !== undefined) {
+    ctx.addIssue({ code: 'custom', message: 'set styles.month or month_style, not both: month_style is the older name for styles.month', path: ['month_style'] })
+  }
+}).transform(({ month_style, ...value }) => (
+  month_style === undefined ? value : { ...value, styles: { ...value.styles, month: month_style } }
+))
 
 /** What a gesture of the button can be set to (`button.single`, `double`, `long`). server/control/button.ts says what each does. */
 export const BUTTON_ACTIONS = [

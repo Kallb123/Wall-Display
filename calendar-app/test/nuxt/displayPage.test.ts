@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import AgendaClassicView from '~/components/views/AgendaClassicView.vue'
 import AgendaView from '~/components/views/AgendaView.vue'
+import MonthClassicView from '~/components/views/MonthClassicView.vue'
 import NightView from '~/components/views/NightView.vue'
 import DisplayPage from '~/pages/display.vue'
 import { burnInOffset, pillCorner } from '~/utils/burnIn'
@@ -89,7 +91,7 @@ let eventsAnswer: CalendarEvent[]
 
 function server(url: string, options?: { query?: Record<string, string> }) {
   requests.push({ url, query: options?.query })
-  if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, ...settingsExtra }]
+  if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, ...settingsExtra }]
   if (url === '/api/events') return { events: eventsAnswer }
   if (url === '/api/special-days/preview') {
     const answer = previewAnswer(options?.query ?? {})
@@ -327,7 +329,7 @@ describe('a takeover today', () => {
 
   it('is shown from the cache until the server has been heard, if it is for today', async () => {
     localStorage.setItem('wallcal:display:hallway', JSON.stringify({
-      settings: { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London' },
+      settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' },
       state: state(),
       events: [],
       weather: null,
@@ -571,7 +573,7 @@ describe('burn-in shifting', () => {
 
   it('shifts a display whose cached settings predate the switch', async () => {
     localStorage.setItem('wallcal:display:hallway', JSON.stringify({
-      settings: { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London' },
+      settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' },
       state: state(),
       events: [],
       saved_at: NOW.toISOString(),
@@ -690,7 +692,7 @@ describe('settings changed on the settings page', () => {
   const update = (changes: Record<string, unknown>) => ({
     type: 'settings.updated',
     display_id: 'hallway',
-    settings: { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], ...changes },
+    settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], ...changes },
   })
 
   it('re-themes the wall at once', async () => {
@@ -728,7 +730,7 @@ describe('settings changed on the settings page', () => {
 
   it('counts cached settings from before the switch as locations on', async () => {
     localStorage.setItem('wallcal:display:hallway', JSON.stringify({
-      settings: { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London' },
+      settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' },
       state: state({ view: 'agenda' }),
       events: [],
       saved_at: NOW.toISOString(),
@@ -960,7 +962,7 @@ describe('orientation', () => {
     const wall = await openWall({ state: night() })
     expect(stageSize(wall)).toEqual([1440, 2560])
 
-    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'landscape', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] } })
+    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'landscape', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] } })
     await flushPromises()
     expect(stageSize(wall)).toEqual([2560, 1440])
   })
@@ -994,7 +996,7 @@ describe('orientation', () => {
   it('treats cached settings with no orientation as auto before the server has answered', async () => {
     resizeWindow(720, 1280)
     localStorage.setItem('wallcal:display:hallway', JSON.stringify({
-      settings: { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London' },
+      settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' },
       state: state({ view: 'night' }),
       events: [],
       saved_at: NOW.toISOString(),
@@ -1037,6 +1039,62 @@ describe('orientation', () => {
     expect(wall.stage().attributes('data-orientation')).toBe('portrait')
     expect(wall.stage().findAll('img.takeover-art')).toHaveLength(0)
     expect(wall.stage().attributes('data-palette')).toBe('night')
+  })
+})
+
+describe('styles', () => {
+  const soft = { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }
+  const styleOfView = (wall: Awaited<ReturnType<typeof openWall>>, testid: string) => wall.wrapper.find(`[data-testid="${testid}"]`).attributes('data-style')
+
+  it('draws the month in Soft when the display says so', async () => {
+    const wall = await openWall()
+
+    expect(styleOfView(wall, 'month-view')).toBe('soft')
+  })
+
+  it('draws the Classic month when the display\'s styles.month is classic, and the Soft agenda beside it', async () => {
+    settingsExtra = { style: 'classic', styles: { ...soft, month: 'classic' } }
+    const wall = await openWall()
+
+    expect(styleOfView(wall, 'month-view')).toBe('classic')
+    expect(wall.wrapper.findComponent(MonthClassicView).exists()).toBe(true)
+
+    await wall.setState({ view: 'agenda' })
+
+    expect(styleOfView(wall, 'agenda-view')).toBe('soft')
+  })
+
+  it('draws the Classic agenda and week when their styles are classic', async () => {
+    settingsExtra = { styles: { ...soft, agenda: 'classic', week: 'classic' } }
+    const wall = await openWall({ state: state({ view: 'agenda' }) })
+
+    expect(styleOfView(wall, 'agenda-view')).toBe('classic')
+    expect(wall.wrapper.findComponent(AgendaClassicView).exists()).toBe(true)
+
+    await wall.setState({ view: 'week' })
+
+    expect(styleOfView(wall, 'week-view')).toBe('classic')
+  })
+
+  it('treats settings cached before styles existed as all Soft', async () => {
+    settingsExtra = { style: undefined, styles: undefined }
+    const wall = await openWall({ state: state({ view: 'week' }) })
+
+    expect(styleOfView(wall, 'week-view')).toBe('soft')
+
+    await wall.setState({ view: 'month' })
+
+    expect(styleOfView(wall, 'month-view')).toBe('soft')
+  })
+
+  it('changes the month at once when the settings page changes the style', async () => {
+    const wall = await openWall()
+    expect(styleOfView(wall, 'month-view')).toBe('soft')
+
+    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'classic', styles: { ...soft, month: 'classic' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] } })
+    await flushPromises()
+
+    expect(styleOfView(wall, 'month-view')).toBe('classic')
   })
 })
 

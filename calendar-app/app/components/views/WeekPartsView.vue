@@ -4,7 +4,7 @@ import { eventLabel } from '~/utils/eventLabel'
 import { eventFill } from '~/utils/eventFill'
 import { paletteAccent, personFill, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
-import { showsLocations, showsWeatherOnDates } from '../../utils/views'
+import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
@@ -154,7 +154,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
 </script>
 
 <template>
-  <section ref="root" class="view" :class="{ portrait }" data-testid="week-parts-view">
+  <section ref="root" class="view" :class="{ portrait }" data-testid="week-parts-view" :data-style="styleOf(props, 'week_parts')">
     <header v-if="showHeader" class="header">
       <h1 v-if="options.show_title" class="title" data-testid="week-title">
         <!-- The space is for the text ("26 October – 1 November 2026"); between flex items it takes no room. -->

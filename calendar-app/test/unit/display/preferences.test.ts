@@ -12,11 +12,13 @@ import {
   resetUpdate,
   sameValue,
   saveUpdate,
+  styleSummary,
+  stylesText,
 } from '../../../app/utils/preferences'
 
 const values: DisplayPreferences = {
   theme: 'light',
-  month_style: 'soft',
+  style: 'soft', styles: {},
   week_start: 'monday',
   month_return_minutes: 5,
   week_hours: { from: 7, to: 21 },
@@ -113,6 +115,9 @@ describe('labels', () => {
 
   it.each([
     ['theme', 'dark', 'Dark'],
+    ['style', 'classic', 'Classic'],
+    ['styles', {}, 'Same as display'],
+    ['styles', { week: 'classic', stars: 'soft' }, 'Week classic, Star chart soft'],
     ['orientation', 'portrait', 'Portrait'],
     ['burn_in', true, 'on'],
     ['show_locations', true, 'on'],
@@ -169,5 +174,22 @@ describe('preferenceFailure', () => {
 
   it('has no status when the server never answered', () => {
     expect(preferenceFailure(new TypeError('Failed to fetch'))).toEqual({ status: null, message: null, fields: {} })
+  })
+})
+
+describe('per-view styles in words', () => {
+  it('stylesText lists the views with a style of their own', () => {
+    expect(stylesText({})).toBe('Same as display')
+    expect(stylesText({ month: 'classic', week_parts: 'soft' })).toBe('Month classic, Week by part of day soft')
+  })
+
+  it('styleSummary says the display style, and which views differ', () => {
+    const soft = { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' } as const
+
+    expect(styleSummary('soft', soft)).toBe('Soft style')
+    const classic = { month: 'classic', week: 'classic', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' } as const
+    expect(styleSummary('classic', classic)).toBe('Classic style')
+    expect(styleSummary('classic', { ...classic, month: 'soft' })).toBe('Classic style, Soft month')
+    expect(styleSummary('soft', { ...soft, week: 'classic', agenda: 'classic' })).toBe('Soft style, 2 views differ')
   })
 })

@@ -104,3 +104,50 @@ body {
 body {
   font-family: var(--font-body);
 }
+
+/*
+ * The Classic style's shared sizes (PR 5.7a, architecture §4.6a "What every
+ * Classic view shares", mocks 1a, 1b and 5a to 6q). Every view that is drawn in
+ * Classic carries `data-style="classic"` on its root, so these reach all of its
+ * parts, and each Classic drawing reads them instead of repeating the numbers.
+ * Sizes only, in stage pixels (the 2560×1440 wall): no colours. Colours stay in
+ * the theme tokens (app/utils/themes.ts), so the themes and the special day
+ * palettes cover Classic as they cover Soft. Nothing here applies to Soft.
+ */
+[data-style='classic'] {
+  /* Rules: 2px between rows and day columns, 1px for the minor ones (hour lines, the lines between the parts of a day). */
+  --classic-rule-major: 2px;
+  --classic-rule-minor: 1px;
+
+  /* Today is one rounded tint inset from the rules; past days and decorated days share its shape. */
+  --classic-today-inset: 4px;
+  --classic-today-radius: 24px;
+
+  /* The dot that takes the place of the initial badge, and its size in the agenda-size lists. A shared event's dots overlap by 4px. */
+  --classic-dot: 12px;
+  --classic-dot-agenda: 20px;
+  --classic-dot-overlap: 4px;
+
+  /* Events and bars: the lane (and a day grid line) height, grid text, the square end of an all-day bar that carries on, and the radius of a timed block or a fill_events strip. */
+  --classic-lane: 34px;
+  --classic-text: 20px;
+  --classic-bar-end: 8px;
+  --classic-strip-radius: 8px;
+
+  /* Small-caps headings for weekdays, columns and parts. */
+  --classic-heading-size: 22px;
+  --classic-heading-weight: 700;
+  --classic-heading-spacing: 0.1em;
+
+  /* The date: its number in a circle, filled for today. */
+  --classic-date-circle: 46px;
+  --classic-date-size: 26px;
+
+  /* How much of a person's, a special day's or the accent's colour is mixed into the ground, and for a decorated day that is full height. */
+  --classic-tint: 26%;
+  --classic-tint-full: 16%;
+
+  /* The weather card of 1a: its radius and the icon beside the temperature. */
+  --classic-card-radius: 40px;
+  --classic-card-icon: 96px;
+}

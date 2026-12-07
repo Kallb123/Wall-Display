@@ -2,9 +2,10 @@
 import { ChevronDown } from 'lucide-vue-next'
 import { MOTIONS, NIGHT_TEXTS, ORIENTATIONS, TAKEOVER_ART_PLACES } from '../../../shared/display'
 import { DISPLAY_PREFERENCE_KEYS } from '../../../shared/settings'
+import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS, STYLES } from '../../../shared/styles'
+import type { Style, StyledComponent } from '../../../shared/styles'
 import type { DisplayPreferenceKey, DisplayPreferences, DisplayPreferencesEntry, PreferencesUpdate } from '../../../shared/settings'
 import {
-  MONTH_STYLE_LABELS,
   MOTION_LABELS,
   NIGHT_TEXT_LABELS,
   ORIENTATION_LABELS,
@@ -24,7 +25,7 @@ import {
 } from '~/utils/preferences'
 import '~/assets/special-days-form.css'
 
-// One display's preferences (PR 5.6): theme, month style, orientation
+// One display's preferences (PR 5.6): theme, style (PR 5.7a, with a style of its own for any view), orientation
 // (PR 5.10), week start, how long a pinned month stays, the hours the week
 // view draws, where the week by part of day view splits a day (PR 5.16), which views show the forecast next to their dates, burn-in shifting, slow ambient motion, where a special day's takeover art goes and the night view's text. The form edits a draft; Save sends only the keys
 // that were edited and Reset (beside a key with a saved change) drops that
@@ -82,6 +83,12 @@ const TO_HOURS = Array.from({ length: 24 }, (_, hour) => hour + 1)
 const AFTERNOON_HOURS = Array.from({ length: 22 }, (_, hour) => hour + 1)
 const EVENING_HOURS = Array.from({ length: 22 }, (_, hour) => hour + 2)
 
+/** Gives one view a style of its own, or (empty) lets it follow the display again. */
+function setViewStyle(component: StyledComponent, value: string) {
+  const { [component]: _before, ...others } = draft.value.styles
+  draft.value.styles = value === '' ? others : { ...others, [component]: value as Style }
+}
+
 function setMinutes(event: Event) {
   // A blank box is null, which the server turns away with a message of its own.
   draft.value.month_return_minutes = numberOrNull((event.target as HTMLInputElement).value) as number
@@ -106,18 +113,45 @@ function setMinutes(event: Event) {
 
       <SettingsPreferenceField
         :scope="entry.id"
-        name="month_style"
-        label="Month style"
-        :changed="changed('month_style')"
-        :config-text="configText('month_style')"
-        hint="Classic isn't built yet, so for now it shows Soft."
-        :error="errors.month_style"
-        @reset="reset('month_style')"
+        name="style"
+        label="Style"
+        :changed="changed('style')"
+        :config-text="configText('style')"
+        hint="Soft is rounded tiles and initials. Classic is ruled rows and coloured dots."
+        :error="errors.style"
+        @reset="reset('style')"
       >
-        <div class="sd-pills" role="radiogroup" aria-label="Month style">
-          <label v-for="(label, value) in MONTH_STYLE_LABELS" :key="value" class="sd-pill">
-            <input v-model="draft.month_style" type="radio" :name="id('month_style')" :value="value" :data-testid="`month_style-${value}`">
-            <span class="face">{{ label }}</span>
+        <div class="sd-pills" role="radiogroup" aria-label="Style">
+          <label v-for="value in STYLES" :key="value" class="sd-pill">
+            <input v-model="draft.style" type="radio" :name="id('style')" :value="value" :data-testid="`style-${value}`">
+            <span class="face">{{ STYLE_LABELS[value] }}</span>
+          </label>
+        </div>
+      </SettingsPreferenceField>
+
+      <!-- One preference (`styles`): Reset clears every per-view choice at once. -->
+      <SettingsPreferenceField
+        class="per-view"
+        :scope="entry.id"
+        name="styles"
+        label="Per view"
+        label-id="styles-label"
+        :changed="changed('styles')"
+        :config-text="configText('styles')"
+        hint="A view can have a style of its own. Views left as the display follow Style."
+        :error="errors.styles"
+        @reset="reset('styles')"
+      >
+        <div class="views" role="group" aria-labelledby="styles-label" :aria-describedby="describedby('styles', true)">
+          <label v-for="component in STYLED_COMPONENTS" :key="component" class="view-style">
+            <span class="view-name">{{ STYLED_COMPONENT_LABELS[component] }}</span>
+            <span class="sd-select">
+              <select :value="draft.styles[component] ?? ''" class="sd-input" :aria-invalid="invalid('styles')" :data-testid="`styles-${component}`" @change="setViewStyle(component, ($event.target as HTMLSelectElement).value)">
+                <option value="">Same as display</option>
+                <option v-for="value in STYLES" :key="value" :value="value">{{ STYLE_LABELS[value] }}</option>
+              </select>
+              <AppIcon :icon="ChevronDown" :size="20" />
+            </span>
           </label>
         </div>
       </SettingsPreferenceField>
@@ -371,6 +405,34 @@ function setMinutes(event: Event) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px 32px;
+}
+
+.per-view {
+  grid-column: 1 / -1;
+}
+
+.views {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  gap: 12px 20px;
+}
+
+.view-style {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.view-name {
+  flex: 0 0 10.5em;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.view-style .sd-select {
+  flex: 1;
+  min-width: 0;
 }
 
 .pair {

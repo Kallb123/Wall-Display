@@ -154,7 +154,7 @@ triggers:
       #   overlay: { text: Someone is at the door, icon: bell, ttl: 60 }
 
 # One entry per screen. Open /display?id=hallway on it.
-# theme, month_style, month_return_minutes, week_start, week_hours, day_parts,
+# theme, style, styles, month_return_minutes, week_start, week_hours, day_parts,
 # weather_on_dates, show_locations, burn_in, motion, takeover_art, night_text and orientation can also be changed on the /settings Displays tab
 # while the app runs. A change made there is stored in the database on top of
 # this file and wins over it until you press Reset there; this file is never written.
@@ -162,7 +162,9 @@ displays:
   - id: hallway
     name: Hallway
     theme: light # light | dark
-    month_style: soft # soft | classic
+    style: soft # default soft | classic; the look of every view: soft is rounded tiles and initials, classic is ruled rows and coloured dots
+    # styles: { month: classic } # a view can have a style of its own; the others follow style. Views: month, week, week_parts, agenda, days, stars
+    # month_style: classic # the older name for styles.month, which it still means. Set styles.month or month_style, not both
     month_return_minutes: 15 # a month or week picked on the remote reverts to the current one after this long (1-1440)
     week_start: monday # monday | sunday
     burn_in: true # default true; slowly shift the content and move the photo frame's clock between corners, against burn-in

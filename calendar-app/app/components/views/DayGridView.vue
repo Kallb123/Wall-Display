@@ -9,7 +9,7 @@ import {
   DAY_CARD_GAP, DAY_CARD_HEIGHT, DAY_GRID_GAP, DAY_GRID_PADDING, DAY_HEAD_GAP, DAY_HEAD_HEIGHT, DAY_MORE_HEIGHT, DAY_TILE_PADDING,
   dayGridCellItems, dayGridOverflowItems, dayTileHeight,
 } from '../../utils/dayGrid'
-import { showsLocations } from '../../utils/views'
+import { showsLocations, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { dayGridLayout } from '../../../shared/day-grid-layout'
 import type { DayGridCell } from '../../../shared/day-grid-layout'
@@ -138,7 +138,7 @@ const cssVars = computed(() => ({
 </script>
 
 <template>
-  <section ref="root" class="view" :style="cssVars" data-testid="day-grid-view">
+  <section ref="root" class="view" :style="cssVars" data-testid="day-grid-view" :data-style="styleOf(props, 'days')">
     <div
       v-for="cell in layout.cells"
       :key="cell.date"

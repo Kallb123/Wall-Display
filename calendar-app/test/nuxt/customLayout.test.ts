@@ -3,7 +3,9 @@ import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
 import { fixtureEvents } from '../helpers/fixtureEvents'
+import AgendaClassicView from '~/components/views/AgendaClassicView.vue'
 import AgendaView from '~/components/views/AgendaView.vue'
+import MonthClassicView from '~/components/views/MonthClassicView.vue'
 import PhotoView from '~/components/views/PhotoView.vue'
 import StarChartView from '~/components/views/StarChartView.vue'
 import WeekView from '~/components/views/WeekView.vue'
@@ -11,6 +13,7 @@ import { NO_SPECIAL_DAYS, stageFor } from '~/utils/views'
 import type { ViewProps } from '~/utils/views'
 import { DEFAULT_PANE_OPTIONS } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
+import { ALL_SOFT } from '../../shared/styles'
 
 // A custom layout on both stages, with the server pretended as in
 // photoView.test.ts. The panes' geometry and the fitting are tested in
@@ -172,6 +175,64 @@ describe('CustomLayoutView with pane options', () => {
     // A 1920×1440 box: 1920 / 2200 with the sidebar, and no scaling without it (1550×1370 fits).
     expect(await scaleOf({})).toBeCloseTo(1920 / 2200)
     expect(await scaleOf({ month: { show_sidebar: false } })).toBe(1)
+  })
+})
+
+describe('CustomLayoutView with styles', () => {
+  const all = { rows: [{ size: 1, panes: [{ component: 'month' as const, size: 2 }, { component: 'week' as const, size: 2 }, { component: 'agenda' as const, size: 1 }] }] }
+  const styled = (options: CustomLayout['options']) => layout({ landscape: all, portrait: all, options })
+  const classicWall = { month: 'classic', week: 'classic', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' } as const
+  const styleOfPane = (wrapper: Awaited<ReturnType<typeof open>>, component: string, view: string) => wrapper.find(`[data-testid="layout-pane-${component}"] [data-testid="${view}"]`).attributes('data-style')
+
+  it('draws every pane in Soft when the page gives no styles', async () => {
+    const wrapper = await open('landscape', { layout: styled({}) })
+
+    expect(styleOfPane(wrapper, 'month', 'month-view')).toBe('soft')
+    expect(styleOfPane(wrapper, 'week', 'week-view')).toBe('soft')
+    expect(styleOfPane(wrapper, 'agenda', 'agenda-view')).toBe('soft')
+  })
+
+  it('follows the display for each pane whose style is display, choosing the month and agenda by it', async () => {
+    const wrapper = await open('landscape', { layout: styled({}), styles: { ...classicWall, week: 'soft' } })
+
+    expect(styleOfPane(wrapper, 'month', 'month-view')).toBe('classic')
+    expect(wrapper.findComponent(MonthClassicView).exists()).toBe(true)
+    expect(styleOfPane(wrapper, 'week', 'week-view')).toBe('soft')
+    expect(styleOfPane(wrapper, 'agenda', 'agenda-view')).toBe('classic')
+    expect(wrapper.findComponent(AgendaClassicView).exists()).toBe(true)
+  })
+
+  it('lets a pane\'s style option override the display, either way', async () => {
+    const wrapper = await open('landscape', { layout: styled({ month: { style: 'soft' }, week: { style: 'classic' }, agenda: { style: 'display' } }), styles: { ...classicWall, week: 'soft' } })
+
+    expect(styleOfPane(wrapper, 'month', 'month-view')).toBe('soft')
+    expect(wrapper.findComponent(MonthClassicView).exists()).toBe(false)
+    expect(styleOfPane(wrapper, 'week', 'week-view')).toBe('classic')
+    expect(styleOfPane(wrapper, 'agenda', 'agenda-view')).toBe('classic')
+  })
+
+  it('mixes styles when the display is Soft and one pane is Classic', async () => {
+    const wrapper = await open('landscape', { layout: styled({ month: { style: 'classic' } }) })
+
+    expect(styleOfPane(wrapper, 'month', 'month-view')).toBe('classic')
+    expect(styleOfPane(wrapper, 'week', 'week-view')).toBe('soft')
+    expect(styleOfPane(wrapper, 'agenda', 'agenda-view')).toBe('soft')
+  })
+
+  it('gives the pane\'s resolved style to its own component only, and the display\'s styles for the rest', async () => {
+    const wrapper = await open('landscape', { layout: styled({ week: { style: 'classic' } }) })
+
+    expect(wrapper.findComponent(WeekView).props('styles')).toEqual({ ...ALL_SOFT, week: 'classic' })
+    expect(wrapper.findComponent(AgendaView).props('styles')).toEqual(ALL_SOFT)
+  })
+
+  it('draws the day grid and the star chart in the pane\'s style too', async () => {
+    const grid = { rows: [{ size: 1, panes: [{ component: 'days' as const, size: 1, grid: { rows: 2, columns: 2, start: 'today' as const } }, { component: 'stars' as const, size: 1, star_grid: { rows: 1, columns: 2 } }] }] }
+    const chart = { people: [{ id: 'ann', name: 'Ann', initial: 'A', colour: '#C67139', period: 'week' as const, goal: 5 }], counts: { ann: { '2026-10-28': 2 } } }
+    const wrapper = await open('landscape', { layout: layout({ landscape: grid, portrait: grid, options: { stars: { style: 'classic' } } }), stars: chart })
+
+    expect(styleOfPane(wrapper, 'days', 'day-grid-view')).toBe('soft')
+    expect(styleOfPane(wrapper, 'stars', 'star-chart-view')).toBe('classic')
   })
 })
 

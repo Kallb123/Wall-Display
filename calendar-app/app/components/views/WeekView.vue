@@ -4,7 +4,7 @@ import { paletteAccent, PORTRAIT_WEEK_TILE_TINT, tileTint } from '~/utils/themes
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
-import { blockGapFor, gridRowsOf, paneTitle, splitTitle } from '~/utils/weekView'
+import { blockGapFor, gridRowsOf, paneTitle, percentOf, splitTitle, WEEK_CLASSIC } from '~/utils/weekView'
 import type { DayForecast } from '~/utils/weekView'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
@@ -64,6 +64,18 @@ import WeekHeader from './week/WeekHeader.vue'
 // full one: the range without a year, and under it in muted type where the
 // week is in time, "This week", "Next week", "Last week" or else the year.
 //
+// The Classic style (architecture §4.6a, mocks 5f to 5l and 6m) is this same
+// component and layout with different drawing, chosen by `data-style` on the
+// root: the day columns are divided by 2px rules and not tiles, the hour rules
+// are drawn once across the week, a day's head is small caps with the forecast
+// beside the date (under it in portrait), today's column is one tint from head
+// to foot, a decorated day has a lighter tint, and a timed block is a flat
+// block in the person's fill with a dot in place of the badge. The parts in
+// `week/` have the Classic rules for their own elements and are told the style
+// by `WEEK_CLASSIC`. Only what CSS cannot change is a `v-if` on the style here:
+// the rules, and which background a column has. A takeover's greeting is on a
+// line of its own under the title.
+//
 // A custom layout can switch two parts off (`paneOptions`, architecture §4.8):
 // the title, so a layout that shows the date elsewhere does not say it twice, and
 // the hour labels. Without the title the header holds the takeover's greeting
@@ -104,6 +116,10 @@ const showHeader = computed(() => options.value.show_title || !!props.specialDay
 
 const portrait = computed(() => props.stage.orientation === 'portrait')
 
+/** Drawn in the Classic style. */
+const classic = computed(() => styleOf(props, 'week') === 'classic')
+provide(WEEK_CLASSIC, classic)
+
 const layout = computed(() => weekLayout({
   weekOf: props.weekOf,
   now: props.now,
@@ -133,7 +149,8 @@ const forecasts = computed<(DayForecast | null)[]>(() => layout.value.days.map((
   if (!showsWeather.value) return null
   const forecast = forecastOn(props.weather, day.date, today.value)
   if (!forecast) return null
-  const text = formatHighLow(forecast)
+  // Classic has room for the high only, beside the date.
+  const text = formatHighLow(classic.value ? { high: forecast.high, low: null } : forecast)
   const icon = weatherIcon(forecast.condition)
   return icon || text ? { icon, text } : null
 }))
@@ -152,13 +169,29 @@ function tileBackground(day: WeekDay): string {
   return special ? tileTint(special.accent, base, portrait.value ? PORTRAIT_WEEK_TILE_TINT : undefined) : base
 }
 
+/** A Classic column's tint, the shape behind the whole of the day: today's own, or a decorated day's lighter one, or none. */
+function classicTint(day: WeekDay): string {
+  if (day.today) return 'var(--today-cell)'
+  const special = decorated.value.get(day.date)
+  return special ? tileTint(special.accent, 'var(--bg)', 'var(--classic-tint-full)') : 'transparent'
+}
+
+/** What a Classic column sits on: its tint where it has one, else the page. The "+N" chip is ringed in it. */
+function classicGround(day: WeekDay): string {
+  const tint = classicTint(day)
+  return tint === 'transparent' ? 'var(--bg)' : tint
+}
+
+/** What a column sits on (the ring of its "+N" chip). */
+const groundOf = (day: WeekDay): string => classic.value ? classicGround(day) : tileBackground(day)
+
 /** The blocks in one column. */
 const blocksIn = (column: number) => layout.value.blocks.filter(block => block.column === column)
 
 /** The "+N" chips in one column. */
 const overflowIn = (column: number) => layout.value.overflow.filter(chip => chip.column === column)
 
-const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeather.value))
+const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeather.value, classic.value))
 </script>
 
 <template>
@@ -178,12 +211,26 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
         v-for="day in layout.days"
         :key="day.date"
         class="tile"
-        :style="{ gridColumn: day.column + 2, background: tileBackground(day) }"
+        :style="classic ? { gridColumn: day.column + 2, '--tint': classicTint(day) } : { gridColumn: day.column + 2, background: tileBackground(day) }"
         data-testid="day-tile"
         :data-date="day.date"
         :data-today="day.today"
         :data-special="decorated.get(day.date)?.id"
       />
+
+      <!-- Classic: the rules under the heading and the all-day strip, and the hour rules, drawn once across the week. -->
+      <template v-if="classic">
+        <div class="head-rule" />
+        <div v-if="layout.allDay.lanes" class="strip-rule" />
+        <div class="hour-rules">
+          <span
+            v-for="(hour, index) in layout.hours"
+            :key="hour"
+            class="hour-rule"
+            :style="{ top: percentOf(index * 60, layout.rangeMinutes) }"
+          />
+        </div>
+      </template>
 
       <!-- Headings. -->
       <WeekDayHead
@@ -228,7 +275,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
         :blocks="blocksIn(day.column)"
         :overflow="overflowIn(day.column)"
         :now="layout.now"
-        :tile-background="tileBackground(day)"
+        :tile-background="groundOf(day)"
         :block-gap="blockGapFor(portrait)"
         :locations-on="locationsOn"
       />
@@ -308,5 +355,70 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
 
 .view.portrait.no-hours .grid {
   margin-left: -10px;
+}
+
+/*
+ * Classic (architecture §4.6a, mocks 5f to 5l and 6m). Sizes are the mocks'.
+ * The tile is only the column's left rule and the shape of its tint; the sizes
+ * (--classic-*) are in tokens.css.
+ */
+.view[data-style='classic'] .grid {
+  column-gap: 0;
+}
+
+.view[data-style='classic'].no-hours .grid,
+.view[data-style='classic'].portrait.no-hours .grid {
+  margin-left: 0;
+}
+
+.view[data-style='classic'] .tile {
+  position: relative;
+  border-left: var(--classic-rule-major) solid var(--line);
+  border-radius: 0;
+}
+
+.view[data-style='classic'] .tile::before {
+  position: absolute;
+  inset: var(--classic-today-inset);
+  border-radius: var(--classic-today-radius);
+  background: var(--tint);
+  content: '';
+}
+
+.view[data-style='classic'] .head-rule,
+.view[data-style='classic'] .strip-rule {
+  grid-column: 2 / -1;
+  border-bottom: var(--classic-rule-major) solid var(--line);
+  pointer-events: none;
+}
+
+.view[data-style='classic'] .head-rule {
+  grid-row: 1;
+}
+
+.view[data-style='classic'] .strip-rule {
+  grid-row: 2;
+}
+
+.view[data-style='classic'] .hour-rules {
+  position: relative;
+  grid-column: 2 / -1;
+  grid-row: 4;
+  pointer-events: none;
+}
+
+.view[data-style='classic'] .hour-rule {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: var(--classic-rule-minor);
+  background: var(--line);
+}
+
+/* One veil over the run of past days, the shape of the tint, over everything in them. */
+.view[data-style='classic'] .veil {
+  z-index: 4;
+  margin: var(--classic-today-inset) var(--classic-today-inset) var(--classic-today-inset) calc(var(--classic-today-inset) + var(--classic-rule-major));
+  border-radius: var(--classic-today-radius);
 }
 </style>

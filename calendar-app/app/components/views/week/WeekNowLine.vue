@@ -57,4 +57,15 @@ defineProps<{
 .portrait .now-dot {
   left: 4px;
 }
+
+/* Classic: the line is inset 4px from its column's rules. */
+[data-style='classic'] .now-line {
+  right: 4px;
+  left: 4px;
+}
+
+[data-style='classic'] .now-dot,
+.portrait[data-style='classic'] .now-dot {
+  left: 2px;
+}
 </style>

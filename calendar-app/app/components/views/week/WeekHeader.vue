@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { greetingSize } from '~/utils/specialDays'
+import { WEEK_CLASSIC } from '~/utils/weekView'
 
 // The week's title, and a takeover's greeting at its right (on a line of its own
 // in portrait). The full title is the range with the year muted; a pane's short
@@ -18,6 +19,8 @@ defineProps<{
   /** A takeover's greeting, if there is one. */
   greeting?: string | null
 }>()
+
+const classic = inject(WEEK_CLASSIC, ref(false))
 </script>
 
 <template>
@@ -33,7 +36,7 @@ defineProps<{
       v-if="greeting"
       class="greeting"
       data-testid="greeting"
-      :style="{ fontSize: `${greetingSize(greeting)}px` }"
+      :style="classic ? undefined : { fontSize: `${greetingSize(greeting)}px` }"
     >
       {{ greeting }}
     </div>
@@ -112,5 +115,43 @@ defineProps<{
 /* On a line of its own, as long as the stage is wide. */
 .portrait .greeting {
   text-align: left;
+}
+
+/* Classic (architecture §4.6a): the heading font at 84px with a 48px muted second part; a takeover's greeting on its own line under it, in the palette's accent. */
+[data-style='classic'] .header {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+[data-style='classic'] .range {
+  font-size: 84px;
+}
+
+[data-style='classic'] .year {
+  font-size: 48px;
+}
+
+[data-style='classic'] .greeting {
+  color: var(--accent);
+  font-size: 56px;
+  line-height: 1;
+  text-align: left;
+}
+
+.portrait[data-style='classic'] .range {
+  font-size: 76px;
+}
+
+.portrait[data-style='classic'] .year {
+  font-size: 40px;
+}
+
+.pane[data-style='classic'] .range {
+  font-size: 56px;
+}
+
+.pane[data-style='classic'] .year {
+  font-size: 32px;
 }
 </style>

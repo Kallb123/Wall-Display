@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { eventLabel } from '~/utils/eventLabel'
-import { BAND_SHOWN } from '~/utils/weekView'
+import { BAND_SHOWN, WEEK_CLASSIC } from '~/utils/weekView'
 import type { Band, NowLine, WeekDay } from '../../../../shared/week-layout'
 import WeekBadges from './WeekBadges.vue'
 import WeekNowLine from './WeekNowLine.vue'
@@ -20,6 +20,8 @@ const props = defineProps<{
   showHours: boolean
 }>()
 
+const classic = inject(WEEK_CLASSIC, ref(false))
+
 const row = computed(() => props.edge === 'early' ? 3 : 5)
 
 /** A band's cell in a column: its items by start time. */
@@ -34,7 +36,7 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
     v-for="day in days"
     :key="`${edge}-${day.date}`"
     class="band"
-    :class="edge"
+    :class="[edge, { 'is-today': classic && day.today }]"
     :style="{ gridColumn: day.column + 2, gridRow: row }"
   >
     <div
@@ -145,5 +147,32 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
 
 .portrait .chip .time {
   display: none;
+}
+
+/* Classic: 20px text, and an item that is over is dimmed only on today's column (a past day has its veil). */
+[data-style='classic'] .band-label {
+  font-size: 19px;
+}
+
+[data-style='classic'] .chip,
+[data-style='classic'] .chip-more {
+  font-size: 20px;
+}
+
+[data-style='classic'] .chip.past {
+  opacity: 1;
+}
+
+[data-style='classic'] .is-today .chip.past {
+  opacity: 0.45;
+}
+
+.portrait[data-style='classic'] .band-label {
+  font-size: 16px;
+}
+
+.portrait[data-style='classic'] .chip,
+.portrait[data-style='classic'] .chip-more {
+  font-size: 18px;
 }
 </style>

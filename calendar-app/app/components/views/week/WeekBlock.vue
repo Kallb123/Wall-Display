@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { eventLabel } from '~/utils/eventLabel'
-import { ONE_LINE_MINUTES, weekBlockStyle } from '~/utils/weekView'
+import { ONE_LINE_MINUTES, WEEK_CLASSIC, weekBlockStyle } from '~/utils/weekView'
 import { eventLocation } from '../../../../shared/location'
 import type { TimedBlock } from '../../../../shared/week-layout'
 import WeekBadges from './WeekBadges.vue'
@@ -20,13 +20,15 @@ defineProps<{
   rangeMinutes: number
   locationsOn: boolean
 }>()
+
+const classic = inject(WEEK_CLASSIC, ref(false))
 </script>
 
 <template>
   <div
     class="block"
     :class="{ 'one-line': block.height < ONE_LINE_MINUTES, 'shared': block.tracks > 1, 'past': block.past }"
-    :style="weekBlockStyle(block, rangeMinutes)"
+    :style="weekBlockStyle(block, rangeMinutes, classic)"
     data-testid="event"
     data-kind="block"
     :data-track="block.track"
@@ -198,5 +200,31 @@ defineProps<{
 
 .portrait .block.one-line .time {
   display: none;
+}
+
+/* Classic (architecture §4.6a): a flat block in the person's fill, a dot in place of the badge, no stripe. A block that is over is dimmed only on today's column (`.is-today`, set by the day's hours): a past day has its veil. */
+[data-style='classic'] .block .inner {
+  gap: 3px;
+  padding: 8px 10px 6px;
+}
+
+[data-style='classic'] .block.one-line .inner {
+  padding: 0 10px;
+}
+
+[data-style='classic'] .block.past {
+  opacity: 1;
+}
+
+[data-style='classic'] .is-today .block.past {
+  opacity: 0.45;
+}
+
+.portrait[data-style='classic'] .block .inner {
+  padding: 7px 8px 6px;
+}
+
+.portrait[data-style='classic'] .block.one-line .inner {
+  padding: 0 8px;
 }
 </style>

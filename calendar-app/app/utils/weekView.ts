@@ -1,4 +1,5 @@
-import type { Component } from 'vue'
+import type { Component, InjectionKey, Ref } from 'vue'
+import { eventFill } from './eventFill'
 import { personFill } from './themes'
 import { MAX_BADGE_INITIALS, shortWeekRange } from '../../shared/week-layout'
 import type { AllDayBar, TimedBlock, WeekLayout } from '../../shared/week-layout'
@@ -19,6 +20,9 @@ export const ONE_LINE_MINUTES = 50
 
 /** The now pill sits over the gutter, so an hour label within this many minutes of it is hidden rather than overlapped. */
 export const NOW_CLEARANCE = 25
+
+/** Provided by the week view to its parts: whether it is drawn in the Classic style, which swaps a few elements (a dot for the initial badge, a Classic size for an icon) that CSS alone cannot. Not provided, a part is Soft. */
+export const WEEK_CLASSIC: InjectionKey<Readonly<Ref<boolean>>> = Symbol('weekClassic')
 
 /** The cells of a band show the first item and a "+N" for the rest. */
 export const BAND_SHOWN = 1
@@ -48,10 +52,26 @@ export function weekBarStyle(bar: AllDayBar) {
   }
 }
 
-export function weekBlockStyle(block: TimedBlock, rangeMinutes: number) {
+/** The radius of a Classic block's corners, and of one the scale cuts off (architecture §4.6a). */
+const CLASSIC_BLOCK_RADIUS = '8px'
+const CLASSIC_BLOCK_CUT = '3px'
+
+export function weekBlockStyle(block: TimedBlock, rangeMinutes: number, classic = false) {
   // The corner that was cut by the range is square; the others are rounded.
-  const top = block.clippedStart ? '6px' : '14px'
-  const bottom = block.clippedEnd ? '6px' : '14px'
+  const top = block.clippedStart ? (classic ? CLASSIC_BLOCK_CUT : '6px') : (classic ? CLASSIC_BLOCK_RADIUS : '14px')
+  const bottom = block.clippedEnd ? (classic ? CLASSIC_BLOCK_CUT : '6px') : (classic ? CLASSIC_BLOCK_RADIUS : '14px')
+  if (classic) {
+    // Flat and always filled: the fill shows how long the event lasts. Several people give a hard-stop gradient, as a filled event does elsewhere.
+    const { background } = eventFill(block.people)
+    return {
+      'top': `${block.top / rangeMinutes * 100}%`,
+      'height': `${block.height / rangeMinutes * 100}%`,
+      'left': `${block.track / block.tracks * 100}%`,
+      'width': `${100 / block.tracks}%`,
+      'borderRadius': `${top} ${top} ${bottom} ${bottom}`,
+      background,
+    }
+  }
   return {
     'top': `${block.top / rangeMinutes * 100}%`,
     'height': `${block.height / rangeMinutes * 100}%`,
@@ -72,15 +92,20 @@ export function coveredByNow(position: number | 'early' | 'late' | undefined, mi
 }
 
 /** The rows of the grid, top to bottom: heading, strip, early band, hours, late band. The strip and the bands take no room when empty. */
-export function gridRowsOf(layout: Pick<WeekLayout, 'allDay' | 'early' | 'late'>, portrait: boolean, anyWeather: boolean): string {
+export function gridRowsOf(layout: Pick<WeekLayout, 'allDay' | 'early' | 'late'>, portrait: boolean, anyWeather: boolean, classic = false): string {
   const strip = layout.allDay.lanes
   return [
-    portrait ? (anyWeather ? '112px' : '68px') : (anyWeather ? '116px' : '72px'),
+    classic ? classicHeadRow(portrait, anyWeather) : portrait ? (anyWeather ? '112px' : '68px') : (anyWeather ? '116px' : '72px'),
     strip ? `${strip * LANE + (strip - 1) * LANE_GAP + 14}px` : '0px',
     layout.early ? '48px' : '0px',
     'minmax(0, 1fr)',
     layout.late ? '48px' : '0px',
   ].join(' ')
+}
+
+/** The Classic head's height: the date and, beside it in landscape, the forecast; in portrait the forecast has a line of its own. */
+function classicHeadRow(portrait: boolean, anyWeather: boolean): string {
+  return portrait ? (anyWeather ? '112px' : '70px') : '80px'
 }
 
 /** `26 October – 1 November` and `2026`, so the year can be muted as in the month's title. A title that spans two years keeps the first one in the text. */

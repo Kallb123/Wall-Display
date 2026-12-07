@@ -86,4 +86,9 @@ defineProps<{
   padding: 3px 8px;
   font-size: 18px;
 }
+
+/* Classic: the now pill is a little narrower. */
+[data-style='classic'] .now-time {
+  padding: 3px 8px;
+}
 </style>

@@ -3,8 +3,12 @@
 //   config -> fonts -> colour checks -> GPU -> prepare photos -> month scene (warm-up, then measured)
 //   -> photo scene (measured, with crossfades) -> POST /results
 //
+// With "mode": "video" in the config (hw-probe render --video) the month grid and the photo measurement are
+// replaced: fonts -> colour -> GPU -> prepare photos -> photo scene (warm-up) -> per test clip "alone" and
+// "crossfade", then "drift" for one clip -> POST /results. See runVideo().
+//
 // Frame time is the gap between consecutive requestAnimationFrame timestamps. The page talks to the server
-// with relative URLs only (GET /config.json, POST /progress, POST /results) and makes no other requests.
+// with relative URLs only (GET /config.json, GET /videos/<n>, POST /progress, POST /mark, POST /results) and makes no other requests.
 
 const STAGE_WIDTH = 2560
 const STAGE_HEIGHT = 1440
@@ -66,6 +70,17 @@ function progress(phase, message) {
     body: JSON.stringify({ phase, message }),
   }).catch(() => {})
 }
+
+/** Fire and forget, like progress(): tells the probe a measured phase started or ended, so it can read the CPU around it. */
+function mark(clip, phase, event) {
+  fetch('/mark', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clip, phase, event }),
+  }).catch(() => {})
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function setStatus(text) {
   statusLine.textContent = text
@@ -579,8 +594,9 @@ function summarise(name, deltas, refreshMs) {
  * Runs requestAnimationFrame for `seconds`, calling `onFrame(timestamp)` on every frame and recording the gap
  * since the previous one under the tag `classify(timestamp)` gives (default ""). The first frame only sets the
  * baseline, so the switch into a scene never counts as a slow frame. The status line is rewritten once a second.
+ * `done()`, if given, ends the run early (at the next frame) once it returns true; `seconds` is then the limit.
  */
-function measure(label, seconds, { onFrame, classify } = {}) {
+function measure(label, seconds, { onFrame, classify, done } = {}) {
   return new Promise((resolve) => {
     const deltas = new Map()
     let start = null
@@ -600,7 +616,7 @@ function measure(label, seconds, { onFrame, classify } = {}) {
         shownLeft = left
         setStatus(`${label}: ${left} s left`)
       }
-      if (timestamp - start >= seconds * 1000) resolve(deltas)
+      if (timestamp - start >= seconds * 1000 || (done && done())) resolve(deltas)
       else requestAnimationFrame(step)
     }
     requestAnimationFrame(step)
@@ -707,9 +723,347 @@ class PhotoFrame {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Video playback (hw-probe render --video): the same photo scene with a <video> layer between the photos and the pill.
+
+const videoLayer = document.getElementById('layer-video')
+const MEDIA_ERRORS = ['', 'aborted', 'network error', 'could not be decoded', 'not supported by this Chromium']
+
+/** Shows the video layer at once (no fade), by flushing it with transitions off, as PhotoFrame.showFirst does. */
+function showVideoNow() {
+  videoLayer.style.transition = 'none'
+  videoLayer.classList.add('top')
+  void videoLayer.offsetWidth
+  videoLayer.style.transition = ''
+}
+
+/** Puts the video layer back to hidden, with no animation left on it. */
+function hideVideo() {
+  videoLayer.style.transition = 'none'
+  videoLayer.classList.remove('top', 'under', 'drift-a', 'drift-b')
+  void videoLayer.offsetWidth
+  videoLayer.style.transition = ''
+}
+
+/** What the browser says about decoding this clip. It may be missing or throw (an odd codec string), so null is allowed. */
+async function decodingInfo(clip) {
+  try {
+    if (!navigator.mediaCapabilities || !navigator.mediaCapabilities.decodingInfo) return null
+    const info = await navigator.mediaCapabilities.decodingInfo({
+      type: 'file',
+      video: {
+        contentType: clip.mime,
+        width: clip.width,
+        height: clip.height,
+        bitrate: Math.round((clip.bytes * 8) / clip.seconds),
+        framerate: clip.fps,
+      },
+    })
+    return { supported: info.supported, smooth: info.smooth, powerEfficient: info.powerEfficient }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * One phase of one clip on the shared <video>: prepares it off screen, plays it, and keeps the counters the
+ * numbers come from. A fresh one per phase, released at the end, so each phase starts from a decoder with no history.
+ */
+class ClipRun {
+  constructor(clip) {
+    this.clip = clip
+    this.video = videoLayer
+    this.failure = null
+    this.stalls = 0
+    this.began = false
+    this.playedAt = null
+    this.startMs = null
+    this.presented = 0
+    this.callback = null
+    this.released = false
+    this.base = null
+    this.onError = () => {
+      const code = this.video.error ? this.video.error.code : 0
+      const message = this.video.error && this.video.error.message ? `: ${this.video.error.message}` : ''
+      this.fail(`video error (${MEDIA_ERRORS[code] || code})${message}`)
+    }
+    this.onWaiting = () => {
+      if (this.began) this.stalls++
+    }
+    this.onPlaying = () => {
+      this.began = true
+      // Without requestVideoFrameCallback the start is the moment it says it is playing.
+      if (this.playedAt !== null && this.startMs === null && !this.hasFrameCallback()) this.startMs = this.sinceStart()
+    }
+  }
+
+  hasFrameCallback() {
+    return typeof this.video.requestVideoFrameCallback === 'function'
+  }
+
+  sinceStart() {
+    return round(performance.now() - this.playedAt, 1)
+  }
+
+  fail(why) {
+    if (this.failure === null) this.failure = why
+  }
+
+  /** Over when it has ended or failed. */
+  finished() {
+    return this.video.ended || this.failure !== null
+  }
+
+  watchFrames() {
+    if (!this.hasFrameCallback()) return
+    const tick = (now, metadata) => {
+      this.presented = metadata.presentedFrames
+      if (this.playedAt !== null && this.startMs === null) this.startMs = this.sinceStart()
+      if (!this.released) this.callback = this.video.requestVideoFrameCallback(tick)
+    }
+    this.callback = this.video.requestVideoFrameCallback(tick)
+  }
+
+  /** Loads the clip with the layer still at opacity 0 and waits for canplaythrough, as PhotoView will before it fades in. */
+  async prepare(timeoutSeconds) {
+    const video = this.video
+    video.muted = true
+    video.addEventListener('error', this.onError)
+    video.addEventListener('waiting', this.onWaiting)
+    video.addEventListener('playing', this.onPlaying)
+    this.watchFrames()
+    await new Promise((resolve, reject) => {
+      const settle = (error) => {
+        clearTimeout(timer)
+        video.removeEventListener('canplaythrough', ready)
+        video.removeEventListener('error', failed)
+        if (error) reject(error)
+        else resolve()
+      }
+      const ready = () => settle(null)
+      const failed = () => {
+        this.onError()
+        settle(new Error(this.failure))
+      }
+      const timer = setTimeout(
+        () => settle(new Error(`did not reach canplaythrough within ${timeoutSeconds} s (readyState ${video.readyState}, networkState ${video.networkState})`)),
+        timeoutSeconds * 1000,
+      )
+      video.addEventListener('canplaythrough', ready)
+      video.addEventListener('error', failed)
+      video.src = this.clip.url
+      video.load()
+      if (video.readyState >= 4) ready()
+    })
+  }
+
+  quality() {
+    if (typeof this.video.getVideoPlaybackQuality !== 'function') return null
+    const q = this.video.getVideoPlaybackQuality()
+    return { total: q.totalVideoFrames, dropped: q.droppedVideoFrames, corrupted: q.corruptedVideoFrames }
+  }
+
+  /** Takes the baseline the phase's numbers are deltas from. */
+  begin() {
+    this.base = { quality: this.quality(), presented: this.presented, time: this.video.currentTime }
+    this.stalls = 0
+  }
+
+  play() {
+    this.playedAt = performance.now()
+    this.video.play().catch((error) => this.fail(`play() was refused: ${error && error.name ? error.name : error}`))
+  }
+
+  stats() {
+    const video = this.video
+    const now = this.quality()
+    const before = this.base.quality
+    const delta = (key) => (now && before ? now[key] - before[key] : null)
+    const playedSeconds = round(video.currentTime - this.base.time, 2)
+    return {
+      playedSeconds,
+      expectedFrames: Math.round(playedSeconds * this.clip.fps),
+      totalFrames: delta('total'),
+      droppedFrames: delta('dropped'),
+      corruptedFrames: delta('corrupted'),
+      presentedFrames: this.hasFrameCallback() ? this.presented - this.base.presented : null,
+      stalls: this.stalls,
+      startMs: this.startMs,
+    }
+  }
+
+  /** Lets go of the decoder, which matters on a Pi: a clip left loaded keeps its hardware decoder and memory. */
+  release() {
+    const video = this.video
+    this.released = true
+    if (this.callback !== null && typeof video.cancelVideoFrameCallback === 'function') video.cancelVideoFrameCallback(this.callback)
+    video.removeEventListener('error', this.onError)
+    video.removeEventListener('waiting', this.onWaiting)
+    video.removeEventListener('playing', this.onPlaying)
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  }
+}
+
+/**
+ * Measures one phase of one clip and returns its numbers. Throws with the reason if the clip cannot be prepared or
+ * played; the caller records that against the clip and moves on.
+ *
+ * alone: the clip fills the stage at once and plays to its end.
+ * crossfade: the photo on show, the clip faded in over it, played on, the photo faded back in over the clip
+ *   `fadeSeconds + 0.5` s before it ends.
+ * drift: like alone, with the photo drift animation on the video layer.
+ */
+async function measureClip(clip, name, frame, config, refreshMs) {
+  const run = new ClipRun(clip)
+  const photo = frame.layers[frame.top]
+  const fadeMs = config.fadeSeconds * 1000
+  const windows = []
+  try {
+    await run.prepare(config.video.loadTimeoutSeconds)
+    progress('video', `Playing ${clip.label} ${name}`)
+    mark(clip.id, name, 'start')
+    run.begin()
+
+    if (name === 'drift') {
+      const drift = DRIFTS[0]
+      videoLayer.style.setProperty('--drift-from', drift.from)
+      videoLayer.style.setProperty('--drift-to', drift.to)
+      videoLayer.style.setProperty('--drift-seconds', `${clip.seconds}s`)
+      videoLayer.classList.add('drift-a')
+    }
+
+    let fadedIn = false
+    let fadedBack = false
+    const fadeOutAt = (clip.seconds - config.fadeSeconds - 0.5) * 1000
+    let playedAt = 0
+    const onFrame = (timestamp) => {
+      if (name !== 'crossfade') return
+      if (fadedIn && !fadedBack && timestamp >= windows[0][1] && photo.classList.contains('under')) {
+        // The clip is solid now, so the photo can drop to opacity 0 unseen, ready to fade back in.
+        photo.style.transition = 'none'
+        photo.classList.remove('under')
+        void photo.offsetWidth
+        photo.style.transition = ''
+      }
+      if (fadedIn && !fadedBack && timestamp - playedAt >= fadeOutAt) {
+        fadedBack = true
+        windows.push([timestamp, timestamp + fadeMs])
+        videoLayer.classList.remove('top')
+        videoLayer.classList.add('under')
+        photo.classList.add('top')
+      }
+    }
+
+    const limit = clip.seconds + 5
+    const measured = measure(`${clip.label} ${name}`, limit, {
+      onFrame,
+      classify: (timestamp) => (windows.some(([from, to]) => timestamp >= from && timestamp < to) ? 'fade' : ''),
+      done: () => run.finished(),
+    })
+    run.play()
+    if (name === 'crossfade') {
+      playedAt = performance.now()
+      windows.push([playedAt, playedAt + fadeMs])
+      void videoLayer.offsetWidth
+      photo.classList.remove('top')
+      photo.classList.add('under')
+      videoLayer.classList.add('top')
+      fadedIn = true
+    } else {
+      showVideoNow()
+    }
+    const deltas = await measured
+    mark(clip.id, name, 'end')
+
+    if (run.failure !== null) throw new Error(run.failure)
+    const stats = run.stats()
+    if (stats.playedSeconds <= 0) throw new Error(`never started playing (readyState ${videoLayer.readyState})`)
+    const all = [...deltas.values()].flat()
+    const phase = { ...summarise(name, all, refreshMs), fade: null }
+    if (name === 'crossfade') {
+      phase.fade = summarise('fade', deltas.get('fade') ?? [], refreshMs)
+      phase.fades = windows.length
+    }
+    phase.video = stats
+    return phase
+  } finally {
+    // Whatever happened, leave the photo on show and the decoder released for the next phase.
+    hideVideo()
+    photo.style.transition = 'none'
+    photo.classList.remove('under')
+    photo.classList.add('top')
+    void photo.offsetWidth
+    photo.style.transition = ''
+    run.release()
+  }
+}
+
+async function runVideo(config, results) {
+  results.video = { clips: [] }
+  const urls = await prepareCommon(config, results)
+
+  // The photo scene is the stage for everything here, so the warm-up is on it.
+  const frame = new PhotoFrame(config, urls)
+  await frame.showFirst()
+  startClocks()
+  photoScene.hidden = false
+  await nextFrame()
+  progress('warmup', 'Warming up on the photo scene')
+  const warm = await measure('Warm-up', config.warmupSeconds)
+  const refreshMs = median([...warm.values()].flat()) ?? FALLBACK_REFRESH_MS
+  results.refreshIntervalMs = round(refreshMs)
+
+  const { clips, gapSeconds, driftClip } = config.video
+  const entries = new Map()
+  const probe = document.createElement('video')
+  for (const clip of clips) {
+    const entry = {
+      id: clip.id,
+      label: clip.label,
+      codec: clip.codec,
+      width: clip.width,
+      height: clip.height,
+      fps: clip.fps,
+      seconds: clip.seconds,
+      bytes: clip.bytes,
+      canPlayType: probe.canPlayType(clip.mime),
+      decodingInfo: await decodingInfo(clip),
+      error: null,
+      phases: [],
+    }
+    entries.set(clip.id, entry)
+    results.video.clips.push(entry)
+    if (entry.canPlayType === '') entry.error = `this Chromium cannot play ${clip.mime} (canPlayType says no)`
+  }
+
+  // One phase never stops the run: a failure is written on the clip and the next one starts.
+  const attempt = async (clip, name) => {
+    const entry = entries.get(clip.id)
+    if (entry.error !== null) return
+    try {
+      entry.phases.push(await measureClip(clip, name, frame, config, refreshMs))
+    } catch (error) {
+      entry.error = `${name}: ${error && error.message ? error.message : error}`
+      progress('video', `${clip.label} ${name} failed: ${entry.error}`)
+    }
+    await sleep(gapSeconds * 1000)
+  }
+
+  for (const clip of clips) {
+    await attempt(clip, 'alone')
+    await attempt(clip, 'crossfade')
+  }
+  const drifting = clips.find((clip) => clip.id === driftClip)
+  if (drifting && config.drift !== false) await attempt(drifting, 'drift')
+  setStatus('')
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // The run
 
-async function run(config, results) {
+/** The checks and the photo preparation both modes start with; returns the photo URLs. */
+async function prepareCommon(config, results) {
   progress('fonts', 'Loading fonts')
   results.fonts = await checkFonts()
   results.colour = checkColours()
@@ -725,6 +1079,11 @@ async function run(config, results) {
     prepareMs: Math.round(performance.now() - prepareBegan),
     decodeMs: [],
   }
+  return urls
+}
+
+async function runRender(config, results) {
+  const urls = await prepareCommon(config, results)
 
   const eventCount = buildMonthScene()
   startClocks()
@@ -781,12 +1140,18 @@ async function run(config, results) {
   results.photos.decodeMs = frame.decodeMs
 }
 
+async function run(config, results) {
+  if (config.mode === 'video') await runVideo(config, results)
+  else await runRender(config, results)
+}
+
 async function main() {
   fitStage()
   window.addEventListener('resize', fitStage)
 
   const results = {
     version: 1,
+    mode: 'render',
     userAgent: navigator.userAgent,
     viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio, stageScale: 1 },
     refreshIntervalMs: 0,
@@ -810,6 +1175,7 @@ async function main() {
     return
   }
 
+  results.mode = config.mode === 'video' ? 'video' : 'render'
   try {
     await run(config, results)
   } catch (error) {

@@ -137,7 +137,7 @@ Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the prob
 | `--flags FILE` | The Chromium flags file. Default: the kiosk's, as above. |
 | `--compositor auto\|existing\|cage\|labwc` | `existing` uses a running compositor only. `cage` and `labwc` always start that one. `auto` (the default) uses a running one if there is one, otherwise starts one. |
 | `--wayland-display PATH` | The running compositor's socket. Default: as for `screen`. |
-| `--extra-flags STRING` | Extra Chromium flags, as one quoted string, added after the kiosk's. Handy for trying a flag before you put it in the kiosk's flags. See [Video playback](#video-playback---video). Works without `--video` too. |
+| `--extra-flags=STRING` | Extra Chromium flags, as one quoted string, added after the kiosk's. Write it with `=`, as in `--extra-flags='--use-gl=egl'`, because a value that starts with `--` would otherwise be read as an option. Handy for trying a flag before you put it in the kiosk's flags. See [Video playback](#video-playback---video). Works without `--video` too. |
 | `--no-launch` | Don't start Chromium: print the page's URL and wait for any browser to run it. Handy for trying the page on a laptop. |
 
 ### Reading the results
@@ -177,7 +177,7 @@ By default it makes clips at 720p, 1080p, 1440p and 2160p, in H.264, and adds HE
 | `--clip-seconds N` | How long each clip is. Default 12, at least 4. |
 | `--video-fps N` | The clips' frame rate, 1 to 60. Default 30. |
 | `--clip-dir DIR` | Where the clips are kept and reused. Default `$XDG_CACHE_HOME/hw-probe/clips`, else `~/.cache/hw-probe/clips`. |
-| `--extra-flags STRING` | Extra Chromium flags, as above. Use it to try a hardware-decoding flag. |
+| `--extra-flags=STRING` | Extra Chromium flags, as above. Use it to try a hardware-decoding flag. |
 
 #### Reading the results
 
@@ -192,7 +192,7 @@ By default it makes clips at 720p, 1080p, 1440p and 2160p, in H.264, and adds HE
       max_height: 1080
   ```
 
-- **Hardware decoding**: a note for each codec lists the heights that Chromium reported as power efficient, which usually means hardware decoding. On a Pi 4, an H.264 clip up to 1080p that isn't power efficient is probably decoding in software. Try your Chromium's hardware-decoding flag with `--extra-flags` (for example `./hw-probe render --video --extra-flags '--enable-features=<feature>'`; which feature depends on the Chromium build, so check its release notes) and compare the runs. A flag that helps goes in `/etc/wallcal-kiosk/chromium-flags.local.conf`. The Pi 5 has no H.264 decoder, so it decodes in software, and the table shows whether that keeps up.
+- **Hardware decoding**: a note for each codec lists the heights that Chromium reported as power efficient, which usually means hardware decoding. On a Pi 4, an H.264 clip up to 1080p that isn't power efficient is probably decoding in software. Try your Chromium's hardware-decoding flag with `--extra-flags` (for example `./hw-probe render --video --extra-flags='--enable-features=<feature>'`; which feature depends on the Chromium build, so check its release notes) and compare the runs. A flag that helps goes in `/etc/wallcal-kiosk/chromium-flags.local.conf`. The Pi 5 has no H.264 decoder, so it decodes in software, and the table shows whether that keeps up.
 - **Feature flags are merged.** Chromium only honours the last `--enable-features=` and the last `--disable-features=` on the command line. So the probe adds your `--extra-flags` values to the kiosk's lists rather than adding a second one, and the report shows the flags that ran. The report also says how many CPU cores there are.
 
 ## Button probe

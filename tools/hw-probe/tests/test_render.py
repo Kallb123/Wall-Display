@@ -172,6 +172,7 @@ def test_config_json(server: render.BenchServer):
     assert status == 200
     assert headers["Cache-Control"] == "no-store"
     assert json.loads(body) == {
+        "mode": "render",
         "warmupSeconds": 5,
         "monthSeconds": 20,
         "photoSeconds": 30,

@@ -33,7 +33,7 @@ DEFAULT_REPORT = "hardware-findings.md"
 
 HELP_SUMMARIES = {
     "screen": "check that the monitor can be switched off and on (CEC, HDMI output, DDC/CI)",
-    "render": "measure how smoothly Chromium draws the calendar and photo pages",
+    "render": "measure how smoothly Chromium draws the calendar and photo pages; --video plays test clips",
     "button": "tune the button's single, double and long press timings",
     "mmwave": "watch the mmWave presence sensor (OUT pin and, optionally, its gate energies over UART)",
     "ld2420": "read the LD2420 radar over UART: firmware, frame layouts, live distance and gate energies",

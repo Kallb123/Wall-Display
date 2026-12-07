@@ -4,6 +4,10 @@ A small web server on the loopback address serves a benchmark page (hw_probe/ren
 kiosk's own flags, the page measures frame times and checks fonts, colours and the GPU, and posts the results back.
 While it runs this module samples the memory of Chromium's processes from /proc.
 
+With --video the page plays test clips instead (see video.py): the server also serves the clip files, with Range
+requests, and the page posts a mark at the start and end of each measured phase so the CPU and memory of each phase
+can be read from /proc.
+
 The pieces are separate so they can be tested without a Pi: flags lookup, the server, the command that starts
 Chromium, memory sampling, and the pure step from results to checks and tables.
 """
@@ -20,6 +24,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.parse
 from collections import defaultdict
 from collections.abc import Callable, Mapping
@@ -68,8 +73,13 @@ FRAME_LABELS = {"month": "month grid", "photo": "photo (between fades)", "crossf
 
 COMPOSITOR_MODES = ("auto", "existing", "cage", "labwc")
 
+VIDEO_CHUNK_BYTES = 256 * 1024
+FEATURE_FLAGS = ("--enable-features=", "--disable-features=")
+
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    from . import video  # video.py imports this module, so it is imported here, not at the top
+
     parser.add_argument("--seconds", type=float, default=60, help="seconds to measure the photo frame (default 60)")
     parser.add_argument(
         "--month-seconds", type=float, default=20, help="seconds to measure the month grid (default 20)"
@@ -99,6 +109,54 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--no-launch",
         action="store_true",
         help="serve the page and print its URL, then wait for a browser to post results",
+    )
+    parser.add_argument(
+        "--extra-flags",
+        type=video.flags_arg,
+        default=[],
+        metavar="STRING",
+        help="more Chromium flags, quoted as one string, added after the kiosk's (to try a hardware-decoding flag); "
+        "--enable-features= and --disable-features= are merged with the kiosk's",
+    )
+    parser.add_argument(
+        "--video",
+        action="store_true",
+        help="play test clips (H.264, and HEVC on a Pi 5) instead of drawing the month grid and photo frame; "
+        "needs ffmpeg to make them",
+    )
+    parser.add_argument(
+        "--video-heights",
+        type=video.heights_arg,
+        default=video.DEFAULT_HEIGHTS,
+        metavar="LIST",
+        help="clip heights, comma-separated, each an even number from 144 to 2160 (default 720,1080,1440,2160)",
+    )
+    parser.add_argument(
+        "--video-codecs",
+        type=video.codecs_arg,
+        default=("auto",),
+        metavar="LIST",
+        help="h264, hevc or both, comma-separated (default auto: h264, plus hevc on a Raspberry Pi 5)",
+    )
+    parser.add_argument(
+        "--clip-seconds",
+        type=video.clip_seconds_arg,
+        default=video.DEFAULT_CLIP_SECONDS,
+        metavar="N",
+        help=f"clip length in seconds, at least {video.MIN_CLIP_SECONDS} (default {video.DEFAULT_CLIP_SECONDS})",
+    )
+    parser.add_argument(
+        "--video-fps",
+        type=video.fps_arg,
+        default=video.DEFAULT_FPS,
+        metavar="N",
+        help=f"clip frame rate, 1 to 60 (default {video.DEFAULT_FPS})",
+    )
+    parser.add_argument(
+        "--clip-dir",
+        type=Path,
+        metavar="DIR",
+        help="where generated clips are kept and reused (default: ~/.cache/hw-probe/clips)",
     )
 
 
@@ -143,6 +201,28 @@ def find_flags(
     return (parse_flags(text), repo) if text is not None else None
 
 
+def _feature_list(flag: str) -> list[str]:
+    return [name for name in flag.partition("=")[2].split(",") if name]
+
+
+def merge_flags(flags: list[str], extra: list[str]) -> list[str]:
+    """The kiosk's flags with `extra` added after them.
+
+    Chromium honours only the last --enable-features= (and the last --disable-features=), so a second one would
+    silently replace the kiosk's list. Those are merged into one flag at the end instead.
+    """
+    merged = [flag for flag in flags if not flag.startswith(FEATURE_FLAGS)]
+    plain = [flag for flag in extra if not flag.startswith(FEATURE_FLAGS)]
+    for prefix in FEATURE_FLAGS:
+        names: list[str] = []
+        for flag in [*flags, *extra]:
+            if flag.startswith(prefix):
+                names += [name for name in _feature_list(flag) if name not in names]
+        if names:
+            plain.append(prefix + ",".join(names))
+    return merged + plain
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Config, photos and the server
 
@@ -155,8 +235,10 @@ def list_photos(directory: Path) -> list[Path]:
     return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in PHOTO_SUFFIXES)
 
 
-def build_config(args: argparse.Namespace, photos: list[Path]) -> dict[str, Any]:
-    return {
+def build_config(args: argparse.Namespace, photos: list[Path], video: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What the page reads from /config.json. `video` (see video.video_config) switches it to video mode."""
+    config: dict[str, Any] = {
+        "mode": "video" if video is not None else "render",
         "warmupSeconds": _number(args.warmup),
         "monthSeconds": _number(args.month_seconds),
         "photoSeconds": _number(args.seconds),
@@ -165,6 +247,46 @@ def build_config(args: argparse.Namespace, photos: list[Path]) -> dict[str, Any]
         "drift": not args.no_drift,
         "photos": [f"/photos/{index}" for index in range(len(photos))],
     }
+    if video is not None:
+        config["video"] = video
+    return config
+
+
+class RangeNotSatisfiable(Exception):
+    """The Range header names bytes the file does not have."""
+
+
+def parse_byte_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """The (first, last) byte of a single `bytes=` range, or None to send the whole file.
+
+    A header that is not a single byte range, or is malformed, is ignored (the whole file, as HTTP allows).
+    Raises RangeNotSatisfiable when the range starts after the end of the file.
+    """
+    if not header:
+        return None
+    unit, _, spec = header.strip().partition("=")
+    if unit.strip().lower() != "bytes" or "," in spec:
+        return None
+    first_text, dash, last_text = spec.strip().partition("-")
+    first_text, last_text = first_text.strip(), last_text.strip()
+    if not dash or not (first_text.isascii() and last_text.isascii()):
+        return None
+    if not first_text:  # "-n": the last n bytes
+        if not last_text.isdigit():
+            return None
+        count = int(last_text)
+        if count == 0 or size == 0:
+            raise RangeNotSatisfiable
+        return max(0, size - count), size - 1
+    if not first_text.isdigit() or (last_text and not last_text.isdigit()):
+        return None
+    first = int(first_text)
+    last = int(last_text) if last_text else size - 1
+    if last_text and last < first:
+        return None
+    if first >= size:
+        raise RangeNotSatisfiable
+    return first, min(last, size - 1)
 
 
 def content_type(path: Path) -> str:
@@ -180,9 +302,13 @@ class BenchServer:
         photos: list[Path] | None = None,
         root: Path = STATIC_ROOT,
         on_progress: Callable[[str, str], None] | None = None,
+        videos: list[Path] | None = None,
+        on_mark: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self.config = config
         self.photos = photos or []
+        self.videos = videos or []
+        self.on_mark = on_mark
         self.root = root.resolve()
         self.on_progress = on_progress
         self.results: dict[str, Any] | None = None
@@ -203,6 +329,9 @@ class BenchServer:
                 return None
 
             def do_GET(self) -> None:
+                server._get(self)
+
+            def do_HEAD(self) -> None:
                 server._get(self)
 
             def do_POST(self) -> None:
@@ -254,6 +383,47 @@ class BenchServer:
             return
         self._send(handler, HTTPStatus.OK, body, content_type(path))
 
+    def _send_video(self, handler: BaseHTTPRequestHandler, path: Path) -> None:
+        """The clip, in chunks (it can be tens of MB), honouring a single Range."""
+        try:
+            size = path.stat().st_size
+            file = path.open("rb")
+        except OSError:
+            self._send(handler, HTTPStatus.NOT_FOUND)
+            return
+        with file:
+            try:
+                span = parse_byte_range(handler.headers.get("Range"), size)
+            except RangeNotSatisfiable:
+                handler.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                handler.send_header("Content-Range", f"bytes */{size}")
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+                return
+            first, last = span if span is not None else (0, size - 1)
+            length = max(0, last - first + 1)
+            try:
+                handler.send_response(HTTPStatus.PARTIAL_CONTENT if span is not None else HTTPStatus.OK)
+                handler.send_header("Content-Type", "video/mp4")
+                handler.send_header("Accept-Ranges", "bytes")
+                handler.send_header("Content-Length", str(length))
+                if span is not None:
+                    handler.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+                if handler.command == "HEAD":
+                    return
+                file.seek(first)
+                remaining = length
+                while remaining > 0:
+                    chunk = file.read(min(VIDEO_CHUNK_BYTES, remaining))
+                    if not chunk:
+                        break
+                    handler.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                handler.close_connection = True  # the page stopped asking (a seek, or the clip was released)
+
     def _static_file(self, url_path: str) -> Path | None:
         relative = urllib.parse.unquote(url_path).lstrip("/") or "index.html"
         if "\x00" in relative:
@@ -275,6 +445,13 @@ class BenchServer:
             else:
                 self._send(handler, HTTPStatus.NOT_FOUND)
             return
+        if path.startswith("/videos/"):
+            index = path.removeprefix("/videos/")
+            if index.isascii() and index.isdigit() and int(index) < len(self.videos):
+                self._send_video(handler, self.videos[int(index)])
+            else:
+                self._send(handler, HTTPStatus.NOT_FOUND)
+            return
         file = self._static_file(path)
         if file is None:
             self._send(handler, HTTPStatus.NOT_FOUND)
@@ -293,7 +470,7 @@ class BenchServer:
 
     def _post(self, handler: BaseHTTPRequestHandler) -> None:
         path = urllib.parse.urlsplit(handler.path).path
-        if path not in ("/progress", "/results"):
+        if path not in ("/progress", "/results", "/mark"):
             self._send(handler, HTTPStatus.NOT_FOUND)
             return
         data = self._read_json(handler)
@@ -303,6 +480,9 @@ class BenchServer:
         if path == "/progress":
             if self.on_progress is not None:
                 self.on_progress(str(data.get("phase", "")), str(data.get("message", "")))
+        elif path == "/mark":
+            if self.on_mark is not None:
+                self.on_mark(str(data.get("clip", "")), str(data.get("phase", "")), str(data.get("event", "")))
         else:
             self.results = data
             self._done.set()
@@ -441,14 +621,14 @@ def _process_kb(proc_root: str, pid: int) -> int | None:
     return None
 
 
-def sample_memory(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> MemorySample:
-    """Memory of Chromium's processes among `root_pid` and its descendants."""
+def chromium_processes(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> list[tuple[int, list[str]]]:
+    """(pid, command line) of Chromium's processes among `root_pid` and its descendants."""
     processes = list_processes(proc_root)
     children: dict[int, list[int]] = defaultdict(list)
     for pid, (ppid, _comm) in processes.items():
         children[ppid].append(pid)
     wanted = os.path.basename(browser)
-    found: list[ProcessMemory] = []
+    found: list[tuple[int, list[str]]] = []
     queue = [root_pid]
     seen = set()
     while queue:
@@ -460,14 +640,39 @@ def sample_memory(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> Me
         if pid not in processes:
             continue
         argv = _cmdline(proc_root, pid)
-        if not (processes[pid][1].startswith("chrom") or (argv and os.path.basename(argv[0]) == wanted)):
-            continue
+        if processes[pid][1].startswith("chrom") or (argv and os.path.basename(argv[0]) == wanted):
+            found.append((pid, argv))
+    return found
+
+
+def sample_memory(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> MemorySample:
+    """Memory of Chromium's processes among `root_pid` and its descendants."""
+    found: list[ProcessMemory] = []
+    for pid, argv in chromium_processes(root_pid, browser, proc_root):
         kb = _process_kb(proc_root, pid)
         if kb is None:
             continue
         kind = next((a.removeprefix("--type=") for a in argv if a.startswith("--type=")), "browser")
         found.append(ProcessMemory(pid, kind, kb))
     return MemorySample(tuple(sorted(found, key=lambda p: p.pid)))
+
+
+def _process_ticks(proc_root: str, pid: int) -> int | None:
+    """utime + stime in clock ticks (fields 14 and 15 of /proc/<pid>/stat)."""
+    text = _read(Path(proc_root, str(pid), "stat")) or ""
+    fields = text[text.rfind(")") + 2 :].split()
+    try:
+        return int(fields[11]) + int(fields[12])
+    except (IndexError, ValueError):
+        return None
+
+
+def chromium_cpu_ticks(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> int:
+    """CPU ticks used so far by Chromium's processes (see `chromium_processes`)."""
+    total = 0
+    for pid, _argv in chromium_processes(root_pid, browser, proc_root):
+        total += _process_ticks(proc_root, pid) or 0
+    return total
 
 
 def mem_available_kb(proc_root: str = PROC_ROOT) -> int | None:
@@ -477,6 +682,111 @@ def mem_available_kb(proc_root: str = PROC_ROOT) -> int | None:
 
 def other_chromium_running(proc_root: str = PROC_ROOT) -> bool:
     return any(comm in CHROMIUM_NAMES for _ppid, comm in list_processes(proc_root).values())
+
+
+@dataclass(frozen=True)
+class PhaseUsage:
+    """What one measured phase cost: wall seconds, system CPU %, Chromium CPU % of one core, peak memory."""
+
+    seconds: float
+    system_cpu: float | None
+    chromium_cpu: float | None
+    peak_kb: int | None
+
+
+@dataclass
+class _OpenPhase:
+    started: float
+    stat: system.CpuTimes | None
+    ticks: int | None
+    memory: MemoryTracker = field(default_factory=MemoryTracker)
+
+
+class PhaseMeter:
+    """CPU and memory per phase, from the marks the page posts (`mark`) and the periodic `sample()`.
+
+    A start mark records the time, /proc/stat and Chromium's CPU ticks; the end mark turns the difference into a
+    `PhaseUsage` keyed by (clip, phase). Every memory sample also goes to the overall tracker and to each phase
+    that is open. Marks arrive on the server's thread, so the state is behind a lock. Without a Chromium pid
+    (--no-launch) only the system CPU is measured.
+    """
+
+    def __init__(
+        self,
+        pid: int | None = None,
+        browser: str = "",
+        proc_root: str = PROC_ROOT,
+        monotonic: Callable[[], float] = time.monotonic,
+        tracker: MemoryTracker | None = None,
+        ticks_per_second: float | None = None,
+    ) -> None:
+        self.pid = pid
+        self.browser = browser
+        self.proc_root = proc_root
+        self.tracker = tracker if tracker is not None else MemoryTracker()
+        self.usage: dict[tuple[str, str], PhaseUsage] = {}
+        self._monotonic = monotonic
+        self._ticks_per_second = ticks_per_second or _clock_ticks()
+        self._open: dict[tuple[str, str], _OpenPhase] = {}
+        self._lock = threading.Lock()
+
+    def sample(self) -> None:
+        with self._lock:
+            self._sample()
+
+    def _sample(self) -> None:
+        if self.pid is None:
+            return
+        memory = sample_memory(self.pid, self.browser, self.proc_root)
+        available = mem_available_kb(self.proc_root)
+        self.tracker.add(memory, available)
+        for phase in self._open.values():
+            phase.memory.add(memory, available)
+
+    def _stat(self) -> system.CpuTimes | None:
+        return system.parse_proc_stat(system.read_text(os.path.join(self.proc_root, "stat")))
+
+    def _ticks(self) -> int | None:
+        if self.pid is None:
+            return None
+        return chromium_cpu_ticks(self.pid, self.browser, self.proc_root)
+
+    def mark(self, clip: str, phase: str, event: str) -> None:
+        """A start or end mark. An end with no start is ignored; a second start restarts the phase."""
+        key = (clip, phase)
+        with self._lock:
+            if event == "start":
+                self._sample()
+                opened = _OpenPhase(self._monotonic(), self._stat(), self._ticks())
+                opened.memory = MemoryTracker()
+                if self.tracker.last is not None:
+                    opened.memory.add(self.tracker.last)
+                self._open[key] = opened
+            elif event == "end":
+                opened = self._open.get(key)
+                if opened is None:
+                    return
+                self._sample()
+                del self._open[key]
+                seconds = self._monotonic() - opened.started
+                ticks = self._ticks()
+                chromium = None
+                if opened.ticks is not None and ticks is not None and seconds > 0:
+                    chromium = 100 * max(0, ticks - opened.ticks) / self._ticks_per_second / seconds
+                peak = opened.memory.peak
+                self.usage[key] = PhaseUsage(
+                    seconds,
+                    system.cpu_busy(opened.stat, self._stat()),
+                    chromium,
+                    peak.total_kb if peak else None,
+                )
+
+
+def _clock_ticks() -> float:
+    try:
+        return float(os.sysconf("SC_CLK_TCK"))
+    except (ValueError, OSError, AttributeError):
+        return 100.0
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -636,20 +946,25 @@ def _memory_parts(memory: MemoryTracker | None, section: Section) -> None:
     section.tables.append(Table("Chromium memory (PSS)", ["Process", "Peak MiB", "End MiB"], rows))
 
 
-def evaluate(results: Mapping[str, Any], memory: MemoryTracker | None, section: Section) -> None:
-    """Adds the checks, facts, tables and notes for a results report (everything except "Page ran")."""
+def page_checks(results: Mapping[str, Any], section: Section) -> None:
+    """The browser fact and the GPU, screen, font and colour checks, shared by the render and video reports."""
     if results.get("userAgent"):
         section.fact("Browser", str(results["userAgent"]))
     _check_gpu(results, section)
     _check_screen(results, section)
     _check_fonts(results, section)
     _check_colour(results, section)
-    _check_smoothness(results, section)
+
+
+def page_errors(results: Mapping[str, Any], section: Section) -> None:
     errors = [str(e) for e in results.get("errors") or []]
     if errors:
         more = f" (and {len(errors) - 3} more)" if len(errors) > 3 else ""
         section.add("Page errors", Status.FAIL, "; ".join(errors[:3]) + more)
-    section.tables.append(_frame_table(results))
+
+
+def memory_notes(results: Mapping[str, Any], memory: MemoryTracker | None, section: Section) -> None:
+    """The memory table and the heap, MemAvailable and photo decode notes, shared by the render and video reports."""
     _memory_parts(memory, section)
     heap = results.get("memory")
     if heap:
@@ -664,6 +979,15 @@ def evaluate(results: Mapping[str, Any], memory: MemoryTracker | None, section: 
             f"Photo decode ({photos.get('source', 'unknown')}, {len(decodes)} decodes): "
             f"median {median:.1f} ms, worst {decodes[-1]:.1f} ms."
         )
+
+
+def evaluate(results: Mapping[str, Any], memory: MemoryTracker | None, section: Section) -> None:
+    """Adds the checks, facts, tables and notes for a results report (everything except "Page ran")."""
+    page_checks(results, section)
+    _check_smoothness(results, section)
+    page_errors(results, section)
+    section.tables.append(_frame_table(results))
+    memory_notes(results, memory, section)
     section.notes.append(
         "Compare these numbers on the Pi 4 and the Pi 5 in the same mode; "
         "PR 4.2 checks the photo frame against the crossfade row."
@@ -755,7 +1079,9 @@ def _read_proc_text(path: str) -> str | None:
 
 
 def run(args: argparse.Namespace, ctx: Context) -> Section:
-    section = Section("Render probe")
+    video_mode = bool(getattr(args, "video", False))
+    extra_flags: list[str] = list(getattr(args, "extra_flags", None) or [])
+    section = Section("Render probe (video)" if video_mode else "Render probe")
     photos: list[Path] = []
     if args.photos is not None:
         try:
@@ -787,6 +1113,8 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
             return section
         flags, source = found
         section.add("Kiosk flags", Status.INFO, f"{len(flags)} flags from {source}")
+        if extra_flags:
+            flags = merge_flags(flags, extra_flags)
         session = None
         if args.compositor in ("auto", "existing"):
             session = wayland.find_session(args.wayland_display, os.environ, os.getuid())
@@ -813,11 +1141,30 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
                 "stop it first for a clean baseline (see the README)",
             )
 
-    config = build_config(args, photos)
-    server = BenchServer(config, photos, on_progress=lambda phase, msg: ctx.say(f"{phase}: {msg}"))
-    deadline = args.warmup + args.month_seconds + args.seconds + EXTRA_WAIT_SECONDS
-    temperature_start = system.cpu_temperature()
+    setup = None
+    if video_mode:
+        from . import video
+
+        model = system.pi_model()
+        setup = video.prepare(args, ctx, section, model)
+        if setup is None:
+            return section
+        deadline = args.warmup + setup.wait_seconds + EXTRA_WAIT_SECONDS
+    else:
+        deadline = args.warmup + args.month_seconds + args.seconds + EXTRA_WAIT_SECONDS
+        if extra_flags:
+            section.fact("Extra flags", shlex.join(extra_flags))
+    config = build_config(args, photos, setup.config if setup else None)
     tracker = MemoryTracker()
+    meter = PhaseMeter(browser=browser, proc_root=PROC_ROOT, tracker=tracker)
+    server = BenchServer(
+        config,
+        photos,
+        on_progress=lambda phase, msg: ctx.say(f"{phase}: {msg}"),
+        videos=setup.paths if setup else None,
+        on_mark=meter.mark,
+    )
+    temperature_start = system.cpu_temperature()
     proc: subprocess.Popen[bytes] | None = None
     profile = log_path = None
     outcome = Outcome(False, 0.0, "deadline")
@@ -840,12 +1187,9 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
+            meter.pid = proc.pid
 
-        def sample() -> None:
-            if proc is not None:
-                tracker.add(sample_memory(proc.pid, browser, PROC_ROOT), mem_available_kb(PROC_ROOT))
-
-        outcome = wait_for_results(server, ctx, deadline, proc, sample)
+        outcome = wait_for_results(server, ctx, deadline, proc, meter.sample)
     finally:
         if proc is not None:
             stop_process_group(proc, ctx.sleep)
@@ -867,7 +1211,11 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
         section.add("Page ran", Status.FAIL, detail)
     else:
         section.add("Page ran", Status.PASS, f"ran for {outcome.seconds:.0f} s")
-        evaluate(server.results, tracker if tracker.peak else None, section)
+        memory = tracker if tracker.peak else None
+        if setup is not None:
+            video.evaluate(server.results, meter.usage, memory, section, setup.clips, model, extra_flags)
+        else:
+            evaluate(server.results, memory, section)
     if log_path:
         with contextlib.suppress(OSError):
             os.unlink(log_path)

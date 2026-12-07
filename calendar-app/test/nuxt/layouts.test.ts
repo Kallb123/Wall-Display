@@ -22,7 +22,7 @@ mockNuxtImport('$fetch', () => fetchMock)
 const NOW = new Date('2026-10-28T09:41:00Z')
 const STAMP = '2026-10-01T10:00:00.000Z'
 
-const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] }
+const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] }
 
 const arrangement = (...rows: [number, ...[string, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component: component as 'week', size: paneSize })) })),
@@ -382,6 +382,32 @@ describe('the layouts editor', () => {
 
     await click(wrapper, 'option-show_hours')
     expect(pressed('show_hours')).toBe('true')
+  })
+
+  it('offers Display, Soft and Classic for a styled pane, none for the photo, and saves the one chosen', async () => {
+    const wrapper = await mountManager()
+    const pressed = (choice: string) => wrapper.find(`[data-testid="style-${choice}"]`).attributes('aria-pressed')
+
+    // The kitchen's photo pane is selected to begin with, and has no style.
+    expect(wrapper.find('[data-testid="style-classic"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="layout-editor"] [data-component="week"]').trigger('click')
+    expect(wrapper.findAll('[data-testid^="style-"]').map(button => button.text())).toEqual(['Display', 'Soft', 'Classic'])
+    expect(pressed('display')).toBe('true')
+
+    await click(wrapper, 'style-classic')
+    expect(pressed('classic')).toBe('true')
+    expect(pressed('display')).toBe('false')
+    // Both orientations share it.
+    await click(wrapper, 'switch-portrait')
+    await wrapper.find('[data-testid="layout-editor"] [data-component="week"]').trigger('click')
+    expect(pressed('classic')).toBe('true')
+
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ week: { style: 'classic' } })
+
+    await click(wrapper, 'style-display')
+    expect(pressed('display')).toBe('true')
   })
 
   it('places the photo frame\'s time and date in corners, and offers a corner only for what is shown', async () => {

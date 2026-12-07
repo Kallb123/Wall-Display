@@ -1,4 +1,5 @@
 import { PHOTO_SOURCES } from '../../shared/display'
+import { resolveStyles } from '../../shared/styles'
 import type { DisplaySettings, PhotoSource } from '../../shared/display'
 import type { AppConfig } from '../config/schema'
 
@@ -21,7 +22,8 @@ export function displaySettings(config: Pick<AppConfig, 'timezone' | 'displays' 
     id: display.id,
     name: display.name,
     theme: display.theme,
-    month_style: display.month_style,
+    style: display.style,
+    styles: resolveStyles(display.style, display.styles),
     week_start: display.week_start,
     timezone: config.timezone,
     burn_in: display.burn_in,

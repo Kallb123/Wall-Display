@@ -123,7 +123,7 @@ async function server(url: string, options: Options = {}) {
   if (method === 'GET') {
     if (url === '/api/special-days') return structuredClone(days)
     if (url === '/api/special-day-scenes') return structuredClone(scenes)
-    if (url === '/api/displays') return displays.map(display => ({ ...display, theme: 'light', month_style: 'soft', week_start: 'monday' }))
+    if (url === '/api/displays') return displays.map(display => ({ ...display, theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday' }))
     throw refusal(404, `Not found: ${url}`)
   }
   if (url === '/api/remote/pin') {

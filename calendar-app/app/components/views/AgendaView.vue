@@ -110,7 +110,7 @@ function barColour(event: CalendarEvent): string {
 </script>
 
 <template>
-  <section ref="root" class="view" :class="{ portrait }" data-testid="agenda-view">
+  <section ref="root" class="view" :class="{ portrait }" data-testid="agenda-view" data-style="soft">
     <article
       v-for="(day, index) in days"
       :key="day.date"

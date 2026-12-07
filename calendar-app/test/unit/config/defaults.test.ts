@@ -58,7 +58,7 @@ describe('defaults', () => {
       id: 'hallway',
       name: 'Hallway',
       theme: 'light',
-      month_style: 'soft',
+      style: 'soft', styles: {},
       month_return_minutes: 15,
       week_start: 'monday',
       burn_in: true,

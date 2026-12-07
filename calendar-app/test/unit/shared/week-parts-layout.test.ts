@@ -372,6 +372,15 @@ describe('a full cell', () => {
 })
 
 describe('the head', () => {
+  it('holds the number of bars headItems says, and counts the rest, where HEAD_ITEMS is the default', () => {
+    const events = [allDay(WED, '2026-10-29', 'One', [], 1), allDay(WED, '2026-10-29', 'Two', [], 2), allDay(WED, '2026-10-29', 'Three', [], 3)]
+
+    expect(rowOf(layout({ events }), WED).head).toMatchObject({ more: 1 })
+    expect(titles(rowOf(layout({ events, headItems: 1 }), WED).head.items)).toEqual(['One'])
+    expect(rowOf(layout({ events, headItems: 1 }), WED).head.more).toBe(2)
+    expect(rowOf(layout({ events, headItems: 0 }), WED).head.items).toHaveLength(1)
+  })
+
   it('holds an all-day event on its day only', () => {
     const result = layout({ events: [allDay('2026-10-29', '2026-10-30', 'Bin day')] })
 

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Copy, Minus, Monitor, Plus, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
+import type { PaneStyle } from '../../../shared/styles'
 import { DAY_GRID_STARTS, LAYOUT_COMPONENTS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, PANE_CORNERS, PANE_OPTIONS, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, PaneCornerKey, PaneOptionKey } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
-import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, PANE_CORNER_LABELS, componentsOf, editorErrors, findPane, inputOf, movePane, moveRow, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPhotoFeed, toggleComponent } from '~/utils/layoutEditor'
+import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, PANE_CORNER_LABELS, componentsOf, editorErrors, findPane, inputOf, movePane, moveRow, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent } from '~/utils/layoutEditor'
 import type { MoveDirection, Orientation, PaneAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
@@ -74,6 +76,11 @@ const optionKeys = computed(() => PANE_OPTIONS[selected.value])
 const optionValues = computed(() => paneOptions(draft.value, selected.value))
 const toggleOption = (key: PaneOptionKey) => {
   draft.value = setPaneOption(draft.value, selected.value, key, !optionValues.value[key])
+}
+/** Whether the selected pane has a style to choose (the photo has none). */
+const styled = computed(() => isStyledComponent(selected.value))
+const pickStyle = (value: PaneStyle) => {
+  draft.value = setPaneStyle(draft.value, selected.value, value)
 }
 /** The selected pane's corner choices: where the photo frame's overlays sit. */
 const cornerKeys = computed(() => PANE_CORNERS[selected.value])
@@ -324,6 +331,22 @@ function confirmDelete() {
           <strong>Display</strong>
           <span>{{ COMPONENT_LABELS[selected] }}, both orientations</span>
         </p>
+        <div v-if="styled" class="group styles" role="group" aria-label="Style">
+          <span class="group-label">Style</span>
+          <div class="switch">
+            <button
+              v-for="choice in PANE_STYLES"
+              :key="choice"
+              type="button"
+              class="seg"
+              :aria-pressed="optionValues.style === choice"
+              :data-testid="`style-${choice}`"
+              @click="pickStyle(choice)"
+            >
+              {{ PANE_STYLE_LABELS[choice] }}
+            </button>
+          </div>
+        </div>
         <div class="chips">
           <button
             v-for="key in optionKeys"
@@ -572,17 +595,25 @@ code {
   min-width: 0;
 }
 
-.starts {
+.starts,
+.styles {
   flex: 1 1 320px;
   min-width: 0;
 }
 
-.starts .switch {
+.starts .switch,
+.styles .switch {
   flex: 1;
   min-width: 0;
 }
 
-.starts .seg {
+/* Display, Soft and Classic: three choices where Starts has two. */
+.styles .switch {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.starts .seg,
+.styles .seg {
   white-space: nowrap;
   padding: 0 8px;
 }

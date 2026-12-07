@@ -148,7 +148,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
 </script>
 
 <template>
-  <section ref="root" class="view" :class="{ portrait, 'no-side': !options.show_sidebar }" data-testid="month-view">
+  <section ref="root" class="view" :class="{ portrait, 'no-side': !options.show_sidebar }" data-testid="month-view" data-style="soft">
     <!-- Without the sidebar there is no column for the title or a takeover's greeting, so they share a row above the grid. -->
     <header v-if="!options.show_sidebar && (options.show_title || headerGreeting)" class="head">
       <MonthTitle v-if="options.show_title" :month="month" />

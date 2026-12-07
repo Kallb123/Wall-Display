@@ -195,7 +195,7 @@ test.describe('the overlay banner', () => {
   test('is not shown for a display that is not in the config, even from an old cache', async ({ page }) => {
     await playServer(page)
     const cached = {
-      settings: { id: 'garage', name: 'Garage', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London' },
+      settings: { id: 'garage', name: 'Garage', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' },
       state: { view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: bins },
       events: [],
       saved_at: '2026-10-28T09:00:00.000Z',

@@ -3,6 +3,7 @@ import {
   DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, layoutShowsStars, LAYOUT_COMPONENTS, PANE_CORNERS, PANE_OPTIONS, PANE_OPTION_KEYS, customLayoutInputSchema, customLayoutSchema, layoutComponents, layoutHas, layoutIdSchema, layoutShowsCalendar,
   layoutDayGrids, layoutPhotoFeed, layoutShowsMonth, layoutShowsPhotos, layoutShowsWeek, layoutSummary, paneOptions, transposeArrangement, viewShowsMonth, viewShowsPhotos, viewShowsWeek,
 } from '../../../shared/layouts'
+import { isStyledComponent } from '../../../shared/styles'
 import type { CustomLayout, CustomLayoutInput, LayoutArrangement, LayoutComponent, LayoutRow } from '../../../shared/layouts'
 
 const row = (size: number, ...panes: [LayoutComponent, number][]): LayoutRow => ({ size, panes: panes.map(([component, paneSize]) => ({ component, size: paneSize })) })
@@ -540,5 +541,44 @@ describe('pane options', () => {
     expect(paneOptions(layout, 'month')).toEqual(DEFAULT_PANE_OPTIONS)
     expect(paneOptions(null, 'month')).toEqual(DEFAULT_PANE_OPTIONS)
     expect(paneOptions(undefined, 'week')).toEqual(DEFAULT_PANE_OPTIONS)
+  })
+})
+
+describe('the style pane option', () => {
+  const everything = (options: unknown) => ({
+    name: 'All',
+    landscape: { rows: [{ size: 1, panes: [{ component: 'month', size: 1 }, { component: 'week', size: 1 }] }, { size: 1, panes: [{ component: 'photo', size: 1 }] }] },
+    portrait: { rows: [{ size: 1, panes: [{ component: 'month', size: 1 }] }, { size: 1, panes: [{ component: 'week', size: 1 }] }, { size: 1, panes: [{ component: 'photo', size: 1 }] }] },
+    options,
+  })
+  const refusal = (body: unknown) => {
+    const result = customLayoutInputSchema.safeParse(body)
+    if (result.success) return null
+    const issue = result.error.issues[0]!
+    return `${issue.path.join('.')}: ${issue.message}`
+  }
+
+  it('is display by default, which follows the wall', () => {
+    expect(DEFAULT_PANE_OPTIONS.style).toBe('display')
+    expect(paneOptions(null, 'month').style).toBe('display')
+    expect(paneOptions({ options: { week: { style: 'classic' } } }, 'week').style).toBe('classic')
+  })
+
+  it('is kept on the styled components, in the layout\'s options', () => {
+    const options = { month: { style: 'classic' }, week: { style: 'soft', show_hours: false } }
+    expect(customLayoutInputSchema.parse(everything(options)).options).toEqual(options)
+    expect(customLayoutInputSchema.parse(everything({ week: { style: 'display' } })).options).toEqual({ week: { style: 'display' } })
+  })
+
+  it('is refused on the photo, and for a value that is not a pane style', () => {
+    expect(refusal(everything({ photo: { style: 'classic' } }))).toBe('options.photo.style: must not be set on a photo pane')
+    expect(refusal(everything({ week: { style: 'chunky' } }))).toBe('options.week.style: must be display, soft or classic')
+  })
+
+  it('is allowed on all six styled components', () => {
+    for (const component of ['month', 'week', 'week_parts', 'agenda', 'days', 'stars'] as const) {
+      expect(isStyledComponent(component)).toBe(true)
+    }
+    expect(isStyledComponent('photo')).toBe(false)
   })
 })

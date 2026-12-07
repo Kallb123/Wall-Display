@@ -1,14 +1,18 @@
 // Renders every mock on the Wall Display canvas to an image, one file per mock id.
 //
-//   node docs/design/render-mocks.js <source dir> <out dir> <deps node_modules>
+//   node docs/design/render-mocks.js <source dir> <out dir> <deps node_modules> [canvas file] [ids]
 //
+// [canvas file] defaults to "Wall Display.dc.html". [ids] is a comma-separated list of mock
+// ids or id prefixes (such as "5,6a"); only those mocks are written. The default is all of them.
 // The exported canvas loads React and Babel from unpkg and the fonts from Google Fonts.
 // This serves them from <deps node_modules> instead, so it works offline. See README.md.
 const { chromium } = require('playwright');
 const fs = require('fs'), http = require('http'), path = require('path');
 
-const [src, out, nm] = process.argv.slice(2).map(p => p && path.resolve(p));
-if (!nm) { console.error('usage: node render-mocks.js <source dir> <out dir> <deps node_modules>'); process.exit(1); }
+const [src, out, nm] = process.argv.slice(2, 5).map(p => p && path.resolve(p));
+if (!nm) { console.error('usage: node render-mocks.js <source dir> <out dir> <deps node_modules> [canvas file] [ids]'); process.exit(1); }
+const canvas = process.argv[5] || 'Wall Display.dc.html';
+const only = process.argv[6] ? process.argv[6].split(',').map(s => s.trim()).filter(Boolean) : null;
 
 const cdn = {
   'https://unpkg.com/react@18.3.1/umd/react.production.min.js': 'react/umd/react.production.min.js',
@@ -46,7 +50,7 @@ const MAX = 1280;
     return route.abort();
   });
 
-  await page.goto(`${base}/Wall%20Display.dc.html`, { waitUntil: 'networkidle', timeout: 90000 });
+  await page.goto(`${base}/${encodeURIComponent(canvas)}`, { waitUntil: 'networkidle', timeout: 90000 });
   await page.evaluate(async () => {
     await Promise.all([document.fonts.load('400 40px Caprasimo'), document.fonts.load('700 40px Figtree')]);
     await document.fonts.ready;
@@ -71,6 +75,7 @@ const MAX = 1280;
 
   fs.mkdirSync(out, { recursive: true });
   for (const m of mocks) {
+    if (only && !only.some(p => m.id.startsWith(p))) continue;
     // Mocks with a photo in them are JPEG; the rest are flat colour and stay PNG.
     const file = path.join(out, `${m.id}.${m.photo ? 'jpg' : 'png'}`);
     await page.locator(`[id="${m.id}"] .dv-card`).screenshot(m.photo ? { path: file, type: 'jpeg', quality: 88 } : { path: file });

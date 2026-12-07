@@ -228,6 +228,7 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 - **Portrait in the same PR.** Each Classic view gets its portrait layout with its landscape one, so no Classic view is ever letterboxed.
 - **Everything else works in both:** special days and palettes, themes, weather, people's colours, burn-in and every pane option.
 - **Order:** 5.7 first, then 5.7a (it holds the model), then 5.7b, 5.7c and 5.7d in any order.
+- **The mocks** (PR 5.7) are 5a to 6q, described view by view in architecture §4.6a with what they found for the build PRs: the week by part of day needs a taller Classic minimum (about 1700×1300) or a line count that follows the pane, the Classic day grid holds about twice the events a Soft one does, and `paneFit` doesn't count the day grid's and star chart's padding. They are built (PRs 5.7a to 5.7d, see architecture §4.6a "As built"). The design project could not be reached when they were drawn, so they were written straight into the copy in `docs/design/source/` and are to be imported into it.
 
 **Note on PR 5.15 (after PR 5.17).** Custom layouts (PR 5.17) change how this should be built. Rather than another fixed hybrid view, with its own panes and its own entries in `VIEWS`, `WEEK_VIEWS`, the contract and the remote, `month_week` can be a compact-month component that custom layouts place beside or above the week, using the same layout engine and the same pane mechanism. That gives the combination in this row (and others) as a layout, and leaves the compact month as the only new piece of drawing. If it is built that way, the month and week panes follow the pinned month and week as they do in any layout. The day grid (PR 5.18) is another compact-calendar component for layouts, but it follows the real today and not the pinned period.
 
@@ -273,6 +274,7 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 ## Backlog (not scheduled)
 
+- **Soft day grid and star chart in a pane.** `paneFit` counts a `days` or `stars` pane as columns × tile with no padding, but Soft keeps its 24px margin and gaps in a pane, so a Soft tile at the minimum is drawn smaller than the minimum (about 514×160 for a star card) and can clip. Classic is drawn flush in a pane (PR 5.7d). Either draw Soft flush too or count the padding in `paneFit`; both change Soft baselines.
 - **Photo behind the calendar (opt-in).** Per-view setting, a heavily blurred and darkened layer, and an automatic contrast check that falls back to the plain background. See architecture §4.5.
 - **Auto photo frame when idle.** Switch to photo frame when nothing is on for the next few hours, and switch back on presence.
 - **Google Calendar API with `syncToken`.** Only worth it if ICS freshness turns out not to be good enough.

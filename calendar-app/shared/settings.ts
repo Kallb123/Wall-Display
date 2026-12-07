@@ -1,3 +1,4 @@
+import type { StyleOverrides, Style, ViewStyles } from './styles'
 import type { CameraKind, Command, DayParts, DisplayState, Motion, NightText, Orientation, PhotoSource, SocketRole, TakeoverArtPlace, Theme, View, WeatherOnDates, WeekHours } from './display'
 
 // What the settings pages (architecture §7.6) and the server agree on. Pure
@@ -60,7 +61,9 @@ export interface DisplayStatus {
   id: string
   name: string
   theme: Theme
-  month_style: 'soft' | 'classic'
+  style: Style
+  /** The style of every view, with the display's per-view choices resolved. */
+  styles: ViewStyles
   /** What the display is showing now. */
   state: DisplayState
   /** Open WebSocket connections for this display, by role: the wall's page and any remotes. */
@@ -174,7 +177,10 @@ export type PhotosSettingsStatus =
 /** One display's preferences, as they are in force. */
 export interface DisplayPreferences {
   theme: Theme
-  month_style: 'soft' | 'classic'
+  /** The style every view is drawn in. */
+  style: Style
+  /** The views that have a style of their own, which every other view leaves to `style`. `{}` for none. */
+  styles: StyleOverrides
   week_start: 'monday' | 'sunday'
   /** Minutes before a pinned month goes back to the current one, 1 to 1440. */
   month_return_minutes: number
@@ -197,7 +203,7 @@ export interface DisplayPreferences {
   orientation: Orientation
 }
 
-export const DISPLAY_PREFERENCE_KEYS = ['theme', 'month_style', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation'] as const satisfies readonly (keyof DisplayPreferences)[]
+export const DISPLAY_PREFERENCE_KEYS = ['theme', 'style', 'styles', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation'] as const satisfies readonly (keyof DisplayPreferences)[]
 export type DisplayPreferenceKey = (typeof DISPLAY_PREFERENCE_KEYS)[number]
 
 /** A quiet hours window: `HH:MM` times in the config's time zone, which must differ and may wrap midnight. */

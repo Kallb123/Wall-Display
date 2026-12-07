@@ -2,7 +2,7 @@
 import { Radio, WifiOff } from 'lucide-vue-next'
 import type { ConnectionsStatus, DiscoveryResult, DisplayPreferences, DisplayPreferencesEntry, DisplayStatus, PreferencesStatus, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
 import { isOverlayShowing, overlayIcon } from '~/utils/overlay'
-import { preferenceFailure } from '~/utils/preferences'
+import { preferenceFailure, styleSummary } from '~/utils/preferences'
 import { requestFailure } from '~/utils/remote'
 import {
   SERVER_UNREACHABLE,
@@ -120,7 +120,6 @@ async function savePreferences(scope: string, update: PreferencesUpdate<DisplayP
 }
 
 const THEME_LABELS = { light: 'Light', dark: 'Dark' } as const
-const MONTH_STYLE_LABELS = { soft: 'Soft', classic: 'Classic' } as const
 
 function overlayOf(display: DisplayStatus) {
   return isOverlayShowing(display.state.overlay, now.value) ? display.state.overlay : null
@@ -173,7 +172,7 @@ function overlayOf(display: DisplayStatus) {
           </h2>
           <p class="meta">
             <code class="id" data-testid="display-id">{{ display.id }}</code>
-            {{ THEME_LABELS[display.theme] }} theme · {{ MONTH_STYLE_LABELS[display.month_style] }} month
+            {{ THEME_LABELS[display.theme] }} theme · {{ styleSummary(display.style, display.styles) }}
           </p>
         </div>
       </header>

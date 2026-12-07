@@ -46,7 +46,7 @@ const display = (changes: Partial<DisplayStatus> = {}): DisplayStatus => ({
   id: 'hallway',
   name: 'Hallway',
   theme: 'light',
-  month_style: 'soft',
+  style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' },
   state: displayStateSchema.parse({ view: 'agenda', brightness: 80 }),
   sockets: { display: 1, remote: 2 },
   mqtt: 'connected',
@@ -153,7 +153,7 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/setup') return structuredClone(setup)
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
     if (url === '/api/special-days' || url === '/api/special-day-scenes') return []
-    if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', week_start: 'monday', timezone: 'Europe/London' }]
+    if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }]
     throw refusal(404, `Not found: ${url}`)
   }
   if (url === '/api/remote/pin') {
@@ -527,6 +527,7 @@ describe('the Displays tab', () => {
 
     expect(text(wrapper, 'display-name')).toBe('Hallway')
     expect(text(wrapper, 'display-id')).toBe('hallway')
+    expect(card(wrapper).find('.meta').text()).toBe('hallway Light theme · Soft style')
     expect(text(wrapper, 'display-wall')).toBe('Connected')
     expect(text(wrapper, 'display-remotes')).toBe('2 connected')
     expect(text(wrapper, 'display-mqtt')).toBe('Connected')

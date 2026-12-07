@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/organic-b7c8e5cf-1b74-40ce-b592-4fc0cbde078f/styles.css">
+<script src="_ds/organic-b7c8e5cf-1b74-40ce-b592-4fc0cbde078f/_ds_bundle.js"></script>
+<style>body{margin:0}a{color:var(--color-accent)}a:hover{color:var(--color-accent-600)}</style>
+</helmet>
+<div data-screen-label="Day grid · Classic" style="width:100%;height:100%;box-sizing:border-box;padding:{{ pad }};background:{{ t.bg }};color:{{ t.text }};font-family:var(--font-body);overflow:hidden;display:grid;grid-template-columns:{{ cols }};grid-template-rows:{{ rowsCss }}">
+  <sc-for list="{{ cells }}" as="c" hint-placeholder-count="14">
+    <div style="grid-column:{{ c.col }};grid-row:{{ c.row }};position:relative;box-sizing:border-box;min-width:0;min-height:0;overflow:hidden;border-top:{{ c.bTop }};border-left:{{ c.bLeft }};padding:4px 0 6px;display:flex;flex-direction:column;gap:5px">
+      <div style="position:absolute;inset:4px;border-radius:24px;background:{{ c.tint }}"></div>
+      <sc-if value="{{ c.isHalloween }}" hint-placeholder-val="{{ false }}"><div style="position:absolute;top:8px;right:12px;pointer-events:none"><svg viewBox="0 0 120 100" width="58" height="48"><path d="M60 24 C60 14 64 8 72 5" style="fill:none;stroke:var(--color-accent-2-600);stroke-width:7;stroke-linecap:round"></path><ellipse cx="36" cy="60" rx="28" ry="34" style="fill:var(--color-accent-500)"></ellipse><ellipse cx="84" cy="60" rx="28" ry="34" style="fill:var(--color-accent-500)"></ellipse><ellipse cx="60" cy="60" rx="28" ry="38" style="fill:var(--color-accent-400)"></ellipse><path d="M44 54 L51 42 L58 54 Z M62 54 L69 42 L76 54 Z M42 68 Q60 84 78 68 Q60 76 42 68 Z" style="fill:var(--color-accent-900);stroke:var(--color-accent-900);stroke-width:3;stroke-linejoin:round"></path></svg></div></sc-if>
+      <sc-if value="{{ c.isBirthday }}" hint-placeholder-val="{{ false }}"><div style="position:absolute;top:8px;right:12px;pointer-events:none"><svg viewBox="0 0 64 60" width="52" height="49"><path d="M16 30 Q20 42 32 56 M34 28 Q34 42 32 56 M50 32 Q44 44 32 56" style="fill:none;stroke:var(--color-neutral-600);stroke-width:2;stroke-linecap:round"></path><ellipse cx="16" cy="18" rx="11" ry="13" style="fill:oklch(0.64 0.075 235)"></ellipse><ellipse cx="50" cy="20" rx="10" ry="12" style="fill:oklch(0.76 0.12 82)"></ellipse><ellipse cx="34" cy="15" rx="12" ry="14" style="fill:var(--color-accent-500)"></ellipse></svg></div></sc-if>
+      <div style="position:relative;flex:none;height:50px;padding-left:8px;display:flex;align-items:center;gap:12px;min-width:0">
+        <div style="flex:none;min-width:46px;height:46px;border-radius:999px;display:grid;place-items:center;font-size:26px;font-weight:700;background:{{ c.numBg }};color:{{ c.numFg }}">{{ c.day }}</div>
+        <div style="display:flex;flex-direction:column;gap:2px;line-height:1;font-size:22px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:{{ t.muted }}">
+          <div>{{ c.weekday }}</div>
+          <sc-if value="{{ c.hasMonth }}" hint-placeholder-val="{{ false }}"><div style="font-size:20px;color:{{ t.faint }}">{{ c.month }}</div></sc-if>
+        </div>
+        <sc-if value="{{ c.hasWx }}" hint-placeholder-val="{{ false }}">
+          <div style="display:flex;align-items:center;gap:6px;font-size:20px;font-weight:700;color:{{ t.muted }};white-space:nowrap"><svg viewBox="0 0 24 24" width="26" height="26" style="flex:none;fill:none;stroke:currentColor;stroke-width:2.75;stroke-linecap:round;stroke-linejoin:round"><sc-if value="{{ c.isRain }}"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path><path d="M16 14v6"></path><path d="M8 14v6"></path><path d="M12 16v6"></path></sc-if><sc-if value="{{ c.isSun }}"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></sc-if><sc-if value="{{ c.isCloudSun }}"><path d="M12 2v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="M20 12h2"></path><path d="m19.07 4.93-1.41 1.41"></path><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"></path><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"></path></sc-if><sc-if value="{{ c.isCloud }}"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path></sc-if></svg><div>{{ c.hi }}°</div></div>
+        </sc-if>
+      </div>
+      <div style="position:relative;flex:none;height:26px;padding-left:16px;display:flex;align-items:center;font-size:20px;font-weight:600;color:{{ t.muted }};white-space:nowrap">{{ c.count }}</div>
+      <sc-for list="{{ c.items }}" as="it" hint-placeholder-count="3">
+        <div style="position:relative;flex:none;height:34px;box-sizing:border-box;margin:0 {{ it.mr }} 0 {{ it.ml }};border-radius:{{ it.rl }} {{ it.rr }} {{ it.rr }} {{ it.rl }};background:{{ it.bg }};color:{{ it.tc }};opacity:{{ it.op }};padding:{{ it.pad }};display:flex;align-items:center;gap:8px;font-size:20px;min-width:0;white-space:nowrap;overflow:hidden">
+          <div style="display:flex;flex:none"><sc-for list="{{ it.dots }}" as="d" hint-placeholder-count="1"><div style="width:12px;height:12px;border-radius:999px;margin-left:{{ d.ml }};background:{{ d.color }}"></div></sc-for></div>
+          <sc-if value="{{ it.hasTime }}" hint-placeholder-val="{{ true }}"><div style="font-weight:700;flex:none;color:{{ it.timeColor }}">{{ it.time }}</div></sc-if>
+          <div style="overflow:hidden;text-overflow:ellipsis;font-weight:{{ it.titleWeight }}">{{ it.title }}</div>
+        </div>
+      </sc-for>
+      <sc-if value="{{ c.hasMore }}" hint-placeholder-val="{{ false }}"><div style="position:relative;flex:none;height:34px;padding:0 16px;display:flex;align-items:center;font-size:20px;font-weight:700;color:{{ t.accentInk }}">{{ c.more }}</div></sc-if>
+    </div>
+  </sc-for>
+  <sc-for list="{{ veils }}" as="v" hint-placeholder-count="1">
+    <div style="grid-column:{{ v.col }};grid-row:{{ v.row }};margin:6px 4px 6px;border-radius:24px;pointer-events:none;background:{{ t.veil }}"></div>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:2560,&quot;height&quot;:1440},&quot;rows&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:1,&quot;max&quot;:6,&quot;default&quot;:2,&quot;tsType&quot;:&quot;number&quot;},&quot;columns&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:1,&quot;max&quot;:7,&quot;default&quot;:7,&quot;tsType&quot;:&quot;number&quot;},&quot;start&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;today&quot;,&quot;week&quot;],&quot;default&quot;:&quot;week&quot;,&quot;tsType&quot;:&quot;&#x27;today&#x27;|&#x27;week&#x27;&quot;},&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;light&quot;,&quot;dark&quot;],&quot;default&quot;:&quot;light&quot;,&quot;tsType&quot;:&quot;&#x27;light&#x27;|&#x27;dark&#x27;&quot;},&quot;occasion&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;none&quot;,&quot;halloween&quot;],&quot;default&quot;:&quot;none&quot;,&quot;tsType&quot;:&quot;&#x27;none&#x27;|&#x27;halloween&#x27;&quot;},&quot;fill&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;on&quot;],&quot;default&quot;:&quot;off&quot;,&quot;tsType&quot;:&quot;&#x27;off&#x27;|&#x27;on&#x27;&quot;},&quot;pane&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;stage&quot;,&quot;pane&quot;],&quot;default&quot;:&quot;stage&quot;,&quot;tsType&quot;:&quot;&#x27;stage&#x27;|&#x27;pane&#x27;&quot;},&quot;width&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:200,&quot;max&quot;:4000,&quot;default&quot;:2560,&quot;tsType&quot;:&quot;number&quot;},&quot;height&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;min&quot;:200,&quot;max&quot;:4000,&quot;default&quot;:1440,&quot;tsType&quot;:&quot;number&quot;}}">
+class Component extends DCLogic {
+  state = { m: null };
+  componentDidMount() { import('./classic-grid-data.js').then(m => this.setState({ m })); }
+  renderVals() {
+    const p = this.props, m = this.state.m;
+    if (!m) return { t: {}, cells: [], veils: [], pad: '0', cols: '1fr', rowsCss: '1fr' };
+    const o = { rows: p.rows ?? 2, columns: p.columns ?? 7, start: p.start ?? 'week', theme: p.theme ?? 'light', occasion: p.occasion ?? 'none', fill: p.fill ?? 'off', pane: (p.pane ?? 'stage') === 'pane', width: p.width ?? 2560, height: p.height ?? 1440 };
+    const k = JSON.stringify(o);
+    if (this._k !== k) { this._k = k; this._d = m.buildDayGrid(o); }
+    return this._d;
+  }
+}
+</script>
+</body>
+</html>

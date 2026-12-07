@@ -48,6 +48,8 @@ export interface WeekPartsLayoutInput {
   events: CalendarEvent[]
   /** The most lines in a cell, at least 1. `LANDSCAPE_CELL_ITEMS` when left out. */
   cellItems?: number
+  /** The most all-day items in a row's head before "+N", at least 1. `HEAD_ITEMS` when left out. The Classic style gives a short row one. */
+  headItems?: number
 }
 
 /** A column heading: a part of the day and the hours it covers. */
@@ -135,8 +137,9 @@ interface Placed {
 }
 
 /** Lays out the week of `weekOf`: the part headings, and for each day its head and three cells. */
-export function weekPartsLayout({ weekOf, now, timeZone, weekStart, dayParts, events, cellItems = LANDSCAPE_CELL_ITEMS }: WeekPartsLayoutInput): WeekPartsLayout {
+export function weekPartsLayout({ weekOf, now, timeZone, weekStart, dayParts, events, cellItems = LANDSCAPE_CELL_ITEMS, headItems: headLimit = HEAD_ITEMS }: WeekPartsLayoutInput): WeekPartsLayout {
   const limit = Math.max(1, Math.floor(cellItems))
+  const headCap = Math.max(1, Math.floor(headLimit))
   const today = todayIn(now, timeZone)
   const nowInstant = now.getTime()
   const first = addDays(weekOf, -((dayOfWeek(weekOf) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
@@ -175,7 +178,7 @@ export function weekPartsLayout({ weekOf, now, timeZone, weekStart, dayParts, ev
     const isToday = date === today
 
     const onDay = headed.filter(({ span }) => span.first <= date && date <= span.last)
-    const headItems = onDay.slice(0, HEAD_ITEMS).map(({ event, span }): HeadItem => ({
+    const headItems = onDay.slice(0, headCap).map(({ event, span }): HeadItem => ({
       event,
       // The start time shows only where a timed event begins, not on the days it carries on.
       time: !event.all_day && span.first === date ? formatTime(new Date(span.start), timeZone) : null,

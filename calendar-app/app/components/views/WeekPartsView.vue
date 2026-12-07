@@ -12,10 +12,12 @@ import type { ItemPeople } from '../../../shared/month-layout'
 import { todayIn } from '../../../shared/dates'
 import { eventLocation } from '../../../shared/location'
 import { specialDayArtUrl } from '../../../shared/special-days'
+import { eventSpan } from '../../../shared/event-days'
 import { forecastOn } from '../../../shared/weather'
 import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 import { LANDSCAPE_CELL_ITEMS, PORTRAIT_CELL_ITEMS, weekPartsLayout } from '../../../shared/week-parts-layout'
-import type { WeekPartsRow } from '../../../shared/week-parts-layout'
+import type { HeadItem, WeekPartsRow } from '../../../shared/week-parts-layout'
+import { classicHeadBarEnds, classicHeadBarShape, classicPartsCapacity } from '~/utils/weekPartsClassic'
 
 // The week by part of day (architecture §4.5a; mock 4q, the week as a list, is
 // the closest design): the week view with its axes flipped. The title, then a
@@ -75,6 +77,18 @@ import type { WeekPartsRow } from '../../../shared/week-parts-layout'
 // room. It works with title wrapping on or off, and it is the first thing to go:
 // it never costs a line, a title's wrap, or a "+N more". The badge and time stay
 // level with the title's first line. The head's items have none.
+// The Classic style (architecture §4.6a, mocks 5m to 5r and 6n) is this component
+// and layout with different drawing, chosen by `data-style` on the root. Seven
+// rows opened by a 2px rule, with 1px rules between the head and the parts; the
+// head is stacked in both orientations (the date row with the forecast and "+N",
+// then up to two all-day bars shaped as the week's); a cell line is a dot, the
+// time and the title, a flat strip with `fill_events`; today's row is one tint and
+// the part we are in has a thin accent outline and its heading in `accentInk`; a
+// decorated day has a lighter tint and its art at the right of the evening cell.
+// The structure that differs is a `v-if` on the style (the head, the art, the
+// dots); the rest is CSS. How many lines a cell holds and how many bars the head
+// holds follow the row's height (`classicPartsCapacity`), so a short pane has
+// two lines and one bar as mock 6n shows; Soft's counts are unchanged.
 // An optional boolean prop left out is false in Vue; `showLocations` left out means on (`showsLocations`), so it defaults to undefined.
 const props = withDefaults(defineProps<ViewProps>(), { showLocations: undefined })
 
@@ -91,6 +105,14 @@ const locationsOn = computed(() => showsLocations(props))
 
 const portrait = computed(() => props.stage.orientation === 'portrait')
 
+/** Drawn in the Classic style. */
+const classic = computed(() => styleOf(props, 'week_parts') === 'classic')
+
+/** What the box has room for in Classic: Soft's counts are fixed by the orientation. */
+const capacity = computed(() => classic.value
+  ? classicPartsCapacity({ height: props.stage.height, portrait: portrait.value, showTitle: options.value.show_title, greeting: !!props.specialDays.takeover?.greeting })
+  : null)
+
 const layout = computed(() => weekPartsLayout({
   weekOf: props.weekOf,
   now: props.now,
@@ -98,7 +120,8 @@ const layout = computed(() => weekPartsLayout({
   weekStart: props.weekStart,
   dayParts: props.dayParts,
   events: props.events,
-  cellItems: portrait.value ? PORTRAIT_CELL_ITEMS : LANDSCAPE_CELL_ITEMS,
+  cellItems: capacity.value?.cellItems ?? (portrait.value ? PORTRAIT_CELL_ITEMS : LANDSCAPE_CELL_ITEMS),
+  headItems: capacity.value?.headItems,
 }))
 
 /** How many days of the shown week are before today: the rows the veil covers. */
@@ -120,7 +143,8 @@ const forecasts = computed(() => layout.value.rows.map((row) => {
   if (!showsWeather.value) return null
   const forecast = forecastOn(props.weather, row.date, today.value)
   if (!forecast) return null
-  const text = formatHighLow(forecast)
+  // Classic has room for the high only, beside the date.
+  const text = formatHighLow(classic.value ? { high: forecast.high, low: null } : forecast)
   const icon = weatherIcon(forecast.condition)
   return icon || text ? { icon, text } : null
 }))
@@ -130,6 +154,19 @@ const decorated = computed(() => new Map(props.specialDays.tiles.flatMap(({ date
   const first = days[0]
   return first ? [[date, { id: first.id, accent: paletteAccent(first.palette), art: tileArt(days) }] as const] : []
 })))
+
+/** A Classic row's tint, the shape behind the whole of the day: today's own, or a decorated day's lighter one, or none. */
+function classicTint(row: WeekPartsRow): string {
+  if (row.today) return 'var(--today-cell)'
+  const special = decorated.value.get(row.date)
+  return special ? tileTint(special.accent, 'var(--bg)', 'var(--classic-tint-full)') : 'transparent'
+}
+
+/** The shape of a head bar in Classic: round where the event starts or ends that day, 8px where it carries on. */
+function headBarStyle(item: HeadItem, row: WeekPartsRow) {
+  const span = eventSpan(item.event, props.timezone)
+  return { ...classicHeadBarShape(span ? classicHeadBarEnds(span, row.date) : { roundStart: true, roundEnd: true }), background: fillOf(item.colour) }
+}
 
 /** A row's background: today's own or the ordinary one, with a special day's tint mixed into it. */
 function rowBackground(row: WeekPartsRow): string {
@@ -164,7 +201,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
         v-if="specialDays.takeover?.greeting"
         class="greeting"
         data-testid="greeting"
-        :style="{ fontSize: `${greetingSize(specialDays.takeover.greeting)}px` }"
+        :style="classic ? undefined : { fontSize: `${greetingSize(specialDays.takeover.greeting)}px` }"
       >
         {{ specialDays.takeover.greeting }}
       </div>
@@ -176,6 +213,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
         v-for="part in layout.parts"
         :key="part.name"
         class="part"
+        :class="{ now: classic && layout.now?.part === part.name }"
         data-testid="part-heading"
         :data-part="part.name"
       >
@@ -189,14 +227,50 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
         v-for="row in layout.rows"
         :key="row.date"
         class="day-row"
-        :style="{ gridRow: row.row + 1, background: rowBackground(row) }"
+        :class="{ decorated: classic && decorated.has(row.date) }"
+        :style="classic ? { gridRow: row.row + 1, '--tint': classicTint(row) } : { gridRow: row.row + 1, background: rowBackground(row) }"
         data-testid="day-row"
         :data-date="row.date"
         :data-today="row.today"
         :data-special="decorated.get(row.date)?.id"
       >
         <div class="head">
-          <div class="when">
+          <template v-if="classic">
+            <div class="head-top">
+              <span
+                class="number"
+                :class="{ today: row.today }"
+                :data-testid="row.today ? 'today-number' : undefined"
+              >{{ row.day }}</span>
+              <span class="weekday">{{ row.weekday }}</span>
+              <div v-if="forecasts[row.row]" class="day-weather" data-testid="day-weather">
+                <AppIcon v-if="forecasts[row.row]!.icon" :icon="forecasts[row.row]!.icon!" :size="26" />
+                <span v-if="forecasts[row.row]!.text">{{ forecasts[row.row]!.text }}</span>
+              </div>
+              <span v-if="row.head.more" class="head-more" data-testid="head-more">+{{ row.head.more }}</span>
+            </div>
+            <div
+              v-for="item in row.head.items"
+              :key="item.event.id"
+              class="head-item"
+              :class="{ past: item.past }"
+              :style="headBarStyle(item, row)"
+              data-testid="event"
+              data-kind="head"
+            >
+              <span v-if="item.initials.length" class="dots">
+                <span
+                  v-for="badge in badgesOf(item)"
+                  :key="badge.id"
+                  class="dot"
+                  :style="{ background: badge.colour }"
+                />
+              </span>
+              <span v-if="item.time" class="time">{{ item.time }}</span>
+              <span class="name">{{ eventLabel(item.event) }}</span>
+            </div>
+          </template>
+          <div v-else class="when">
             <div class="date">
               <span
                 class="number"
@@ -204,7 +278,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
                 :data-testid="row.today ? 'today-number' : undefined"
               >{{ row.day }}</span>
               <span class="weekday">{{ row.weekday }}</span>
-              <div v-if="decorated.get(row.date)?.art.length" class="tile-art">
+              <div v-if="!classic && decorated.get(row.date)?.art.length" class="tile-art">
                 <img
                   v-for="(name, index) in decorated.get(row.date)!.art"
                   :key="`${name}-${index}`"
@@ -220,7 +294,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
               <span v-if="forecasts[row.row]!.text">{{ forecasts[row.row]!.text }}</span>
             </div>
           </div>
-          <div v-if="row.head.items.length" class="head-items">
+          <div v-if="!classic && row.head.items.length" class="head-items">
             <div
               v-for="item in row.head.items"
               :key="item.event.id"
@@ -267,13 +341,13 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
             data-testid="event"
             data-kind="line"
           >
-            <span v-if="item.initials.length && showInitials" class="badges">
+            <span v-if="item.initials.length && showInitials" :class="classic ? 'dots' : 'badges'">
               <span
                 v-for="badge in badgesOf(item)"
                 :key="badge.id"
-                class="badge"
+                :class="classic ? 'dot' : 'badge'"
                 :style="{ background: badge.colour }"
-              >{{ badge.initial }}</span>
+              >{{ classic ? '' : badge.initial }}</span>
             </span>
             <span class="time">{{ item.time }}</span>
             <span class="words">
@@ -289,6 +363,18 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
           <div v-if="cell.more" class="line-more" data-testid="more">
             +{{ cell.more }} more
           </div>
+        </div>
+
+        <!-- Classic: a decorated day's art is at the right of the evening cell, not beside the date. -->
+        <div v-if="classic && decorated.get(row.date)?.art.length" class="classic-art">
+          <img
+            v-for="(name, index) in decorated.get(row.date)!.art"
+            :key="`${name}-${index}`"
+            :src="specialDayArtUrl(name)"
+            alt=""
+            draggable="false"
+            data-testid="tile-art"
+          >
         </div>
       </div>
 
@@ -783,5 +869,306 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
 .portrait .now-ring {
   inset: 5px;
   border-radius: 22px;
+}
+
+/*
+ * Classic (architecture §4.6a, mocks 5m to 5r and 6n). Rows are opened by a 2px
+ * rule and have no background of their own: the tint is the shape behind the
+ * whole row. The sizes (--classic-*) are in tokens.css.
+ */
+.view[data-style='classic'] {
+  --head-width: 380px;
+  --row-gap: 0px;
+
+  gap: 12px;
+  padding: 48px 64px;
+}
+
+.view[data-style='classic'].portrait {
+  --head-width: 300px;
+
+  padding: 48px 40px;
+}
+
+.view[data-style='classic'] .header {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-left: 8px;
+}
+
+.view[data-style='classic'] .range {
+  font-size: 84px;
+}
+
+.view[data-style='classic'] .year {
+  font-size: 48px;
+}
+
+.view[data-style='classic'].portrait .range {
+  font-size: 76px;
+}
+
+.view[data-style='classic'].portrait .year {
+  font-size: 40px;
+}
+
+.view[data-style='classic'] .greeting {
+  color: var(--accent);
+  font-size: 56px;
+  line-height: 1.1;
+  text-align: left;
+}
+
+.view[data-style='classic'] .parts {
+  padding: 4px 0 10px;
+}
+
+.view[data-style='classic'] .part,
+.view[data-style='classic'].portrait .part {
+  gap: 14px;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: var(--classic-heading-size);
+  font-weight: var(--classic-heading-weight);
+  text-transform: uppercase;
+}
+
+.view[data-style='classic'] .part.now {
+  color: var(--accent-ink);
+}
+
+.view[data-style='classic'] .part-name,
+.view[data-style='classic'].portrait .part-name {
+  font-size: inherit;
+  letter-spacing: var(--classic-heading-spacing);
+}
+
+.view[data-style='classic'] .part-hours,
+.view[data-style='classic'].portrait .part-hours {
+  color: var(--faint);
+  font-size: inherit;
+  letter-spacing: 0.06em;
+}
+
+.view[data-style='classic'] .day-row {
+  border-top: var(--classic-rule-major) solid var(--line);
+  border-radius: 0;
+}
+
+.view[data-style='classic'] .day-row::before {
+  position: absolute;
+  inset: var(--classic-today-inset);
+  border-radius: var(--classic-today-radius);
+  background: var(--tint);
+  content: '';
+}
+
+.view[data-style='classic'] .veil {
+  z-index: 3;
+  margin: 6px var(--classic-today-inset) 2px;
+  border-radius: var(--classic-today-radius);
+}
+
+/* The head: the date row, then the all-day bars, in both orientations. */
+.view[data-style='classic'] .head {
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 0;
+}
+
+.view[data-style='classic'] .head-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 0 12px;
+}
+
+.view[data-style='classic'] .number {
+  min-width: var(--classic-date-circle);
+  height: var(--classic-date-circle);
+  font-size: var(--classic-date-size);
+}
+
+.view[data-style='classic'] .weekday {
+  font-size: var(--classic-heading-size);
+  letter-spacing: var(--classic-heading-spacing);
+}
+
+.view[data-style='classic'] .day-weather {
+  gap: 6px;
+  margin-left: 6px;
+  padding-left: 0;
+  font-size: 20px;
+}
+
+.view[data-style='classic'] .head-more {
+  align-self: auto;
+  margin-left: auto;
+  padding: 0;
+  background: none;
+  color: var(--accent-ink);
+  line-height: normal;
+}
+
+.view[data-style='classic'] .head-item {
+  box-sizing: border-box;
+  flex: none;
+  gap: 10px;
+  height: var(--classic-lane);
+  padding: 0 14px;
+  overflow: hidden;
+  font-size: 20px;
+  line-height: normal;
+}
+
+/* A dot in the person's colour in place of the initial circle. */
+.dots {
+  display: flex;
+  flex: none;
+}
+
+.dot {
+  flex: none;
+  width: var(--classic-dot);
+  height: var(--classic-dot);
+  border-radius: 50%;
+}
+
+.dot + .dot {
+  margin-left: calc(-1 * var(--classic-dot-overlap));
+}
+
+.view[data-style='classic'] .head-item .time {
+  color: var(--muted);
+}
+
+/* Every part sits in its own column of the one grid row, so the art, which shares the evening column, does not push a cell on to a row of its own. */
+.view[data-style='classic'] .head {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.view[data-style='classic'] .cell {
+  grid-row: 1;
+}
+
+.view[data-style='classic'] .cell[data-part='morning'] {
+  grid-column: 2;
+}
+
+.view[data-style='classic'] .cell[data-part='afternoon'] {
+  grid-column: 3;
+}
+
+.view[data-style='classic'] .cell[data-part='evening'] {
+  grid-column: 4;
+}
+
+/* A part of the day: lines from the top, a 1px rule at its left. A decorated day keeps its lines clear of the art. */
+.view[data-style='classic'] .cell,
+.view[data-style='classic'].portrait .cell {
+  gap: 0;
+  margin: 10px 0;
+  padding: 2px 0 0;
+  border-left: var(--classic-rule-minor) solid var(--line);
+}
+
+.view[data-style='classic'] .day-row.decorated .cell {
+  padding-right: 110px;
+}
+
+.view[data-style='classic'] .line,
+.view[data-style='classic'].portrait .line {
+  box-sizing: border-box;
+  gap: 8px;
+  min-height: var(--classic-lane);
+  margin: 0 12px;
+  padding: 0 14px 0 12px;
+  font-size: 20px;
+  line-height: 26px;
+}
+
+.view[data-style='classic'] .line .time {
+  font-size: inherit;
+}
+
+.view[data-style='classic'] .line.filled,
+.view[data-style='classic'] .line.filled[data-wrap='on'],
+.view[data-style='classic'] .line.filled[data-location='on'] {
+  border-radius: var(--classic-strip-radius);
+}
+
+.view[data-style='classic'] .line.filled.bare {
+  padding-left: 14px;
+}
+
+.view[data-style='classic'] .line.filled .time {
+  color: inherit;
+  opacity: 1;
+}
+
+/* Wrapped or with a location the line is taller than 34px, and its dot stays level with the first line. */
+.view[data-style='classic'] .line[data-wrap='on'],
+.view[data-style='classic'] .line[data-location='on'] {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.view[data-style='classic'] .line[data-wrap='on'] .dots,
+.view[data-style='classic'] .line[data-location='on'] .dots {
+  align-self: flex-start;
+  margin-top: 7px;
+}
+
+.view[data-style='classic'] .location {
+  font-size: 18px;
+  line-height: 22px;
+}
+
+/* Over, and so dimmed, only on today: a past day has its veil. */
+.view[data-style='classic'] .head-item.past,
+.view[data-style='classic'] .line.past {
+  opacity: 1;
+}
+
+.view[data-style='classic'] .day-row[data-today='true'] .head-item.past,
+.view[data-style='classic'] .day-row[data-today='true'] .line.past {
+  opacity: 0.45;
+}
+
+.view[data-style='classic'] .line-more {
+  box-sizing: border-box;
+  height: var(--classic-lane);
+  margin-left: 12px;
+  padding: 0 12px;
+  font-size: 20px;
+  line-height: var(--classic-lane);
+}
+
+/* The part we are in: a thin accent outline, full height of the cell. */
+.view[data-style='classic'] .now-ring,
+.view[data-style='classic'].portrait .now-ring {
+  inset: 0 4px;
+  border: 2px solid var(--accent);
+  border-radius: var(--classic-today-radius);
+}
+
+.view[data-style='classic'] .classic-art {
+  z-index: 2;
+  grid-row: 1;
+  grid-column: 4;
+  align-self: start;
+  justify-self: end;
+  padding: 12px 22px 0 0;
+  pointer-events: none;
+}
+
+.view[data-style='classic'] .classic-art img {
+  display: block;
+  width: auto;
+  max-width: 66px;
+  height: 55px;
+  object-fit: contain;
 }
 </style>

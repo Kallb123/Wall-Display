@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { percentOf } from '~/utils/weekView'
+import { percentOf, WEEK_CLASSIC } from '~/utils/weekView'
 import type { NowLine, OverflowChip, TimedBlock, WeekDay } from '../../../../shared/week-layout'
 import WeekBlock from './WeekBlock.vue'
 import WeekNowLine from './WeekNowLine.vue'
@@ -25,10 +25,12 @@ defineProps<{
   blockGap: number
   locationsOn: boolean
 }>()
+
+const classic = inject(WEEK_CLASSIC, ref(false))
 </script>
 
 <template>
-  <div class="hours" :style="{ '--tile-bg': tileBackground }">
+  <div class="hours" :class="{ 'is-today': classic && day.today }" :style="{ '--tile-bg': tileBackground }">
     <span
       v-for="(hour, index) in hours"
       :key="hour"
@@ -105,6 +107,15 @@ defineProps<{
 }
 
 .portrait .blocks {
+  inset: 0 2px 0 6px;
+}
+
+/* Classic: the hour rules are drawn once across the week by the view, so none here; the blocks have a narrower margin. */
+[data-style='classic'] .rule {
+  display: none;
+}
+
+[data-style='classic'] .blocks {
   inset: 0 2px 0 6px;
 }
 </style>

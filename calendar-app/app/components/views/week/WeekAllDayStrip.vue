@@ -89,4 +89,24 @@ defineProps<{
   padding: 0 12px;
   font-size: 19px;
 }
+
+/* Classic: a dot in place of the badge, so the bar is padded as a plain one; text is 20px in both orientations. */
+[data-style='classic'] .strip {
+  padding-top: 6px;
+}
+
+[data-style='classic'] .bar {
+  padding: 0 14px;
+}
+
+.portrait[data-style='classic'] .bar {
+  gap: 10px;
+  padding: 0 14px;
+  font-size: 20px;
+}
+
+.portrait[data-style='classic'] .more {
+  padding: 0 16px;
+  font-size: 20px;
+}
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { specialDayArtUrl } from '../../../../shared/special-days'
 import type { WeekDay } from '../../../../shared/week-layout'
+import { WEEK_CLASSIC } from '~/utils/weekView'
 import type { DayForecast } from '~/utils/weekView'
 
 // A day's heading, at the top of its tile: the date number (marked for today) and
@@ -14,6 +15,8 @@ defineProps<{
   forecast: DayForecast | null
   portrait: boolean
 }>()
+
+const classic = inject(WEEK_CLASSIC, ref(false))
 </script>
 
 <template>
@@ -37,7 +40,7 @@ defineProps<{
       >
     </div>
     <div v-if="forecast" class="day-weather" data-testid="day-weather">
-      <AppIcon v-if="forecast.icon" :icon="forecast.icon" :size="portrait ? 26 : 32" />
+      <AppIcon v-if="forecast.icon" :icon="forecast.icon" :size="portrait || classic ? 26 : 32" />
       <span v-if="forecast.text">{{ forecast.text }}</span>
     </div>
   </div>
@@ -156,5 +159,86 @@ defineProps<{
 .portrait .tile-art img {
   max-width: 44px;
   height: 44px;
+}
+
+/*
+ * Classic (architecture §4.6a, mocks 5f to 5l): small-caps weekday beside the
+ * date circle and, in landscape, the forecast beside them; in portrait (and in
+ * a narrow pane) the forecast has a second line. The art sits in the corner.
+ */
+[data-style='classic'] .head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 0 0 16px;
+}
+
+[data-style='classic'] .date {
+  flex: none;
+  gap: 12px;
+}
+
+[data-style='classic'] .number {
+  min-width: var(--classic-date-circle);
+  height: var(--classic-date-circle);
+  font-size: var(--classic-date-size);
+}
+
+[data-style='classic'] .weekday {
+  font-size: var(--classic-heading-size);
+  letter-spacing: var(--classic-heading-spacing);
+}
+
+[data-style='classic'] .day-weather {
+  gap: 8px;
+  margin-top: 0;
+  padding-left: 0;
+  font-size: 20px;
+}
+
+[data-style='classic'] .tile-art {
+  top: 8px;
+  right: 12px;
+}
+
+[data-style='classic'] .tile-art img {
+  max-width: 66px;
+  height: 55px;
+}
+
+.portrait[data-style='classic'] .head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 0 0 8px;
+}
+
+.portrait[data-style='classic'] .date {
+  gap: 8px;
+}
+
+.portrait[data-style='classic'] .number {
+  min-width: var(--classic-date-circle);
+  height: var(--classic-date-circle);
+  font-size: var(--classic-date-size);
+}
+
+.portrait[data-style='classic'] .weekday {
+  font-size: var(--classic-heading-size);
+}
+
+.portrait[data-style='classic'] .day-weather {
+  padding-left: 4px;
+}
+
+.portrait[data-style='classic'] .tile-art {
+  top: 58px;
+  right: 8px;
+}
+
+.portrait[data-style='classic'] .tile-art img {
+  max-width: 40px;
+  height: 34px;
 }
 </style>

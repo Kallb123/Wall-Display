@@ -200,5 +200,7 @@ jobs:
       - run: pip install pytest ruff==0.17.3 pyyaml gpiozero numpy opencv-python-headless
       - run: ruff check .
       - run: ruff format --check .
+      # The video probe's tests generate tiny clips with ffmpeg.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # One test opens the benchmark page in headless Chrome, which the GitHub-hosted Ubuntu runners have.
       - run: pytest

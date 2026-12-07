@@ -1,5 +1,7 @@
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYOUT_COMPONENTS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, PANE_CORNERS, PANE_OPTIONS, customLayoutInputSchema, transposeArrangement } from '../../shared/layouts'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
+import { isStyledComponent } from '../../shared/styles'
+import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
 import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutPane, OverlayCorner, PaneCornerKey, PaneOptionKey, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
 
@@ -317,6 +319,20 @@ export function setPaneCorner(input: CustomLayoutInput, component: LayoutCompone
   const current = input.options[component] ?? {}
   if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
   const set: PaneOptions = value === DEFAULT_PANE_OPTIONS[key] ? withoutKey(current, key) : { ...current, [key]: value }
+  const options = Object.keys(set).length > 0 ? { ...input.options, [component]: set } : withoutKey(input.options, component)
+  return { ...input, options }
+}
+
+/**
+ * Sets a pane's style (`display`, `soft` or `classic`), as `setPaneOption`
+ * does for the others: `display` is the default and is not kept. A component
+ * with no style (the photo), or one the input does not show, changes nothing.
+ */
+export function setPaneStyle(input: CustomLayoutInput, component: LayoutComponent, value: PaneStyle): CustomLayoutInput {
+  if (!isStyledComponent(component) || !componentsOf(input).includes(component)) return input
+  const current = input.options[component] ?? {}
+  if ((current.style ?? DEFAULT_PANE_OPTIONS.style) === value) return input
+  const set: PaneOptions = value === DEFAULT_PANE_OPTIONS.style ? withoutKey(current, 'style') : { ...current, style: value }
   const options = Object.keys(set).length > 0 ? { ...input.options, [component]: set } : withoutKey(input.options, component)
   return { ...input, options }
 }

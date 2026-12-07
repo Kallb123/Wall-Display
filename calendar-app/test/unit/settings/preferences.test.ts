@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   checkDisplayValues,
+  foldStoredMonthStyle,
   checkSharedValues,
   keepDisplayOverridesThatFit,
   keepSharedOverridesThatFit,
@@ -20,7 +21,7 @@ describe('reading preferences from the config', () => {
 
     expect(readDisplayPreferences(config.displays[0]!)).toEqual({
       theme: 'light',
-      month_style: 'soft',
+      style: 'soft', styles: {},
       week_start: 'monday',
       month_return_minutes: 15,
       week_hours: { from: 7, to: 21 },
@@ -224,6 +225,59 @@ describe('keeping the stored keys that still fit', () => {
 
     expect(kept).toEqual({ min_step: 7 })
     expect(ignored.map(item => item.key).sort()).toEqual(['night_action', 'photo_interval_seconds'])
+  })
+})
+
+describe('style preferences', () => {
+  it('saves styles as the partial map, and an empty one to clear every per-view choice', () => {
+    expect(parseDisplayUpdate({ set: { style: 'classic', styles: { week: 'classic' } } })).toEqual({ ok: true, set: { style: 'classic', styles: { week: 'classic' } }, reset: [] })
+    expect(parseDisplayUpdate({ set: { styles: {} } })).toEqual({ ok: true, set: { styles: {} }, reset: [] })
+    expect(parseDisplayUpdate({ reset: ['styles', 'style'] })).toEqual({ ok: true, set: {}, reset: ['styles', 'style'] })
+  })
+
+  it('refuses a style that does not exist, a view that has none, and month_style as a key', () => {
+    expect(parseDisplayUpdate({ set: { style: 'chunky' } })).toMatchObject({ ok: false, fields: { style: expect.stringContaining('must be one of soft, classic') } })
+    expect(parseDisplayUpdate({ set: { styles: { photo: 'classic' } } })).toMatchObject({ ok: false, fields: { styles: 'has no "photo" setting' } })
+    expect(parseDisplayUpdate({ set: { styles: { week: 'chunky' } } })).toMatchObject({ ok: false, fields: { styles: expect.stringContaining('week must be one of soft, classic') } })
+    expect(parseDisplayUpdate({ set: { month_style: 'classic' } })).toMatchObject({ ok: false, fields: { month_style: 'is not a preference that can be changed here' } })
+  })
+
+  it('reads the config\'s style and per-view styles, the month_style alias folded in', () => {
+    const config = parsedConfig({ displays: [{ id: 'hallway', name: 'Hallway', style: 'classic', styles: { week: 'soft' } }, { id: 'kitchen', name: 'Kitchen', month_style: 'classic' }] })
+
+    expect(readDisplayPreferences(config.displays[0]!)).toMatchObject({ style: 'classic', styles: { week: 'soft' } })
+    expect(readDisplayPreferences(config.displays[1]!)).toMatchObject({ style: 'soft', styles: { month: 'classic' } })
+  })
+
+  it('reads a stored month_style as styles.month, under any stored styles', () => {
+    expect(foldStoredMonthStyle({ theme: 'dark', month_style: 'classic' })).toEqual({ theme: 'dark', styles: { month: 'classic' } })
+    expect(foldStoredMonthStyle({ month_style: 'classic', styles: { week: 'classic' } })).toEqual({ styles: { month: 'classic', week: 'classic' } })
+    expect(foldStoredMonthStyle({ month_style: 'classic', styles: { month: 'soft' } })).toEqual({ styles: { month: 'soft' } })
+    expect(foldStoredMonthStyle({ theme: 'dark' })).toEqual({ theme: 'dark' })
+  })
+
+  it('leaves a stored month_style that is not a style to be ignored', () => {
+    const { kept, ignored } = keepDisplayOverridesThatFit({ month_style: 'chunky' }, parsedConfig().displays[0]!, { alarm: false })
+
+    expect(kept).toEqual({})
+    expect(ignored.map(item => item.key)).toEqual(['month_style'])
+  })
+
+  it('keeps a stored month_style as styles.month when loading', () => {
+    const { kept, ignored } = keepDisplayOverridesThatFit({ theme: 'dark', month_style: 'classic' }, parsedConfig().displays[0]!, { alarm: false })
+
+    expect(kept).toEqual({ theme: 'dark', styles: { month: 'classic' } })
+    expect(ignored).toEqual([])
+  })
+
+  it('puts saved styles in force over the config\'s, replacing its per-view choices', () => {
+    const config = parsedConfig({ displays: [{ id: 'hallway', name: 'Hallway', styles: { month: 'classic' } }] })
+
+    const merged = mergeOverrides(config, { displays: { hallway: { style: 'classic', styles: { week: 'soft' } } }, shared: {} })
+
+    expect(merged.displays[0]).toMatchObject({ style: 'classic', styles: { week: 'soft' } })
+    expect(merged.displays[0]!.styles).not.toHaveProperty('month')
+    expect(config.displays[0]!.styles).toEqual({ month: 'classic' })
   })
 })
 

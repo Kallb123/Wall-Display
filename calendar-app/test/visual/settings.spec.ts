@@ -76,7 +76,7 @@ const displays: DisplayStatus[] = [
     id: 'hallway',
     name: 'Hallway',
     theme: 'light',
-    month_style: 'soft',
+    style: 'soft', styles: {},
     state: displayStateSchema.parse({
       view: 'agenda',
       brightness: 80,
@@ -90,7 +90,7 @@ const displays: DisplayStatus[] = [
     id: 'kitchen',
     name: 'Kitchen',
     theme: 'dark',
-    month_style: 'classic',
+    style: 'classic', styles: {},
     state: displayStateSchema.parse({ view: 'month', month: '2026-11', screen: 'off', brightness: 40, photo_source: 'google' }),
     sockets: { display: 0, remote: 0 },
     mqtt: 'disconnected',
@@ -124,7 +124,7 @@ const photos: PhotosSettingsStatus = {
 
 const hallwayPreferences: DisplayPreferences = {
   theme: 'light',
-  month_style: 'soft',
+  style: 'soft', styles: {},
   week_start: 'monday',
   month_return_minutes: 5,
   week_hours: { from: 7, to: 21 },
@@ -156,8 +156,8 @@ const preferences: PreferencesStatus = {
     {
       id: 'kitchen',
       name: 'Kitchen',
-      values: { ...hallwayPreferences, theme: 'dark', month_style: 'classic', week_start: 'sunday', night_text: 'first_event', orientation: 'portrait' },
-      config: { ...hallwayPreferences, month_style: 'classic' },
+      values: { ...hallwayPreferences, theme: 'dark', style: 'classic', styles: {}, week_start: 'sunday', night_text: 'first_event', orientation: 'portrait' },
+      config: { ...hallwayPreferences, style: 'classic', styles: {} },
       changed: ['theme', 'week_start', 'night_text', 'orientation'],
     },
   ],

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Check, Star } from 'lucide-vue-next'
 import {
-  STAR_GRID_GAP, STAR_GRID_PADDING, STAR_HEAD_HEIGHT, STAR_EXTRA_WIDTH, STAR_PROGRESS_GAP, STAR_PROGRESS_HEIGHT, STAR_SECTION_GAP, STAR_TILE_PADDING, STAR_TITLE_HEIGHT, STAR_WEEK_HEIGHT,
-  starHeaderHeight, starIconRow, starProgressArea, starTileHeight, starTileWidth, starWeekFits, starsAsIcons,
+  CLASSIC_STAR_SECTION_PADDING, STAR_GRID_GAP, STAR_GRID_PADDING, STAR_HEAD_HEIGHT, STAR_EXTRA_WIDTH, STAR_PROGRESS_GAP, STAR_PROGRESS_HEIGHT, STAR_SECTION_GAP, STAR_TILE_PADDING, STAR_WEEK_HEIGHT,
+  classicStarPadding, starHeaderHeight, starIconRow, starProgressArea, starTileHeight, starTileWidth, starWeekFits, starsAsIcons,
 } from '../../utils/starChart'
 import type { StarIconRow } from '../../utils/starChart'
+import { greetingSize } from '../../utils/specialDays'
+import { styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID } from '../../../shared/layouts'
 import { starChartLayout } from '../../../shared/star-chart-layout'
@@ -43,11 +45,29 @@ import type { StarCard } from '../../../shared/star-chart-layout'
 // person's colour. It is still, with no animation, so a wall that is left on
 // does not burn it in or flicker.
 //
+// Classic (architecture §4.6a, mocks 6g to 6k and 6q) is this same component with
+// other CSS and a little other markup, chosen by `data-style` on the root. There
+// are no cards: each person has a ruled section (a 2px line above it and beside
+// it, no gap), headed by a 28px dot in their colour in place of the initial
+// circle, their name, and at the right the total in the heading font over
+// "TODAY" or "THIS WEEK". The earned stars are filled and the rest of the goal
+// are outlines in `faint`, sized and arranged by the same `starIconRow`; a goal
+// over ten is a 24px bar. A goal reached is a 16% band of the person's colour
+// behind the section, with no ring, and a tick disc beside the name so it is not
+// told by colour alone. The week strip tints today. The title is taller (112px
+// in landscape, 100px in portrait) and a takeover's greeting goes under it. In a
+// pane the sections are flush, with the margin only on a full stage, so a section
+// at `MIN_STAR_TILE` is exactly that size.
+//
 // Pane option: `show_title` (on unless the layout turns it off) is a header
 // above the grid with "Stars" and the week it is for.
 const props = defineProps<ViewProps>()
 
 const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
+const style = computed(() => styleOf(props, 'stars'))
+const classic = computed(() => style.value === 'classic')
+/** Classic only: the takeover's greeting, which goes under the title (Soft's chart has none), so it needs the title. */
+const greeting = computed(() => classic.value && options.value.show_title ? props.specialDays.takeover?.greeting ?? null : null)
 const grid = computed(() => props.starGrid ?? DEFAULT_STAR_GRID)
 
 const layout = computed(() => starChartLayout({
@@ -58,12 +78,18 @@ const layout = computed(() => starChartLayout({
   chart: props.stars ?? null,
 }))
 
-const headerHeight = computed(() => starHeaderHeight(options.value.show_title))
-const tileWidth = computed(() => starTileWidth(props.stage.width, grid.value.columns))
-const tileHeight = computed(() => starTileHeight(props.stage.height, grid.value.rows, headerHeight.value))
-const showWeek = computed(() => starWeekFits(tileHeight.value))
+const headerHeight = computed(() => starHeaderHeight(options.value.show_title, style.value, props.stage.orientation, greeting.value !== null))
+const tileWidth = computed(() => starTileWidth(props.stage.width, grid.value.columns, style.value, props.pane))
+const tileHeight = computed(() => starTileHeight(props.stage.height, grid.value.rows, headerHeight.value, style.value, props.pane))
+const showWeek = computed(() => starWeekFits(tileHeight.value, style.value))
 /** The box the progress area gives its icons. */
-const area = computed(() => starProgressArea(tileWidth.value, tileHeight.value, showWeek.value))
+const area = computed(() => starProgressArea(tileWidth.value, tileHeight.value, showWeek.value, style.value))
+
+/** Classic: the 2px rules above a section (every row but the first) and beside it (every column but the first). */
+const ruled = (index: number) => ({ 'rule-top': index >= grid.value.columns, 'rule-left': index % grid.value.columns > 0 })
+
+/** Classic: the outline of a star is as thick as the mock's, a 14th of its size between 3px and 8px, in the icon's own units. */
+const strokeOf = (size: number): string => `${24 * Math.min(8, Math.max(3, size * 0.07)) / size}`
 
 /** The icons of a card's progress row, or null when it is a bar. */
 function iconsOf(card: StarCard): StarIconRow | null {
@@ -76,10 +102,12 @@ const barPercent = (card: StarCard): number => card.goal ? Math.min(100, Math.ro
 const periodText = (card: StarCard): string => card.period === 'day' ? 'today' : 'this week'
 
 const cssVars = computed(() => ({
-  '--grid-padding': `${STAR_GRID_PADDING}px`,
-  '--grid-gap': `${STAR_GRID_GAP}px`,
-  '--tile-padding': `${STAR_TILE_PADDING}px`,
-  '--title-height': `${STAR_TITLE_HEIGHT}px`,
+  '--grid-padding': `${classic.value ? classicStarPadding(props.pane ?? false) : STAR_GRID_PADDING}px`,
+  '--grid-gap': classic.value ? '0px' : `${STAR_GRID_GAP}px`,
+  '--tile-padding': `${classic.value ? CLASSIC_STAR_SECTION_PADDING : STAR_TILE_PADDING}px`,
+  '--title-height': `${headerHeight.value}px`,
+  '--title-size': props.stage.orientation === 'portrait' ? '76px' : '84px',
+  '--range-size': props.stage.orientation === 'portrait' ? '40px' : '48px',
   '--head-height': `${STAR_HEAD_HEIGHT}px`,
   '--section-gap': `${STAR_SECTION_GAP}px`,
   '--progress-height': `${STAR_PROGRESS_HEIGHT}px`,
@@ -92,26 +120,33 @@ const cssVars = computed(() => ({
 </script>
 
 <template>
-  <section class="view" :style="cssVars" data-testid="star-chart-view">
+  <section class="view" :style="cssVars" data-testid="star-chart-view" :data-style="styleOf(props, 'stars')">
     <header v-if="options.show_title" class="title" data-testid="star-title">
       <h2>{{ layout.title }}</h2>
-      <span class="range">This week · {{ layout.weekRange }}</span>
+      <span class="range">{{ classic ? '' : 'This week · ' }}{{ layout.weekRange }}</span>
+      <div v-if="greeting" class="greeting" data-testid="greeting" :style="{ fontSize: `${greetingSize(greeting)}px` }">
+        {{ greeting }}
+      </div>
     </header>
 
     <div v-if="layout.cards.length" class="grid">
       <article
-        v-for="card in layout.cards"
+        v-for="(card, position) in layout.cards"
         :key="card.person.id"
         class="card"
-        :class="{ reached: card.reached }"
+        :class="[{ reached: card.reached }, classic ? ruled(position) : undefined]"
         :style="{ '--person': card.person.colour }"
         data-testid="star-card"
         :data-person="card.person.id"
         :data-reached="card.reached"
       >
         <div class="head">
-          <span class="badge" data-testid="star-initial">{{ card.person.initial }}</span>
+          <span v-if="classic" class="dot" data-testid="star-initial" />
+          <span v-else class="badge" data-testid="star-initial">{{ card.person.initial }}</span>
           <span class="name" data-testid="star-name">{{ card.person.name }}</span>
+          <span v-if="classic && card.reached" class="tick-disc" data-testid="star-reached">
+            <AppIcon :icon="Check" :size="26" />
+          </span>
           <span class="total">
             <span class="figure" data-testid="star-total">
               <span class="number">{{ card.total }}</span>
@@ -136,6 +171,7 @@ const cssVars = computed(() => ({
                 :size="iconsOf(card)!.size"
                 class="star"
                 :class="index <= iconsOf(card)!.filled ? 'filled' : 'empty'"
+                :style="classic ? { strokeWidth: strokeOf(iconsOf(card)!.size) } : undefined"
                 data-testid="star-icon"
               />
             </span>
@@ -446,5 +482,129 @@ const cssVars = computed(() => ({
   margin: 0;
   font-family: var(--font-display);
   font-size: 96px;
+}
+
+/* ---- Classic (architecture §4.6a, mocks 6g to 6k and 6q) ----
+   Ruled sections in place of cards. Sizes the capacity depends on are the variables set from app/utils/starChart.ts. */
+.view[data-style='classic'] .title {
+  display: block;
+  padding: 0 16px;
+  overflow: hidden;
+}
+
+.view[data-style='classic'] .title h2 {
+  display: inline;
+  font-size: var(--title-size);
+  letter-spacing: -0.02em;
+}
+
+.view[data-style='classic'] .range {
+  margin-left: 20px;
+  font-family: var(--font-display);
+  font-size: var(--range-size);
+  font-weight: 400;
+}
+
+/* A takeover's greeting, under the title in the palette's accent. */
+.greeting {
+  margin-top: 8px;
+  color: var(--accent);
+  font-family: var(--font-display);
+  line-height: 1;
+}
+
+.view[data-style='classic'] .card {
+  border-radius: 0;
+  background: none;
+}
+
+.view[data-style='classic'] .card.rule-top {
+  border-top: var(--classic-rule-major) solid var(--line);
+}
+
+.view[data-style='classic'] .card.rule-left {
+  border-left: var(--classic-rule-major) solid var(--line);
+}
+
+/* A goal met: a 16% band of the person's colour, the same shape as today's tint elsewhere, and no ring (the tick beside the name says it too). */
+.view[data-style='classic'] .card.reached {
+  background: none;
+  box-shadow: none;
+}
+
+.view[data-style='classic'] .card.reached::before {
+  content: '';
+  position: absolute;
+  inset: var(--classic-today-inset);
+  border-radius: var(--classic-today-radius);
+  background: color-mix(in oklch, var(--person) 16%, var(--bg));
+  pointer-events: none;
+}
+
+.view[data-style='classic'] .head,
+.view[data-style='classic'] .progress,
+.view[data-style='classic'] .week {
+  position: relative;
+}
+
+.view[data-style='classic'] .dot {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: 0 4px;
+  border-radius: 50%;
+  background: var(--person);
+}
+
+.view[data-style='classic'] .name {
+  flex: 0 1 auto;
+}
+
+.view[data-style='classic'] .tick-disc {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--person);
+  color: var(--color-neutral-900);
+}
+
+.view[data-style='classic'] .tick-disc svg,
+.view[data-style='classic'] .tick {
+  stroke-width: 3.2;
+}
+
+.view[data-style='classic'] .total {
+  margin-left: auto;
+}
+
+.view[data-style='classic'] .period {
+  letter-spacing: var(--classic-heading-spacing);
+}
+
+/* `.empty` is also the "No star charts yet" box (a growing flex column), which an outlined star's class would otherwise pick up and be squeezed by. */
+.view[data-style='classic'] .star.empty {
+  flex: none;
+  color: var(--faint);
+  opacity: 1;
+}
+
+.view[data-style='classic'] .bar {
+  background: var(--line);
+}
+
+.view[data-style='classic'] .day {
+  border-radius: var(--classic-today-radius);
+}
+
+.view[data-style='classic'] .day.today {
+  background: var(--today-cell);
+}
+
+.view[data-style='classic'] .tick {
+  width: 24px;
+  height: 24px;
 }
 </style>

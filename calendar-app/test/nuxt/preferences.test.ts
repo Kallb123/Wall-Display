@@ -15,7 +15,7 @@ mockNuxtImport('$fetch', () => fetchMock)
 
 const displayValues: DisplayPreferences = {
   theme: 'light',
-  month_style: 'soft',
+  style: 'soft', styles: {},
   week_start: 'monday',
   month_return_minutes: 5,
   week_hours: { from: 7, to: 21 },
@@ -70,7 +70,8 @@ function refusal(code: number, message: string, data?: unknown) {
 /** Applies an update to a set of values and the keys that have a saved change, as the server would. */
 function apply<T extends object>(set: { values: T, config: T, changed: string[] }, update: PreferencesUpdate<T>) {
   for (const [key, value] of Object.entries(update.set ?? {})) {
-    ;(set.values as Record<string, unknown>)[key] = value
+    // As if it had crossed the wire: the form's draft is reactive, and a proxy can't be cloned.
+    ;(set.values as Record<string, unknown>)[key] = JSON.parse(JSON.stringify(value))
     if (!set.changed.includes(key)) set.changed.push(key)
   }
   for (const key of update.reset ?? []) {
@@ -85,7 +86,7 @@ function server(url: string, options: { method?: string, body?: unknown, headers
   const sentPin = options.headers?.[PIN_HEADER] ?? null
   requests.push({ method, url, body: options.body, pin: sentPin })
   if (url === '/api/settings/displays') {
-    return [{ id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', state: displayStateSchema.parse({}), sockets: { display: 1, remote: 0 }, mqtt: 'connected', mqtt_error: null }]
+    return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: displayStateSchema.parse({}), sockets: { display: 1, remote: 0 }, mqtt: 'connected', mqtt_error: null }]
   }
   if (url === '/api/settings/connections') return { mqtt: { configured: true, broker: 'mqtt://x', discovery: true, connected: 1, total: 1 }, homeassistant: { configured: false, state: 'unconfigured', error: null, checked_at: null } }
   if (url === '/api/remote') return { pin_required: pin !== null }
@@ -196,6 +197,69 @@ describe('the display preferences', () => {
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { takeover_art: 'over_in_portrait' } }, pin: null }])
+  })
+
+  it('shows the display style and saves a change to it', async () => {
+    const wrapper = await open()
+    const card = hallway(wrapper)
+    expect((card.find('[data-testid="style-soft"]').element as HTMLInputElement).checked).toBe(true)
+    expect(card.find('[data-pref="month_style"]').exists()).toBe(false)
+
+    await card.find('[data-testid="style-classic"]').setValue(true)
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { style: 'classic' } }, pin: null }])
+  })
+
+  it('offers each view Same as display, Soft or Classic, and saves the whole per-view map', async () => {
+    const wrapper = await open()
+    const card = hallway(wrapper)
+    const views = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars']
+    for (const view of views) expect((card.find(`[data-testid="styles-${view}"]`).element as HTMLSelectElement).value).toBe('')
+    expect(card.findAll('[data-testid="styles-week_parts"] option').map(option => option.text())).toEqual(['Same as display', 'Soft', 'Classic'])
+    expect(card.find('[data-pref="styles"] .view-name').text()).toBe('Month')
+
+    await card.find('[data-testid="styles-week"]').setValue('classic')
+    await card.find('[data-testid="styles-stars"]').setValue('soft')
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { styles: { week: 'classic', stars: 'soft' } } }, pin: null }])
+    expect((card.find('[data-testid="styles-week"]').element as HTMLSelectElement).value).toBe('classic')
+    expect(card.find('[data-pref="styles"] [data-testid="mark-changed"]').text()).toBe('Changed')
+  })
+
+  it('takes a view back to the display\'s style, and Reset clears every per-view choice at once', async () => {
+    current = status({ displays: [entry('hallway', { styles: { week: 'classic', agenda: 'classic' } }, ['styles']), entry('kitchen')] })
+    const wrapper = await open()
+    const card = hallway(wrapper)
+    expect(card.find('[data-pref="styles"] [data-testid="reset"]').attributes('aria-label')).toBe('Reset Per view to Same as display')
+
+    await card.find('[data-testid="styles-week"]').setValue('')
+    expect(card.find('[data-testid="unsaved"]').exists()).toBe(true)
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts().at(-1)!.body).toEqual({ set: { styles: { agenda: 'classic' } } })
+
+    await card.find('[data-pref="styles"] [data-testid="reset"]').trigger('click')
+    await flushPromises()
+
+    expect(puts().at(-1)!.body).toEqual({ reset: ['styles'] })
+    for (const view of ['week', 'agenda']) expect((card.find(`[data-testid="styles-${view}"]`).element as HTMLSelectElement).value).toBe('')
+  })
+
+  it('shows the server\'s message under the per-view styles when it refuses them', async () => {
+    const wrapper = await open()
+    const card = hallway(wrapper)
+    refuse = () => { throw refusal(400, 'Preferences not saved: styles has no "photo" setting', { fields: { styles: 'has no "photo" setting' } }) }
+
+    await card.find('[data-testid="styles-week"]').setValue('classic')
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(card.find('[data-pref="styles"] [data-testid="field-error"]').text()).toBe('has no "photo" setting')
   })
 
   it('marks a key with a saved change, Changed with a Reset, on that card only', async () => {

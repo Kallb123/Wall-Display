@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { DISPLAY_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
+import { STYLES } from '../../shared/styles'
 import type { DisplayPreferenceKey, DisplayPreferences, SharedPreferenceKey, SharedPreferences } from '../../shared/settings'
 import { displayFields, sharedFields } from '../config/schema'
 import type { AppConfig, DisplayConfig } from '../config/schema'
@@ -32,7 +33,8 @@ export const DEFAULT_PHOTO_INTERVAL_SECONDS = 60
 export function readDisplayPreferences(display: DisplayConfig): DisplayPreferences {
   return {
     theme: display.theme,
-    month_style: display.month_style,
+    style: display.style,
+    styles: { ...display.styles },
     week_start: display.week_start,
     month_return_minutes: display.month_return_minutes,
     week_hours: { from: display.week_hours.from, to: display.week_hours.to },
@@ -66,7 +68,8 @@ export function readSharedPreferences(config: AppConfig): SharedPreferences {
 // A key can also be set to null where the config can leave it out: no quiet hours, no threshold.
 const displaySchemas: Record<DisplayPreferenceKey, z.ZodType> = {
   theme: displayFields.theme,
-  month_style: displayFields.month_style,
+  style: displayFields.style,
+  styles: displayFields.styles,
   week_start: displayFields.week_start,
   month_return_minutes: displayFields.month_return_minutes,
   week_hours: displayFields.week_hours,
@@ -293,8 +296,23 @@ function keepWhatFits<T extends object>(
   return { kept: kept as Partial<T>, ignored }
 }
 
+/**
+ * Rows saved before PR 5.7a may hold `month_style`, which is now `styles.month`.
+ * It is read as that, under any stored `styles` (a stored `styles.month` wins),
+ * and left out of the result, so the next save of the row writes `styles` and
+ * never `month_style` again. A value that is not a style is left as it is, to
+ * be ignored with the keys that are not preferences.
+ */
+export function foldStoredMonthStyle(stored: Record<string, unknown>): Record<string, unknown> {
+  const { month_style: monthStyle, ...rest } = stored
+  const own = rest.styles
+  const canFold = (STYLES as readonly unknown[]).includes(monthStyle) && (own === undefined || (typeof own === 'object' && own !== null && !Array.isArray(own)))
+  if (!canFold) return stored
+  return { ...rest, styles: { month: monthStyle, ...(own as object | undefined) } }
+}
+
 export function keepDisplayOverridesThatFit(stored: Record<string, unknown>, config: DisplayConfig, capabilities: Pick<Capabilities, 'alarm'>) {
-  return keepWhatFits<DisplayPreferences>(stored, DISPLAY_PREFERENCE_KEYS, displaySchemas, accepted => validateDisplayOverrides(config, accepted, capabilities))
+  return keepWhatFits<DisplayPreferences>(foldStoredMonthStyle(stored), DISPLAY_PREFERENCE_KEYS, displaySchemas, accepted => validateDisplayOverrides(config, accepted, capabilities))
 }
 
 export function keepSharedOverridesThatFit(stored: Record<string, unknown>, config: AppConfig) {
@@ -312,7 +330,7 @@ export function mergeOverrides(config: AppConfig, overrides: Overrides): AppConf
   const displays = config.displays.map((display) => {
     const own = overrides.displays[display.id]
     if (!own || Object.keys(own).length === 0) return display
-    return Object.freeze({ ...display, ...own, ...(own.week_hours ? { week_hours: Object.freeze({ ...own.week_hours }) } : {}), ...(own.day_parts ? { day_parts: Object.freeze({ ...own.day_parts }) } : {}), ...(own.weather_on_dates ? { weather_on_dates: Object.freeze({ ...own.weather_on_dates }) } : {}) })
+    return Object.freeze({ ...display, ...own, ...(own.week_hours ? { week_hours: Object.freeze({ ...own.week_hours }) } : {}), ...(own.day_parts ? { day_parts: Object.freeze({ ...own.day_parts }) } : {}), ...(own.weather_on_dates ? { weather_on_dates: Object.freeze({ ...own.weather_on_dates }) } : {}), ...(own.styles ? { styles: Object.freeze({ ...own.styles }) } : {}) })
   })
 
   const shared = overrides.shared

@@ -74,7 +74,7 @@ describe('the settings API, with nothing else set up', async () => {
         id: 'hallway',
         name: 'Hallway',
         theme: 'light',
-        month_style: 'soft',
+        style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' },
         state: expect.objectContaining({ view: 'month', screen: 'on' }),
         sockets: { display: 0, remote: 0 },
         mqtt: 'off',

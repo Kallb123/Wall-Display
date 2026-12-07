@@ -4,7 +4,9 @@ import { defineConfig } from '@playwright/test'
 // server, so run `pnpm build` first. The Playwright version is pinned in
 // package.json so the Chromium here, and in CI, renders the same pixels as the
 // one the baselines in test/visual/*-snapshots were made with.
-const PORT = 3999
+// VISUAL_PORT lets several checkouts run their visual tests at once: each gets its own port and its own data directory.
+const PORT = Number(process.env.VISUAL_PORT ?? 3999)
+const DATA_DIR = PORT === 3999 ? '.data/visual' : `.data/visual-${PORT}`
 
 export default defineConfig({
   testDir: 'test/visual',
@@ -29,14 +31,14 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
   webServer: {
     // A fresh database each run, so nothing carries over between runs.
-    command: 'rm -rf .data/visual && node .output/server/index.mjs',
+    command: `rm -rf ${DATA_DIR} && node .output/server/index.mjs`,
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: false,
     timeout: 60_000,
     env: {
       PORT: String(PORT),
       WALLCAL_CONFIG_FILE: 'test/visual/config.visual.yaml',
-      WALLCAL_DATA_DIR: '.data/visual',
+      WALLCAL_DATA_DIR: DATA_DIR,
     },
   },
 })

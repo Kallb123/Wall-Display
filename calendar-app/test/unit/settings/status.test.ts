@@ -100,8 +100,8 @@ describe('calendarStatuses', () => {
 
 describe('displayStatuses', () => {
   const displays = [
-    { id: 'hallway', name: 'Hallway', theme: 'light' as const, month_style: 'soft' as const },
-    { id: 'kitchen', name: 'Kitchen', theme: 'dark' as const, month_style: 'classic' as const },
+    { id: 'hallway', name: 'Hallway', theme: 'light' as const, style: 'soft' as const, styles: {} },
+    { id: 'kitchen', name: 'Kitchen', theme: 'dark' as const, style: 'classic' as const, styles: { week: 'soft' as const } },
   ]
   const getState = (id: string) => ({ ...defaultDisplayState(), brightness: id === 'hallway' ? 80 : 20 })
   const counts = (id: string) => ({ display: id === 'hallway' ? 1 : 0, remote: id === 'hallway' ? 2 : 0 })
@@ -113,8 +113,8 @@ describe('displayStatuses', () => {
     ]
 
     expect(displayStatuses({ displays, getState, counts, mqtt })).toEqual([
-      { id: 'hallway', name: 'Hallway', theme: 'light', month_style: 'soft', state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null },
-      { id: 'kitchen', name: 'Kitchen', theme: 'dark', month_style: 'classic', state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883' },
+      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null },
+      { id: 'kitchen', name: 'Kitchen', theme: 'dark', style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' }, state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883' },
     ])
   })
 

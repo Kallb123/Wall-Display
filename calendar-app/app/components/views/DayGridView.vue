@@ -6,19 +6,21 @@ import { eventFill } from '~/utils/eventFill'
 import { paletteAccent, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import {
+  CLASSIC_DAY_LINE_GAP, CLASSIC_DAY_LINE_HEIGHT, CLASSIC_DAY_MORE_HEIGHT,
   DAY_CARD_GAP, DAY_CARD_HEIGHT, DAY_GRID_GAP, DAY_GRID_PADDING, DAY_HEAD_GAP, DAY_HEAD_HEIGHT, DAY_MORE_HEIGHT, DAY_TILE_PADDING,
-  dayGridCellItems, dayGridOverflowItems, dayTileHeight,
+  classicDayPadding, dayGridCellItems, dayGridOverflowItems, dayTileHeight,
 } from '../../utils/dayGrid'
-import { showsLocations } from '../../utils/views'
+import { showsLocations, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { dayGridLayout } from '../../../shared/day-grid-layout'
-import type { DayGridCell } from '../../../shared/day-grid-layout'
+import type { DayGridCell, DayGridItem } from '../../../shared/day-grid-layout'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { eventLocation } from '../../../shared/location'
 import type { CalendarEvent } from '../../../shared/types/events'
 import type { ItemPeople } from '../../../shared/month-layout'
 import { specialDayArtUrl } from '../../../shared/special-days'
 import { todayIn } from '../../../shared/dates'
+import { eventSpan } from '../../../shared/event-days'
 import { forecastOn } from '../../../shared/weather'
 import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 
@@ -43,6 +45,23 @@ import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 // the month. The takeover's palette is the stage's theme, so it reaches here
 // with no code of its own.
 //
+// Classic (architecture §4.6a, mocks 6a to 6f and 6p) is this same component with
+// other CSS and a little other markup, chosen by `data-style` on the root. There
+// are no tiles or cards: the cells are ruled (2px lines above and beside them, no
+// gap), and a cell's head is the date circle, the weekday in small caps, the
+// forecast and the "N events" line. An event is a 34px line, a dot in the
+// person's colour (up to three, overlapping) in place of the badges, its time and
+// its title; an all-day event is a flat bar in the person's fill with pill ends
+// where the event starts and ends and 8px ones where it carries on into the next
+// day. Today is one tint inset from the rules, a decorated day's is the 26% mix
+// of its colour with its art in the corner, and the past days of a grid that
+// starts at the week's beginning get one veil for each run of them in a row, so
+// the events on them are dimmed by the veil alone (on today, events that are over
+// are dimmed as in Soft). A line is 39px with its gap where Soft's card is 82px,
+// so a Classic cell holds about twice the events (`dayGridCellItems`). In a pane
+// the grid is flush: the margin is only on a full stage, so a cell at
+// `MIN_DAY_TILE` is exactly that size.
+//
 // Pane options (architecture §4.8), for a pane of a custom layout; without
 // them the view is as it always was. `fill_events` fills a card with its
 // person's colour instead of the neutral card, split between the people when
@@ -63,6 +82,8 @@ import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 const props = withDefaults(defineProps<ViewProps>(), { showLocations: undefined })
 
 const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
+const style = computed(() => styleOf(props, 'days'))
+const classic = computed(() => style.value === 'classic')
 /** Whether the cards show their people's initials: always, unless they are coloured and the pane asks for none. */
 const showInitials = computed(() => !options.value.fill_events || options.value.show_initials)
 const root = ref<HTMLElement | null>(null)
@@ -80,9 +101,9 @@ const locationOf = (event: CalendarEvent): string | null => showsLocations(props
 
 const grid = computed(() => props.dayGrid ?? DEFAULT_DAY_GRID)
 
-const tileHeight = computed(() => dayTileHeight(props.stage.height, grid.value.rows))
-const cellItems = computed(() => dayGridCellItems(tileHeight.value))
-const overflowItems = computed(() => dayGridOverflowItems(tileHeight.value))
+const tileHeight = computed(() => dayTileHeight(props.stage.height, grid.value.rows, style.value, props.pane))
+const cellItems = computed(() => dayGridCellItems(tileHeight.value, style.value))
+const overflowItems = computed(() => dayGridOverflowItems(tileHeight.value, style.value))
 
 const layout = computed(() => dayGridLayout({
   now: props.now,
@@ -116,6 +137,57 @@ function tileBackground(cell: DayGridCell): string {
   return special ? tileTint(special.accent, base) : base
 }
 
+/** Classic: a cell's place in the grid, set outright so the veils (which share the grid) don't push the cells aside. */
+const placement = (index: number) => ({ gridRow: Math.floor(index / grid.value.columns) + 1, gridColumn: (index % grid.value.columns) + 1 })
+
+/** Classic: the 2px rules above a cell (every row but the first) and beside it (every column but the first). */
+const ruled = (index: number) => ({ 'rule-top': index >= grid.value.columns, 'rule-left': index % grid.value.columns > 0 })
+
+/** Classic: the tint behind a cell: today's, or a decorated day's mixed into the ground (or today's tint, which it then sits on), else none. */
+function classicTint(cell: DayGridCell): string | undefined {
+  const special = decorated.value.get(cell.date)
+  const base = cell.today ? 'var(--today-cell)' : 'var(--bg)'
+  if (special) return tileTint(special.accent, base)
+  return cell.today ? base : undefined
+}
+
+/** Classic: one veil for each run of consecutive past cells in a grid row, as grid areas. */
+const veils = computed(() => {
+  if (!classic.value) return []
+  const { columns } = grid.value
+  const runs: { row: number, column: number, span: number }[] = []
+  layout.value.cells.forEach((cell, index) => {
+    if (!cell.past) return
+    const column = index % columns
+    const last = runs[runs.length - 1]
+    if (last && column > 0 && last.row === Math.floor(index / columns) + 1) last.span++
+    else runs.push({ row: Math.floor(index / columns) + 1, column: column + 1, span: 1 })
+  })
+  return runs
+})
+
+/** Classic: a line's own look where it is not the plain dot, time and title: an all-day bar (the person's fill, pill ends where the event starts or ends and 8px ones where it goes on), or, with `fill_events`, a flat strip. */
+function lineStyle(item: DayGridItem, cell: DayGridCell) {
+  if (!item.allDay) return cardStyle(item.event)
+  const span = eventSpan(item.event, props.timezone)
+  const before = !!span && span.first < cell.date
+  const after = !!span && span.last > cell.date
+  const left = before ? 'var(--classic-bar-end)' : '999px'
+  const right = after ? 'var(--classic-bar-end)' : '999px'
+  return {
+    background: eventFill(item.event.people).background,
+    borderRadius: `${left} ${right} ${right} ${left}`,
+    marginLeft: before ? '0' : '8px',
+    marginRight: after ? '0' : '8px',
+  }
+}
+
+/** Classic: the dots of an item, one for each person it shows (a muted one for nobody), keyed by person. */
+function dotsOf(item: ItemPeople): { id: string, colour: string }[] {
+  const people = item.people.slice(0, MAX_BADGE_INITIALS).map(person => ({ id: person.id, colour: person.colour }))
+  return people.length ? people : [{ id: 'nobody', colour: 'var(--muted)' }]
+}
+
 /** The badges an item gets: its first people. Keyed by person, as two can share an initial. */
 function badgesOf(item: ItemPeople): { id: string, initial: string, colour: string }[] {
   return item.initials.slice(0, MAX_BADGE_INITIALS).map((initial, index) => ({ id: item.people[index]!.id, initial, colour: item.people[index]!.colour }))
@@ -123,34 +195,46 @@ function badgesOf(item: ItemPeople): { id: string, initial: string, colour: stri
 
 const countText = (count: number): string => count === 0 ? 'No events' : count === 1 ? '1 event' : `${count} events`
 
-const cssVars = computed(() => ({
-  '--grid-padding': `${DAY_GRID_PADDING}px`,
-  '--grid-gap': `${DAY_GRID_GAP}px`,
-  '--tile-padding': `${DAY_TILE_PADDING}px`,
-  '--head-height': `${DAY_HEAD_HEIGHT}px`,
-  '--head-gap': `${DAY_HEAD_GAP}px`,
-  '--card-height': `${DAY_CARD_HEIGHT}px`,
-  '--card-gap': `${DAY_CARD_GAP}px`,
-  '--more-height': `${DAY_MORE_HEIGHT}px`,
-  '--rows': grid.value.rows,
-  '--columns': grid.value.columns,
-}))
+const cssVars = computed(() => classic.value
+  // Classic has no tile padding or head to size: its cells are ruled and its head is as tall as its two rows.
+  ? {
+      '--grid-padding': `${classicDayPadding(props.pane ?? false)}px`,
+      '--grid-gap': '0px',
+      '--card-height': `${CLASSIC_DAY_LINE_HEIGHT}px`,
+      '--card-gap': `${CLASSIC_DAY_LINE_GAP}px`,
+      '--more-height': `${CLASSIC_DAY_MORE_HEIGHT}px`,
+      '--rows': grid.value.rows,
+      '--columns': grid.value.columns,
+    }
+  : {
+      '--grid-padding': `${DAY_GRID_PADDING}px`,
+      '--grid-gap': `${DAY_GRID_GAP}px`,
+      '--tile-padding': `${DAY_TILE_PADDING}px`,
+      '--head-height': `${DAY_HEAD_HEIGHT}px`,
+      '--head-gap': `${DAY_HEAD_GAP}px`,
+      '--card-height': `${DAY_CARD_HEIGHT}px`,
+      '--card-gap': `${DAY_CARD_GAP}px`,
+      '--more-height': `${DAY_MORE_HEIGHT}px`,
+      '--rows': grid.value.rows,
+      '--columns': grid.value.columns,
+    })
 </script>
 
 <template>
-  <section ref="root" class="view" :style="cssVars" data-testid="day-grid-view">
+  <section ref="root" class="view" :style="cssVars" data-testid="day-grid-view" :data-style="styleOf(props, 'days')">
     <div
-      v-for="cell in layout.cells"
+      v-for="(cell, position) in layout.cells"
       :key="cell.date"
       class="tile"
-      :class="{ today: cell.today }"
-      :style="{ background: tileBackground(cell) }"
+      :class="[{ today: cell.today }, classic ? ruled(position) : undefined]"
+      :style="classic ? placement(position) : { background: tileBackground(cell) }"
       data-testid="day-tile"
       :data-date="cell.date"
       :data-today="cell.today"
       :data-past="cell.past"
       :data-special="decorated.get(cell.date)?.id"
     >
+      <div v-if="classic" class="tint" :style="{ background: classicTint(cell) }" />
       <header class="head">
         <div class="when">
           <span class="number" :class="{ today: cell.today }" :data-testid="cell.today ? 'today-number' : undefined">{{ cell.day }}</span>
@@ -169,7 +253,7 @@ const cssVars = computed(() => ({
             >
           </span>
           <span v-if="forecastOf(cell.date)" class="weather" data-testid="day-weather">
-            <AppIcon v-if="forecastOf(cell.date)!.icon" :icon="forecastOf(cell.date)!.icon!" :size="30" />
+            <AppIcon v-if="forecastOf(cell.date)!.icon" :icon="forecastOf(cell.date)!.icon!" :size="classic ? 26 : 30" />
             <span v-if="forecastOf(cell.date)!.text">{{ forecastOf(cell.date)!.text }}</span>
           </span>
         </div>
@@ -183,17 +267,20 @@ const cssVars = computed(() => ({
           v-for="item in cell.items"
           :key="item.event.id"
           class="card"
-          :class="{ past: item.past, filled: options.fill_events }"
-          :style="cardStyle(item.event)"
+          :class="{ past: classic ? item.past && !cell.past : item.past, filled: options.fill_events && !(classic && item.allDay), bar: classic && item.allDay }"
+          :style="classic ? lineStyle(item, cell) : cardStyle(item.event)"
           data-wrap-item
           data-testid="event"
         >
+          <span v-if="classic && (showInitials || item.allDay)" class="dots">
+            <span v-for="dot in dotsOf(item)" :key="dot.id" class="dot" :style="{ background: dot.colour }" />
+          </span>
           <span class="lines">
             <span class="name">{{ eventLabel(item.event) }}</span>
-            <span class="time">{{ item.time ?? 'All day' }}</span>
+            <span v-if="!classic || item.time" class="time">{{ item.time ?? 'All day' }}</span>
             <span v-if="locationOf(item.event)" class="place" data-location-line data-testid="event-location">{{ locationOf(item.event) }}</span>
           </span>
-          <span v-if="item.initials.length && showInitials" class="badges">
+          <span v-if="!classic && item.initials.length && showInitials" class="badges">
             <span
               v-for="badge in badgesOf(item)"
               :key="badge.id"
@@ -208,8 +295,17 @@ const cssVars = computed(() => ({
       </div>
 
       <!-- Last, so it is over the tile and what is on it. The past days of a grid that starts at the week's beginning. -->
-      <div v-if="cell.past" class="veil" data-testid="veil" />
+      <div v-if="cell.past && !classic" class="veil" data-testid="veil" />
     </div>
+
+    <!-- Classic: a veil for each run of past days in a row, over the cells it covers. -->
+    <div
+      v-for="run in veils"
+      :key="`${run.row}-${run.column}`"
+      class="veil run"
+      :style="{ gridRow: run.row, gridColumn: `${run.column} / span ${run.span}` }"
+      data-testid="veil"
+    />
   </section>
 </template>
 
@@ -495,5 +591,211 @@ const cssVars = computed(() => ({
   inset: 0;
   background: var(--veil);
   pointer-events: none;
+}
+
+/* ---- Classic (architecture §4.6a, mocks 6a to 6f and 6p) ----
+   Ruled cells and dot lines in place of tiles and cards. Sizes the capacity depends on are the variables set from app/utils/dayGrid.ts; the rest are the --classic-* tokens. */
+.view[data-style='classic'] .tile {
+  gap: 5px;
+  padding: 4px 0 6px;
+  border-radius: 0;
+}
+
+.view[data-style='classic'] .tile.rule-top {
+  border-top: var(--classic-rule-major) solid var(--line);
+}
+
+.view[data-style='classic'] .tile.rule-left {
+  border-left: var(--classic-rule-major) solid var(--line);
+}
+
+/* Today's tint, or a decorated day's: one rounded shape inset from the rules, behind the whole cell. */
+.tint {
+  position: absolute;
+  inset: var(--classic-today-inset);
+  border-radius: var(--classic-today-radius);
+  pointer-events: none;
+}
+
+.view[data-style='classic'] .head,
+.view[data-style='classic'] .cards {
+  position: relative;
+}
+
+.view[data-style='classic'] .head {
+  gap: 5px;
+  height: auto;
+  justify-content: flex-start;
+}
+
+.view[data-style='classic'] .when {
+  height: 50px;
+  padding-left: 8px;
+  gap: 12px;
+}
+
+.view[data-style='classic'] .number {
+  min-width: var(--classic-date-circle);
+  height: var(--classic-date-circle);
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: var(--classic-date-size);
+  font-weight: 700;
+}
+
+.view[data-style='classic'] .names {
+  gap: 2px;
+}
+
+.view[data-style='classic'] .weekday,
+.view[data-style='classic'] .month {
+  font-size: var(--classic-heading-size);
+  font-weight: var(--classic-heading-weight);
+  letter-spacing: var(--classic-heading-spacing);
+}
+
+.view[data-style='classic'] .weekday {
+  color: var(--muted);
+}
+
+.view[data-style='classic'] .month {
+  color: var(--faint);
+  font-size: var(--classic-text);
+}
+
+/* The special day's drawing, in the cell's top right corner. */
+.view[data-style='classic'] .tile-art {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+}
+
+.view[data-style='classic'] .tile-art img {
+  height: 48px;
+  max-width: 58px;
+}
+
+.view[data-style='classic'] .weather {
+  margin-left: 0;
+  font-size: var(--classic-text);
+}
+
+.view[data-style='classic'] .count {
+  padding-left: 16px;
+  font-size: var(--classic-text);
+  line-height: 26px;
+}
+
+/* A line: dot, time and title, with no card behind it. */
+.view[data-style='classic'] .card {
+  gap: 8px;
+  padding: 0 14px 0 16px;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--classic-text);
+}
+
+/* A timed line as a flat strip (fill_events), and an all-day bar (margins, ends and fill are set on the line itself). */
+.view[data-style='classic'] .card.filled,
+.view[data-style='classic'] .card.bar {
+  padding: 0 14px;
+  color: var(--bar-text);
+}
+
+.view[data-style='classic'] .card.filled {
+  margin: 0 8px;
+  border-radius: var(--classic-strip-radius);
+}
+
+.view[data-style='classic'] .card.filled .time,
+.view[data-style='classic'] .card.filled .place {
+  opacity: 1;
+}
+
+.view[data-style='classic'] .card.bar .time {
+  color: inherit;
+}
+
+/* A wrapped title or a location makes the line grow from its 34px, the dot staying level with the first line: (34 - 12) / 2 - 5. */
+.view[data-style='classic'] .card[data-wrap='on'],
+.view[data-style='classic'] .card[data-location='on'] {
+  height: auto;
+  min-height: var(--card-height);
+  padding-block: 5px;
+}
+
+.view[data-style='classic'] .card[data-wrap='on'],
+.view[data-style='classic'] .card[data-location='on'] {
+  align-items: flex-start;
+}
+
+.view[data-style='classic'] .card[data-wrap='on'] .dots,
+.view[data-style='classic'] .card[data-location='on'] .dots {
+  margin-top: 6px;
+}
+
+.dots {
+  display: flex;
+  flex: none;
+}
+
+.dot {
+  flex: none;
+  width: var(--classic-dot);
+  height: var(--classic-dot);
+  border-radius: 50%;
+}
+
+.dot + .dot {
+  margin-left: calc(-1 * var(--classic-dot-overlap));
+}
+
+/* Time then title on one line, the location under the title. */
+.view[data-style='classic'] .lines {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0;
+}
+
+.view[data-style='classic'] .name {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: var(--classic-text);
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.view[data-style='classic'] .card.bar .name {
+  grid-column: 1 / -1;
+  font-weight: 700;
+}
+
+.view[data-style='classic'] .time {
+  grid-column: 1;
+  grid-row: 1;
+  margin-right: 8px;
+  font-size: var(--classic-text);
+  font-weight: 700;
+  line-height: 24px;
+}
+
+.view[data-style='classic'] .place {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 18px;
+  line-height: 22px;
+}
+
+.view[data-style='classic'] .more {
+  padding: 0 16px;
+  font-size: var(--classic-text);
+  line-height: var(--more-height);
+}
+
+/* One veil for a run of past days, the same shape as today's tint. */
+.veil.run {
+  margin: 6px 4px;
+  border-radius: var(--classic-today-radius);
 }
 </style>

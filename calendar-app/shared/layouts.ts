@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { WEEK_VIEWS, layoutIdSchema, showsPhotos } from './display'
 import type { View } from './display'
 import { photoFeedIdSchema } from './photos'
+import { isStyledComponent, PANE_STYLES } from './styles'
+import type { PaneStyle } from './styles'
 
 // Custom layouts (PR 5.17): the view components a user arranges into rows and
 // panes, kept in a shared library and shown by the `custom` view. This is the
@@ -125,11 +127,18 @@ export type OverlayCorner = (typeof OVERLAY_CORNERS)[number]
 export const PANE_CORNER_KEYS = ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner'] as const
 export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 
+/**
+ * The pane option that is a style (PR 5.7a): `display` follows the wall's
+ * style for the pane's component, `soft` or `classic` fixes it. It applies to
+ * the six styled components and not to the photo (`isStyledComponent`).
+ */
+export type PaneStyleOption = { style: PaneStyle }
+
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner>>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & PaneStyleOption>
 
 /** The options a view draws by: every key present. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner>
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & PaneStyleOption
 
 /** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, and no date, no forecast and no photo date. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
@@ -151,6 +160,7 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   date_corner: 'auto',
   forecast_corner: 'auto',
   photo_date_corner: 'auto',
+  style: 'display',
 }
 
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
@@ -258,6 +268,8 @@ const optionFlag = z.boolean({ error: 'must be true or false' }).optional()
 
 const cornerOption = z.enum(OVERLAY_CORNERS, { error: `must be ${OVERLAY_CORNERS.slice(0, -1).join(', ')} or ${OVERLAY_CORNERS.at(-1)}` }).optional()
 
+const styleOption = z.enum(PANE_STYLES, { error: `must be ${PANE_STYLES.slice(0, -1).join(', ')} or ${PANE_STYLES.at(-1)}` }).optional()
+
 const paneOptionsSchema = z.strictObject({
   show_title: optionFlag,
   show_sidebar: optionFlag,
@@ -277,6 +289,7 @@ const paneOptionsSchema = z.strictObject({
   date_corner: cornerOption,
   forecast_corner: cornerOption,
   photo_date_corner: cornerOption,
+  style: styleOption,
 })
 
 const optionsSchema = z.strictObject({
@@ -349,6 +362,9 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
       if (set[key] !== undefined && !PANE_CORNERS[component].includes(key)) {
         ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
       }
+    }
+    if (set.style !== undefined && !isStyledComponent(component)) {
+      ctx.addIssue({ code: 'custom', path: ['options', component, 'style'], message: `must not be set on a ${component} pane` })
     }
   }
 }

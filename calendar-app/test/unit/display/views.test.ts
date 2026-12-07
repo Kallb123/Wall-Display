@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
-import { hasPortraitLayout, LANDSCAPE_PHOTO_PANE_WIDTH, PORTRAIT_PHOTO_PANE_HEIGHT, PORTRAIT_VIEWS, showsLocations, showsWeatherOnDates, stageFor, weekPhotoPanes } from '../../../app/utils/views'
+import { ALL_SOFT, STYLED_COMPONENTS } from '../../../shared/styles'
+import { hasPortraitLayout, LANDSCAPE_PHOTO_PANE_WIDTH, PORTRAIT_PHOTO_PANE_HEIGHT, PORTRAIT_VIEWS, showsLocations, showsWeatherOnDates, stageFor, styleOf, weekPhotoPanes } from '../../../app/utils/views'
 
 describe('the views with a portrait layout', () => {
   it('are all of them: the night, agenda, photo, month, week, week by part of day and week and photo views', () => {
@@ -79,5 +80,18 @@ describe('showsLocations', () => {
   it('lets a pane option win over the preference, either way', () => {
     expect(showsLocations({ paneOptions: { ...DEFAULT_PANE_OPTIONS, show_locations: false }, showLocations: true })).toBe(false)
     expect(showsLocations({ paneOptions: { ...DEFAULT_PANE_OPTIONS, show_locations: true }, showLocations: false })).toBe(true)
+  })
+})
+
+describe('styleOf', () => {
+  it('is Soft for every component when the page gave no styles', () => {
+    for (const component of STYLED_COMPONENTS) expect(styleOf({}, component)).toBe('soft')
+  })
+
+  it('reads the component\'s own entry', () => {
+    const styles = { ...ALL_SOFT, week: 'classic' as const }
+
+    expect(styleOf({ styles }, 'week')).toBe('classic')
+    expect(styleOf({ styles }, 'month')).toBe('soft')
   })
 })

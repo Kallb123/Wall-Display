@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CROSSFADE_SECONDS, DRIFT_CYCLE, DRIFT_PAN_PERCENT, DRIFT_SCALE, FALLBACK_DRIFT_SECONDS, MIN_DRIFT_SECONDS, MOTION_MIN_BRIGHTNESS,
-  driftSeconds, motionRuns, photoDrift,
+  driftSeconds, mediaPlays, motionRuns, photoDrift,
 } from '../../../app/utils/motion'
 import type { MotionState } from '../../../app/utils/motion'
 
@@ -119,5 +119,19 @@ describe('driftSeconds', () => {
 
   it('falls back to a minute when the interval is not known or not usable', () => {
     for (const unknown of [undefined, null, 0, -5, Number.NaN, Number.POSITIVE_INFINITY]) expect(driftSeconds(unknown), String(unknown)).toBe(FALLBACK_DRIFT_SECONDS)
+  })
+})
+
+describe('mediaPlays', () => {
+  it('plays while the screen is on and not dimmed to nothing', () => {
+    expect(mediaPlays({ screen: 'on', brightness: 100 })).toBe(true)
+    // Dimmed for the night but not out: a clip still plays, unlike drift.
+    expect(mediaPlays({ screen: 'on', brightness: 20 })).toBe(true)
+    expect(mediaPlays({ screen: 'on', brightness: 1 })).toBe(true)
+  })
+
+  it('stops with the screen off or the brightness at 0', () => {
+    expect(mediaPlays({ screen: 'off', brightness: 100 })).toBe(false)
+    expect(mediaPlays({ screen: 'on', brightness: 0 })).toBe(false)
   })
 })

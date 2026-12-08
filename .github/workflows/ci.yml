@@ -73,6 +73,8 @@ jobs:
       - run: pnpm build
       # The Chromium revision that goes with the pinned @playwright/test, the one the baselines were made with.
       - run: pnpm exec playwright install --with-deps chromium
+      # The video specs generate tiny clips with ffmpeg, which they skip without it.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pnpm test:visual
 
       - name: Keep the report and the failed screenshots

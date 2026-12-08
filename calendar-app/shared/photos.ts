@@ -140,6 +140,25 @@ export function coversBox(photo: PhotoBox, box: PhotoBox): boolean {
 }
 
 /**
+ * How far apart in shape (the photo's aspect ratio over the composite's, less
+ * one, in either direction) a photo may be from a stage-shaped composite to be
+ * cropped to fill it rather than fitted whole over a blurred backdrop.
+ */
+export const COVER_TOLERANCE = 0.1
+
+/**
+ * Whether a photo of this size is cropped to fill the composite of that shape
+ * (the stage's) rather than fitted over a backdrop. The server decides this when
+ * it renders the composite (server/photos/render.ts), and the display needs the
+ * same answer to know where the picture lies in a composite poster, so the one
+ * rule lives here.
+ */
+export function fillsComposite(width: number, height: number, rendition: StageRendition = 'landscape'): boolean {
+  const target = photoRenditionSize(rendition)
+  return Math.abs(width / height / (target.width / target.height) - 1) <= COVER_TOLERANCE
+}
+
+/**
  * `?width=` and `?height=` of `GET /api/photos/next`, the size of the box the
  * photo is drawn in: undefined if neither is given (an older page), null if
  * either is missing or not a positive whole number of at most five digits,

@@ -1,5 +1,5 @@
-import { photoRenditionSize } from '../../shared/photos'
-import type { PhotoRendition, StageRendition } from '../../shared/photos'
+import { fillsComposite, photoRenditionSize } from '../../shared/photos'
+import type { PhotoRendition } from '../../shared/photos'
 import type { PhotoOrientation } from '../db/schema'
 import { loadSharp } from './sharp'
 
@@ -18,9 +18,6 @@ import { loadSharp } from './sharp'
 //   layout is not the shape of the stage), with no strip of backdrop at any edge.
 //
 // Either way the result is a WebP. Free of h3, so it can be tested alone.
-
-/** How far from 16:9 a photo may be and still be cropped to fill a composite (10%). Older pages, which don't say the shape of their box, get only this. */
-const COVER_TOLERANCE = 0.1
 
 /** The blurred background is drawn this small along its long side and enlarged, which is both faster and smoother than blurring at full size. */
 const BACKDROP_WIDTH = 256
@@ -51,11 +48,8 @@ export function uprightSize(width: number, height: number, exifOrientation: numb
   return exifOrientation !== undefined && exifOrientation >= 5 ? { width: height, height: width } : { width, height }
 }
 
-/** Whether a photo of this size is cropped to fill a composite of that shape rather than fitted over a backdrop. */
-export function fillsScreen(width: number, height: number, rendition: StageRendition = 'landscape'): boolean {
-  const target = photoRenditionSize(rendition)
-  return Math.abs(width / height / (target.width / target.height) - 1) <= COVER_TOLERANCE
-}
+/** Whether a photo of this size is cropped to fill a composite of that shape rather than fitted over a backdrop (the rule is in shared/photos.ts, as the page needs it too). */
+export const fillsScreen = fillsComposite
 
 /**
  * Renders the bytes of a photo. Throws a `PhotoRenderError` if they aren't an

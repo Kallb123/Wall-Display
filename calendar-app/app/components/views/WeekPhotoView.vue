@@ -25,7 +25,8 @@ import WeekView from './WeekView.vue'
 // uncovers there is photo and not the ground. The pane is then clipped to an
 // outline that takes in the bleed (`paneClipPath`) instead of by `overflow`,
 // with its rounded corners where they were, and the view does not clip to the stage.
-const props = defineProps<ViewProps>()
+// A boolean prop that is left out is false to Vue, but a clip plays when `mediaPlays` is left out (utils/views.ts), so it is given no default instead.
+const props = withDefaults(defineProps<ViewProps>(), { mediaPlays: undefined })
 
 const panes = computed(() => weekPhotoPanes(props.stage))
 const portrait = computed(() => props.stage.orientation === 'portrait')

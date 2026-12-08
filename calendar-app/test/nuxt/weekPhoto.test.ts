@@ -75,7 +75,7 @@ describe('WeekPhotoView on the portrait stage', () => {
   it('asks for the landscape rendition', async () => {
     await open('portrait')
 
-    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'landscape', width: expect.any(Number), height: expect.any(Number) } }])
+    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'landscape', width: expect.any(Number), height: expect.any(Number) , media: 1 } }])
   })
 })
 
@@ -90,7 +90,7 @@ describe('WeekPhotoView on the landscape stage', () => {
   it('asks for the portrait rendition', async () => {
     await open('landscape')
 
-    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'portrait', width: expect.any(Number), height: expect.any(Number) } }])
+    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'portrait', width: expect.any(Number), height: expect.any(Number) , media: 1 } }])
   })
 })
 

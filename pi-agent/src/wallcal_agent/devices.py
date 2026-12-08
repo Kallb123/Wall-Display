@@ -19,30 +19,38 @@ FALLBACK_CEC = "/dev/cec0"
 UART_INPUT_TYPES = ("ld2410_uart", "ld2420_uart")
 
 
-def config_devices(config: Config, glob: Callable[[str], list[str]] = globbing.glob) -> list[str]:
-    """The device nodes the agent will open for this config, once each, in a steady order.
+def config_device_uses(config: Config, glob: Callable[[str], list[str]] = globbing.glob) -> list[tuple[str, str]]:
+    """The device nodes the agent will open for this config, as (what uses it, path), in a steady order.
 
-    Not the camera (the vision service opens that) and not the Wayland socket (a file, not a device)."""
-    paths: list[str] = []
-
-    def add(*found: str) -> None:
-        for path in found:
-            if path not in paths:
-                paths.append(path)
-
+    A path can come up more than once, for two uses. Not the camera (the vision service opens that) and not the Wayland
+    socket (a file, not a device)."""
+    uses: list[tuple[str, str]] = []
     inputs = config.presence.effective_inputs() if config.sensors.presence else ()
-    if config.sensors.button or any(item.type == "gpio" for item in inputs):
+    gpio_users = ["the button"] if config.sensors.button else []
+    gpio_users += [f"presence input {item.id}" for item in inputs if item.type == "gpio"]
+    if gpio_users:
         # Every chip, because on a Pi 5 the header's chip is not the one it is on a Pi 4.
-        add(*(sorted(glob(GPIO_GLOB)) or [FALLBACK_GPIO]))
+        for path in sorted(glob(GPIO_GLOB)) or [FALLBACK_GPIO]:
+            uses.append((f"GPIO chip for {' and '.join(gpio_users)}", path))
     for item in inputs:
         if item.type == "ld2410_uart":
-            add(item.uart.device)
+            uses.append((f"presence input {item.id} (serial port)", item.uart.device))
         elif item.type == "ld2420_uart":
-            add(item.ld2420.device)
+            uses.append((f"presence input {item.id} (serial port)", item.ld2420.device))
     if config.sensors.light:
-        add(f"/dev/i2c-{config.light.bus}")
+        uses.append(("light sensor (I2C bus)", f"/dev/i2c-{config.light.bus}"))
     if config.screen.backend == "cec":
-        add(*(sorted(glob(CEC_GLOB)) or [FALLBACK_CEC]))
+        for path in sorted(glob(CEC_GLOB)) or [FALLBACK_CEC]:
+            uses.append(("screen (HDMI CEC)", path))
+    return uses
+
+
+def config_devices(config: Config, glob: Callable[[str], list[str]] = globbing.glob) -> list[str]:
+    """The device nodes the agent will open for this config, once each, in a steady order."""
+    paths: list[str] = []
+    for _, path in config_device_uses(config, glob):
+        if path not in paths:
+            paths.append(path)
     return paths
 
 

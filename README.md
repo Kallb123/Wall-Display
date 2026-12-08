@@ -250,4 +250,4 @@ sudo nano /etc/wallcal-agent/config.yaml   # display id and MQTT host
 sudo systemctl restart wallcal-agent
 ```
 
-[`pi-agent/README.md`](pi-agent/README.md) covers the config, logs and development.
+The agent also runs in Docker: the [`pi/`](pi) folder is a Compose project for it (`cp .env.example .env`, then `docker compose up -d`), and "Run with Docker" in [`pi-agent/README.md`](pi-agent/README.md#run-with-docker) covers it. [`pi-agent/README.md`](pi-agent/README.md) covers the config, logs and development.

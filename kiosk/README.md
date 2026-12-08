@@ -156,7 +156,9 @@ Remove the extra flag afterwards.
 
 The Pi agent turns the panel on and off (`pi-agent/README.md` lists its back ends). Its `output` back end runs `wlopm` (or `wlr-randr`) against this kiosk's Wayland compositor, but the agent runs as its own user, `wallcal-agent`, and the kiosk user's runtime directory (`/run/user/<uid>`) is private. So when the launcher starts it checks for a `wallcal-agent` user and, if there is one, uses `setfacl` to give it search access to the runtime directory and read/write access to the Wayland socket. It logs one line when it does (`journalctl -t wallcal-kiosk`). That is why `setup.sh` installs `acl`.
 
-If the agent isn't installed there is nothing to do, and the launcher skips this without a message. If `setfacl` is missing or fails, the launcher logs a warning and carries on: the kiosk still runs, but the `output` back end can't reach the compositor. `setup.sh` doesn't install `wlopm`; the agent's installer does.
+The Pi agent's Docker set-up (the `pi/` folder) runs the agent as uid 10001, which has no account on the Pi, so the launcher gives that number the same access (`setfacl` takes a uid as it is). Set `WALLCAL_KIOSK_AGENT_UID` to use another uid, or to nothing to turn it off. It can go in the environment or in `kiosk.conf`; the same goes for `WALLCAL_KIOSK_AGENT_USER`. The user and the uid are granted separately, each with its own log line.
+
+With no `wallcal-agent` user and the uid turned off there is nothing to do, and the launcher skips this without a message. A uid that isn't a whole number gets a warning and is skipped. If `setfacl` is missing or fails, the launcher logs a warning and carries on: the kiosk still runs, but the `output` back end can't reach the compositor. `setup.sh` doesn't install `wlopm`; the agent's installer does.
 
 ## Troubleshooting
 

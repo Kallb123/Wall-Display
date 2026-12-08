@@ -1,0 +1,90 @@
+# The Pi's side of Wall Display as one Compose project. Run it from this folder: docker compose up -d
+# The settings most people need are in .env (copy .env.example). See "Run with Docker" in pi-agent/README.md.
+name: wallcal
+
+# Every service uses these, so logs can't fill or wear out the SD card.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  agent:
+    image: ghcr.io/kallb123/wall-display/pi-agent:${WALLCAL_TAG:-latest}
+    restart: unless-stopped
+    # So signals reach the agent and docker compose stop is a clean stop (it publishes offline itself).
+    init: true
+    logging: *logging
+
+    # Each variable is listed, and not read with env_file, because env_file would also pass in COMPOSE_PROFILES and
+    # the rest of the .env. An empty value is ignored by the agent, so the config file's value (if any) is used.
+    environment:
+      WALLCAL_DISPLAY_ID: ${WALLCAL_DISPLAY_ID:-}
+      WALLCAL_MQTT_HOST: ${WALLCAL_MQTT_HOST:-}
+      WALLCAL_MQTT_PORT: ${WALLCAL_MQTT_PORT:-}
+      WALLCAL_MQTT_USERNAME: ${WALLCAL_MQTT_USERNAME:-}
+      WALLCAL_MQTT_PASSWORD: ${WALLCAL_MQTT_PASSWORD:-}
+      WALLCAL_MQTT_TLS: ${WALLCAL_MQTT_TLS:-}
+      WALLCAL_SENSORS: ${WALLCAL_SENSORS:-}
+      WALLCAL_SCREEN_BACKEND: ${WALLCAL_SCREEN_BACKEND:-}
+      WALLCAL_RECORD_PRESENCE: ${WALLCAL_RECORD_PRESENCE:-}
+      TZ: ${TZ:-Europe/London}
+
+    # Locked down. The entrypoint starts as root with only SETUID and SETGID (what Compose's cap_drop leaves it),
+    # gives the agent its device groups and drops to uid 10001 with no capabilities. See pi-agent/docker/entrypoint.sh.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+
+    # /dev is mounted, and not listed under devices:, because devices: stops the container from starting when a node is
+    # missing. That fails on a Pi without a button or a CEC port, and misses a USB serial adapter plugged in later.
+    # Read-only still lets the agent open the nodes. It only stops new ones being made. What the agent may open is
+    # decided by the device_cgroup_rules and the node's own group (below).
+    volumes:
+      - ./config:/config:ro
+      - ./recordings:/recordings
+      - /dev:/dev:ro
+      # The kiosk's Wayland socket (for the output screen back end) is in /run/user/1000, a tmpfs made when the
+      # kiosk user logs in, which can be after this container starts. rslave lets a mount made later on the host
+      # show up here. Read-only: the agent only connects to the socket.
+      - type: bind
+        source: /run/user
+        target: /run/user
+        read_only: true
+        bind:
+          propagation: rslave
+      # state.json, the saved camera switch. It stays through an upgrade.
+      - state:/var/lib/wallcal-agent
+      # The heartbeat (and the vision socket, later). A tmpfs, so a stale heartbeat never outlives a reboot.
+      - run:/run/wallcal-agent
+
+    # Which kinds of device node the container may open. Only these, so /dev/mem and the like stay closed.
+    # The majors of the GPIO chip and CEC are given out when the kernel starts, so they are variables:
+    # `wallcal-agent doctor` says if the defaults are wrong for your Pi (see .env.example).
+    device_cgroup_rules:
+      - c 89:* rw # I²C (the light sensor)
+      - c 204:* rw # The Pi's UART, /dev/ttyAMA* (the presence sensor)
+      - c 4:64 rw # /dev/ttyS0 (the mini UART). Not the whole of major 4, which is the virtual consoles.
+      - c 4:65 rw # /dev/ttyS1
+      - c 188:* rw # USB serial, /dev/ttyUSB*
+      - c 166:* rw # USB serial, /dev/ttyACM*
+      - c ${WALLCAL_GPIO_MAJOR:-254}:* rw # /dev/gpiochip* (the button and the presence OUT pin)
+      - c ${WALLCAL_CEC_MAJOR:-239}:* rw # /dev/cec* (the cec screen back end)
+
+volumes:
+  state:
+  run:
+    # Made by Docker as a tmpfs, owned by the agent.
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=10001,gid=10001,mode=0755

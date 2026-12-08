@@ -10,7 +10,7 @@ import time
 from collections.abc import Sequence
 from types import FrameType
 
-from . import __version__, calibrate, devices, health, presence_replay
+from . import __version__, calibrate, devices, doctor, health, presence_replay
 from .agent import Agent, default_client_factory
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, env_keys, load_config
 from .hardware import build_hardware
@@ -33,7 +33,8 @@ def _parser() -> argparse.ArgumentParser:
         epilog="Other commands: `wallcal-agent calibrate ld2420 --help` works out the LD2420's thresholds from an "
         "empty room, and `wallcal-agent replay --help` plays a recording made with --record-presence through "
         "another config. `wallcal-agent health` says whether a running agent is well (for a Docker healthcheck), "
-        "and `wallcal-agent devices` lists the device nodes the config uses. Settings can also come from "
+        "`wallcal-agent devices` lists the device nodes the config uses, and `wallcal-agent doctor` checks that this "
+        "machine can do what the config asks and says what to change. Settings can also come from "
         "WALLCAL_* environment variables: see the README.",
     )
     parser.add_argument(
@@ -103,7 +104,8 @@ def _wait_for_config(path: str, stop: threading.Event, heartbeat: Heartbeat) -> 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the agent. Returns 0 after a clean stop, and 2 if the config can't be used.
-    `calibrate ...`, `replay ...`, `health ...` and `devices ...` run those commands instead, and return their codes."""
+    `calibrate ...`, `replay ...`, `health ...`, `devices ...` and `doctor ...` run those commands instead, and return
+    their codes."""
     arguments = sys.argv[1:] if argv is None else list(argv)
     if arguments[:1] == ["calibrate"]:
         return calibrate.main(arguments[1:])
@@ -113,6 +115,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return health.main(arguments[1:])
     if arguments[:1] == ["devices"]:
         return devices.main(arguments[1:])
+    if arguments[:1] == ["doctor"]:
+        return doctor.main(arguments[1:])
     args = _parser().parse_args(arguments)
     # No timestamp: systemd's journal adds its own.
     logging.basicConfig(level=args.log_level, format="%(levelname)s %(name)s: %(message)s")

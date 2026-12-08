@@ -15,6 +15,74 @@ What it does so far:
 
 The agent only talks to the broker. It holds no state of its own, and the app works the same without it. With the default `black` screen back end it does nothing to the panel at all.
 
+## Run with Docker
+
+The agent is also published as a container image, and the [`pi/`](../pi) folder is a Docker Compose project that runs it with the right device access. The systemd install below is the other way to run it, and stays supported. The camera isn't in Docker yet, so for a camera use the systemd install for now.
+
+You need the kiosk Pi from [`kiosk/README.md`](../kiosk/README.md), and the Wall Display broker reachable from it. Install Docker with its own script, and add yourself to its group (log out and in again afterwards):
+
+```sh
+curl -fsSL https://get.docker.com | sh
+sudo usermod -aG docker $USER
+```
+
+Then, on the Pi:
+
+```sh
+git clone --depth 1 https://github.com/kallb123/wall-display.git
+cd wall-display/pi
+cp .env.example .env
+chmod 600 .env        # it holds the MQTT password
+nano .env             # the display id, the broker, which sensors, the screen back end
+docker compose up -d
+```
+
+Use the broker's IP address in `.env`. A name that ends in `.local` doesn't resolve inside a container. Docker starts the agent again after a reboot (`restart: unless-stopped`).
+
+- **Logs:** `docker compose logs -f agent`. They are kept in three files of 10 MB at most.
+- **Health:** `docker compose ps` shows `healthy` or `unhealthy`. A config that is wrong keeps the agent up and unhealthy, and says what is wrong once in the log. It reads the config again every 30 seconds, so fixing the file is enough.
+- **Update:** `git pull && docker compose pull && docker compose up -d`. `latest` follows the main branch. Set `WALLCAL_TAG` in `.env` to a release such as `1.2.3` to hold still.
+- **More settings:** the `.env` covers the display id, the broker and its login, the sensors and the screen back end. For anything else (pins, presence inputs, the LD2420's zones, the light sensor's chip) put an `agent.yaml` in `pi/config/`, in the format of [`config.example.yaml`](config.example.yaml). A variable in `.env` wins over the file. [`pi/config/README.md`](../pi/config/README.md) says how to give the container's user, uid 10001, access to it. Restart the agent after a change: `docker compose restart agent`.
+- **Screen power with `output`:** the agent has to reach the kiosk's Wayland socket. The Compose file shows the host's `/run/user` to the container, read-only, and the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives uid 10001 access to the socket with `setfacl`, as it does the `wallcal-agent` user. `WALLCAL_KIOSK_AGENT_UID` in the kiosk's environment changes the uid, and empty turns it off. Restart the kiosk once after updating it, so the launcher runs again. See [Screen power](#screen-power).
+- **Calibrate the LD2420:** the command needs the serial port, so stop the agent first.
+
+  ```sh
+  docker compose stop agent
+  docker compose run --rm agent wallcal-agent calibrate ld2420
+  docker compose start agent
+  ```
+
+- **Record and replay:** set `WALLCAL_RECORD_PRESENCE=/recordings/evening.jsonl` in `.env` and run `docker compose up -d`. The file is in `pi/recordings/`, which has to be writable by uid 10001. Replay it with `docker compose run --rm agent wallcal-agent replay /recordings/evening.jsonl --config /config/other.yaml`. See [Record and replay](#record-and-replay) and [`pi/recordings/README.md`](../pi/recordings/README.md).
+
+**Device access.** The container sees the host's `/dev`, read-only, and Docker's device rules allow it to open only the kinds of node the agent uses: I²C, the Pi's UART (`ttyAMA*`, and `ttyS0` and `ttyS1`), USB serial, the GPIO chip and CEC. The entrypoint gives the agent the groups of the nodes its config uses, and it runs as uid 10001 with no capabilities. The GPIO chip and CEC numbers are given out by the kernel when it starts, so they can differ from one Pi and release to another. The Compose file assumes 254 for `/dev/gpiochip*` and 239 for `/dev/cec*`, which have not been measured on real hardware yet (see [`docs/hardware-findings.md`](../docs/hardware-findings.md)). If `ls -l /dev/gpiochip* /dev/cec*` shows other numbers (the major is the first of the two before the date), set `WALLCAL_GPIO_MAJOR` or `WALLCAL_CEC_MAJOR` in `.env`. `wallcal-agent doctor` tells you if that is needed, and what to put.
+
+### Doctor
+
+`wallcal-agent doctor` checks that the Pi is ready for the config, and says what to change when it isn't. It looks at:
+
+- the config (and which settings came from the environment);
+- whether the broker's host and port accept a connection (TCP only: it doesn't log in);
+- each device node the config uses: whether it is there, whether the agent can open it, and if not, why. That is I²C switched off in `raspi-config`, the serial port switched off or the serial console still on, a device rule missing (it prints the line to add to `.env`, such as `WALLCAL_GPIO_MAJOR=...`), or the node's group not given to the agent;
+- the tools the screen back end needs: `cec-client` for `cec`, `wlopm` or `wlr-randr` for `output`;
+- for `output`, whether the kiosk's Wayland socket is shared with the agent.
+
+It only reads: it changes nothing and sends nothing to the broker. It exits 0 when it found no problems, 1 when it found some, and 2 for a config that is wrong. In Docker, run it in a new container (so it sees what the agent sees), and under systemd as the service user:
+
+```sh
+docker compose run --rm agent wallcal-agent doctor
+sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent doctor
+```
+
+### Moving from the systemd install
+
+`sudo ./pi-agent/install.sh --uninstall` stops, disables and removes `wallcal-agent.service` and `wallcal-vision.service` and the venv in `/opt/wallcal-agent`. It keeps `/etc/wallcal-agent`, `/var/lib/wallcal-agent` and the users, and prints the steps below. Then, in `wall-display/pi`:
+
+1. Make the `.env` as above. You can leave the broker lines empty, and the config file's values are used.
+2. Copy the config, readable by uid 10001: `sudo install -o root -g 10001 -m 0640 /etc/wallcal-agent/config.yaml config/agent.yaml`.
+3. A person-detection model for the camera goes in `pi/models/`, once the camera is in Docker. Leave the camera for now: use the systemd install for it.
+4. `docker compose up -d`.
+5. To keep the camera switch, copy the saved state in and restart: `docker compose cp /var/lib/wallcal-agent/state.json agent:/var/lib/wallcal-agent/`, then `docker compose restart agent`.
+
 ## Install on the Pi
 
 You need the kiosk Pi from [`kiosk/README.md`](../kiosk/README.md) (or any Raspberry Pi OS Bookworm or later), and the Wall Display broker reachable from it. Get this folder onto the Pi, the same way as for the kiosk, then:
@@ -34,6 +102,8 @@ sudo systemctl restart wallcal-agent
 5. Installs `wallcal-agent.service`, enables it, and restarts it.
 
 For a camera as a presence input, run it with `--vision`: `sudo ./wall-display/pi-agent/install.sh --vision`. It then also adds the `[vision]` extra (numpy, OpenCV and onnxruntime, which are large) to the venv, creates a `wallcal-vision` system user (in `video`), adds `wallcal-agent` to the `wallcal-vision` group, makes the folder `/var/lib/wallcal-agent/models` for a person-detection model (none is included: see [Getting a model](#getting-a-model)), and installs, enables and restarts `wallcal-vision.service`. Without `--vision` none of that is touched. See [Camera](#camera).
+
+To move to Docker, or to remove the install, run `sudo ./wall-display/pi-agent/install.sh --uninstall`. It keeps your config and state, and [Moving from the systemd install](#moving-from-the-systemd-install) has the rest.
 
 The first run does not start the service, because the example config doesn't point at your broker. Edit the config, then restart it. Running `install.sh` again is safe: it upgrades the agent, keeps your config and restarts the service. To pick up a new version, pull the repo and run it again.
 
@@ -141,7 +211,7 @@ The settings go through the same checks as the file, and an error names the vari
 
 The agent writes a small heartbeat file every 10 seconds. `wallcal-agent health` reads it, prints one line and exits 0 if the agent is well or 1 if not: a heartbeat more than 30 seconds old, no heartbeat at all, or a config that is waiting to be fixed (the line says what is wrong with it). It is made for a Docker healthcheck, but works anywhere (`--heartbeat PATH` and `--max-age SECONDS` change what it looks at). A broker that can't be reached does not make the agent unhealthy, since it keeps retrying and the fallback keeps the screen going; the line says `MQTT not connected`.
 
-`wallcal-agent devices` prints the device nodes the config makes the agent open (`/dev/gpiochip*`, the serial ports, `/dev/i2c-<bus>`, `/dev/cec*`), one per line, and exits 2 if the config is wrong. A container's entrypoint uses it to give the agent only the groups it needs. A Docker image comes with the `pi/` folder in a later change.
+`wallcal-agent devices` prints the device nodes the config makes the agent open (`/dev/gpiochip*`, the serial ports, `/dev/i2c-<bus>`, `/dev/cec*`), one per line, and exits 2 if the config is wrong. A container's entrypoint uses it to give the agent only the groups it needs (see [Run with Docker](#run-with-docker)).
 
 ## Screen power
 

@@ -335,10 +335,96 @@ jobs:
           docker logs bad 2>&1
           test "$(docker logs bad 2>&1 | grep -c '^ERROR')" = 1
 
+      # The Compose file in pi/ has to be valid with the example .env, and say nothing about unset variables.
+      - name: Check the Compose file
+        working-directory: pi
+        run: |
+          cp .env.example .env
+          out=$(docker compose config -q 2>&1) || { echo "$out"; exit 1; }
+          if [ -n "$out" ]; then
+            echo "::error::docker compose config printed warnings:"
+            echo "$out"
+            exit 1
+          fi
+          docker compose config | grep -F 'propagation: rslave'
+
+      # The real stack, against the same Mosquitto. The override only adds what CI needs: the fake hardware, and the
+      # network Mosquitto is on. The image is the one just built, tagged as Compose expects. The container is
+      # wallcal-agent-1, so it doesn't clash with the docker run ones above.
+      - name: Start the Compose stack
+        working-directory: pi
+        run: |
+          docker tag "$IMAGE" ghcr.io/kallb123/wall-display/pi-agent:ci
+          cat > "$RUNNER_TEMP/compose.ci.yml" <<'EOF'
+          services:
+            agent:
+              command: [wallcal-agent, --fake-hardware]
+              networks: [default, ci]
+          networks:
+            ci:
+              name: wallcal-ci
+              external: true
+          EOF
+          # For this step and the ones after it.
+          {
+            echo "WALLCAL_TAG=ci"
+            echo "WALLCAL_DISPLAY_ID=compose"
+            echo "WALLCAL_MQTT_HOST=mosquitto"
+            echo "COMPOSE_FILE=docker-compose.yml:$RUNNER_TEMP/compose.ci.yml"
+          } >> "$GITHUB_ENV"
+          export WALLCAL_TAG=ci WALLCAL_DISPLAY_ID=compose WALLCAL_MQTT_HOST=mosquitto
+          export COMPOSE_FILE="docker-compose.yml:$RUNNER_TEMP/compose.ci.yml"
+          docker compose up -d --pull never
+
+      - name: Wait until the Compose agent is healthy
+        working-directory: pi
+        run: |
+          id=$(docker compose ps -q agent)
+          for _ in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$id")
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            [ "$(docker inspect --format '{{.State.Running}}' "$id")" = true ] || break
+            sleep 2
+          done
+          echo "::error::The Compose agent did not become healthy."
+          exit 1
+
+      - name: Check the Compose agent
+        working-directory: pi
+        run: |
+          test "$(docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 -t wallcal/compose/pi/availability)" = online
+          # The agent's own process (with --init, pid 1 is tini): its uid and capabilities.
+          docker compose exec -T agent sh -c '
+            for p in /proc/[0-9]*; do
+              if tr "\0" " " < "$p/cmdline" | grep -q "^[^ ]*python"; then
+                grep -E "^(Uid|CapEff|NoNewPrivs)" "$p/status"
+              fi
+            done' | tee "$RUNNER_TEMP/agent-status"
+          grep -qE '^Uid:[[:space:]]+10001[[:space:]]+10001' "$RUNNER_TEMP/agent-status"
+          grep -qE '^CapEff:[[:space:]]+0+$' "$RUNNER_TEMP/agent-status"
+          grep -qE '^NoNewPrivs:[[:space:]]+1$' "$RUNNER_TEMP/agent-status"
+          # The root filesystem is read-only, even for root, and /tmp is not.
+          if out=$(docker compose exec -T -u 0 agent touch /x 2>&1); then
+            echo "::error::Wrote to the root filesystem."
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -q 'Read-only file system'
+          docker compose exec -T agent touch /tmp/x
+          # /run/wallcal-agent is a tmpfs, so a stale heartbeat can't outlive a reboot. /dev is read-only.
+          docker compose exec -T agent grep -E ' /run/wallcal-agent tmpfs | /dev devtmpfs ro,' /proc/mounts
+
+      - name: Stop the Compose stack and go offline
+        working-directory: pi
+        run: |
+          docker compose down
+          test "$(docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 -t wallcal/compose/pi/availability)" = offline
+
       - name: Show the logs
         if: failure()
         run: |
-          for name in agent bad mosquitto; do
+          for name in agent bad wallcal-agent-1 mosquitto; do
             echo "::group::$name"
             docker logs "$name" 2>&1 || true
             echo "::endgroup::"

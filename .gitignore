@@ -31,6 +31,12 @@ secrets.yaml
 /mosquitto/log/
 /mosquitto/config/passwords
 
+# The Pi's Compose folder: your own agent.yaml and presence recordings (the .env is ignored above)
+/pi/config/*
+/pi/recordings/*
+!/pi/config/README.md
+!/pi/recordings/README.md
+
 # Python (pi-agent)
 __pycache__/
 *.py[cod]

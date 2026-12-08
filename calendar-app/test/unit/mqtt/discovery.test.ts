@@ -317,7 +317,7 @@ describe('the entities', () => {
     expect(config('month').state_topic).toBe('wallcal/hallway/month/state')
     expect(config('week').state_topic).toBe('wallcal/hallway/week/state')
     expect(config('last_sync')).toMatchObject({ state_topic: 'wallcal/hallway/last_sync/state', device_class: 'timestamp', entity_category: 'diagnostic' })
-    expect(config('special_day')).toMatchObject({ state_topic: 'wallcal/hallway/special_day/state', icon: 'mdi:party-popper' })
+    expect(config('special_day')).toMatchObject({ state_topic: 'wallcal/hallway/special_day/state', json_attributes_topic: 'wallcal/hallway/special_day/attributes', icon: 'mdi:party-popper' })
   })
 
   it('keeps the settings that are rarely changed out of the main controls', () => {

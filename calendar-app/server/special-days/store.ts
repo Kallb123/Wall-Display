@@ -23,6 +23,7 @@ function editableColumns(input: SpecialDayInput) {
     repeat: input.repeat,
     sceneId: input.scene_id,
     who: input.who,
+    personId: input.person_id,
     // And a since_year only when it repeats.
     sinceYear: input.repeat === 'yearly' ? input.since_year : null,
     // Null here means "use the scene's".
@@ -92,7 +93,7 @@ export function setSpecialDayArt(db: Db, id: string, slot: ArtSlot, name: string
 }
 
 /**
- * Copies a day under the name "Copy of …": the scene, `who`, `since_year`, its
+ * Copies a day under the name "Copy of …": the scene, `who`, the person, `since_year`, its
  * own look and all its art, as it is. The copy shares the art files rather
  * than storing them twice. Null if there is no such day.
  */
@@ -110,7 +111,7 @@ export function duplicateSpecialDay(db: Db, id: string, now: Date): SpecialDay |
 /**
  * Makes a new scene from the look the day really has (its own values over its
  * scene's), and moves the day onto it with its own look cleared. `who`,
- * `since_year` and the extra art (both) stay on the day. The portrait full art
+ * the person, `since_year` and the extra art (both) stay on the day. The portrait full art
  * and the backdrops go with the full art, as `effectiveLook` takes them. The scene is named `name`, or
  * after the day. The day's `updated_at` is left alone: the wall looks exactly
  * as it did, so which day wins a shared date must not move. Null if there is

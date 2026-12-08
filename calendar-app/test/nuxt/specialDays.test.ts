@@ -41,6 +41,7 @@ const day = (changes: Partial<SpecialDay> & Pick<SpecialDay, 'id' | 'name' | 'mo
   repeat: 'yearly',
   scene_id: null,
   who: null,
+  person_id: null,
   since_year: null,
   lead: null,
   lead_days: null,
@@ -77,6 +78,9 @@ const christmas = () => day({ id: 'christmas', name: 'Christmas', month: 12, day
 // What the pretend server holds, and what it was asked.
 let days: SpecialDay[]
 let scenes: SpecialDayScene[]
+let people: { id: string, name: string, initial: string, colour: string, aliases: string[] }[]
+/** `GET /api/settings/setup` fails, as when the settings can't be read. */
+let setupFails: boolean
 let displays: { id: string, name: string, timezone: string }[]
 let pin: string | null
 let unreachable: boolean
@@ -123,6 +127,10 @@ async function server(url: string, options: Options = {}) {
   if (method === 'GET') {
     if (url === '/api/special-days') return structuredClone(days)
     if (url === '/api/special-day-scenes') return structuredClone(scenes)
+    if (url === '/api/settings/setup') {
+      if (setupFails) throw refusal(500, 'Could not read the settings')
+      return { people: structuredClone(people) }
+    }
     if (url === '/api/displays') return displays.map(display => ({ ...display, theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday' }))
     throw refusal(404, `Not found: ${url}`)
   }
@@ -371,6 +379,11 @@ beforeEach(() => {
   days = [isla(), theo(), fireworks(), christmas()]
   scenes = [birthdayScene(), scene({ id: 'spooky', name: 'Spooky', palette: 'night' })]
   displays = [{ id: 'hallway', name: 'Hallway', timezone: 'Europe/London' }]
+  people = [
+    { id: 'isla', name: 'Isla', initial: 'I', colour: '#E07A9B', aliases: ['Izzy'] },
+    { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1', aliases: [] },
+  ]
+  setupFails = false
   pin = null
   unreachable = false
   refuseNext = null
@@ -603,7 +616,7 @@ describe('the day form and its checks', () => {
 
     await save(wrapper)
 
-    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {name}; use {who}, {years} or {nth}')
+    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {name}; use {who}, {initial}, {years} or {nth}')
     expect(writes()).toEqual([])
   })
 
@@ -614,7 +627,7 @@ describe('the day form and its checks', () => {
 
     await save(wrapper)
 
-    expect(text(wrapper, 'field-error-greeting')).toBe('Add Since to fill {nth} · Add Who to fill {who}')
+    expect(text(wrapper, 'field-error-greeting')).toBe('Add Since to fill {nth} · Add Who or a Person to fill {who}')
     expect(writes()).toEqual([])
   })
 
@@ -646,6 +659,7 @@ describe('saving a day', () => {
       repeat: 'yearly',
       scene_id: 'birthday',
       who: 'Isla',
+      person_id: null,
       since_year: 2020,
       lead: null,
       lead_days: null,
@@ -678,6 +692,7 @@ describe('saving a day', () => {
       repeat: 'yearly',
       scene_id: null,
       who: 'Everyone',
+      person_id: null,
       since_year: null,
       lead: null,
       lead_days: null,
@@ -886,7 +901,7 @@ describe('the greeting preview', () => {
 
     await type(wrapper, 'day-who', '')
 
-    expect(text(wrapper, 'greeting-preview')).toBe('Add Who to fill {who}')
+    expect(text(wrapper, 'greeting-preview')).toBe('Add Who or a Person to fill {who}')
   })
 
   it('warns that {nth} needs a day that repeats, for one that happens once', async () => {
@@ -1231,7 +1246,7 @@ describe('the scene form', () => {
     await click(wrapper, 'takeover')
     await type(wrapper, 'scene-greeting', 'Boo {ghost}')
     await save(wrapper)
-    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {ghost}; use {who}, {years} or {nth}')
+    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {ghost}; use {who}, {initial}, {years} or {nth}')
 
     expect(writes()).toEqual([])
   })
@@ -1777,5 +1792,98 @@ describe('the PIN', () => {
       ['/api/displays/hallway/commands', '4821'],
     ])
     expect(text(wrapper, 'editor-note')).toBe('Showing on Hallway for a minute.')
+  })
+})
+
+describe('the person a day is linked to', () => {
+  const personSelect = (wrapper: Wrapper) => find(wrapper, 'day-person').element as HTMLSelectElement
+  const options = (wrapper: Wrapper) => find(wrapper, 'day-person').findAll('option').map(option => option.text())
+
+  it('lists Nobody and every configured person, with Nobody chosen for an unlinked day', async () => {
+    const wrapper = await open('/settings/special-days?day=isla-birthday')
+    expect(options(wrapper)).toEqual(['Nobody', 'Isla', 'Theo'])
+    expect(personSelect(wrapper).value).toBe('')
+    expect(find(wrapper, 'person-missing-warning').exists()).toBe(false)
+    expect(wrapper.find('#day-person-hint').text()).toBe('Tints the day\'s tile with their colour, and fills {who} when Who is blank.')
+  })
+
+  it('sends the chosen person in the PUT body, and Nobody as null', async () => {
+    const wrapper = await open('/settings/special-days?day=isla-birthday')
+    await type(wrapper, 'day-person', 'isla')
+    expect(disabled(wrapper, 'day-save')).toBe(false)
+    await save(wrapper)
+    expect(bodyOf()).toMatchObject({ who: 'Isla', person_id: 'isla' })
+    expect(personSelect(wrapper).value).toBe('isla')
+
+    await type(wrapper, 'day-person', '')
+    await save(wrapper)
+    expect(bodyOf()).toMatchObject({ person_id: null })
+  })
+
+  it('shows a person who has left the config as an extra option, with a warning', async () => {
+    days = [day({ id: 'gone', name: 'Gone\'s birthday', month: 5, day: 1, person_id: 'gone' }), isla()]
+    const wrapper = await open('/settings/special-days?day=gone')
+    expect(options(wrapper)).toEqual(['Nobody', 'gone (not in the config)', 'Isla', 'Theo'])
+    expect(personSelect(wrapper).value).toBe('gone')
+    expect(text(wrapper, 'person-missing-warning')).toContain('draws the day unlinked')
+    // Choosing someone clears it.
+    await type(wrapper, 'day-person', 'theo')
+    expect(find(wrapper, 'person-missing-warning').exists()).toBe(false)
+  })
+
+  it('works with no people when the settings cannot be read', async () => {
+    setupFails = true
+    const wrapper = await open('/settings/special-days?day=isla-birthday')
+    expect(options(wrapper)).toEqual(['Nobody'])
+    expect(find(wrapper, 'link-person-suggestion').exists()).toBe(false)
+  })
+
+  it('offers "Link to Isla?" only while the day is unlinked and Who names a person', async () => {
+    const wrapper = await open('/settings/special-days?day=isla-birthday')
+    expect(text(wrapper, 'link-person-suggestion')).toBe('Link to Isla?')
+
+    await type(wrapper, 'day-who', 'izzy')
+    expect(text(wrapper, 'link-person-suggestion')).toBe('Link to Isla?')
+    await type(wrapper, 'day-who', 'Theo')
+    expect(text(wrapper, 'link-person-suggestion')).toBe('Link to Theo?')
+    await type(wrapper, 'day-who', 'Isla\'s party')
+    expect(find(wrapper, 'link-person-suggestion').exists()).toBe(false)
+    await type(wrapper, 'day-who', '')
+    expect(find(wrapper, 'link-person-suggestion').exists()).toBe(false)
+  })
+
+  it('links to the suggestion without saving, and the suggestion goes', async () => {
+    const wrapper = await open('/settings/special-days?day=isla-birthday')
+    await click(wrapper, 'link-person-suggestion')
+    expect(personSelect(wrapper).value).toBe('isla')
+    expect(find(wrapper, 'link-person-suggestion').exists()).toBe(false)
+    expect(written()).toEqual([])
+    await save(wrapper)
+    expect(bodyOf()).toMatchObject({ person_id: 'isla' })
+  })
+
+  it('has no suggestion for a day that is already linked', async () => {
+    days = [day({ id: 'isla-birthday', name: 'Isla\'s birthday', month: 3, day: 14, who: 'Isla', person_id: 'theo' })]
+    const wrapper = await open('/settings/special-days?day=isla-birthday')
+    expect(find(wrapper, 'link-person-suggestion').exists()).toBe(false)
+  })
+
+  it('fills {who} and {initial} in the greeting preview from the person', async () => {
+    const wrapper = await open('/settings/special-days?new=day')
+    await type(wrapper, 'day-greeting', '{who} {initial}')
+    await save(wrapper)
+    expect(text(wrapper, 'field-error-greeting')).toBe('Add Who or a Person to fill {who} · Pick a Person to fill {initial}')
+    await type(wrapper, 'day-person', 'theo')
+    expect(text(wrapper, 'greeting-preview')).toContain('Theo T')
+  })
+
+  it('shows the person\'s badge in the list, and marks a day whose person has left the config', async () => {
+    days = [day({ id: 'a', name: 'Linked', month: 1, day: 1, person_id: 'theo' }), day({ id: 'b', name: 'Orphan', month: 1, day: 2, person_id: 'gone' }), day({ id: 'c', name: 'Plain', month: 1, day: 3 })]
+    const wrapper = await open('/settings/special-days')
+    const rows = findAll(wrapper, 'day-row')
+    expect(rows.map(row => row.find('[data-testid="person-badge"]').exists())).toEqual([true, false, false])
+    expect(rows[0]!.find('[data-testid="person-badge"]').text()).toBe('T')
+    expect(rows.map(row => row.find('[data-testid="person-missing"]').exists())).toEqual([false, true, false])
+    expect(rows[1]!.find('[data-testid="person-missing"]').text()).toBe('Person not in the config')
   })
 })

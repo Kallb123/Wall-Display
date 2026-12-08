@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SpecialDay, SpecialDayScene, SpecialDaysResolution } from '../../../shared/special-days'
+import type { SpecialDay, SpecialDayPerson, SpecialDayScene, SpecialDaysResolution } from '../../../shared/special-days'
 import { createSpecialDaysService } from '../../../server/special-days/service'
 
 // The service under fake timers, with the clock frozen at a chosen instant, a
@@ -20,6 +20,7 @@ function specialDay(overrides: Partial<SpecialDay> = {}): SpecialDay {
     repeat: 'yearly',
     scene_id: null,
     who: null,
+    person_id: null,
     since_year: null,
     lead: 'day',
     lead_days: null,
@@ -59,10 +60,10 @@ function scene(overrides: Partial<SpecialDayScene> = {}): SpecialDayScene {
 
 function setup(days: SpecialDay[], startAt: string, timeZone = LONDON, scenes: SpecialDayScene[] = []) {
   vi.setSystemTime(new Date(startAt))
-  const state = { days, scenes, failure: undefined as Error | undefined }
+  const state = { days, scenes, people: [] as SpecialDayPerson[], failure: undefined as Error | undefined }
   const load = vi.fn(() => {
     if (state.failure) throw state.failure
-    return { days: state.days, scenes: state.scenes }
+    return { days: state.days, scenes: state.scenes, people: state.people }
   })
   const onChange = vi.fn<(resolution: SpecialDaysResolution) => void>()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -91,6 +92,21 @@ describe('starting', () => {
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(service.get()).toBe(last())
     expect(service.get()).toMatchObject({ today: '2026-06-15', current: { id: 'christmas' }, takeover: { id: 'christmas', date: '2026-06-15' } })
+    service.stop()
+  })
+
+  it('resolves days linked to a person with the people it loads, and again when they change', () => {
+    const { service, state, last } = setup([specialDay({ month: 6, day: 15, person_id: 'isla', greeting: 'Hi {who}' })], '2026-06-15T09:00:00Z')
+    state.people = [{ id: 'isla', name: 'Isla', initial: 'I', colour: '#D27FA0' }]
+    service.start()
+
+    expect(last().current).toEqual({ id: 'christmas', name: 'Christmas', person: state.people[0] })
+    expect(last().takeover).toMatchObject({ greeting: 'Hi Isla', person: state.people[0] })
+
+    state.people = [{ id: 'isla', name: 'Isabel', initial: 'I', colour: '#D27FA0' }]
+    service.refresh()
+
+    expect(last().takeover).toMatchObject({ greeting: 'Hi Isabel' })
     service.stop()
   })
 

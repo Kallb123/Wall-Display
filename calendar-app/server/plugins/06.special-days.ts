@@ -1,5 +1,6 @@
 import { createSpecialDaysService } from '../special-days/service'
 import { getSpecialDays, setSpecialDays } from '../special-days/state'
+import { specialDayPeople } from '../special-days/people'
 import { listScenes } from '../special-days/scenes'
 import { listSpecialDays } from '../special-days/store'
 import { getSocketHub } from '../ws/hub'
@@ -18,7 +19,7 @@ export default defineNitroPlugin((nitroApp) => {
   const service = createSpecialDaysService({
     load: () => {
       const db = useDb()
-      return { days: listSpecialDays(db), scenes: listScenes(db) }
+      return { days: listSpecialDays(db), scenes: listScenes(db), people: specialDayPeople(useConfig()) }
     },
     timeZone: config.timezone,
     onChange: specialDays => bus.emit('special_days.updated', { specialDays }),

@@ -148,7 +148,7 @@ describe('special day scenes', async () => {
     await expect(createDay({ ...isla, scene_id: 'nothing' })).rejects.toMatchObject(reason(400, 'scene_id is not a scene: "nothing"'))
     await expect(updateDay('isla-s-birthday', { ...isla, scene_id: 'nothing' })).rejects.toMatchObject(reason(400, 'scene_id is not a scene: "nothing"'))
     await expect(createDay({ ...isla, name: 'Theo\'s birthday', since_year: undefined })).rejects.toMatchObject(reason(400, 'greeting can\'t be filled for Theo\'s birthday: {nth} needs since_year'))
-    await expect(createDay({ ...isla, name: 'Other', who: undefined })).rejects.toMatchObject(reason(400, '{who} needs who'))
+    await expect(createDay({ ...isla, name: 'Other', who: undefined })).rejects.toMatchObject(reason(400, '{who} needs who or a person'))
 
     const error = await updateDay('isla-s-birthday', { ...isla, since_year: undefined }).catch((caught: unknown) => caught)
     expect(error).toMatchObject(reason(400, 'greeting can\'t be filled for Isla\'s birthday: {nth} needs since_year'))
@@ -166,7 +166,7 @@ describe('special day scenes', async () => {
 
     const error = await updateScene('birthday', birthday).catch((caught: unknown) => caught)
 
-    expect(error).toMatchObject(reason(400, 'greeting can\'t be filled for Isla\'s birthday ({nth} needs since_year) and Theo\'s birthday ({nth} needs since_year and {who} needs who)'))
+    expect(error).toMatchObject(reason(400, 'greeting can\'t be filled for Isla\'s birthday ({nth} needs since_year) and Theo\'s birthday ({nth} needs since_year and {who} needs who or a person)'))
     expect((error as { data: { data: unknown } }).data.data).toEqual({
       days: [{ id: 'isla-s-birthday', name: 'Isla\'s birthday' }, { id: 'theo-s-birthday', name: 'Theo\'s birthday' }],
     })

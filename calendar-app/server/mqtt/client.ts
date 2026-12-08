@@ -10,7 +10,7 @@ import { buttonCommand } from '../control/button'
 import type { DisplayControl } from '../control/service'
 import type { EventBus } from '../events/bus'
 import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, piScreenPayload, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, SPECIAL_DAY_TOPIC, specialDayPayload, statePayloads, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, piScreenPayload, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -62,8 +62,8 @@ export interface MqttBridgeOptions {
   displays: readonly { id: string, name: string, schedules?: readonly { id: string, name: string }[] }[]
   /** When the last calendar sync succeeded, for `last_sync/state`. Called on every check, so it should be cheap. Default: never synced. */
   lastSync?: () => Date | null
-  /** Today's special day name, for `special_day/state`: `null` when there is none (published as empty) and `undefined` while that isn't known yet (not published). Called on every check, so it should be cheap. Default: not known. */
-  specialDay?: () => string | null | undefined
+  /** Today's special day, for `special_day/state` (its name) and `special_day/attributes` (its person's name): `name` is `null` when there is none (published as empty), `person` is `null` when it is linked to nobody, and the whole answer is `undefined` while that isn't known yet (not published). Called on every check, so it should be cheap. Default: not known. */
+  specialDay?: () => { name: string | null, person: string | null } | undefined
   /** The custom layouts (PR 5.17), by name, for the Layout select and `layout/state`, and to read `layout/set` with. Called on every check, so it should be cheap. Default: none. */
   layouts?: () => readonly LayoutSummary[]
   /** The display time zone, which decides what the current month is. */
@@ -146,7 +146,7 @@ interface Link {
   client: MqttLink | undefined
   state: MqttBridgeStatus['state']
   lastError: string | null
-  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `layout/state`, `pi/screen/set` and each `schedule/<id>/state`). Emptied on every connect, so a connect publishes everything. */
+  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `pi/screen/set` and each `schedule/<id>/state`). Emptied on every connect, so a connect publishes everything. */
   published: Map<string, string>
   /** Connections that failed or dropped since the last one that lasted `STABLE_MS`. */
   failures: number
@@ -242,11 +242,13 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
   }
 
-  /** `special_day/state`'s payload, or nothing while today's special day isn't known. A getter that fails is logged and skipped, like the last sync's. */
-  function specialDayEntry(link: Link): [typeof SPECIAL_DAY_TOPIC, string][] {
+  /** The payloads of `special_day/state` and `special_day/attributes`, or nothing while today's special day isn't known. A getter that fails is logged and skipped, like the last sync's. */
+  function specialDayEntry(link: Link): [typeof SPECIAL_DAY_TOPIC | typeof SPECIAL_DAY_ATTRIBUTES_TOPIC, string][] {
     try {
-      const name = specialDay()
-      return name === undefined ? [] : [[SPECIAL_DAY_TOPIC, specialDayPayload(name)]]
+      const today = specialDay()
+      return today === undefined
+        ? []
+        : [[SPECIAL_DAY_TOPIC, specialDayPayload(today.name)], [SPECIAL_DAY_ATTRIBUTES_TOPIC, specialDayAttributesPayload(today.person)]]
     } catch (error) {
       log.error(`[mqtt] ${link.displayId}: could not read today's special day: ${describe(error)}`)
       return []
@@ -561,7 +563,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   })
   // A sync changes `last_sync/state` and nothing else, so nothing else would tell the bridge.
   const unsubscribeSync = bus.on('sync.succeeded', () => links.forEach(publishState))
-  // A new resolution, or midnight, changes `special_day/state` and nothing else.
+  // A new resolution, or midnight, changes `special_day/state` and `special_day/attributes` and nothing else.
   const unsubscribeSpecialDays = bus.on('special_days.updated', () => links.forEach(publishState))
   // The Layout select's options are the layout names, so the configs go out again, and the state with them: a layout may have been renamed or deleted.
   const unsubscribeLayouts = bus.on('layouts.updated', () => {

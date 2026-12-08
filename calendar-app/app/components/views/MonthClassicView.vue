@@ -84,6 +84,8 @@ const showsCellWeather = computed(() => showsWeatherOnDates(props, 'month') && t
 
 /** The takeover's greeting when it has no column to go in, to be drawn in the header row. */
 const headerGreeting = computed(() => options.value.show_sidebar ? null : props.specialDays.takeover?.greeting ?? null)
+/** The person the takeover's day is linked to, if any. */
+const takeoverPerson = computed(() => props.specialDays.takeover?.person ?? null)
 const greeting = computed(() => props.specialDays.takeover?.greeting ?? null)
 
 /** Each week's lane spans for wrapping titles, or nulls when the option is off. */
@@ -113,7 +115,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
     <!-- Without the sidebar there is no column for the greeting, so it shares a row with the title above the grid. -->
     <header v-if="!options.show_sidebar && (options.show_title || headerGreeting)" class="head">
       <MonthClassicTitle v-if="options.show_title" :month="month" />
-      <MonthClassicGreeting v-if="headerGreeting" class="head-greeting" :greeting="headerGreeting" />
+      <MonthClassicGreeting v-if="headerGreeting" class="head-greeting" :greeting="headerGreeting" :person="takeoverPerson" />
     </header>
 
     <template v-if="options.show_sidebar && portrait">
@@ -121,7 +123,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
 
       <div class="band" :class="{ alone: !card && !greeting }" data-testid="today-band">
         <div v-if="card || greeting" class="band-now">
-          <MonthClassicGreeting v-if="greeting" :greeting="greeting" />
+          <MonthClassicGreeting v-if="greeting" :greeting="greeting" :person="takeoverPerson" />
           <MonthClassicCard v-if="card" :card="card" />
         </div>
         <MonthClassicDay :day="bandDay" size="today" today />
@@ -144,7 +146,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
 
     <div v-if="options.show_sidebar && !portrait" class="side">
       <MonthClassicTitle v-if="options.show_title" :month="month" />
-      <MonthClassicGreeting v-if="greeting" :greeting="greeting" />
+      <MonthClassicGreeting v-if="greeting" :greeting="greeting" :person="takeoverPerson" />
       <MonthClassicCard v-if="card" :card="card" />
 
       <div class="list" data-testid="panel" data-wrap-box>

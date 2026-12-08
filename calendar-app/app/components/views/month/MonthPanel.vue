@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
+import type { SpecialDayPerson } from '../../../../shared/special-days'
 import MonthGreeting from './MonthGreeting.vue'
 import MonthNow from './MonthNow.vue'
 import MonthPanelDay from './MonthPanelDay.vue'
@@ -12,6 +13,8 @@ import type { PanelDayView } from '~/utils/monthSoft'
 // whole panel is a `data-wrap-box` for `useWrapFit`.
 defineProps<{
   greeting: string | null
+  /** The person the takeover's day is linked to, for the greeting's badge. */
+  person?: SpecialDayPerson | null
   /** Whether a takeover is in force, with or without a greeting: the panel is then only as tall as its content. */
   takeover: boolean
   dayNumber: number
@@ -26,7 +29,7 @@ defineProps<{
 
 <template>
   <div class="panel" :class="{ takeover }" data-testid="panel" data-wrap-box>
-    <MonthGreeting v-if="greeting" :greeting="greeting" />
+    <MonthGreeting v-if="greeting" :greeting="greeting" :person="person" />
 
     <MonthNow :day-number="dayNumber" :weekday="weekday" :weather="nowWeather" />
 

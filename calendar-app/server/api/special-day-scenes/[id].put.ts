@@ -1,6 +1,7 @@
 import type { SpecialDayScene } from '../../../shared/special-days'
 import { parseSpecialDaySceneBody } from '../../special-days/body'
 import { checkSceneInput } from '../../special-days/checks'
+import { specialDayPeople } from '../../special-days/people'
 import { getScene, updateScene } from '../../special-days/scenes'
 
 // Replaces everything the editor sets on a scene, and answers with it. The id
@@ -14,7 +15,7 @@ export default defineEventHandler(async (event): Promise<SpecialDayScene> => {
 
   const input = await readValidatedBody(event, parseSpecialDaySceneBody)
   const updated = answeringSpecialDayErrors(() => {
-    checkSceneInput(db, id, input)
+    checkSceneInput(db, id, input, specialDayPeople(useConfig()))
     return updateScene(db, id, input, new Date())
   })
   if (!updated) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown scene "${id}"` })

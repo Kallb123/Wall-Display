@@ -2,7 +2,8 @@ import { DEFAULT_TAKEOVER_ART } from '../../shared/display'
 import type { Preview, TakeoverArtPlace, View } from '../../shared/display'
 import { layoutShowsCalendar } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
-import type { SpecialDaysResolution, Takeover, TileDecoration } from '../../shared/special-days'
+import type { SpecialDayPerson, SpecialDaysResolution, Takeover, TileDecoration } from '../../shared/special-days'
+import { paletteAccent } from './themes'
 import { isCalendarView } from './views'
 
 // What the display decides about special days from the resolution the server
@@ -104,6 +105,20 @@ export function takeoverArtOver(place: TakeoverArtPlace | undefined, orientation
 /** The art files of a tile's decorations, in the order they are drawn. Not every decoration has some. */
 export function tileArt(days: readonly TileDecoration[]): string[] {
   return days.flatMap(day => day.tile_art ?? [])
+}
+
+/** The colour a decorated day's tile is tinted with: the linked person's colour, or else its palette's accent. */
+export function decorationAccent(decoration: Pick<TileDecoration, 'palette'> & { person?: SpecialDayPerson | null }): string {
+  return decoration.person?.colour ?? paletteAccent(decoration.palette)
+}
+
+/** The people the decorations of a date are linked to, each once, in the order of the decorations (their precedence). */
+export function decorationPeople(days: readonly (Pick<TileDecoration, 'palette'> & { person?: SpecialDayPerson | null })[]): SpecialDayPerson[] {
+  const people = new Map<string, SpecialDayPerson>()
+  for (const day of days) {
+    if (day.person && !people.has(day.person.id)) people.set(day.person.id, day.person)
+  }
+  return [...people.values()]
 }
 
 /**

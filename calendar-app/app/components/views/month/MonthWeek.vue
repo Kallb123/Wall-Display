@@ -6,6 +6,7 @@ import { monthBarStyle, cellWeatherOf, numberColours, tileBackground, monthTimed
 import type { Decorations } from '~/utils/monthSoft'
 import type { WeekRow } from '../../../../shared/month-layout'
 import { specialDayArtUrl } from '../../../../shared/special-days'
+import SpecialPerson from '../SpecialPerson.vue'
 import type { WeatherSnapshot } from '../../../../shared/weather'
 
 // One week of the month grid. The date, then the lanes for events, then whatever
@@ -32,10 +33,13 @@ const props = defineProps<{
   compactTiles: boolean
 }>()
 
+/** Whether a special day's art or its person's badge holds the top-right of a tile. */
+const hasArtOn = (date: string) => !!(props.decorated.get(date)?.art.length || props.decorated.get(date)?.people.length)
+
 const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.today, {
   shown: props.cellWeather,
   compact: props.compactTiles,
-  hasArt: !!props.decorated.get(date)?.art.length,
+  hasArt: hasArtOn(date),
 })
 </script>
 
@@ -50,7 +54,14 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
         :data-today="cell.today"
         :data-special="decorated.get(cell.date)?.id"
       />
-      <div v-if="decorated.get(cell.date)?.art.length" class="tile-art" :style="{ gridColumn: cell.column + 1 }">
+      <div v-if="hasArtOn(cell.date)" class="tile-art" :style="{ gridColumn: cell.column + 1 }">
+        <SpecialPerson
+          v-for="person in decorated.get(cell.date)!.people"
+          :key="person.id"
+          :person="person"
+          variant="badge"
+          size="40px"
+        />
         <img
           v-for="(name, index) in decorated.get(cell.date)!.art"
           :key="`${name}-${index}`"
@@ -162,6 +173,10 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
   gap: 6px;
   padding: 0 14px 0 0;
   pointer-events: none;
+}
+
+.tile-art .special-person {
+  margin-top: 6px;
 }
 
 .tile-art img {

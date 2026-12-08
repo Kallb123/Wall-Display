@@ -540,6 +540,7 @@
       "unique_id": "wallcal_hallway_special_day",
       "icon": "mdi:party-popper",
       "state_topic": "wallcal/hallway/special_day/state",
+      "json_attributes_topic": "wallcal/hallway/special_day/attributes",
       "availability_topic": "wallcal/hallway/availability",
       "payload_available": "online",
       "payload_not_available": "offline",

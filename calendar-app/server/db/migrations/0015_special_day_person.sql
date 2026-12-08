@@ -1,0 +1,1 @@
+ALTER TABLE `special_days` ADD `person_id` text;

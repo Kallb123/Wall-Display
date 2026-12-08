@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cachedRenditions, clearCached, getAsset, getRendition, listPool, loadPlaylist, markShown, recordCached, savePlaylist, syncListing } from '../../../server/photos/store'
+import { cachedRenditions, clearCached, getAsset, getRendition, listPool, listUnplayable, loadPlaylist, markShown, markUnplayable, recordCached, savePlaylist, syncListing } from '../../../server/photos/store'
 import { migratedMemoryDb } from '../db/helpers'
 
 const NOW = new Date('2026-10-28T12:00:00Z')
@@ -99,6 +99,72 @@ describe('syncListing', () => {
 
     expect(result.added).toBe(1200)
     expect(listPool(db, 'local')).toHaveLength(1200)
+  })
+})
+
+describe('media kinds', () => {
+  it('stores a photo as a photo, and a video with its length and version', () => {
+    const { db } = migratedMemoryDb()
+    syncListing(db, 'local', [
+      { providerAssetId: 'a.jpg' },
+      { providerAssetId: 'b.mp4', kind: 'video', durationMs: 12_000, version: '100:5', width: 1920, height: 1080 },
+      { providerAssetId: 'c.gif', kind: 'animation', version: '9:1' },
+    ], NOW)
+
+    expect(getAsset(db, 'local:a.jpg')).toMatchObject({ kind: 'photo', durationMs: null, version: null, unplayable: null })
+    expect(getAsset(db, 'local:b.mp4')).toMatchObject({ kind: 'video', durationMs: 12_000, version: '100:5', unplayable: null })
+    expect(getAsset(db, 'local:c.gif')).toMatchObject({ kind: 'animation', durationMs: null, version: '9:1' })
+  })
+
+  it('updates the kind, length and version a listing gives, and keeps a length it does not', () => {
+    const { db } = migratedMemoryDb()
+    syncListing(db, 'local', [{ providerAssetId: 'b.mp4', kind: 'video', durationMs: 12_000, version: '1' }], NOW)
+    // Nothing said: nothing changes, and a missing kind is not a change of the length.
+    syncListing(db, 'local', [{ providerAssetId: 'b.mp4', kind: 'video' }], NOW)
+    expect(getAsset(db, 'local:b.mp4')).toMatchObject({ kind: 'video', durationMs: 12_000, version: '1' })
+    syncListing(db, 'local', [{ providerAssetId: 'b.mp4', kind: 'video', durationMs: 15_000, version: '1' }], NOW)
+    expect(getAsset(db, 'local:b.mp4')).toMatchObject({ durationMs: 15_000 })
+  })
+
+  it('treats a new version as a new original: clears unplayable and drops the renditions, returning their files', () => {
+    const { db } = migratedMemoryDb()
+    syncListing(db, 'local', [{ providerAssetId: 'b.mp4', kind: 'video', version: '1' }, { providerAssetId: 'other.mp4', kind: 'video', version: '1' }], NOW)
+    recordCached(db, 'local:b.mp4', 'landscape', record('a.webp'), NOW)
+    recordCached(db, 'local:b.mp4', 'video', record('b.mp4'), NOW)
+    recordCached(db, 'local:other.mp4', 'video', record('c.mp4'), NOW)
+    markUnplayable(db, 'local:b.mp4', 'cannot decode')
+    markUnplayable(db, 'local:other.mp4', 'cannot decode')
+    expect(listUnplayable(db).map(row => row.id).sort()).toEqual(['local:b.mp4', 'local:other.mp4'])
+
+    // The same version changes nothing.
+    expect(syncListing(db, 'local', [{ providerAssetId: 'b.mp4', kind: 'video', version: '1' }, { providerAssetId: 'other.mp4', kind: 'video', version: '1' }], NOW).files).toEqual([])
+    expect(getAsset(db, 'local:b.mp4')?.unplayable).toBe('cannot decode')
+
+    const result = syncListing(db, 'local', [{ providerAssetId: 'b.mp4', kind: 'video', version: '2' }, { providerAssetId: 'other.mp4', kind: 'video', version: '1' }], LATER)
+    expect(result).toEqual({ added: 0, removed: 0, files: ['a.webp', 'b.mp4'] })
+    expect(getAsset(db, 'local:b.mp4')).toMatchObject({ version: '2', unplayable: null })
+    expect(cachedRenditions(db).map(row => row.cacheFile)).toEqual(['c.mp4'])
+    expect(listUnplayable(db).map(row => row.id)).toEqual(['local:other.mp4'])
+  })
+
+  it('does not treat the first version a listing gives as a change', () => {
+    const { db } = migratedMemoryDb()
+    syncListing(db, 'local', [{ providerAssetId: 'a.jpg' }], NOW)
+    recordCached(db, 'local:a.jpg', 'landscape', record('a.webp'), NOW)
+    expect(syncListing(db, 'local', [{ providerAssetId: 'a.jpg', version: '1' }], NOW).files).toEqual([])
+    expect(getAsset(db, 'local:a.jpg')?.version).toBe('1')
+    expect(getRendition(db, 'local:a.jpg', 'landscape')).toBeDefined()
+  })
+
+  it('treats a change of kind as a new original too', () => {
+    const { db } = migratedMemoryDb()
+    syncListing(db, 'local', [{ providerAssetId: 'a.gif', kind: 'animation' }], NOW)
+    recordCached(db, 'local:a.gif', 'video', record('a.mp4'), NOW)
+    markUnplayable(db, 'local:a.gif', 'no')
+    // Listed as a photo now (animations turned off): the clip made of it goes.
+    const result = syncListing(db, 'local', [{ providerAssetId: 'a.gif' }], NOW)
+    expect(result.files).toEqual(['a.mp4'])
+    expect(getAsset(db, 'local:a.gif')).toMatchObject({ kind: 'photo', unplayable: null })
   })
 })
 

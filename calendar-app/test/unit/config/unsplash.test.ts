@@ -131,7 +131,7 @@ describe('photos.feeds', () => {
   it('gives a local feed its own folder, made absolute', async () => {
     const block = await photos({ feeds: [{ id: 'garden', local: { path: '/srv/garden/' } }] })
 
-    expect(photoFeedsOf(block)).toEqual([{ id: 'garden', name: 'garden', source: 'local', settings: { path: '/srv/garden' } }])
+    expect(photoFeedsOf(block)).toEqual([{ id: 'garden', name: 'garden', source: 'local', settings: { path: '/srv/garden', videos: false, animations: true } }])
   })
 
   it('lists the ids a rule may name', async () => {

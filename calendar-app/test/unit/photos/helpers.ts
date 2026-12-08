@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach } from 'vitest'
@@ -8,6 +8,8 @@ import type { PhotoRendition } from '../../../shared/photos'
 import { PhotoRenderError } from '../../../server/photos/render'
 import type { RenderedPhoto } from '../../../server/photos/render'
 import type { Random } from '../../../server/photos/playlist'
+import { MediaError } from '../../../server/photos/transcode'
+import type { Transcoder } from '../../../server/photos/transcode'
 import { PhotoProviderError } from '../../../server/photos/types'
 import type { PhotoListing, PhotoProvider } from '../../../server/photos/types'
 
@@ -38,10 +40,12 @@ export function seeded(seed: number): Random {
 
 export interface FakeProvider {
   provider: PhotoProvider
-  /** What `list()` answers: the id of each photo, and its size if the provider knows it. */
-  items: Map<string, { width: number, height: number } | undefined>
+  /** What `list()` answers: the id of each photo, and its size if the provider knows it (and its kind and length, for a clip). */
+  items: Map<string, Pick<PhotoListing, 'width' | 'height' | 'kind' | 'durationMs' | 'version'> | undefined>
   /** The ids `fetch()` was asked for, in order. */
   fetched: string[]
+  /** The ids `fetchFile()` was asked for, in order. */
+  fetchedFiles: string[]
   listFails: boolean
   fetchFails: boolean
   listCalls: number
@@ -52,6 +56,7 @@ export function fakeProvider(id: string, ids: string[] = [], extra: { source?: P
   const fake: FakeProvider = {
     items: new Map(ids.map(item => [item, { width: 1600, height: 900 }])),
     fetched: [],
+    fetchedFiles: [],
     listFails: false,
     fetchFails: false,
     listCalls: 0,
@@ -69,6 +74,11 @@ export function fakeProvider(id: string, ids: string[] = [], extra: { source?: P
         if (fake.fetchFails) throw new PhotoProviderError(id, 'The server did not answer')
         fake.fetched.push(providerAssetId)
         return Buffer.from(providerAssetId)
+      },
+      async fetchFile(providerAssetId, dest) {
+        if (fake.fetchFails) throw new PhotoProviderError(id, 'The server did not answer')
+        fake.fetchedFiles.push(providerAssetId)
+        await writeFile(dest, providerAssetId)
       },
     },
   }
@@ -94,3 +104,58 @@ export function fakeRender(sizes: Record<string, [number, number]> = {}, bytes =
 export function quietLog() {
   return { info: () => {}, warn: () => {}, error: () => {} }
 }
+
+export interface FakeTranscoder {
+  transcoder: Transcoder
+  /** The ids (what the fake provider wrote into the source file) that were transcoded, in order. */
+  transcoded: string[]
+  /** The cached clips a poster was cut from. */
+  posters: string[]
+  /** The options each transcode got. */
+  options: Parameters<Transcoder['transcodeVideo']>[2][]
+  /** Ids that fail, with the error. */
+  failing: Map<string, Error>
+  /** While set, a transcode waits for it before it finishes. */
+  gate?: Promise<void>
+  /** The length of the output by id. Default 3000 ms. */
+  lengths: Map<string, number>
+  /** The upright size of the source by id. Default 1920×1080. */
+  sizes: Map<string, [number, number]>
+}
+
+/** A transcoder that runs no ffmpeg: the "clip" is the text `clip of <id>`, so each item's clip is a different file. */
+export function fakeTranscoder(): FakeTranscoder {
+  const fake: FakeTranscoder = {
+    transcoded: [],
+    posters: [],
+    options: [],
+    failing: new Map(),
+    lengths: new Map(),
+    sizes: new Map(),
+    transcoder: {
+      probe: async (file) => {
+        const [width, height] = fake.sizes.get((await readFile(file)).toString()) ?? [1920, 1080]
+        return { width, height, durationMs: 5000, takenAt: null }
+      },
+      transcodeVideo: async (input, output, options) => make(input, output, options),
+      transcodeAnimation: async (input, output, options) => make(input, output, options),
+      extractPoster: async (mp4) => {
+        fake.posters.push(mp4)
+        return Buffer.from((await readFile(mp4)).toString().replace('clip of ', ''))
+      },
+    },
+  }
+  async function make(input: string, output: string, options: Parameters<Transcoder['transcodeVideo']>[2]) {
+    const id = (await readFile(input)).toString()
+    fake.transcoded.push(id)
+    fake.options.push(options)
+    await fake.gate
+    const failure = fake.failing.get(id)
+    if (failure) throw failure
+    await writeFile(output, `clip of ${id}`)
+    return { width: 1280, height: 720, durationMs: fake.lengths.get(id) ?? 3000 }
+  }
+  return fake
+}
+
+export { MediaError }

@@ -113,6 +113,13 @@
       "when": 1796717834499,
       "tag": "0015_special_day_person",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796734197069,
+      "tag": "0016_photo_media_kinds",
+      "breakpoints": true
     }
   ]
 }

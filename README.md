@@ -19,6 +19,7 @@ Prerequisites:
 
 - Node 24 (see `.node-version`)
 - pnpm, via corepack: `corepack enable`
+- `ffmpeg` (with `ffprobe`) on the path, for the photo frame's videos and animations and for the tests that cover them: `sudo apt-get install ffmpeg` or `brew install ffmpeg`. Tests that need it are skipped with a message when it is missing.
 
 ```sh
 cd calendar-app
@@ -217,6 +218,7 @@ docker compose up -d
 
 Check <http://localhost:8080/api/health> (use the server's address from another machine). It should return `{"status":"ok", ...,"db":"ok"}`. `docker compose ps` also shows `healthy` once the app is up. Logs are in `docker compose logs -f calendar-app`. After a config change, run `docker compose restart calendar-app`.
 
+- The image includes `ffmpeg`, which the photo frame uses to transcode videos and animations. It makes the image about 100 MB bigger. Transcoded videos are kept in the photo cache and count against `photos.cache_max_mb`, so raise it when videos are on (a few minutes of clips can fill the default).
 - `./config` is mounted read-only at `/config`. `./data` is mounted at `/data` and holds the database, the special day art and the rendered photos (`photos/`).
 - `docker compose --profile mqtt up -d` also starts a Mosquitto broker on port 1883, with its settings in `mosquitto/config/mosquitto.conf`. It allows anonymous connections, so keep it on your home network (the file explains how to add a password). Leave the profile off if you use the Home Assistant Mosquitto add-on.
 - To update, `docker compose pull` then `docker compose up -d`. `git pull` first if `docker-compose.yml` or the examples changed. To hold a version, change `:latest` in `docker-compose.yml` to a release or `sha-` tag.

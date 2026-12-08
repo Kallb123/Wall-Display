@@ -379,3 +379,65 @@ describe('the photo rotation with custom layouts', () => {
     expect(rotation.isRunning('hallway')).toBe(false)
   })
 })
+
+describe('holding a display on a video', () => {
+  it('moves the next photo back to the length of the video', () => {
+    const { emitted, rotation } = setup({ hallway: 'photo', kitchen: 'photo' })
+    vi.advanceTimersByTime(30 * SECOND)
+
+    // The video is 100 s long: the timer is re-armed from now, not from when it started.
+    rotation.hold('hallway', 100 * SECOND)
+    vi.advanceTimersByTime(100 * SECOND - 1)
+    // The kitchen was not held, and has moved on twice meanwhile.
+    expect(emitted.filter(id => id === 'hallway')).toEqual([])
+    expect(emitted.filter(id => id === 'kitchen')).toHaveLength(2)
+    vi.advanceTimersByTime(1)
+    expect(emitted.filter(id => id === 'hallway')).toEqual(['hallway'])
+  })
+
+  it('goes back to the normal interval after the held photo', () => {
+    const { emitted, rotation } = setup({ hallway: 'photo' })
+    rotation.hold('hallway', 100 * SECOND)
+    vi.advanceTimersByTime(100 * SECOND)
+    expect(emitted).toEqual(['hallway'])
+
+    vi.advanceTimersByTime(INTERVAL * SECOND - 1)
+    expect(emitted).toEqual(['hallway'])
+    vi.advanceTimersByTime(1)
+    expect(emitted).toEqual(['hallway', 'hallway'])
+  })
+
+  it('never shortens the interval: a short video waits for the interval', () => {
+    const { emitted, rotation } = setup({ hallway: 'photo' })
+    vi.advanceTimersByTime(10 * SECOND)
+
+    rotation.hold('hallway', 5 * SECOND)
+    // A whole interval from now, as a new photo would have.
+    vi.advanceTimersByTime(INTERVAL * SECOND - 1)
+    expect(emitted).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(emitted).toEqual(['hallway'])
+  })
+
+  it('does nothing for a display with no timer running', () => {
+    const { emitted, rotation } = setup({ hallway: 'agenda' })
+
+    rotation.hold('hallway', 100 * SECOND)
+    rotation.hold('attic', 100 * SECOND)
+
+    expect(rotation.isRunning('hallway')).toBe(false)
+    vi.advanceTimersByTime(200 * SECOND)
+    expect(emitted).toEqual([])
+  })
+
+  it('is replaced by a skip, which starts a normal interval', () => {
+    const { bus, emitted, rotation } = setup({ hallway: 'photo' })
+    rotation.hold('hallway', 300 * SECOND)
+
+    bus.emit('photo.next', { displayId: 'hallway' })
+    emitted.length = 0
+    vi.advanceTimersByTime(INTERVAL * SECOND)
+
+    expect(emitted).toEqual(['hallway'])
+  })
+})

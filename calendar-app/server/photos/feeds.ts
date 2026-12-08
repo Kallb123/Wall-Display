@@ -17,6 +17,10 @@ type ImmichFeedConfig = NonNullable<PhotoFeedConfig['immich']>
 /** The `local` source's settings: a folder, absolute by the time the config is parsed. */
 export interface LocalSettings {
   path: string
+  /** Also list the folder's video files. */
+  videos: boolean
+  /** Play animated GIF, WebP and PNG files; off shows their first frame. */
+  animations: boolean
 }
 
 export type PhotoFeed =
@@ -91,13 +95,18 @@ export function resolveImmich(block: ImmichConfig, feed: ImmichFeedConfig): Immi
 export function photoFeedsOf(photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>): PhotoFeed[] {
   const feeds: PhotoFeed[] = []
   if (photos.immich) feeds.push({ id: 'immich', name: PHOTO_SOURCE_NAMES.immich, source: 'immich', settings: photos.immich })
-  if (photos.local) feeds.push({ id: 'local', name: PHOTO_SOURCE_NAMES.local, source: 'local', settings: { path: photos.local.path } })
+  if (photos.local) feeds.push({ id: 'local', name: PHOTO_SOURCE_NAMES.local, source: 'local', settings: { path: photos.local.path, videos: photos.local.videos, animations: photos.local.animations } })
   if (photos.unsplash) feeds.push({ id: 'unsplash', name: PHOTO_SOURCE_NAMES.unsplash, source: 'unsplash', settings: photos.unsplash })
   for (const feed of photos.feeds) {
     const name = feed.name ?? feed.id
     if (feed.immich && photos.immich) feeds.push({ id: feed.id, name, source: 'immich', settings: resolveImmich(photos.immich, feed.immich) })
     else if (feed.unsplash && photos.unsplash) feeds.push({ id: feed.id, name, source: 'unsplash', settings: resolveUnsplash(photos.unsplash, feed.unsplash) })
-    else if (feed.local) feeds.push({ id: feed.id, name, source: 'local', settings: { path: feed.local.path } })
+    else if (feed.local) feeds.push({ id: feed.id, name, source: 'local', settings: {
+      path: feed.local.path,
+      // What a feed leaves out follows the top-level block, when there is one.
+      videos: feed.local.videos ?? photos.local?.videos ?? false,
+      animations: feed.local.animations ?? photos.local?.animations ?? true,
+    } })
   }
   return feeds
 }

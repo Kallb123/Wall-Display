@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { PHOTO_FILE_NAME, createPhotoCache, photoFileName } from '../../../server/photos/cache'
@@ -96,6 +96,87 @@ describe('store', () => {
 
     expect(cache.has('0'.repeat(64) + '.webp')).toBe(false)
     expect(cache.has('../../etc/passwd')).toBe(false)
+  })
+})
+
+describe('storeFile', () => {
+  const upright = { width: 1080, height: 1920, orientation: 'portrait' as const }
+
+  /** A temp file in the cache folder, named as the cache expects. */
+  function temp(dir: string, content: string, name = '.clip.tmp') {
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, name)
+    writeFileSync(path, content.padEnd(100, '.'))
+    return path
+  }
+
+  it('names a video after the hash of its bytes with .mp4', () => {
+    const data = Buffer.from('clip')
+
+    expect(photoFileName(data, 'mp4')).toMatch(/^[0-9a-f]{64}\.mp4$/)
+    expect(photoFileName(data, 'mp4')).toMatch(PHOTO_FILE_NAME)
+    expect(photoFileName(data).endsWith('.webp')).toBe(true)
+    expect(photoFileName(data, 'mp4').slice(0, 64)).toBe(photoFileName(data).slice(0, 64))
+  })
+
+  it('moves the file into place under its hash, records it with the source size, and leaves no temp file', async () => {
+    const { db, dir, cache, clock, files } = await setup()
+    clock.now = at(5)
+    const path = temp(dir, 'clip')
+
+    const file = await cache.storeFile('local:a', 'video', path, upright)
+
+    expect(file).toBe(photoFileName(Buffer.from('clip'.padEnd(100, '.')), 'mp4'))
+    expect(readFileSync(join(dir, file)).length).toBe(100)
+    expect(files()).toEqual([file])
+    expect(getRendition(db, 'local:a', 'video')).toMatchObject({ cacheFile: file, cacheBytes: 100, fetchedAt: at(5) })
+    expect(getAsset(db, 'local:a')).toMatchObject(upright)
+    expect(cache.has(file)).toBe(true)
+  })
+
+  it('stores the same clip once, and removes the file a clip had before', async () => {
+    const { dir, cache, files } = await setup()
+    const first = await cache.storeFile('local:a', 'video', temp(dir, 'same'), upright)
+    const second = await cache.storeFile('local:b', 'video', temp(dir, 'same'), upright)
+    expect(second).toBe(first)
+    expect(files()).toEqual([first])
+
+    const changed = await cache.storeFile('local:a', 'video', temp(dir, 'other'), upright)
+
+    expect(files().sort()).toEqual([first, changed].sort()) // b still uses the first
+    await cache.storeFile('local:b', 'video', temp(dir, 'third'), upright)
+    expect(files()).not.toContain(first)
+  })
+
+  it('evicts after storing, and keeps a protected video', async () => {
+    const { db, dir, cache, clock, kept, files } = await setup({ maxBytes: 150 })
+    clock.now = at(1)
+    const clip = await cache.storeFile('local:a', 'video', temp(dir, 'a'), upright)
+    markShown(db, 'local:a', 'video', at(1))
+    kept.add(clip)
+
+    clock.now = at(2)
+    await cache.storeFile('local:b', 'video', temp(dir, 'b'), upright)
+
+    expect(getRendition(db, 'local:a', 'video')?.cacheFile).toBe(clip)
+    expect(getRendition(db, 'local:b', 'video')).toBeUndefined() // the only thing that could go
+    expect(files()).toEqual([clip])
+  })
+
+  it('deletes the temp file and records nothing when it cannot be read', async () => {
+    const { db, dir, cache } = await setup()
+
+    await expect(cache.storeFile('local:a', 'video', join(dir, '.missing.tmp'), upright)).rejects.toThrow()
+
+    expect(getRendition(db, 'local:a', 'video')).toBeUndefined()
+  })
+
+  it('counts a video in the cache size like any other file', async () => {
+    const { dir, cache } = await setup()
+    await cache.storeFile('local:a', 'video', temp(dir, 'a'), upright)
+    cache.store('local:a', 'landscape', rendered('poster'))
+
+    expect(cache.bytes()).toBe(200)
   })
 })
 
@@ -273,6 +354,19 @@ describe('release and sweep', () => {
     cache.sweep()
 
     expect(files()).toEqual([used, 'README.txt'].sort())
+  })
+
+  it('empties the work folder, and makes it when asked for', async () => {
+    const { dir, cache, files } = await setup({ maxBytes: 10_000 })
+    const work = cache.workDir()
+    expect(work).toBe(join(dir, '.work'))
+    mkdirSync(join(work, 'frames'))
+    writeFileSync(join(work, 'original.mov'), 'x')
+    writeFileSync(join(work, 'frames', '0.png'), 'x')
+
+    cache.sweep()
+
+    expect(files()).toEqual([])
   })
 
   it('sweeps nothing when the folder does not exist yet', async () => {

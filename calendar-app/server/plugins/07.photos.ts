@@ -7,6 +7,8 @@ import { createLocalProvider } from '../photos/local'
 import { poolFeedsOf } from '../photos/pools'
 import { startPhotoRotation } from '../photos/rotation'
 import { createPhotoService } from '../photos/service'
+import { defaultTranscoder, ffmpegAvailable } from '../photos/transcode'
+import type { Transcoder } from '../photos/transcode'
 import { getPhotoRotation, getPhotos, setPhotoRotation, setPhotos } from '../photos/state'
 import { getPhotoPools } from '../photoPools/state'
 import { createUnsplashProvider } from '../photos/unsplash'
@@ -25,7 +27,8 @@ import type { PhotoProvider } from '../photos/types'
 // (Unsplash's pool, its request budget). The photo history (architecture §5.1) is
 // closed off here: photos that were on show when the server last stopped are
 // ended at boot, and a display's current photo is ended when its screen goes off
-// or its view stops showing photos. Without the block it does nothing and the photo frame has nothing to show.
+// or its view stops showing photos. Videos and animations are made playable by
+// ffmpeg, if it is installed (see service.ts). Without the block it does nothing and the photo frame has nothing to show.
 /** What an Unsplash feed asks for, for the log: never the key. */
 const unsplashSummary = (settings: { query?: string | undefined, collections?: string[] | undefined, topics?: string[] | undefined }): string =>
   settings.collections ? `collections ${settings.collections.join(', ')}` : settings.topics ? `topics ${settings.topics.join(', ')}` : `search "${settings.query}"`
@@ -55,7 +58,7 @@ export default defineNitroPlugin((nitroApp) => {
       providers.push(createUnsplashProvider(feed.settings, { id: feed.id, name: feed.name }))
       console.info(`[photos] ${feed.id}: unsplash, ${unsplashSummary(feed.settings)}, ${feed.settings.count} photos, ${feed.settings.pick} pick, listed every ${feed.settings.refresh_minutes} min`)
     } else {
-      providers.push(createLocalProvider({ id: feed.id, name: feed.name, path: feed.settings.path }))
+      providers.push(createLocalProvider({ id: feed.id, name: feed.name, path: feed.settings.path, videos: feed.settings.videos, animations: feed.settings.animations }))
     }
   }
   // Not built yet: PR 4.4 was skipped.
@@ -77,6 +80,15 @@ export default defineNitroPlugin((nitroApp) => {
     return { providers: [...next.values()], groups }
   }
 
+  // Whether ffmpeg is there is found out in the background, so the boot doesn't wait for it: until then videos are out of the pool
+  // and animations are stills. A warning says so once if something set up wants it.
+  let transcoder: Transcoder | undefined
+  const wantsMedia = photoFeedsOf(photos).some(feed => feed.source === 'local' && (feed.settings.videos || feed.settings.animations))
+  void ffmpegAvailable().then((available) => {
+    if (available) transcoder = defaultTranscoder
+    else if (wantsMedia) console.warn('[photos] ffmpeg is not installed, so videos are left out and animated pictures are shown as their first frame')
+  })
+
   const service = createPhotoService({
     db: useDb(),
     dir: usePhotoDir(),
@@ -84,6 +96,9 @@ export default defineNitroPlugin((nitroApp) => {
     maxBytes: photos.cache_max_mb * 1024 * 1024,
     // `landscape_only` is the older name of the same switch.
     matchOrientation: photos.match_orientation || photos.landscape_only,
+    video: photos.video,
+    intervalSeconds: () => settings.config().photos?.interval_seconds ?? photos.interval_seconds,
+    transcoder: () => transcoder,
     // Loaded when the first photo is rendered, so sharp isn't read at boot.
     render: async (input, rendition) => (await import('../photos/render')).renderPhoto(input, rendition),
   })

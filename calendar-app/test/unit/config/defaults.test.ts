@@ -269,6 +269,7 @@ describe('defaults', () => {
       match_orientation: false,
       landscape_only: false,
       cache_max_mb: 2048,
+      video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 },
       immich: { url: 'http://immich.local', api_key: 'k', mode: 'random', album_ids: [], random: { count: 200, person_ids: [] } },
       feeds: [],
     })

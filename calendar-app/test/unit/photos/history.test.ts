@@ -38,6 +38,8 @@ describe('recordShown', () => {
       takenAt: new Date('2024-01-02T03:04:05Z'),
       credit: 'Credit 0',
       details: { location: 'Place 0' },
+      kind: 'photo',
+      durationMs: null,
       cacheFile: 'f0.webp',
     }])
   })

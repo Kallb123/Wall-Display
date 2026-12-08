@@ -42,7 +42,7 @@ const CONNECTION_LABELS = { connected: 'Connected', reconnecting: 'Reconnecting'
         ref="trigger"
         type="button"
         class="switcher"
-        aria-label="Switch display"
+        :aria-label="`${name}, switch display`"
         aria-haspopup="dialog"
         data-testid="display-switcher"
         @click="choosing = true"

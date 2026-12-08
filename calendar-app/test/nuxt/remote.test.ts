@@ -202,7 +202,7 @@ describe('the remote page', () => {
       const { wrapper } = await mountRemote()
 
       const button = wrapper.find('[data-testid="display-switcher"]')
-      expect(button.attributes('aria-label')).toBe('Switch display')
+      expect(button.attributes('aria-label')).toBe('Hallway, switch display')
       expect(button.find('[data-testid="display-name"]').text()).toBe('Hallway')
       expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
 

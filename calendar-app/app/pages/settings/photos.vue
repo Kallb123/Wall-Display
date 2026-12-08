@@ -174,7 +174,7 @@ function lastListingTitle(success: string | null): string | undefined {
           </h2>
         </header>
         <p class="hint">
-          Each clip is made once, in the background, one at a time. Until it is ready the photo frame shows the still.
+          Each clip is made once, in the background, one at a time. Until it is ready the frame passes it over and shows the next item.
         </p>
         <SettingsNotice v-if="!configured.transcoding.available" data-testid="no-ffmpeg">
           ffmpeg isn't installed, so videos are left out and animations show as stills.

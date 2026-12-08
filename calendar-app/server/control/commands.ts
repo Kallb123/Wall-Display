@@ -1,5 +1,5 @@
 import { addMonths, addWeeks, currentMonth, currentWeek, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
-import type { CameraSummary, Command, DisplayState, MonthKey, View, WeekKey } from '../../shared/display'
+import type { CameraSummary, Command, DisplayState, MonitorInput, MonthKey, View, WeekKey } from '../../shared/display'
 import { layoutShowsPhotos, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
 
@@ -12,8 +12,16 @@ export type ScheduleCommand =
   | { type: 'schedule_start', schedule: string, rule: number, view: View, layout?: string, photo_feed?: string }
   | { type: 'schedule_end', schedule: string, rule: number }
 
-/** Every command the control service applies: the public ones, and the schedule policy's. */
-export type ControlCommand = Command | ScheduleCommand
+/**
+ * The command only the MQTT bridge sends: the Pi agent saying which input the
+ * monitor is showing (`pi/screen/input`), or null when it no longer says. `app`
+ * is the monitor's app when the route reports one. Not in `commandSchema`, so
+ * neither the HTTP API nor MQTT commands nor a trigger can send it.
+ */
+export type MonitorCommand = { type: 'monitor_input', input: MonitorInput | null, app?: string | null }
+
+/** Every command the control service applies: the public ones, the schedule policy's and the monitor's. */
+export type ControlCommand = Command | ScheduleCommand | MonitorCommand
 
 // What each command does to a display's state, and the rules that change it
 // with the passing of time (architecture §7.1). Pure: no I/O and no timers.
@@ -153,9 +161,9 @@ function setWeek(state: DisplayState, week: Extract<Command, { type: 'set_week' 
 /**
  * The state after `command`. Always finishes with `expireState`, so the rules
  * below hold whatever the command did: leaving the month view, for instance,
- * drops the pinned month. `photo_next`, `refresh` and `set_presence_camera`
- * change nothing here; the service carries them out (the last is the Pi's switch,
- * not a setting of the display).
+ * drops the pinned month. `photo_next`, `refresh`, `set_presence_camera` and
+ * `show_wall` change nothing here; the service carries them out (the last two
+ * are the Pi's switches, not settings of the display).
  */
 export function reduceCommand(state: DisplayState, command: ControlCommand, ctx: ControlContext): DisplayState {
   return expireState(releaseSchedule(rememberView(state, apply(state, command, ctx))), ctx)
@@ -261,9 +269,12 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
       // The schema makes sure exactly one of the two is there. A new preview replaces the one running.
       return { ...state, preview: command.id !== undefined ? { special_day: command.id, until } : { scene: command.scene!, until } }
     }
+    // The app is only kept with `other`: a monitor on the wall has no app to name.
+    case 'monitor_input': return { ...state, monitor_input: command.input, monitor_app: command.input === 'other' ? (command.app ?? null) : null }
     case 'photo_next':
     case 'refresh':
     case 'set_presence_camera':
+    case 'show_wall':
       return state
   }
 }

@@ -39,7 +39,9 @@ class FakeScreen:
     By default a request changes `power`, like a panel that obeys. Set `applies_requests` to False for one that
     doesn't (or can't be read back), `set_error` or `read_error` to a message to make that call fail with a
     ScreenError, and `on_set` to run something in the middle of a request (a test uses it to send more requests
-    while one is being handled).
+    while one is being handled). `take_input` is recorded in `input_calls`; set `supports_input` to False for a back
+    end that can't switch the input (it then returns False and records nothing), or `input_error` to a message to make
+    it fail with a ScreenError.
     """
 
     def __init__(self, power: bool | None = None) -> None:
@@ -50,6 +52,9 @@ class FakeScreen:
         self.on_set: Callable[[bool], None] | None = None
         self.set_calls: list[bool] = []
         self.read_count = 0
+        self.supports_input = True
+        self.input_error: str | None = None
+        self.input_calls = 0
 
     def set_power(self, on: bool) -> None:
         self.set_calls.append(on)
@@ -65,6 +70,14 @@ class FakeScreen:
         if self.read_error is not None:
             raise ScreenError(self.read_error)
         return self.power
+
+    def take_input(self) -> bool:
+        if not self.supports_input:
+            return False
+        self.input_calls += 1
+        if self.input_error is not None:
+            raise ScreenError(self.input_error)
+        return True
 
 
 class FakeButton:

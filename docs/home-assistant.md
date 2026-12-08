@@ -120,6 +120,8 @@ The entities use names relative to the device, so HA normally generates the IDs 
 | Message | `text.wall_calendar_message` | Shows a banner on the wall (up to 200 characters). Text only: no icon, and no time limit, so it stays until cleared. Clear the box to remove it. The box empties by itself when the message runs out or is cleared elsewhere. |
 | Next photo | `button.wall_calendar_next_photo` | Shows the next photo at once and starts the wait for the one after it again, so a skip is never followed straight away by a scheduled change. Does nothing visible unless the wall is on the `photo` or `week_photo` view, or a custom layout with a photo pane. |
 | Refresh calendars | `button.wall_calendar_refresh_calendars` | Syncs every calendar now. |
+| Show the wall | `button.wall_calendar_show_the_wall` | Switches the monitor back to the Pi's input, after a cast to the monitor or one of its own apps. It changes nothing else on the wall. The app sends it to the Pi agent, so it needs MQTT and the agent (with the `cec` screen back end, it sends HDMI CEC Active Source; with the others it does nothing). The camera a doorbell trigger puts up does the same, so it shows even if the monitor was on an app. The physical button can do it too, with `button.single`, `button.double` or `button.long` set to `show_wall`. |
+| Showing the wall | `binary_sensor.wall_calendar_showing_the_wall` | On when the monitor is showing the Pi's input, off when it has switched to one of its own apps or a cast. Unknown until something says: the Pi agent reports it only where the monitor announces switching away on the CEC bus (the Pi agent's `pi/screen/input`, not published yet). |
 | Last sync | `sensor.wall_calendar_last_sync` | When a sync last succeeded (a timestamp, diagnostic). Unknown until the first successful sync. |
 | Special day | `sensor.wall_calendar_special_day` | The name of today's special day, or empty when there is none. If two fall on one date, it is the one that comes first by precedence (a one-off before a yearly one, then the most recently edited). Unknown until the app has worked out today's special days. The sensor has a `person` attribute: the name of the person that day is linked to on the settings page, or `null` when there is no special day or it is linked to nobody. In a template, that is `state_attr('sensor.wall_calendar_special_day', 'person')`. |
 
@@ -435,7 +437,7 @@ For example, the photo frame in the evening, when nobody is cooking and the cale
         option: agenda
 ```
 
-To skip a photo from a dashboard or a voice command, press `button.wall_calendar_next_photo` (`button.press`). The physical button can do the same, or switch between the photo frame and the last calendar view, with `button.single`, `button.double` or `button.long` set to `next_photo` or `toggle_photo` in the app's config. A gesture set to `ha` is left to an automation of your own, as in the long press example below.
+To skip a photo from a dashboard or a voice command, press `button.wall_calendar_next_photo` (`button.press`). The physical button can do the same, or switch between the photo frame and the last calendar view, with `button.single`, `button.double` or `button.long` set to `next_photo`, `toggle_photo` or `show_wall` in the app's config. A gesture set to `ha` is left to an automation of your own, as in the long press example below.
 
 The bins reminder uses the `calendar.bin_collection` entity from your own HA. Change the entity to whichever calendar you use. The trigger fires six hours before the event starts.
 

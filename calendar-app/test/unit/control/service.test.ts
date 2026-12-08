@@ -107,7 +107,7 @@ describe('the state of a display', () => {
     const { control } = setup()
 
     expect(control.getState('hallway')).toEqual({
-      view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, schedules_off: [], schedule: null,
+      view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: [], schedule: null,
     })
   })
 
@@ -227,6 +227,40 @@ describe('applying commands', () => {
 
     expect(switched.mock.calls).toEqual([[{ displayId: 'kitchen', on: false }], [{ displayId: 'hallway', on: true }]])
     expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
+  it('announces show_wall to the bus, without a state change', () => {
+    const { control, bus, stateUpdates } = setup()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    control.applyCommand('kitchen', { type: 'show_wall' })
+    control.applyCommand('hallway', { type: 'show_wall' })
+
+    expect(shown.mock.calls).toEqual([[{ displayId: 'kitchen' }], [{ displayId: 'hallway' }]])
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
+  it('does not announce the screen coming on: on the CEC route the Pi agent takes the input itself', () => {
+    const { control, bus } = setup()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    control.applyCommand('hallway', { type: 'set_screen', screen: 'off' })
+    control.applyCommand('hallway', { type: 'set_screen', screen: 'on' })
+
+    expect(shown).not.toHaveBeenCalled()
+  })
+
+  it('keeps what the monitor shows, from the monitor_input command, and announces nothing on the wall bus', () => {
+    const { control, bus, stateUpdates } = setup()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    expect(control.applyCommand('hallway', { type: 'monitor_input', input: 'other' })).toMatchObject({ monitor_input: 'other', monitor_app: null })
+    expect(control.getState('hallway').monitor_input).toBe('other')
+    expect(stateUpdates).toHaveBeenCalledTimes(1)
+    expect(shown).not.toHaveBeenCalled()
   })
 
   it('toggle_photo flips between the photo frame and the view it replaced, announcing each change', () => {
@@ -545,12 +579,12 @@ describe('the store', () => {
     const old = { view: 'photo', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null }
     handle.db.insert(displayState).values({ displayId: 'hallway', state: old as never, updatedAt: new Date() }).run()
 
-    expect(loadDisplayState(handle.db, 'hallway')).toEqual({ ...old, last_calendar_view: 'month', camera: null, layout: null, schedules_off: [], schedule: null })
+    expect(loadDisplayState(handle.db, 'hallway')).toEqual({ ...old, last_calendar_view: 'month', camera: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: [], schedule: null })
   })
 
   it('saves and loads a state', () => {
     const handle = migratedMemoryDb()
-    const state = { view: 'week', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'off', photo_source: 'local', last_calendar_view: 'week', brightness: 20, auto_presence: false, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, schedules_off: ['mornings'], schedule: null } as const
+    const state = { view: 'week', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'off', photo_source: 'local', last_calendar_view: 'week', brightness: 20, auto_presence: false, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: ['mornings'], schedule: null } as const
 
     saveDisplayState(handle.db, 'hallway', state)
 
@@ -797,7 +831,7 @@ describe('cameras', () => {
     bus.on('state.updated', stateUpdates)
     const control = createDisplayControl({ db: handle.db, displays: DISPLAYS, timeZone: 'Europe/London', bus, cameras: [frontDoor], refresh: () => Promise.resolve([]) })
     controls.push(control)
-    return { control, stateUpdates }
+    return { control, stateUpdates, bus }
   }
 
   it('shows a camera from the config, and takes it down on time with the screen it woke', () => {
@@ -812,6 +846,32 @@ describe('cameras', () => {
 
     expect(control.getState('hallway')).toMatchObject({ screen: 'off', camera: null })
     expect(stateUpdates).toHaveBeenCalledWith({ displayId: 'hallway', state: expect.objectContaining({ camera: null, screen: 'off' }) })
+  })
+
+  it('asks for the wall when a camera goes up, so it shows even if the monitor was on one of its own apps, and not when one comes down', () => {
+    const { control, bus } = withCameras()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    control.applyCommand('hallway', { type: 'set_camera', camera: 'front-door', seconds: 30, wake: true })
+    expect(shown.mock.calls).toEqual([[{ displayId: 'hallway' }]])
+
+    control.applyCommand('hallway', { type: 'set_camera', camera: null, seconds: 30, wake: true })
+    expect(shown).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not ask for the wall for a camera it refuses, or when a camera runs out', () => {
+    const { control, bus } = withCameras()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    expect(() => control.applyCommand('hallway', { type: 'set_camera', camera: 'attic', seconds: 60, wake: true })).toThrow(UnknownCameraError)
+    expect(shown).not.toHaveBeenCalled()
+
+    control.applyCommand('hallway', { type: 'set_camera', camera: 'front-door', seconds: 30, wake: true })
+    shown.mockClear()
+    vi.advanceTimersByTime(30_000)
+    expect(shown).not.toHaveBeenCalled()
   })
 
   it('refuses a camera that is not in the config, and changes nothing', () => {

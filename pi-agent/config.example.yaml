@@ -210,6 +210,9 @@ screen:
   backend: black
   cec:                       # used by the cec back end
     device: 0                # default 0 (the TV); a CEC logical address, 0 to 15
+    take_input: true         # default true; after turning the monitor on, also make the Pi the active source
+                             # (CEC Active Source), so a monitor that had switched to one of its own apps or a
+                             # cast comes back to the wall. false = only switch the power
   output:                    # used by the output back end
     tool: wlopm              # default wlopm; or wlr-randr
     name: HDMI-A-1           # default HDMI-A-1; the output's name (list them with: wlopm)

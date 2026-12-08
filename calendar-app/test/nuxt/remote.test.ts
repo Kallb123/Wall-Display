@@ -842,6 +842,68 @@ describe('the remote page', () => {
     })
   })
 
+  describe('the monitor', () => {
+    it('says nothing about it while the wall is up or nothing has said', async () => {
+      for (const monitor_input of [null, 'wall'] as const) {
+        const { wrapper } = await mountRemote({ monitor_input })
+
+        expect(wrapper.find('[data-testid="monitor"]').exists(), String(monitor_input)).toBe(false)
+        expect(wrapper.find('[data-testid="monitor-show-wall"]').exists()).toBe(false)
+      }
+    })
+
+    it('says it is showing something else, with a button beside it that shows the wall', async () => {
+      const { wrapper } = await mountRemote({ monitor_input: 'other' })
+
+      expect(wrapper.find('[data-testid="monitor-state"]').text()).toBe('The monitor is showing something else')
+
+      await wrapper.find('[data-testid="monitor-show-wall"]').trigger('click')
+      await flushPromises()
+
+      expect(sent()).toEqual([{ type: 'show_wall' }])
+    })
+
+    it('names the monitor\'s app when the route reports one', async () => {
+      const { wrapper } = await mountRemote({ monitor_input: 'other', monitor_app: 'Netflix' })
+
+      expect(wrapper.find('[data-testid="monitor-state"]').text()).toBe('The monitor is showing Netflix')
+    })
+
+    it('follows the state: the line comes when the monitor switches away and goes when it is back', async () => {
+      const { wrapper, socket } = await mountRemote({ monitor_input: 'wall' })
+
+      socket!.push(stateWith({ monitor_input: 'other', monitor_app: 'YouTube' }))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="monitor-state"]').text()).toBe('The monitor is showing YouTube')
+
+      socket!.push(stateWith({ monitor_input: 'wall' }))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="monitor"]').exists()).toBe(false)
+    })
+
+    it('always has Show the wall in More, as not every monitor says what it is showing', async () => {
+      const { wrapper } = await mountRemote()
+      const button = wrapper.find('[data-testid="show-wall"]')
+      expect(button.text()).toBe('Show the wall')
+
+      await button.trigger('click')
+      await flushPromises()
+
+      expect(sent()).toEqual([{ type: 'show_wall' }])
+      expect(button.text()).toBe('Asked')
+    })
+
+    it('says so when the wall will not take it, as for any other command', async () => {
+      const { wrapper } = await mountRemote({ monitor_input: 'other' })
+      fetchMock.mockRejectedValue(refusal(409, 'MQTT isn\'t connected, so the monitor can\'t be switched to the wall'))
+
+      await wrapper.find('[data-testid="monitor-show-wall"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="error"]').exists()).toBe(true)
+    })
+  })
+
   describe('the cameras', () => {
     const FRONT_AND_GARDEN = [{ id: 'front-door', name: 'Front door' }, { id: 'garden', name: 'Garden' }]
     const rows = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper']) => wrapper.findAll('[data-testid="cameras"] li').map(row => ({

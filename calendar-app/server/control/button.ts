@@ -26,6 +26,7 @@ export function buttonCommand(action: ButtonAction, state: Pick<DisplayState, 's
     case 'prev_week': return { type: 'set_week', week: 'prev' }
     case 'this_week': return { type: 'set_week', week: 'current' }
     case 'refresh': return { type: 'refresh' }
+    case 'show_wall': return { type: 'show_wall' }
     case 'ha':
     case 'none':
       return null

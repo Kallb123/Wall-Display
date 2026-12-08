@@ -100,9 +100,16 @@ def test_screen_payloads_round_trip(text: str, expected: bool) -> None:
     assert topics.screen_payload(expected) == text
 
 
-@pytest.mark.parametrize("text", ["", "ON", "Off", " on", "on\n", "true", "1", "toggle", "onn"])
+@pytest.mark.parametrize("text", ["", "ON", "Off", " on", "on\n", "true", "1", "toggle", "onn", "WALL", "wall"])
 def test_anything_else_is_not_a_screen_payload(text: str) -> None:
     assert topics.parse_screen_payload(text) is None
+
+
+def test_wall_is_exactly_upper_case_and_is_not_an_on_or_off() -> None:
+    assert topics.SCREEN_WALL == "WALL"
+    assert topics.is_screen_wall_payload("WALL") is True
+    for text in ("", "wall", "Wall", " WALL", "WALL\n", "on", "off", "WALLS"):
+        assert topics.is_screen_wall_payload(text) is False, text
 
 
 @pytest.mark.parametrize(

@@ -218,6 +218,10 @@ function toggleScreen() {
   void send({ type: 'set_screen', screen: screenOn.value ? 'off' : 'on' })
 }
 
+function showWall() {
+  void send({ type: 'show_wall' })
+}
+
 // The month and week the wall is showing, and the lists to pick another from.
 const pickers = useRemotePickers(settings, state, now, send)
 
@@ -253,7 +257,7 @@ function hideCamera() {
     <main v-else class="page">
       <RemoteHeader :name="name" :connection="connection" :displays="displayList" :current-id="displayId" @switch="switchDisplay" />
 
-      <RemoteScreenCard :screen-on="screenOn" @toggle="toggleScreen" />
+      <RemoteScreenCard :screen-on="screenOn" :monitor-input="state?.monitor_input ?? null" :monitor-app="state?.monitor_app ?? null" @toggle="toggleScreen" @show-wall="showWall" />
 
       <div class="controls" :class="{ dimmed: !screenOn }" data-testid="controls">
         <RemoteViewTiles

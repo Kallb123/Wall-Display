@@ -326,7 +326,7 @@ export type SetupButtonAction =
   | 'next_view' | 'toggle_photo' | 'next_photo' | 'toggle_screen'
   | 'next_month' | 'prev_month' | 'this_month'
   | 'next_week' | 'prev_week' | 'this_week'
-  | 'refresh' | 'ha' | 'none'
+  | 'refresh' | 'show_wall' | 'ha' | 'none'
 
 /** `GET /api/settings/setup`: the parts of the config the other tabs don't show. */
 export interface SetupStatus {

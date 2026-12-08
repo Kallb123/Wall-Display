@@ -37,6 +37,11 @@ export default defineEventHandler(async (event): Promise<DisplayState> => {
     throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'MQTT isn\'t connected, so the camera can\'t be switched' })
   }
 
+  // Switching the monitor to the wall is the Pi agent's too.
+  if (command.type === 'show_wall' && !getMqttBridge()?.isConnected(id)) {
+    throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'MQTT isn\'t connected, so the monitor can\'t be switched to the wall' })
+  }
+
   try {
     return control.applyCommand(id, command)
   } catch (error) {

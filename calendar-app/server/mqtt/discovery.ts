@@ -1,5 +1,5 @@
 import { PHOTO_SOURCES, SCREEN_STATES, VIEWS } from '../../shared/display'
-import { AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, OFFLINE, ONLINE, onOffPayload, scheduleTopic, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, OFFLINE, ONLINE, onOffPayload, scheduleTopic, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, topicFor } from './topics'
 import type { CommandTopic, ScheduleSuffix, StateTopic } from './topics'
 
 // What Home Assistant needs to show a display as a device (MQTT discovery,
@@ -27,10 +27,10 @@ export interface DiscoveryOptions {
   layouts?: readonly string[]
 }
 
-type Component = 'select' | 'sensor' | 'button' | 'switch' | 'number' | 'text'
+type Component = 'select' | 'sensor' | 'binary_sensor' | 'button' | 'switch' | 'number' | 'text'
 
 /** The topics that have a name in topics.ts, so renaming one stops this file building. */
-type KnownTopic = CommandTopic | StateTopic | typeof LAST_SYNC_TOPIC | typeof SPECIAL_DAY_TOPIC | typeof SPECIAL_DAY_ATTRIBUTES_TOPIC | typeof LAYOUT_SET_TOPIC | typeof LAYOUT_STATE_TOPIC
+type KnownTopic = CommandTopic | StateTopic | typeof LAST_SYNC_TOPIC | typeof SPECIAL_DAY_TOPIC | typeof SPECIAL_DAY_ATTRIBUTES_TOPIC | typeof LAYOUT_SET_TOPIC | typeof LAYOUT_STATE_TOPIC | typeof MONITOR_INPUT_TOPIC
 
 interface Entity {
   component: Component
@@ -205,6 +205,21 @@ function entitiesFor(topic: (suffix: KnownTopic | ScheduleSuffix) => string, sch
       name: 'Refresh calendars',
       icon: 'mdi:calendar-sync',
       config: { command_topic: topic('refresh') },
+    },
+    {
+      component: 'button',
+      objectId: 'show_wall',
+      name: 'Show the wall',
+      icon: 'mdi:television-play',
+      config: { command_topic: topic('show_wall') },
+    },
+    {
+      component: 'binary_sensor',
+      objectId: 'showing_wall',
+      name: 'Showing the wall',
+      icon: 'mdi:television',
+      // The topic says wall, other or unknown. Home Assistant reads the text `None` from the template as "unknown", so a monitor nothing has been heard from is not shown as off.
+      config: { state_topic: topic(MONITOR_INPUT_TOPIC), value_template: '{{ \'ON\' if value == \'wall\' else \'OFF\' if value == \'other\' else None }}' },
     },
     {
       component: 'sensor',

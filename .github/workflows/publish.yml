@@ -1,7 +1,8 @@
 name: Publish images
 
-# Builds the calendar-app image for amd64 and arm64 and pushes it to GHCR as
-# ghcr.io/<owner>/<repo>/calendar-app (lowercased), which docker-compose.yml uses.
+# Builds the calendar-app and pi-agent images for amd64 and arm64 and pushes them to GHCR as
+# ghcr.io/<owner>/<repo>/calendar-app and ghcr.io/<owner>/<repo>/pi-agent (lowercased). The first is what
+# docker-compose.yml uses.
 #
 #   push to main   :latest and :sha-<short sha>
 #   tag v1.2.3     :1.2.3, :1.2 and :sha-<short sha>
@@ -9,16 +10,21 @@ name: Publish images
 # Each platform builds on a native runner (ubuntu-24.04-arm for arm64) rather
 # than under QEMU: "nuxt build" (Vite and rolldown, multi-threaded native code)
 # hangs at "Bundling client" when emulated. Each build pushes its image by
-# digest, and the merge job puts the digests under one multi-platform tag.
+# digest, and the merge job puts each image's digests under one multi-platform tag.
 #
-# A pull request that changes this file builds both platforms without pushing.
+# A pull request that changes this file, or the pi-agent image's files, builds
+# both platforms without pushing.
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
   pull_request:
-    paths: [.github/workflows/publish.yml]
+    paths:
+      - .github/workflows/publish.yml
+      - pi-agent/Dockerfile
+      - pi-agent/.dockerignore
+      - pi-agent/docker/**
   workflow_dispatch:
 
 concurrency:
@@ -43,6 +49,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        image: [calendar-app, pi-agent]
+        # platform is a key of its own, so each image builds on both; the includes then add each platform's runner.
+        platform: [linux/amd64, linux/arm64]
         include:
           - platform: linux/amd64
             runner: ubuntu-latest
@@ -60,7 +69,7 @@ jobs:
       # GHCR names must be lowercase, and the repository is Kallb123/Wall-Display.
       - name: Work out the image name
         run: |
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/calendar-app" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.image }}" >> "$GITHUB_ENV"
           platform='${{ matrix.platform }}'
           echo "PLATFORM_PAIR=${platform//\//-}" >> "$GITHUB_ENV"
 
@@ -85,14 +94,15 @@ jobs:
         id: build
         uses: docker/build-push-action@v7
         with:
-          context: calendar-app
+          context: ${{ matrix.image }}
           platforms: ${{ matrix.platform }}
           build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ env.IMAGE }}
           outputs: type=image,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
-          # A scope of its own per platform, so they don't evict each other or the amd64-only cache the CI docker job uses.
-          cache-from: type=gha,scope=publish-${{ env.PLATFORM_PAIR }}
-          cache-to: type=gha,scope=publish-${{ env.PLATFORM_PAIR }},mode=max
+          # A scope of its own per image and platform, so they don't evict each other or the amd64-only caches the CI
+          # jobs use.
+          cache-from: type=gha,scope=publish-${{ matrix.image }}-${{ env.PLATFORM_PAIR }}
+          cache-to: type=gha,scope=publish-${{ matrix.image }}-${{ env.PLATFORM_PAIR }},mode=max
 
       - name: Keep the digest
         if: github.event_name != 'pull_request'
@@ -105,7 +115,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: digests-${{ env.PLATFORM_PAIR }}
+          name: digests-${{ matrix.image }}-${{ env.PLATFORM_PAIR }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -113,6 +123,10 @@ jobs:
   merge:
     if: github.event_name != 'pull_request'
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [calendar-app, pi-agent]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -120,13 +134,13 @@ jobs:
       packages: write
     steps:
       - name: Work out the image name
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/calendar-app" >> "$GITHUB_ENV"
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.image }}" >> "$GITHUB_ENV"
 
       - name: Download the digests
         uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-*
+          pattern: digests-${{ matrix.image }}-*
           merge-multiple: true
 
       - uses: docker/setup-buildx-action@v4

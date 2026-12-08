@@ -5736,3 +5736,62 @@ def test_an_agent_without_a_recorder_records_nothing_and_needs_none(presence_rig
     presence_rig.agent.stop()
 
     assert presence_rig.agent._presence_recorder is None
+
+
+def test_run_calls_on_tick_at_once_and_then_every_tick(rig: AgentRig) -> None:
+    ticks: list[float] = []
+
+    def pass_time() -> None:
+        # The wait just asked for is over.
+        rig.clock.advance(stop.waits[-1])
+
+    stop = ScriptedStop(ticks=5, on_wait=pass_time)
+    rig.agent.run(stop, on_tick=lambda: ticks.append(rig.clock.now), tick_seconds=10.0)
+
+    # The interval is 60 s, so the waits are the 10 s ticks.
+    assert stop.waits[:3] == [10.0, 10.0, 10.0]
+    assert ticks == [1000.0, 1010.0, 1020.0, 1030.0, 1040.0, 1050.0]
+
+
+def test_run_keeps_the_diagnostics_rhythm_with_ticks(rig: AgentRig) -> None:
+    rig.client.broker_accepts()
+    rig.client.clear()
+
+    def pass_time() -> None:
+        rig.clock.advance(stop.waits[-1])
+
+    stop = ScriptedStop(ticks=12, on_wait=pass_time)
+    rig.agent.run(stop, on_tick=lambda: None, tick_seconds=10.0)
+
+    # 12 passes of 10 s is 120 s: the diagnostics are due at 60 s and 120 s, whatever the ticks do between.
+    assert [p.topic for p in rig.client.publishes] == [CPU, UPTIME] * 2
+
+
+def test_run_with_a_tick_longer_than_the_interval_still_publishes_on_time(rig: AgentRig) -> None:
+    rig.client.broker_accepts()
+    rig.client.clear()
+
+    def pass_time() -> None:
+        rig.clock.advance(stop.waits[-1])
+
+    stop = ScriptedStop(ticks=1, on_wait=pass_time)
+    rig.agent.run(stop, on_tick=lambda: None, tick_seconds=600.0)
+
+    assert stop.waits[0] == 60.0
+    assert [p.topic for p in rig.client.publishes] == [CPU, UPTIME]
+
+
+def test_run_without_a_tick_waits_for_the_interval_only(rig: AgentRig) -> None:
+    stop = ScriptedStop(ticks=1)
+
+    rig.agent.run(stop, on_tick=None)
+
+    assert 0 < stop.waits[0] <= 60
+
+
+def test_connected_follows_the_broker(rig: AgentRig) -> None:
+    assert rig.agent.connected is False
+
+    rig.client.broker_accepts()
+
+    assert rig.agent.connected is True

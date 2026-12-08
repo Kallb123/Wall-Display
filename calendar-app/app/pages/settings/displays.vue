@@ -8,6 +8,8 @@ import {
   SERVER_UNREACHABLE,
   discoveryBlockedReason,
   listNames,
+  monitorPowerWarning,
+  monitorSummary,
   mqttLinkChip,
   photoSourceLabel,
   remotesChip,
@@ -243,6 +245,21 @@ function overlayOf(display: DisplayStatus) {
         </section>
       </div>
 
+      <section v-if="display.monitor" class="panel" aria-label="Monitor" data-testid="display-monitor">
+        <h3 class="subhead">
+          Monitor
+        </h3>
+        <p class="monitor-line" data-testid="display-monitor-line">
+          Monitor: {{ monitorSummary(display.monitor) }}
+        </p>
+        <p v-if="display.monitor.last_error" class="monitor-error" data-testid="display-monitor-error">
+          {{ display.monitor.last_error }}
+        </p>
+        <SettingsNotice v-if="monitorPowerWarning(display)" tone="error" class="monitor-warning" data-testid="display-monitor-warning">
+          {{ monitorPowerWarning(display) }}
+        </SettingsNotice>
+      </section>
+
       <SettingsPresencePanel :display-id="display.id" />
 
       <SettingsOpenOnDevice :id="display.id" :name="display.name" />
@@ -417,6 +434,25 @@ function overlayOf(display: DisplayStatus) {
   font-family: var(--font-display);
   font-size: 22px;
   font-weight: 400;
+}
+
+.monitor-line,
+.monitor-error {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.monitor-error {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.monitor-warning {
+  margin-top: 12px;
+  background: var(--panel);
 }
 
 .rows {

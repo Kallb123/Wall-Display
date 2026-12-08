@@ -85,6 +85,8 @@ const displays: DisplayStatus[] = [
     sockets: { display: 1, remote: 2 },
     mqtt: 'connected',
     mqtt_error: null,
+    monitor: null,
+    pi_screen_backend: null,
   },
   {
     id: 'kitchen',
@@ -95,6 +97,8 @@ const displays: DisplayStatus[] = [
     sockets: { display: 0, remote: 0 },
     mqtt: 'disconnected',
     mqtt_error: 'Connection refused',
+    monitor: null,
+    pi_screen_backend: null,
   },
 ]
 

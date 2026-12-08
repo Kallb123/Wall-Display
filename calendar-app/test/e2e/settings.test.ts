@@ -79,6 +79,8 @@ describe('the settings API, with nothing else set up', async () => {
         sockets: { display: 0, remote: 0 },
         mqtt: 'off',
         mqtt_error: null,
+        monitor: null,
+        pi_screen_backend: null,
       },
     ])
   })

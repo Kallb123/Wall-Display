@@ -108,14 +108,38 @@ describe('displayStatuses', () => {
 
   it('combines each display\'s config, state, sockets and MQTT link, in config order', () => {
     const mqtt: MqttBridgeStatus[] = [
-      { displayId: 'kitchen', state: 'connecting', lastError: 'connect ECONNREFUSED 10.0.0.2:1883' },
-      { displayId: 'hallway', state: 'connected', lastError: null },
+      { displayId: 'kitchen', state: 'connecting', lastError: 'connect ECONNREFUSED 10.0.0.2:1883', screenBackend: null },
+      { displayId: 'hallway', state: 'connected', lastError: null, screenBackend: 'cec' },
     ]
 
     expect(displayStatuses({ displays, getState, counts, mqtt })).toEqual([
-      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null },
-      { id: 'kitchen', name: 'Kitchen', theme: 'dark', style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' }, state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883' },
+      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null, monitor: null, pi_screen_backend: 'cec' },
+      { id: 'kitchen', name: 'Kitchen', theme: 'dark', style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' }, state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883', monitor: null, pi_screen_backend: null },
     ])
+  })
+
+  it('gives a display with a monitor block its monitor, with the service\'s last error, and one without it null', () => {
+    const result = displayStatuses({
+      displays: [
+        { ...displays[0]!, monitor: { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: true, track_input: false } },
+        displays[1]!,
+      ],
+      getState,
+      counts,
+      mqtt: undefined,
+      monitor: [{ display_id: 'hallway', entity_id: 'media_player.hall_tv', power: null, input: null, app: null, last_success_at: null, last_error: 'Home Assistant refused the access token' }],
+    })
+
+    expect(result.map(display => display.monitor)).toEqual([
+      { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: true, track_input: false, last_error: 'Home Assistant refused the access token' },
+      null,
+    ])
+  })
+
+  it('has no last error for a monitor the service has not started', () => {
+    const [result] = displayStatuses({ displays: [{ ...displays[0]!, monitor: { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: false, track_input: true } }], getState, counts, mqtt: undefined })
+
+    expect(result!.monitor).toMatchObject({ power: false, last_error: null })
   })
 
   it('says off, with no error, when there is no MQTT bridge', () => {
@@ -125,7 +149,7 @@ describe('displayStatuses', () => {
   })
 
   it('says off for a display the bridge has no connection for', () => {
-    const result = displayStatuses({ displays, getState, counts, mqtt: [{ displayId: 'hallway', state: 'disconnected', lastError: 'Connection refused: Not authorized' }] })
+    const result = displayStatuses({ displays, getState, counts, mqtt: [{ displayId: 'hallway', state: 'disconnected', lastError: 'Connection refused: Not authorized', screenBackend: null }] })
 
     expect(result.map(display => display.mqtt)).toEqual(['disconnected', 'off'])
   })
@@ -133,7 +157,7 @@ describe('displayStatuses', () => {
 
 describe('connectionsStatus', () => {
   const CHECKED = new Date('2026-10-28T11:59:30Z')
-  const links = (...states: MqttBridgeStatus['state'][]): MqttBridgeStatus[] => states.map((state, i) => ({ displayId: `display-${i}`, state, lastError: null }))
+  const links = (...states: MqttBridgeStatus['state'][]): MqttBridgeStatus[] => states.map((state, i) => ({ displayId: `display-${i}`, state, lastError: null, screenBackend: null }))
 
   it('reports both as off when neither is set up', () => {
     expect(connectionsStatus({ mqtt: undefined, bridge: undefined, displayCount: 2, homeassistant: undefined })).toEqual({

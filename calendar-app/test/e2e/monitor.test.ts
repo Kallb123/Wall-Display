@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, setup } from '@nuxt/test-utils/e2e'
 import type { DisplayState } from '../../shared/display'
+import type { DisplayStatus } from '../../shared/settings'
 import { builtApp } from '../helpers/builtApp'
 
 // A display with a `monitor` block and no MQTT: Home Assistant switches the
@@ -82,5 +83,14 @@ describe('the monitor through Home Assistant', async () => {
     await command({ type: 'set_screen', screen: 'off' })
 
     await expect.poll(() => calls.map(call => call.path), { timeout: 10_000 }).toContain('/api/services/media_player/turn_off')
+  })
+
+  it('shows the monitor block on the settings page\'s displays, with no URL or token', async () => {
+    const displays = await $fetch<DisplayStatus[]>('/api/settings/displays')
+
+    expect(displays[0]!.monitor).toEqual({ entity_id: 'media_player.hall_monitor', wall_source: 'HDMI', power: true, track_input: true, last_error: null })
+    const text = JSON.stringify(displays)
+    expect(text).not.toContain(token)
+    expect(text).not.toContain(String(haPort))
   })
 })

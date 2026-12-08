@@ -51,6 +51,8 @@ const display = (changes: Partial<DisplayStatus> = {}): DisplayStatus => ({
   sockets: { display: 1, remote: 2 },
   mqtt: 'connected',
   mqtt_error: null,
+  monitor: null,
+  pi_screen_backend: null,
   ...changes,
 })
 
@@ -519,6 +521,59 @@ describe('the Displays tab', () => {
       const wrapper = await mountAt(DisplaysPage, '/settings/displays')
 
       expect(card(wrapper).find('[data-testid="display-install-note"]').exists()).toBe(false)
+    })
+  })
+
+  describe('the Monitor line', () => {
+    const monitor = { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: true, track_input: true, last_error: null }
+
+    it('has none for a display without a monitor block', async () => {
+      displays = [display({ pi_screen_backend: 'cec' })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(card(wrapper).find('[data-testid="display-monitor"]').exists()).toBe(false)
+      expect(card(wrapper).find('[data-testid="display-monitor-warning"]').exists()).toBe(false)
+    })
+
+    it('says which entity, which source is the Pi and what the power does', async () => {
+      displays = [display({ monitor })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-line')).toBe('Monitor: media_player.hall_tv through Home Assistant, the Pi is HDMI, power with the screen')
+      expect(card(wrapper).find('[data-testid="display-monitor-error"]').exists()).toBe(false)
+      expect(card(wrapper).find('[data-testid="display-monitor-warning"]').exists()).toBe(false)
+    })
+
+    it('says when the power is left alone and the input is not tracked', async () => {
+      displays = [display({ monitor: { ...monitor, power: false, track_input: false } })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-line')).toBe('Monitor: media_player.hall_tv through Home Assistant, the Pi is HDMI, power left alone, input not tracked')
+    })
+
+    it('shows the last error', async () => {
+      displays = [display({ monitor: { ...monitor, last_error: 'Home Assistant refused the access token' } })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-error')).toBe('Home Assistant refused the access token')
+    })
+
+    it('warns when the agent uses CEC and the monitor power is on', async () => {
+      displays = [display({ monitor, pi_screen_backend: 'cec' })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-warning')).toBe('The Pi agent turns the monitor on and off over CEC, and so does Home Assistant: turn one off.')
+    })
+
+    it.each([
+      ['black with power', { ...monitor }, 'black'],
+      ['cec without power', { ...monitor, power: false }, 'cec'],
+      ['no back end said', { ...monitor }, null],
+    ] as const)('does not warn for %s', async (_name, changed, backend) => {
+      displays = [display({ monitor: changed, pi_screen_backend: backend })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(card(wrapper).find('[data-testid="display-monitor-warning"]').exists()).toBe(false)
     })
   })
 

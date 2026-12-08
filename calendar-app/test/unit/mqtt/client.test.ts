@@ -11,7 +11,7 @@ import type { EventBus } from '../../../server/events/bus'
 import { createMqttBridge, MAX_RECONNECT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
-import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
+import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
 
 // The bridge with a fake MQTT client and fake timers: no network. The fake
 // records what is published and subscribed, and the test plays the broker by
@@ -99,7 +99,7 @@ class FakeClient extends EventEmitter implements MqttLink {
 }
 
 /** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch), light sensor and monitor input. */
-const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
+const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
 
 const bridges: MqttBridge[] = []
 
@@ -110,7 +110,7 @@ function emitSpecialDays(bus: EventBus): void {
 
 const SCHEDULES = [{ id: 'mornings', name: 'Morning agenda' }, { id: 'daytime-photos', name: 'Daytime photos' }]
 
-function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[] } = {}) {
+function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[] } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -221,8 +221,8 @@ describe('connecting', () => {
   it('reports each display as connecting, then connected', () => {
     const { bridge, client } = setup({ displays: ['hallway', 'kitchen'] })
     expect(bridge.status()).toEqual([
-      { displayId: 'hallway', state: 'connecting', lastError: null },
-      { displayId: 'kitchen', state: 'connecting', lastError: null },
+      { displayId: 'hallway', state: 'connecting', lastError: null, screenBackend: null },
+      { displayId: 'kitchen', state: 'connecting', lastError: null, screenBackend: null },
     ])
 
     client('kitchen').up()
@@ -238,7 +238,7 @@ describe('connecting', () => {
     const [first, ...rest] = client().published
     expect(first).toEqual({ topic: 'wallcal/hallway/availability', payload: 'online', qos: 1, retain: true })
     expect(client().subscribed).toEqual([{ topics: OWN_TOPICS, qos: 1 }])
-    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, PI_SCREEN_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
     expect(rest.every(message => message.qos === 1 && message.retain)).toBe(true)
     expect(Object.fromEntries(rest.map(message => [message.topic.replace('wallcal/hallway/', ''), message.payload]))).toEqual({
       'view/state': 'month',
@@ -251,6 +251,7 @@ describe('connecting', () => {
       'auto_brightness/state': 'ON',
       'overlay/state': '',
       'pi/screen/set': 'on',
+      'pi/screen/route': 'agent',
       'layout/state': '',
       'monitor_input/state': 'unknown',
     })
@@ -267,7 +268,7 @@ describe('connecting', () => {
     expect(topics).toEqual([
       'wallcal/hallway/availability',
       ...configs,
-      ...[...STATE_TOPICS, PI_SCREEN_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`),
+      ...[...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`),
     ])
   })
 
@@ -927,7 +928,7 @@ describe('showing the wall', () => {
   })
 
   it('leaves wall.show to Home Assistant for a display with a monitor block, without a warning', () => {
-    const { bus, client, log } = setup({ displays: ['hallway', 'kitchen'], monitors: { kitchen: { track_input: true } } })
+    const { bus, client, log } = setup({ displays: ['hallway', 'kitchen'], monitors: { kitchen: { track_input: true, power: false } } })
     client('hallway').up()
     client('kitchen').up()
     client('hallway').clear()
@@ -943,7 +944,7 @@ describe('showing the wall', () => {
   })
 
   it('does not warn about a monitored display whose connection is down', () => {
-    const { bus, log } = setup({ monitors: { hallway: { track_input: false } } })
+    const { bus, log } = setup({ monitors: { hallway: { track_input: false, power: false } } })
 
     bus.emit('wall.show', { displayId: 'hallway' })
 
@@ -1016,7 +1017,7 @@ describe('showing the wall', () => {
   })
 
   it('ignores pi/screen/input for a display whose monitor tracks the input, and says so once, not as a warning', () => {
-    const { client, control, log } = setup({ monitors: { hallway: { track_input: true } } })
+    const { client, control, log } = setup({ monitors: { hallway: { track_input: true, power: false } } })
     client().up()
 
     client().message(INPUT, 'other', true)
@@ -1030,7 +1031,7 @@ describe('showing the wall', () => {
   })
 
   it('still takes pi/screen/input for a monitor that does not track the input', () => {
-    const { client, control } = setup({ monitors: { hallway: { track_input: false } } })
+    const { client, control } = setup({ monitors: { hallway: { track_input: false, power: false } } })
     client().up()
 
     client().message(INPUT, 'other', true)
@@ -1971,11 +1972,11 @@ describe('errors', () => {
 
     expect(() => client().emit('error', new Error('connect ECONNREFUSED 127.0.0.1:1883'))).not.toThrow()
 
-    expect(bridge.status()[0]).toEqual({ displayId: 'hallway', state: 'connecting', lastError: 'connect ECONNREFUSED 127.0.0.1:1883' })
+    expect(bridge.status()[0]).toEqual({ displayId: 'hallway', state: 'connecting', lastError: 'connect ECONNREFUSED 127.0.0.1:1883', screenBackend: null })
     client().down()
     expect(bridge.status()[0]).toMatchObject({ state: 'disconnected', lastError: 'connect ECONNREFUSED 127.0.0.1:1883' })
     client().up()
-    expect(bridge.status()[0]).toEqual({ displayId: 'hallway', state: 'connected', lastError: null })
+    expect(bridge.status()[0]).toEqual({ displayId: 'hallway', state: 'connected', lastError: null, screenBackend: null })
   })
 
   it('names an error that has no message by its code', () => {
@@ -2028,7 +2029,7 @@ describe('errors', () => {
     })
     bridges.push(bridge)
 
-    expect(bridge.status()).toEqual([{ displayId: 'hallway', state: 'disconnected', lastError: 'bad url' }])
+    expect(bridge.status()).toEqual([{ displayId: 'hallway', state: 'disconnected', lastError: 'bad url', screenBackend: null }])
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not start the connection: bad url')
   })
 })
@@ -2165,6 +2166,7 @@ describe('schedules', () => {
       'wallcal/hallway/schedule/mornings/state',
       'wallcal/hallway/schedule/daytime-photos/state',
       'wallcal/hallway/pi/screen/set',
+      'wallcal/hallway/pi/screen/route',
       'wallcal/hallway/layout/state',
       'wallcal/hallway/monitor_input/state',
     ])
@@ -2427,5 +2429,65 @@ describe('custom layouts', () => {
     client().clear()
     bus.emit('layouts.updated', { layouts: [] })
     expect(client().published).toEqual([])
+  })
+})
+
+describe('the screen route and back end', () => {
+  const ROUTE = `wallcal/hallway/${PI_SCREEN_ROUTE_TOPIC}`
+  const BACKEND = `wallcal/hallway/${PI_SCREEN_BACKEND_TOPIC}`
+
+  it('publishes pi/screen/route retained as agent for a display without a monitor block, or one without power', () => {
+    const plain = setup()
+    plain.client().up()
+    const noPower = setup({ monitors: { hallway: { track_input: true, power: false } } })
+    noPower.client().up()
+
+    for (const { client } of [plain, noPower]) {
+      expect(client().published.filter(message => message.topic === ROUTE)).toEqual([{ topic: ROUTE, payload: 'agent', qos: 1, retain: true }])
+    }
+  })
+
+  it('publishes pi/screen/route as homeassistant when the monitor has power, on every connect', () => {
+    const { client } = setup({ monitors: { hallway: { track_input: true, power: true } } })
+
+    client().up()
+    client().up()
+
+    expect(client().payloadsOn(ROUTE)).toEqual(['homeassistant', 'homeassistant'])
+  })
+
+  it('keeps the back end the agent says, and shows it in the status', () => {
+    const { bridge, client } = setup()
+    client().up()
+    expect(bridge.status()[0]!.screenBackend).toBeNull()
+
+    client().message(BACKEND, 'cec', true)
+    expect(bridge.status()[0]!.screenBackend).toBe('cec')
+
+    client().message(BACKEND, 'output')
+    expect(bridge.status()[0]!.screenBackend).toBe('output')
+  })
+
+  it('takes an empty message as not known, without a warning', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+    client().message(BACKEND, 'cec', true)
+
+    client().message(BACKEND, '', true)
+
+    expect(bridge.status()[0]!.screenBackend).toBeNull()
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it.each(['CEC', 'hdmi', 'black '])('warns about the payload %j and keeps the last back end', (payload) => {
+    const { bridge, client, log } = setup()
+    client().up()
+    client().message(BACKEND, 'cec', true)
+
+    client().message(BACKEND, payload, true)
+
+    expect(bridge.status()[0]!.screenBackend).toBe('cec')
+    expect(log.warn).toHaveBeenCalledTimes(1)
+    expect(log.warn.mock.calls[0]![0]).toContain('pi/screen/backend: must be black, cec or output')
   })
 })

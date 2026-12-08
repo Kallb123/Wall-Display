@@ -7,6 +7,7 @@ import type { Db } from '../db/client'
 import { syncStatus } from '../db/schema'
 import type { MqttBridgeStatus } from '../mqtt/client'
 import { brokerName } from '../mqtt/client'
+import type { MonitorStatus } from '../monitor/service'
 import { photoFeedsOf } from '../photos/feeds'
 import type { PhotoService } from '../photos/service'
 import { recentFallbacks } from '../sources/fallbacks'
@@ -57,16 +58,18 @@ export function calendarStatuses({ db, config, now, canSync }: CalendarStatusArg
 }
 
 export interface DisplayStatusArgs {
-  displays: readonly Pick<DisplayConfig, 'id' | 'name' | 'theme' | 'style' | 'styles'>[]
+  displays: readonly Pick<DisplayConfig, 'id' | 'name' | 'theme' | 'style' | 'styles' | 'monitor'>[]
   getState: (displayId: string) => DisplayState
   counts: (displayId: string) => Record<SocketRole, number>
   /** The MQTT bridge's status, or undefined when there is no bridge (no `mqtt` block). */
   mqtt: readonly MqttBridgeStatus[] | undefined
+  /** The monitor service's status, or undefined when no display has a `monitor` block. */
+  monitor?: readonly MonitorStatus[] | undefined
 }
 
 /** One entry per display in the config, in config order. */
-export function displayStatuses({ displays, getState, counts, mqtt }: DisplayStatusArgs): DisplayStatus[] {
-  return displays.map(({ id, name, theme, style, styles }) => {
+export function displayStatuses({ displays, getState, counts, mqtt, monitor }: DisplayStatusArgs): DisplayStatus[] {
+  return displays.map(({ id, name, theme, style, styles, monitor: monitorConfig }) => {
     const link = mqtt?.find(candidate => candidate.displayId === id)
     const mqttState: MqttLinkState = link?.state ?? 'off'
     return {
@@ -79,6 +82,17 @@ export function displayStatuses({ displays, getState, counts, mqtt }: DisplaySta
       sockets: counts(id),
       mqtt: mqttState,
       mqtt_error: link?.lastError ?? null,
+      // Fields chosen by name: the entity id is not a secret, and the error is the monitor service's own safe text.
+      monitor: monitorConfig
+        ? {
+            entity_id: monitorConfig.entity_id,
+            wall_source: monitorConfig.wall_source,
+            power: monitorConfig.power,
+            track_input: monitorConfig.track_input,
+            last_error: monitor?.find(candidate => candidate.display_id === id)?.last_error ?? null,
+          }
+        : null,
+      pi_screen_backend: link?.screenBackend ?? null,
     }
   })
 }

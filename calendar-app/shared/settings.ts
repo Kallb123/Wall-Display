@@ -71,6 +71,22 @@ export interface DisplayStatus {
   mqtt: MqttLinkState
   /** The MQTT connection's last error, without secrets. Null when connected or off. */
   mqtt_error: string | null
+  /** The display's `monitor` block and how Home Assistant's last try went, or null when the display has none. Never the Home Assistant URL or token. */
+  monitor: DisplayMonitorStatus | null
+  /** The back end the Pi agent says it switches the screen with (`pi/screen/backend`), or null when it has not said or there is no MQTT. */
+  pi_screen_backend: 'black' | 'cec' | 'output' | null
+}
+
+/** A display's monitor, as the settings page shows it. */
+export interface DisplayMonitorStatus {
+  entity_id: string
+  wall_source: string
+  /** Whether the monitor is turned on and off with the wall's screen. */
+  power: boolean
+  /** Whether the monitor's source is read to know what it shows. */
+  track_input: boolean
+  /** Why the last try to reach the monitor failed, or null when it did not. Safe to show. */
+  last_error: string | null
 }
 
 /** `GET /api/settings/connections`: the app's links to MQTT and Home Assistant. */

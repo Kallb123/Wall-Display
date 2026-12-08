@@ -357,8 +357,8 @@ To move to Docker:
 EOF
   local n=3
   if has_files "$(path "$MODELS_DIR")"; then
-    printf "  %s. For the camera's container, copy the person-detection model:\n" "$n"
-    printf '       sudo cp %s/* models/\n' "$MODELS_DIR"
+    printf "  %s. The camera doesn't run in Docker yet. Your person-detection model stays in %s,\n" "$n" "$MODELS_DIR"
+    printf '       to copy into the models/ folder once it does.\n'
     n=$((n + 1))
   fi
   printf '  %s. Start it:\n       docker compose up -d\n' "$n"

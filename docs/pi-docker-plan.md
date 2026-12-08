@@ -49,7 +49,8 @@ pi/
 ```sh
 # Which display this Pi is (an id from the server's displays:) and where the broker is.
 WALLCAL_DISPLAY_ID=hallway
-WALLCAL_MQTT_HOST=homeserver.local
+# An IP address: a name ending in .local (mDNS) doesn't resolve inside a container.
+WALLCAL_MQTT_HOST=192.168.1.10
 WALLCAL_MQTT_PORT=1883
 WALLCAL_MQTT_USERNAME=
 WALLCAL_MQTT_PASSWORD=
@@ -64,6 +65,11 @@ COMPOSE_PROFILES=
 # Image tag for every service: latest follows main; pin a release (1.2.3) to hold still.
 WALLCAL_TAG=latest
 TZ=Europe/London
+
+# Only if the Pi's device numbers differ from these (the kernel hands out the GPIO and CEC ones at boot).
+# `wallcal-agent doctor` tells you if they need changing.
+# WALLCAL_GPIO_MAJOR=254
+# WALLCAL_CEC_MAJOR=239
 ```
 
 `COMPOSE_PROFILES` in `.env` is read by Compose itself, which is what lets a bare `docker compose up -d` start the camera or the server parts on the Pis that want them.
@@ -100,7 +106,7 @@ The agent needs a few device nodes, and which ones depends on what is wired up a
 Compose's `devices:` list fails to start a container when a listed node is missing, so it can't be used for "whatever this Pi has", and it misses a camera or a USB serial adapter that is plugged in later. So:
 
 - `/dev` is bind-mounted **read-only** into the container. A read-only mount still lets a process open a device node for reading and writing. It only stops new nodes being made.
-- **`device_cgroup_rules`** allow only the classes of device the service needs: I²C (major 89), the Pi's UART and USB serial (204, 4, 188 and 166), and for `vision` only video4linux (81). The GPIO chip and CEC majors are assigned at boot on some kernels. D.2 measures them on a Pi 4 and a Pi 5, on Bookworm and Trixie, and puts the stable ones in the Compose file. Any that move go in `.env` (`WALLCAL_GPIO_MAJOR`, `WALLCAL_CEC_MAJOR`) with the measured defaults, and `wallcal-agent doctor` prints the right line (§4.4).
+- **`device_cgroup_rules`** allow only the classes of device the service needs: I²C (major 89), the Pi's UART and USB serial (204, 188 and 166, and only minors 64 and 65 of major 4, which are `ttyS0` and `ttyS1`, because the rest of major 4 is the virtual consoles), and for `vision` only video4linux (81). The GPIO chip and CEC majors are assigned at boot on some kernels. D.2 measures them on a Pi 4 and a Pi 5, on Bookworm and Trixie, and puts the stable ones in the Compose file. Any that move go in `.env` (`WALLCAL_GPIO_MAJOR`, `WALLCAL_CEC_MAJOR`) with the measured defaults, and `wallcal-agent doctor` prints the right line (§4.4).
 - **Groups.** The device nodes belong to host groups (`gpio`, `i2c`, `dialout`, `video`) whose numbers differ from one install to the next, so they can't be baked into the image. The entrypoint starts as root with only `CAP_SETUID` and `CAP_SETGID`. It looks at the nodes the config uses, collects their group ids, and runs the agent with `setpriv` as uid 10001 with exactly those groups as supplementary groups, every capability cleared (`--inh-caps=-all --bounding-set=-all`), and `no-new-privileges`. A node that isn't there is skipped, and the agent reports it in its usual way ("will keep trying"), so a sensor plugged in later still works.
 
 Everything else is locked down: `read_only: true` for the root filesystem, a `tmpfs` for `/tmp`, `cap_drop: [ALL]` apart from the two above, `security_opt: [no-new-privileges:true]`, and `init: true` so signals reach the agent and `docker compose stop` is a clean stop (the agent publishes `offline` itself, as it does under systemd).
@@ -122,7 +128,7 @@ The agent and `vision` share a named volume mounted at `/run/wallcal-agent` in b
 
 ### 4.3 Screen power: the `output` back end
 
-`output` runs `wlopm` against the kiosk's Wayland compositor, whose socket is in the kiosk user's `/run/user/<uid>`. The container gets that folder bind-mounted read-only (`WALLCAL_KIOSK_RUNTIME_DIR`, default `/run/user/1000`). Today the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives the `wallcal-agent` user access to the folder and the socket with `setfacl`. The container's user doesn't exist on the host, so the launcher also grants the same access to **uid 10001** (`WALLCAL_KIOSK_AGENT_UID`, default 10001; `setfacl` takes a number). This is the one kiosk change, and `kiosk/test` covers it. The casting track (PR C.2, [casting-plan.md](casting-plan.md) §5.4) later turns the single uid into a list, `WALLCAL_KIOSK_SHARE_UIDS`, so the AirPlay receivers can reach the kiosk's Wayland and PipeWire sockets too, each only the ones it needs.
+`output` runs `wlopm` against the kiosk's Wayland compositor, whose socket is in the kiosk user's `/run/user/<uid>`. The container gets the host's `/run/user` bind-mounted read-only with `rslave` propagation, so the kiosk user's `/run/user/1000` (a tmpfs made at login, maybe after the container starts) shows up, and the default `screen.output.wayland_display` of `/run/user/1000/wayland-0` works unchanged. Today the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives the `wallcal-agent` user access to the folder and the socket with `setfacl`. The container's user doesn't exist on the host, so the launcher also grants the same access to **uid 10001** (`WALLCAL_KIOSK_AGENT_UID`, default 10001; `setfacl` takes a number). This is the one kiosk change, and `kiosk/test` covers it. The casting track (PR C.2, [casting-plan.md](casting-plan.md) §5.4) later turns the single uid into a list, `WALLCAL_KIOSK_SHARE_UIDS`, so the AirPlay receivers can reach the kiosk's Wayland and PipeWire sockets too, each only the ones it needs.
 
 ### 4.4 `wallcal-agent doctor`
 

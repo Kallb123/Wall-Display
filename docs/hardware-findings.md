@@ -1,0 +1,43 @@
+# Hardware findings
+
+What was measured and checked by hand on real Raspberry Pis, so the code and the docs can say what is true. Nothing here is a result until a cell is filled in. The probes in [`tools/hw-probe`](../tools/hw-probe/README.md) add their own findings to a report like this one.
+
+## D.2: the Pi Compose stack
+
+The [Pi in Docker plan](pi-docker-plan.md) puts the agent in a container that sees the host's `/dev` and may open only some kinds of node. These checks say whether the numbers in `pi/docker-compose.yml` are right and whether the agent works in the container as it does under systemd. Do them on a Pi 4 and a Pi 5, each with Raspberry Pi OS Bookworm and Trixie.
+
+### Device majors
+
+Run `ls -l /dev/gpiochip* /dev/cec* /dev/ttyAMA* /dev/ttyS* /dev/i2c-* /dev/ttyUSB* /dev/ttyACM*` and write down the major (the first number before the date). The Compose file's rules are `c 89:*` (I²C), `c 204:*` (`ttyAMA`), `c 4:64` and `c 4:65` (`ttyS0` and `ttyS1`), `c 188:*` (`ttyUSB`), `c 166:*` (`ttyACM`), and the two dynamic ones below. Also check that `wallcal-agent doctor` agrees with the table.
+
+The defaults, 254 for `/dev/gpiochip*` and 239 for `/dev/cec*`, are **not yet measured**. They are guesses: the GPIO chip's major is usually the first of the dynamic ones, 254, and the CEC one is whatever is left over after the other drivers have taken theirs.
+
+| | Pi 4, Bookworm | Pi 4, Trixie | Pi 5, Bookworm | Pi 5, Trixie |
+|---|---|---|---|---|
+| `/dev/gpiochip*` major (default 254, not measured) | not yet measured | not yet measured | not yet measured | not yet measured |
+| `/dev/gpiochip*` that the header is on | not yet measured | not yet measured | not yet measured | not yet measured |
+| `/dev/cec*` major (default 239, not measured) | not yet measured | not yet measured | not yet measured | not yet measured |
+| `/dev/ttyAMA*` major (expected 204) | not yet measured | not yet measured | not yet measured | not yet measured |
+| `/dev/ttyS0` and `ttyS1` major and minor (expected 4:64 and 4:65) | not yet measured | not yet measured | not yet measured | not yet measured |
+| `/dev/i2c-1` major (expected 89) | not yet measured | not yet measured | not yet measured | not yet measured |
+| Do the majors change between boots? | not yet measured | not yet measured | not yet measured | not yet measured |
+
+If a major differs from the default, put the measured one in `pi/docker-compose.yml` (when all four agree) or note it here and in `pi/.env.example`.
+
+### Hardware, in Docker and under systemd
+
+For each, on each Pi and release: does it work in the container as it does under systemd, and does `wallcal-agent doctor` say nothing is wrong?
+
+- [ ] The button on GPIO17: single, double and long presses reach `pi/button`.
+- [ ] An LD2410 on its OUT pin: `pi/presence` follows someone walking up to the wall.
+- [ ] An LD2420 on the UART: the readings arrive, and `docker compose run --rm agent wallcal-agent calibrate ld2420` works with the agent stopped. Note whether the serial console had to be turned off.
+- [ ] A VEML7700 on I²C: `pi/illuminance` follows the room.
+- [ ] The `cec` screen back end: the panel goes into standby and comes back.
+- [ ] The `output` screen back end, with the kiosk running: `wlopm` turns the output off and on through the shared Wayland socket.
+- [ ] A USB serial adapter plugged in after the container started is found without a restart.
+- [ ] The kiosk's `/run/user/1000`, made at login after the container started, shows up in the container (the `rslave` mount).
+
+### Choices to check
+
+- [ ] `lgpio` from PyPI (what the image uses) against `python3-lgpio` from Raspberry Pi OS: do the button and the OUT pin behave the same on a Pi 4 and a Pi 5? If the PyPI build falls short, the image adds the Raspberry Pi apt repository instead.
+- [ ] Docker's memory overhead: the Pi's free memory with the agent in Docker and under systemd, and Chromium's frame times, against the numbers from the kiosk probes (H.1).

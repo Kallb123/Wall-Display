@@ -350,7 +350,7 @@ def test_uninstall_prints_the_steps_for_moving_to_docker(tmp_path: Path) -> None
     out = result.stdout
     assert "cp .env.example .env" in out
     assert "sudo install -o root -g 10001 -m 0640 /etc/wallcal-agent/config.yaml config/agent.yaml" in out
-    assert "sudo cp /var/lib/wallcal-agent/models/* models/" in out
+    assert "Your person-detection model stays in /var/lib/wallcal-agent/models" in out
     assert "docker compose up -d" in out
     assert "docker compose cp /var/lib/wallcal-agent/state.json agent:/var/lib/wallcal-agent/" in out
     assert "docker compose restart agent" in out

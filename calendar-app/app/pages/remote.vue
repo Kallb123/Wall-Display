@@ -28,6 +28,8 @@ const scheme = useColourScheme()
 
 const requestedId = [route.query.id].flat()[0] || null
 const settings = ref<DisplaySettings | null>(null)
+/** Every display the server has, for the switcher in the header. */
+const displayList = ref<{ id: string, name: string }[]>([])
 const state = ref<DisplayState | null>(null)
 /** The server answered and has no such display. */
 const unknown = ref(false)
@@ -44,6 +46,7 @@ async function loadSettings() {
     retryTimer = setTimeout(loadSettings, reconnectDelay(attempt++))
     return
   }
+  displayList.value = displays.map(({ id, name }) => ({ id, name }))
   const found = requestedId ? displays.find(display => display.id === requestedId) : displays[0]
   if (found) settings.value = found
   else unknown.value = true
@@ -157,6 +160,11 @@ useHead({
   ],
 })
 
+// Another display is another page load: its state, socket, title, manifest and PIN all follow.
+function switchDisplay(id: string) {
+  void navigateTo(`/remote?id=${encodeURIComponent(id)}`, { external: true })
+}
+
 function setView(next: View) {
   void send({ type: 'set_view', view: next })
 }
@@ -243,7 +251,7 @@ function hideCamera() {
     </p>
 
     <main v-else class="page">
-      <RemoteHeader :name="name" :connection="connection" />
+      <RemoteHeader :name="name" :connection="connection" :displays="displayList" :current-id="displayId" @switch="switchDisplay" />
 
       <RemoteScreenCard :screen-on="screenOn" @toggle="toggleScreen" />
 

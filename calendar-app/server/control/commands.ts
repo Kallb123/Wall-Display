@@ -1,4 +1,4 @@
-import { addMonths, addWeeks, currentMonth, currentWeek, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
+import { addMonths, addWeeks, currentMonth, currentWeek, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
 import type { CameraSummary, Command, DisplayState, MonthKey, View, WeekKey } from '../../shared/display'
 import { layoutShowsPhotos, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
@@ -40,6 +40,34 @@ const MINUTE_MS = 60_000
 
 export function defaultDisplayState(): DisplayState {
   return displayStateSchema.parse({})
+}
+
+/** What a display's config says it starts with (`initial_state`). Every key is optional. */
+export interface InitialStateConfig {
+  view?: Exclude<View, 'custom'> | undefined
+  photo_source?: DisplayState['photo_source'] | undefined
+  auto_presence?: boolean | undefined
+  auto_brightness?: boolean | undefined
+}
+
+/**
+ * The state of a display that has none stored: the default, with whatever the
+ * config's `initial_state` sets laid over it. A starting view that the display
+ * can return to is also the view `toggle_photo` goes back to. Used only for a
+ * display with no stored state; a stored state always wins.
+ */
+export function initialDisplayState(initial?: InitialStateConfig): DisplayState {
+  const base = defaultDisplayState()
+  if (!initial) return base
+  const view = initial.view ?? base.view
+  return {
+    ...base,
+    view,
+    last_calendar_view: (RETURN_VIEWS as readonly View[]).includes(view) ? view as DisplayState['last_calendar_view'] : base.last_calendar_view,
+    photo_source: initial.photo_source ?? base.photo_source,
+    auto_presence: initial.auto_presence ?? base.auto_presence,
+    auto_brightness: initial.auto_brightness ?? base.auto_brightness,
+  }
 }
 
 /** The layout the display's `layout` field names, if it is still in the library. */

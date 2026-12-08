@@ -102,6 +102,58 @@ test.describe('light', () => {
   })
 })
 
+// The header's display name is a switcher while the server has more than one display
+// (the visual config has three: hallway, kitchen and porch).
+test.describe('the display switcher', () => {
+  test('opens a sheet that lists the displays, with this one marked', async ({ page }) => {
+    await openRemote(page)
+
+    await page.getByTestId('display-switcher').click()
+
+    await expect(page.getByTestId('display-choice-hallway')).toHaveAttribute('aria-current', 'true')
+    await expect(page.getByTestId('display-choice-hallway')).toBeFocused()
+    await expect(page).toHaveScreenshot('switcher.png')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('display-sheet')).toHaveCount(0)
+  })
+
+  test('goes to the display that is picked', async ({ page }) => {
+    await openRemote(page)
+
+    await page.getByTestId('display-switcher').click()
+    await page.getByTestId('display-choice-kitchen').click()
+
+    await expect(page).toHaveURL(/\/remote\?id=kitchen$/)
+    await expect(page.getByTestId('display-name')).toHaveText('Kitchen')
+  })
+
+  test('has tap targets of at least 44 pixels', async ({ page }) => {
+    await openRemote(page)
+
+    const box = (await page.getByTestId('display-switcher').boundingBox())!
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    await page.getByTestId('display-switcher').click()
+    for (const testid of ['display-close', 'display-choice-hallway', 'display-choice-porch']) {
+      const target = (await page.getByTestId(testid).boundingBox())!
+      expect(target.height, testid).toBeGreaterThanOrEqual(44)
+      expect(target.width, testid).toBeGreaterThanOrEqual(44)
+    }
+  })
+
+  test.describe('dark', () => {
+    test.use({ colorScheme: 'dark' })
+
+    test('opens a sheet that lists the displays, with this one marked', async ({ page }) => {
+      await openRemote(page)
+
+      await page.getByTestId('display-switcher').click()
+
+      await expect(page.getByTestId('display-choice-hallway')).toHaveAttribute('aria-current', 'true')
+      await expect(page).toHaveScreenshot('switcher-dark.png')
+    })
+  })
+})
+
 test.describe('dark', () => {
   test.use({ colorScheme: 'dark' })
 

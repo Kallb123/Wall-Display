@@ -48,6 +48,44 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('initial_state', () => {
+  const withInitial = (handle: ReturnType<typeof migratedMemoryDb>) => {
+    const control = createDisplayControl({
+      db: handle.db,
+      displays: [
+        { ...DISPLAYS[0], initial_state: { view: 'agenda', auto_presence: false } },
+        DISPLAYS[1],
+      ],
+      timeZone: 'Europe/London',
+      bus: createEventBus(),
+      refresh: () => Promise.resolve([]),
+    })
+    controls.push(control)
+    return control
+  }
+
+  it('starts a display with no stored state from its initial_state, and leaves the others on the default', () => {
+    const control = withInitial(migratedMemoryDb())
+
+    expect(control.getState('hallway')).toMatchObject({ view: 'agenda', last_calendar_view: 'agenda', auto_presence: false, auto_brightness: true })
+    expect(control.getState('kitchen')).toMatchObject({ view: 'month', auto_presence: true })
+  })
+
+  it('ignores it for a display that has a stored state', () => {
+    const handle = migratedMemoryDb()
+    saveDisplayState(handle.db, 'hallway', { ...defaultDisplayState(), view: 'week', auto_presence: true })
+
+    expect(withInitial(handle).getState('hallway')).toMatchObject({ view: 'week', auto_presence: true })
+  })
+
+  it('stores what a command changes, so the initial_state is not used again', () => {
+    const handle = migratedMemoryDb()
+    withInitial(handle).applyCommand('hallway', { type: 'set_view', view: 'week' })
+
+    expect(withInitial(handle).getState('hallway')).toMatchObject({ view: 'week', auto_presence: false })
+  })
+})
+
 describe('next_view', () => {
   it('skips the week and photo view until a photo source is set up', () => {
     const { handle, bus } = setup()

@@ -114,6 +114,8 @@ All three photo places use the same photo component, so this is one change:
 - **Settings Photos tab:** for each feed and pool, how many photos, animations and videos it has; the transcoding queue (how many waiting, the one in progress); the unplayable items, each with its reason; and the cache size, split by kind.
 - **Pool editor:** an Immich album source gets Include videos, Live Photos (Still or Moving) and Animations switches, stored in the pool's `sources` JSON. No migration is needed for that.
 - **Setup tab** (read-only): the `photos.video` block.
+
+Built in PR 4.9. The history route adds `kind` and `duration_ms` only with `?media=1`, for the same reason as `GET /api/photos/next`. A pool's album switches are stored only where they differ from `photos.immich`, so an album left as the config has it follows the block, and its provider id (a hash of what it asks for) is the one it had before.
 - Nothing changes on the remote's Photo frame tile or in Home Assistant: Next photo already does the right thing.
 
 ---

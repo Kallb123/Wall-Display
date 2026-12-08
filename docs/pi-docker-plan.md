@@ -25,6 +25,7 @@ This plan adds the **Pi in Docker track** (PRs D.1 to D.5) to the [implementatio
 | `wallcal-vision` (the camera's motion and person detection) | **Yes**, service `vision`, profile `camera` | The same, plus the camera. A container with no network is a natural fit for its sandbox. |
 | `wallcal-agent calibrate`, `replay` and `--record-presence` | **Yes**, run through the `agent` service (`docker compose run`) | They are parts of the agent. |
 | The calendar app and Mosquitto, for a Pi that is its own server | **Yes**, profile `server` | The same images as on a home server (the app is already published for arm64). |
+| AirPlay receivers: UxPlay (the screen) and Shairport Sync (an AirPlay 2 speaker) | **Yes**, services `airplay` and `airplay-speaker`, profiles of the same names | On the host network, with the kiosk's Wayland and PipeWire sockets. Optional. The design is in [casting-plan.md](casting-plan.md) (PRs C.2 to C.6). |
 | The kiosk (labwc and Chromium) | **No** | It needs the console's auto-login, the GPU, DRM and a real Wayland session on the Pi's own screen. Running it in a container would be fragile and gain nothing. `kiosk/setup.sh` stays as it is, apart from one small change (§4.3). |
 | `hw-probe` | **No** | One-off, interactive checks of bare hardware and of Chromium's own rendering, made before anything else is installed. They stay a plain Python tool. |
 
@@ -57,7 +58,8 @@ WALLCAL_SENSORS=
 # black (default) | cec | output. See "Screen power" in pi-agent/README.md.
 WALLCAL_SCREEN_BACKEND=black
 
-# What to run on this Pi. Add camera for the webcam, server to run the app and Mosquitto here too.
+# What to run on this Pi. Add camera for the webcam, server to run the app and Mosquitto here too,
+# airplay to mirror to the wall from an iPhone and airplay-speaker for an AirPlay 2 speaker (casting-plan.md).
 COMPOSE_PROFILES=
 # Image tag for every service: latest follows main; pin a release (1.2.3) to hold still.
 WALLCAL_TAG=latest
@@ -120,7 +122,7 @@ The agent and `vision` share a named volume mounted at `/run/wallcal-agent` in b
 
 ### 4.3 Screen power: the `output` back end
 
-`output` runs `wlopm` against the kiosk's Wayland compositor, whose socket is in the kiosk user's `/run/user/<uid>`. The container gets that folder bind-mounted read-only (`WALLCAL_KIOSK_RUNTIME_DIR`, default `/run/user/1000`). Today the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives the `wallcal-agent` user access to the folder and the socket with `setfacl`. The container's user doesn't exist on the host, so the launcher also grants the same access to **uid 10001** (`WALLCAL_KIOSK_AGENT_UID`, default 10001; `setfacl` takes a number). This is the one kiosk change, and `kiosk/test` covers it.
+`output` runs `wlopm` against the kiosk's Wayland compositor, whose socket is in the kiosk user's `/run/user/<uid>`. The container gets that folder bind-mounted read-only (`WALLCAL_KIOSK_RUNTIME_DIR`, default `/run/user/1000`). Today the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives the `wallcal-agent` user access to the folder and the socket with `setfacl`. The container's user doesn't exist on the host, so the launcher also grants the same access to **uid 10001** (`WALLCAL_KIOSK_AGENT_UID`, default 10001; `setfacl` takes a number). This is the one kiosk change, and `kiosk/test` covers it. The casting track (PR C.2, [casting-plan.md](casting-plan.md) §5.4) later turns the single uid into a list, `WALLCAL_KIOSK_SHARE_UIDS`, so the AirPlay receivers can reach the kiosk's Wayland and PipeWire sockets too, each only the ones it needs.
 
 ### 4.4 `wallcal-agent doctor`
 

@@ -18,6 +18,7 @@ import {
   fullDateTime,
   homeAssistantChip,
   lastSyncLabel,
+  mediaCountsLabel,
   listNames,
   mqttChip,
   mqttLinkChip,
@@ -26,6 +27,7 @@ import {
   photoSourceLabel,
   providerChip,
   providerDetail,
+  transcodingLabel,
   pollLabel,
   relativeTime,
   remotesChip,
@@ -325,6 +327,26 @@ describe('cachePercent', () => {
   it('stays within the bar when the cache is over its cap, and a cap of nothing is full', () => {
     expect(cachePercent(250, 100)).toBe(100)
     expect(cachePercent(5, 0)).toBe(100)
+  })
+})
+
+describe('mediaCountsLabel', () => {
+  it('splits by kind and leaves out the kinds with none', () => {
+    expect(mediaCountsLabel({ photo: 1240, animation: 3, video: 12 })).toBe('1,240 photos, 3 animations, 12 videos')
+    expect(mediaCountsLabel({ photo: 1, animation: 0, video: 1 })).toBe('1 photo, 1 video')
+    expect(mediaCountsLabel({ photo: 0, animation: 2, video: 0 })).toBe('2 animations')
+    expect(mediaCountsLabel({ photo: 0, animation: 0, video: 0 })).toBe('0 photos')
+  })
+})
+
+describe('transcodingLabel', () => {
+  const current = { id: 'immich:a', kind: 'video' as const, name: 'IMG_1.mov', feed: 'immich', feed_name: 'Immich' }
+
+  it('says what is being made and how many are waiting', () => {
+    expect(transcodingLabel({ available: true, waiting: 0, current: null })).toBe('Nothing waiting')
+    expect(transcodingLabel({ available: true, waiting: 2, current: null })).toBe('2 waiting')
+    expect(transcodingLabel({ available: true, waiting: 0, current })).toBe('Making a clip of IMG_1.mov (Immich)')
+    expect(transcodingLabel({ available: true, waiting: 1200, current })).toBe('Making a clip of IMG_1.mov (Immich) · 1,200 waiting')
   })
 })
 

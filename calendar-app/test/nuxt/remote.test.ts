@@ -374,6 +374,42 @@ describe('the remote page', () => {
       expect(entries(wrapper)[0]!.find('img').exists()).toBe(false)
     })
 
+    it('asks for the kind and length, and marks a video and an animation on their thumbnails', async () => {
+      photoSources = ['immich']
+      history = [
+        entryAt(0, { kind: 'video', duration_ms: 65_000, image_url: '/photos/cache/v.webp' }),
+        entryAt(1, { kind: 'animation', image_url: '/photos/cache/a.webp' }),
+        entryAt(2, { kind: 'photo' }),
+      ]
+      const { wrapper } = await mountRemote({ view: 'photo' })
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/displays/hallway/photo-history', { query: { limit: 50, media: 1 } })
+      const marks = entries(wrapper).map(entry => entry.find('[data-testid="photo-history-mark"]'))
+      expect(marks[0]!.attributes('data-kind')).toBe('video')
+      expect(marks[0]!.text()).toBe('1:05')
+      expect(marks[1]!.attributes('data-kind')).toBe('animation')
+      expect(marks[1]!.text()).not.toMatch(/\d/)
+      expect(marks[2]!.exists()).toBe(false)
+      expect(entries(wrapper)[0]!.text()).toContain('Video from Immich')
+      expect(entries(wrapper)[1]!.text()).toContain('Animation from Immich')
+    })
+
+    it('adds the kind and the length to a clip\'s details, and nothing to a photo\'s', async () => {
+      photoSources = ['immich']
+      history = [entryAt(0, { kind: 'video', duration_ms: 42_000 }), entryAt(1, { kind: 'photo' })]
+      const { wrapper } = await mountRemote({ view: 'photo' })
+
+      await entries(wrapper)[0]!.find('button').trigger('click')
+      const rows = wrapper.find('[data-testid="photo-history-details"]').findAll('.detail').map(row => [row.find('dt').text(), row.find('dd').text()])
+      expect(rows).toContainEqual(['Kind', 'Video'])
+      expect(rows).toContainEqual(['Length', '0:42'])
+
+      await entries(wrapper)[1]!.find('button').trigger('click')
+      const photoLabels = wrapper.find('[data-testid="photo-history-details"]').findAll('dt').map(label => label.text())
+      expect(photoLabels).not.toContain('Kind')
+      expect(photoLabels).not.toContain('Length')
+    })
+
     it('does not say "On the wall" when the wall is on a view without photos', async () => {
       photoSources = ['immich']
       history = [entryAt(1, { ended_at: null })]

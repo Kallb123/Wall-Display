@@ -16,7 +16,8 @@ test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 })
 // The photo history the server would answer (architecture §7.5), on the frozen
 // Wednesday 28 October, 09:41 in London: the photo on the wall now, an Immich
 // photo with everything Immich knows, an Unsplash one with its photographer, a
-// folder photo with little but its path, and a few older ones for "Show more".
+// folder photo with little but its path, a video and an animation with their
+// marks, and a few older ones for "Show more".
 // The pictures are the little drawings /api/visual-history/*.svg, answered below.
 const at = (time: string, day = '2026-10-28') => `${day}T${time}:00Z`
 const entry = (id: number, changes: Partial<PhotoHistoryEntry>, details: PhotoHistoryEntry['details'] = {}): PhotoHistoryEntry => ({
@@ -54,8 +55,8 @@ const historyEntries: PhotoHistoryEntry[] = [
     source_url: 'https://unsplash.com/photos/abc?utm_source=wall_display',
   }),
   entry(7, { provider: 'local', feed: 'local', image_url: null, shown_at: at('09:29'), ended_at: at('09:34'), taken_at: at('11:02', '2024-12-25') }, { file_name: 'christmas/IMG_9041.jpg' }),
-  entry(6, { shown_at: at('09:24'), ended_at: at('09:29') }, { location: 'Edinburgh, Scotland' }),
-  entry(5, { shown_at: at('09:19'), ended_at: at('09:24') }, { description: 'Isla\'s birthday' }),
+  entry(6, { shown_at: at('09:24'), ended_at: at('09:29'), kind: 'video', duration_ms: 42_000 }, { location: 'Edinburgh, Scotland' }),
+  entry(5, { shown_at: at('09:19'), ended_at: at('09:24'), kind: 'animation', duration_ms: null }, { description: 'Isla\'s birthday' }),
   entry(4, { shown_at: at('23:55', '2026-10-27'), ended_at: at('00:01') }, { description: 'Bonfire night rehearsal' }),
   entry(3, { shown_at: at('22:10', '2026-10-27'), ended_at: at('22:15', '2026-10-27') }, { description: 'The garden in autumn' }),
 ]

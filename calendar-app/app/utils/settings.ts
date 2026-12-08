@@ -1,6 +1,7 @@
 import type { CameraKind, Command, PhotoSource, ScreenState, View } from '../../shared/display'
-import type { CalendarStatus, ConnectionsStatus, DisplayMonitorStatus, DisplayStatus, FallbackEvent, ImmichMode, MqttLinkState, PhotoProviderSettings, SetupButtonAction, SetupTriggerWhen, SetupWeekday } from '../../shared/settings'
+import type { CalendarStatus, PhotoTranscodingStatus, ConnectionsStatus, DisplayMonitorStatus, DisplayStatus, FallbackEvent, ImmichMode, MqttLinkState, PhotoProviderSettings, SetupButtonAction, SetupTriggerWhen, SetupWeekday } from '../../shared/settings'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
+import type { MediaCounts } from '../../shared/photos'
 import { addDays, todayIn } from '../../shared/dates'
 import { monthLabel } from './remote'
 
@@ -244,6 +245,28 @@ export function cachePercent(bytes: number, max: number): number {
 /** `3 photos`, `1 photo`, `1,240 photos`. */
 export function photoCount(count: number): string {
   return `${count.toLocaleString('en-GB')} ${count === 1 ? 'photo' : 'photos'}`
+}
+
+/**
+ * What a pool holds, by kind: `1,240 photos, 3 animations, 12 videos`. A kind
+ * with none is left out, and a pool with nothing says `0 photos`.
+ */
+export function mediaCountsLabel(kinds: MediaCounts): string {
+  const parts = [
+    { count: kinds.photo, one: 'photo', many: 'photos' },
+    { count: kinds.animation, one: 'animation', many: 'animations' },
+    { count: kinds.video, one: 'video', many: 'videos' },
+  ]
+    .filter(part => part.count > 0)
+    .map(part => `${part.count.toLocaleString('en-GB')} ${part.count === 1 ? part.one : part.many}`)
+  return parts.length > 0 ? parts.join(', ') : photoCount(0)
+}
+
+/** The clip queue in a line: "Nothing waiting", or "Making a clip of IMG_1.mov (Immich) · 3 waiting". */
+export function transcodingLabel(status: PhotoTranscodingStatus): string {
+  const waiting = status.waiting > 0 ? `${status.waiting.toLocaleString('en-GB')} waiting` : null
+  const current = status.current ? `Making a clip of ${status.current.name} (${status.current.feed_name})` : null
+  return [current, waiting].filter(Boolean).join(' · ') || 'Nothing waiting'
 }
 
 const IMMICH_MODE_LABELS: Record<ImmichMode, string> = {

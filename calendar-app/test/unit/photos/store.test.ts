@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cachedRenditions, clearCached, getAsset, getRendition, listPool, listUnplayable, loadPlaylist, markShown, markUnplayable, recordCached, savePlaylist, syncListing } from '../../../server/photos/store'
+import { cacheBytesByKind, cachedRenditions, countKinds, clearCached, getAsset, getRendition, listPool, listUnplayable, loadPlaylist, markShown, markUnplayable, mediaItemName, recordCached, savePlaylist, syncListing } from '../../../server/photos/store'
 import { migratedMemoryDb } from '../db/helpers'
 
 const NOW = new Date('2026-10-28T12:00:00Z')
@@ -248,5 +248,41 @@ describe('playlists', () => {
 
     db.$client.prepare(`update photo_playlists set "order" = '["a", 7, "b"]', position = 9`).run()
     expect(loadPlaylist(db, 'hallway', 'local')).toEqual({ order: ['a', 'b'], position: 2 })
+  })
+})
+
+describe('countKinds', () => {
+  it('counts each kind, with zero for one that is not there', () => {
+    expect(countKinds([])).toEqual({ photo: 0, animation: 0, video: 0 })
+    expect(countKinds([{ kind: 'photo' }, { kind: 'video' }, { kind: 'photo' }, { kind: 'animation' }])).toEqual({ photo: 2, animation: 1, video: 1 })
+  })
+})
+
+describe('cacheBytesByKind', () => {
+  it('counts a file once, under the kind of its asset, and a video\'s poster and clip both as video', () => {
+    const { db } = migratedMemoryDb()
+    syncListing(db, 'local', [{ providerAssetId: 'a.jpg' }, { providerAssetId: 'b.jpg' }, { providerAssetId: 'v.mp4', kind: 'video' }, { providerAssetId: 'g.gif', kind: 'animation' }], NOW)
+    recordCached(db, 'local:a.jpg', 'landscape', record('same.webp', 10), NOW)
+    // Two photos that render to the same bytes are one file.
+    recordCached(db, 'local:b.jpg', 'landscape', record('same.webp', 10), NOW)
+    recordCached(db, 'local:a.jpg', 'portrait', record('a-portrait.webp', 7), NOW)
+    recordCached(db, 'local:v.mp4', 'landscape', record('poster.webp', 20), NOW)
+    recordCached(db, 'local:v.mp4', 'video', record('clip.mp4', 300), NOW)
+    recordCached(db, 'local:g.gif', 'video', record('loop.mp4', 40), NOW)
+
+    expect(cacheBytesByKind(db)).toEqual({ photo: 17, animation: 40, video: 320 })
+  })
+
+  it('is zero for an empty cache', () => {
+    expect(cacheBytesByKind(migratedMemoryDb().db)).toEqual({ photo: 0, animation: 0, video: 0 })
+  })
+})
+
+describe('mediaItemName', () => {
+  it('is the last part of the file name, else the description, else the last part of the id, and never a folder', () => {
+    expect(mediaItemName({ details: { file_name: 'trip/2024/beach.mp4', description: 'A beach' }, providerAssetId: 'abc' })).toBe('beach.mp4')
+    expect(mediaItemName({ details: { description: 'A beach' }, providerAssetId: 'abc' })).toBe('A beach')
+    expect(mediaItemName({ details: null, providerAssetId: 'trip/2024/beach.mp4' })).toBe('beach.mp4')
+    expect(mediaItemName({ details: { file_name: ' ', description: '' }, providerAssetId: 'uuid-1234' })).toBe('uuid-1234')
   })
 })

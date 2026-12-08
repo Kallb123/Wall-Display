@@ -6,8 +6,10 @@ import { PHOTO_SOURCES } from '../../shared/display'
 import { photoDetailsSchema } from '../../shared/photoHistory'
 import type { PhotoHistoryEntry } from '../../shared/photoHistory'
 import { coversBox, PHOTO_SOURCE_NAMES, photoUrl } from '../../shared/photos'
-import type { CacheRendition, MediaKind, PhotoBox, PhotoInfo, PhotoRendition, StageRendition } from '../../shared/photos'
+import type { CacheRendition, MediaCounts, MediaKind, PhotoBox, PhotoInfo, PhotoRendition, StageRendition } from '../../shared/photos'
 import type { Db } from '../db/client'
+import { MAX_UNPLAYABLE_LISTED } from '../../shared/settings'
+import type { PhotoMediaItem, PhotoTranscodingStatus, PhotoUnplayableItem } from '../../shared/settings'
 import type { PhotoVideoConfig } from '../config/schema'
 import type { PhotoAssetRow, PhotoOrientation } from '../db/schema'
 import { createPhotoCache } from './cache'
@@ -17,7 +19,7 @@ import type { Random } from './playlist'
 import type { PhotoGroup } from './pools'
 import { PhotoRenderError } from './render'
 import type { RenderedPhoto } from './render'
-import { cachedRenditions, getAsset, getRendition, listPool, loadPlaylist, markShown, markUnplayable, savePlaylist, syncListing } from './store'
+import { cacheBytesByKind, cachedRenditions, countKinds, getAsset, getRendition, listPool, listUnplayable, loadPlaylist, markShown, markUnplayable, mediaItemName, savePlaylist, syncListing } from './store'
 import { createTranscodeQueue, MediaError } from './transcode'
 import type { Transcoder } from './transcode'
 import { PhotoProviderError, safePhotoError } from './types'
@@ -100,10 +102,23 @@ export interface PhotoProviderStatus {
   name: string
   /** Photos in the pool, as last listed. */
   photos: number
+  /** The same, by kind: stills, animations and videos. */
+  kinds: MediaCounts
   /** How many of them are in the cache now, in at least one rendition. */
   cached: number
   last_success_at: string | null
   last_error: string | null
+}
+
+/** What the settings page shows besides the providers: the cache by kind, the transcoding queue and the items that can't be played. */
+export interface PhotoServiceStatus {
+  providers: PhotoProviderStatus[]
+  cache_bytes: number
+  cache_by_kind: MediaCounts
+  transcoding: PhotoTranscodingStatus
+  /** The first `MAX_UNPLAYABLE_LISTED`, by feed name then item name. */
+  unplayable: PhotoUnplayableItem[]
+  unplayable_count: number
 }
 
 export interface PhotoService {
@@ -145,7 +160,7 @@ export interface PhotoService {
    * and the feed's name only while the feed is still set up.
    */
   history: (displayId: string, limit: number) => PhotoHistoryEntry[]
-  status: () => { providers: PhotoProviderStatus[], cache_bytes: number }
+  status: () => PhotoServiceStatus
   /** Resolves when the background preparation of next photos has finished. For tests. */
   idle: () => Promise<void>
 }
@@ -643,6 +658,11 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     return groups.find(group => group.id === feed)?.name ?? null
   }
 
+  /** An item as the settings page names it, under the name of the feed that lists it (the feed's id if that is gone). Holds no URL or key. */
+  function mediaItemOf(row: PhotoAssetRow): PhotoMediaItem {
+    return { id: row.id, kind: row.kind, name: mediaItemName(row), feed: row.provider, feed_name: feedName(row.provider) ?? row.provider }
+  }
+
   /** Starts preparing the photo after this one, in the same rendition and for the same box, so the next request is answered from the cache. */
   function prepare(heldKey: string, id: string | null, rendition: StageRendition, box: PhotoBox | undefined): void {
     if (!id) {
@@ -824,11 +844,18 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
           taken_at: row.takenAt?.toISOString() ?? null,
           credit: row.credit,
           details: details.success ? details.data : {},
+          kind: row.kind,
+          duration_ms: row.durationMs,
         }
       })
     },
 
     status() {
+      const running = queue.current()
+      const transcoding = running === null ? undefined : getAsset(db, running)
+      const unplayable = listUnplayable(db)
+        .map((row): PhotoUnplayableItem => ({ ...mediaItemOf(row), reason: row.unplayable ?? '' }))
+        .sort((a, b) => a.feed_name.localeCompare(b.feed_name) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
       const withFiles = new Set(cachedRenditions(db).map(row => row.assetId))
       return {
         providers: everyProvider().map((provider) => {
@@ -839,12 +866,21 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
             source: provider.source,
             name: provider.name ?? PHOTO_SOURCE_NAMES[provider.source],
             photos: rows.length,
+            kinds: countKinds(rows),
             cached: rows.filter(row => withFiles.has(row.id)).length,
             last_success_at: state.lastSuccessAt?.toISOString() ?? null,
             last_error: state.lastError,
           }
         }),
         cache_bytes: cache.bytes(),
+        cache_by_kind: cacheBytesByKind(db),
+        transcoding: {
+          available: transcoder() !== undefined,
+          waiting: queue.size(),
+          current: transcoding ? mediaItemOf(transcoding) : null,
+        },
+        unplayable: unplayable.slice(0, MAX_UNPLAYABLE_LISTED),
+        unplayable_count: unplayable.length,
       }
     },
 

@@ -115,10 +115,20 @@ const photos: PhotosSettingsStatus = {
   match_orientation: true,
   cache_bytes: 1536 * MB,
   cache_max_bytes: 2048 * MB,
+  cache_by_kind: { photo: 1100 * MB, animation: 36 * MB, video: 400 * MB },
+  transcoding: {
+    available: true,
+    waiting: 2,
+    current: { id: 'immich:5d1e0f6a-3b7c-4e2d-9a18-7c4b2e6f0a93', kind: 'video', name: 'IMG_4127.MOV', feed: 'immich', feed_name: 'Immich' },
+  },
+  unplayable: [
+    { id: 'local:clips/party.webm', kind: 'video', name: 'party.webm', feed: 'local', feed_name: 'Local folder', reason: 'ffmpeg could not read the file' },
+  ],
+  unplayable_count: 1,
   google_ignored: false,
   providers: [
-    { id: 'immich', source: 'immich', name: 'Immich', mode: 'albums', where: 'immich.local:2283', photos: 1240, cached: 312, last_success_at: minutesAgo(7), last_error: null },
-    { id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 0, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there' },
+    { id: 'immich', source: 'immich', name: 'Immich', mode: 'albums', where: 'immich.local:2283', photos: 1240, kinds: { photo: 1180, animation: 12, video: 48 }, cached: 312, last_success_at: minutesAgo(7), last_error: null },
+    { id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there' },
   ],
   feeds: [
     { id: 'immich', name: 'Immich', source: 'immich' },
@@ -181,6 +191,7 @@ const photoPools = {
   configured: true,
   unsplash_available: false,
   immich_available: true,
+  immich_media: { videos: false, live_photos: 'still', animations: true },
   feeds: photos.configured ? photos.feeds : [],
   pools: [{
     id: 'mountains',
@@ -189,9 +200,9 @@ const photoPools = {
     created_at: '2026-10-01T10:00:00.000Z',
     updated_at: '2026-10-01T10:00:00.000Z',
     status: [
-      { photos: 0, cached: 0, last_success_at: null, last_error: null, problem: 'the config has no photos.unsplash block' },
-      { photos: 214, cached: 60, last_success_at: minutesAgo(7), last_error: null, problem: null },
-      { photos: 0, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there', problem: null },
+      { photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 0, last_success_at: null, last_error: null, problem: 'the config has no photos.unsplash block' },
+      { photos: 214, kinds: { photo: 209, animation: 2, video: 3 }, cached: 60, last_success_at: minutesAgo(7), last_error: null, problem: null },
+      { photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there', problem: null },
     ],
     used_by: ['Kitchen'],
   }],

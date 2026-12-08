@@ -50,7 +50,14 @@ function feedFor(source: PhotoPoolSource, photos: Pick<PhotosConfig, 'immich' | 
   const id = poolSourceProviderId(source)
   const name = nameOf(source)
   if (source.kind === 'immich_album') {
-    return photos.immich ? { id, name, source: 'immich', settings: resolveImmich(photos.immich, { mode: 'albums', album_ids: [source.album_id] }) } : null
+    if (!photos.immich) return null
+    // A switch the source leaves out is not passed on, so it follows the `photos.immich` block.
+    const media = {
+      ...(source.videos === undefined ? {} : { videos: source.videos }),
+      ...(source.live_photos === undefined ? {} : { live_photos: source.live_photos }),
+      ...(source.animations === undefined ? {} : { animations: source.animations }),
+    }
+    return { id, name, source: 'immich', settings: resolveImmich(photos.immich, { mode: 'albums', album_ids: [source.album_id], ...media }) }
   }
   if (source.kind === 'feed' || !photos.unsplash) return null
   const asked = source.kind === 'unsplash_search' ? { query: source.query } : source.kind === 'unsplash_collection' ? { collections: [source.collection] } : { topics: [source.topic] }

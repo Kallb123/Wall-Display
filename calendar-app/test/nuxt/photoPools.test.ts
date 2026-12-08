@@ -10,7 +10,7 @@ import type { PhotoPoolWithStatus, PhotoPoolsResponse } from '../../shared/photo
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }))
 mockNuxtImport('$fetch', () => fetchMock)
 
-const status = { photos: 60, cached: 20, last_success_at: '2026-11-14T09:00:00Z', last_error: null, problem: null }
+const status = { photos: 60, kinds: { photo: 60, animation: 0, video: 0 }, cached: 20, last_success_at: '2026-11-14T09:00:00Z', last_error: null, problem: null }
 
 const pool = (changes: Partial<PhotoPoolWithStatus> = {}): PhotoPoolWithStatus => ({
   id: 'mountains',
@@ -18,7 +18,7 @@ const pool = (changes: Partial<PhotoPoolWithStatus> = {}): PhotoPoolWithStatus =
   sources: [{ kind: 'unsplash_search', query: 'mountain lake', orientation: 'landscape' }, { kind: 'feed', feed: 'local' }],
   created_at: '2026-11-01T10:00:00.000Z',
   updated_at: '2026-11-01T10:00:00.000Z',
-  status: [status, { ...status, photos: 8 }],
+  status: [status, { ...status, photos: 8, kinds: { photo: 8, animation: 0, video: 0 } }],
   used_by: [],
   ...changes,
 })
@@ -58,6 +58,7 @@ beforeEach(() => {
     configured: true,
     unsplash_available: true,
     immich_available: true,
+    immich_media: { videos: false, live_photos: 'still', animations: true },
     feeds: [{ id: 'local', name: 'Local folder', source: 'local' }],
     pools: [pool()],
   }
@@ -81,7 +82,15 @@ describe('the pools list', () => {
     expect(sources[0]!.text()).toContain('Unsplash search')
     expect(sources[0]!.text()).toContain('"mountain lake", landscape')
     expect(sources[0]!.text()).toContain('60 photos')
+    expect(sources[1]!.text()).toContain('8 photos')
     expect(sources[1]!.text()).toContain('Local folder')
+  })
+
+  it('splits a source\'s photos by kind', async () => {
+    response.pools = [pool({ status: [{ ...status, photos: 1255, kinds: { photo: 1240, animation: 3, video: 12 } }, status] })]
+    const wrapper = await mountSection()
+
+    expect(wrapper.findAll('[data-testid="pool-source"]')[0]!.text()).toContain('1,240 photos, 3 animations, 12 videos')
   })
 
   it('says a source that cannot run, and the last error of one that can', async () => {
@@ -218,5 +227,77 @@ describe('the editor', () => {
 
     await find(wrapper, 'pool-edit').trigger('click')
     expect(find(wrapper, 'unsplash-note').text()).toContain('30 photos')
+  })
+
+  describe('an Immich album', () => {
+    const album = { kind: 'immich_album' as const, album_id: 'abc-123' }
+
+    async function newAlbum(wrapper: Awaited<ReturnType<typeof mountSection>>) {
+      await find(wrapper, 'new-pool').trigger('click')
+      await find(wrapper, 'pool-name').setValue('Family')
+      await addSourceOf(wrapper, 'immich_album')
+      await find(wrapper, 'source-text').setValue('abc-123')
+    }
+
+    it('shows the switches as the config has them, and saves none that match', async () => {
+      response.pools = []
+      response.immich_media = { videos: true, live_photos: 'motion', animations: false }
+      const wrapper = await mountSection()
+      await newAlbum(wrapper)
+
+      expect((find(wrapper, 'album-videos').element as HTMLInputElement).checked).toBe(true)
+      expect((find(wrapper, 'album-live-photos').element as HTMLSelectElement).value).toBe('motion')
+      expect((find(wrapper, 'album-animations').element as HTMLInputElement).checked).toBe(false)
+      expect(wrapper.text()).toContain('Videos are transcoded on the server and take more disk space.')
+      await find(wrapper, 'pool-editor').trigger('submit')
+      await flushPromises()
+
+      expect(writes()[0]!.body).toEqual({ name: 'Family', sources: [album] })
+    })
+
+    it('saves only the switches that were changed', async () => {
+      response.pools = []
+      const wrapper = await mountSection()
+      await newAlbum(wrapper)
+
+      await find(wrapper, 'album-videos').setValue(true)
+      await find(wrapper, 'album-live-photos').setValue('motion')
+      await find(wrapper, 'pool-editor').trigger('submit')
+      await flushPromises()
+
+      expect(writes()[0]!.body).toEqual({ name: 'Family', sources: [{ ...album, videos: true, live_photos: 'motion' }] })
+    })
+
+    it('starts a saved album from its own switches, else the config\'s', async () => {
+      response.immich_media = { videos: true, live_photos: 'still', animations: true }
+      response.pools = [pool({ sources: [{ ...album, videos: false }], status: [status] })]
+      const wrapper = await mountSection()
+
+      await find(wrapper, 'pool-edit').trigger('click')
+      expect((find(wrapper, 'album-videos').element as HTMLInputElement).checked).toBe(false)
+      expect((find(wrapper, 'album-animations').element as HTMLInputElement).checked).toBe(true)
+      await find(wrapper, 'pool-name').setValue('Peaks')
+      await find(wrapper, 'pool-editor').trigger('submit')
+      await flushPromises()
+
+      // The album's own "no videos" differs from the config's "videos", so it is kept; the rest follow the config.
+      expect(writes()[0]!.body).toEqual({ name: 'Peaks', sources: [{ ...album, videos: false }] })
+    })
+
+    it('falls back to the schema\'s defaults without an Immich block\'s settings', async () => {
+      response.pools = []
+      response.immich_media = null
+      const wrapper = await mountSection()
+      await newAlbum(wrapper)
+
+      expect((find(wrapper, 'album-videos').element as HTMLInputElement).checked).toBe(false)
+      expect((find(wrapper, 'album-live-photos').element as HTMLSelectElement).value).toBe('still')
+      expect((find(wrapper, 'album-animations').element as HTMLInputElement).checked).toBe(true)
+      await find(wrapper, 'album-animations').setValue(false)
+      await find(wrapper, 'pool-editor').trigger('submit')
+      await flushPromises()
+
+      expect(writes()[0]!.body).toEqual({ name: 'Family', sources: [{ ...album, animations: false }] })
+    })
   })
 })

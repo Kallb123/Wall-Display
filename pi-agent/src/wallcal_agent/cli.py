@@ -2,21 +2,27 @@
 
 import argparse
 import logging
+import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from types import FrameType
 
-from . import __version__, calibrate, presence_replay
+from . import __version__, calibrate, devices, health, presence_replay
 from .agent import Agent, default_client_factory
-from .config import DEFAULT_CONFIG_PATH, ConfigError, load_config
+from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, env_keys, load_config
 from .hardware import build_hardware
+from .health import HEARTBEAT_SECONDS, Heartbeat
 from .presence_record import PresenceRecorder
 
 logger = logging.getLogger(__name__)
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+# How often a config that was wrong is read again, when WALLCAL_CONFIG_WAIT is on.
+CONFIG_WAIT_SECONDS = 30
+TRUE_WORDS = ("1", "true", "yes")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -26,13 +32,15 @@ def _parser() -> argparse.ArgumentParser:
         "diagnostics, panel power, the button, the mmWave presence sensor and the ambient light sensor.",
         epilog="Other commands: `wallcal-agent calibrate ld2420 --help` works out the LD2420's thresholds from an "
         "empty room, and `wallcal-agent replay --help` plays a recording made with --record-presence through "
-        "another config.",
+        "another config. `wallcal-agent health` says whether a running agent is well (for a Docker healthcheck), "
+        "and `wallcal-agent devices` lists the device nodes the config uses. Settings can also come from "
+        "WALLCAL_* environment variables: see the README.",
     )
     parser.add_argument(
         "--config",
-        default=str(DEFAULT_CONFIG_PATH),
+        default=os.environ.get("WALLCAL_CONFIG", "").strip() or str(DEFAULT_CONFIG_PATH),
         metavar="PATH",
-        help="the config file (default: %(default)s)",
+        help="the config file (default: $WALLCAL_CONFIG, else %(default)s)",
     )
     parser.add_argument(
         "--fake-hardware",
@@ -43,9 +51,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--record-presence",
         metavar="FILE",
+        default=os.environ.get("WALLCAL_RECORD_PRESENCE", "").strip() or None,
         help="write what every presence input reported and every change of the presence answer to FILE, as JSON lines "
         "(numbers only, no images), to tune the presence settings later with `wallcal-agent replay`. The file is added "
-        "to, never overwritten",
+        "to, never overwritten (default: $WALLCAL_RECORD_PRESENCE)",
     )
     parser.add_argument(
         "--log-level",
@@ -59,23 +68,86 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _wait_for_config(path: str, stop: threading.Event, heartbeat: Heartbeat) -> Config | None:
+    """Reads the config until it is good, for a container that is told to wait (WALLCAL_CONFIG_WAIT).
+
+    A container that exits on a bad config is restarted in a loop that fills the log and hides the one useful line.
+    This reports the problem once, says so in the heartbeat (so `health` can name it) and tries again every
+    CONFIG_WAIT_SECONDS. Returns None if told to stop meanwhile."""
+    last: str | None = None
+    while True:
+        try:
+            config = load_config(path, os.environ)
+        except ConfigError as error:
+            message = str(error)
+            if message != last:
+                logger.error("config %s: %s", path, message)
+                if last is None:
+                    logger.info("The config is read again every %d seconds", CONFIG_WAIT_SECONDS)
+                last = message
+            deadline = time.monotonic() + CONFIG_WAIT_SECONDS
+            while True:
+                heartbeat.beat(health.STATUS_CONFIG_ERROR, detail=message)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if stop.wait(min(HEARTBEAT_SECONDS, remaining)):
+                    return None
+            if stop.is_set():
+                return None
+            continue
+        if last is not None:
+            logger.info("The config is good now")
+        return config
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the agent. Returns 0 after a clean stop, and 2 if the config can't be used.
-    `calibrate ...` and `replay ...` run those commands instead, and return their codes."""
+    `calibrate ...`, `replay ...`, `health ...` and `devices ...` run those commands instead, and return their codes."""
     arguments = sys.argv[1:] if argv is None else list(argv)
     if arguments[:1] == ["calibrate"]:
         return calibrate.main(arguments[1:])
     if arguments[:1] == ["replay"]:
         return presence_replay.main(arguments[1:])
+    if arguments[:1] == ["health"]:
+        return health.main(arguments[1:])
+    if arguments[:1] == ["devices"]:
+        return devices.main(arguments[1:])
     args = _parser().parse_args(arguments)
     # No timestamp: systemd's journal adds its own.
     logging.basicConfig(level=args.log_level, format="%(levelname)s %(name)s: %(message)s")
 
+    stop = threading.Event()
+
+    def request_stop(signum: int, frame: FrameType | None) -> None:
+        logger.info("Stopping (%s)", signal.Signals(signum).name)
+        stop.set()
+
+    # Before the config is read, so that a stop while waiting for a good config ends the wait.
+    previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
-        config = load_config(args.config)
-    except ConfigError as error:
-        print(f"wallcal-agent: config {args.config}: {error}", file=sys.stderr)
-        return 2
+        return _run(args, stop)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _run(args: argparse.Namespace, stop: threading.Event) -> int:
+    heartbeat = Heartbeat(health.heartbeat_path())
+    if os.environ.get("WALLCAL_CONFIG_WAIT", "").strip().lower() in TRUE_WORDS:
+        config = _wait_for_config(args.config, stop, heartbeat)
+        if config is None:
+            return 0
+    else:
+        try:
+            config = load_config(args.config, os.environ)
+        except ConfigError as error:
+            print(f"wallcal-agent: config {args.config}: {error}", file=sys.stderr)
+            return 2
+    from_environment = env_keys(os.environ)
+    if from_environment:
+        # Names only: one of them is the password.
+        logger.info("Settings from the environment: %s", ", ".join(from_environment))
 
     # Opened after the config is known to be good, so that a typo in the config never leaves an empty recording behind,
     # and before the agent starts, so that a path that can't be written is an error now and not a surprise at midnight.
@@ -88,13 +160,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         logger.info("Recording presence to %s", args.record_presence)
 
-    stop = threading.Event()
-
-    def request_stop(signum: int, frame: FrameType | None) -> None:
-        logger.info("Stopping (%s)", signal.Signals(signum).name)
-        stop.set()
-
-    previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         agent = Agent(
             config,
@@ -108,12 +173,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise
     try:
         agent.start()
-        agent.run(stop)
+        agent.run(
+            stop,
+            on_tick=lambda: heartbeat.beat(health.STATUS_OK, mqtt_connected=agent.connected),
+            tick_seconds=HEARTBEAT_SECONDS,
+        )
     finally:
         agent.stop()
         # After the agent has stopped, so that its last record (the end of the segment) is in the file first.
         if recorder is not None:
             recorder.close()
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
     return 0

@@ -8,6 +8,7 @@ import pytest
 
 from wallcal_agent import cli, doctor
 from wallcal_agent.config import (
+    CameraSettings,
     Config,
     Ld2420Config,
     LightConfig,
@@ -19,6 +20,7 @@ from wallcal_agent.config import (
     UartConfig,
 )
 from wallcal_agent.doctor import OK, PROBLEM, Probes, Result, check_device, run_checks
+from wallcal_agent.vision.protocol import CameraPerson
 
 from .conftest import PASSWORD
 
@@ -40,13 +42,20 @@ class FakeMachine:
         self.container = False
         self.opened: list[str] = []
         self.tcp_calls: list[tuple[str, int, float]] = []
+        self.user_groups = [1000, 20]
+        self.group_ids = {"wallcal-vision": 10003}
+        self.unreadable: set[str] = set()
+        self.interfaces = ["lo"]
+        self.modules: dict[str, str] = {}
+        self.unix_connects = 0
+        self.socket_gid = 0
 
     def stat(self, path: str) -> os.stat_result:
         if path in self.nodes:
             major, minor, gid = self.nodes[path]
             mode, rdev = stat.S_IFCHR | 0o660, os.makedev(major, minor)
         elif path in self.sockets:
-            mode, rdev, gid = stat.S_IFSOCK | 0o770, 0, 0
+            mode, rdev, gid = stat.S_IFSOCK | 0o770, 0, self.socket_gid
         elif path in self.files:
             mode, rdev, gid = stat.S_IFREG | 0o644, 0, 0
         else:
@@ -58,7 +67,16 @@ class FakeMachine:
         if path in self.open_errors:
             raise OSError(self.open_errors[path], os.strerror(self.open_errors[path]))
 
+    def access(self, path: str, mode: int) -> bool:
+        return path not in self.unreadable
+
+    def import_module(self, name: str) -> str:
+        if name not in self.modules:
+            raise ModuleNotFoundError(f"No module named '{name}'", name=name)
+        return self.modules[name]
+
     def connect_unix(self, path: str) -> None:
+        self.unix_connects += 1
         if self.unix_error is not None:
             raise OSError(self.unix_error, os.strerror(self.unix_error))
 
@@ -75,8 +93,10 @@ class FakeMachine:
         return Probes(
             environ=environ or {},
             in_container=lambda: self.container,
-            ids=lambda: (1000, 1000, [1000, 20]),
-            group_name=lambda gid: {20: "dialout", 997: "gpio", 998: "i2c"}.get(gid),
+            ids=lambda: (1000, 1000, self.user_groups),
+            group_name=lambda gid: {20: "dialout", 44: "video", 997: "gpio", 998: "i2c", 10003: "wallcal-vision"}.get(
+                gid
+            ),
             glob=lambda pattern: [path for path in self.nodes if path.startswith(pattern.rstrip("*"))],
             realpath=lambda path: self.links.get(path, path),
             stat=self.stat,
@@ -86,6 +106,10 @@ class FakeMachine:
             connect_unix=self.connect_unix,
             which=lambda name: f"/usr/bin/{name}" if name in self.tools else None,
             read_cmdline=lambda: self.cmdline,
+            access=self.access,
+            group_id=self.group_ids.get,
+            net_interfaces=lambda: self.interfaces,
+            import_module=self.import_module,
         )
 
 
@@ -301,15 +325,121 @@ def test_the_cec_backend_checks_cec_client_and_the_nodes(config: Config, machine
     assert one(with_tool, "screen (HDMI CEC)").status == OK
 
 
-def test_camera_and_mqtt_inputs_are_info_lines(config: Config, machine: FakeMachine) -> None:
-    presence = PresenceConfig(
-        inputs=(PresenceInputConfig(id="cam", type="camera"), PresenceInputConfig(id="z2m", type="mqtt"))
-    )
-    results = run_checks(replace(sensors(config, presence=True), presence=presence), machine.probes())
+def camera_config(config: Config, person: CameraPerson | None = None, *, mqtt: bool = False) -> Config:
+    settings = CameraSettings() if person is None else CameraSettings(person=person)
+    inputs = [PresenceInputConfig(id="cam", type="camera", camera=settings)]
+    if mqtt:
+        inputs.append(PresenceInputConfig(id="z2m", type="mqtt"))
+    return replace(sensors(config, presence=True), presence=PresenceConfig(inputs=tuple(inputs)))
 
-    assert [item.status for item in results] == [OK, "info", "info"]
-    assert "vision service" in one(results, "Presence input cam").message
+
+def test_camera_and_mqtt_inputs_are_info_lines(config: Config, machine: FakeMachine) -> None:
+    machine.user_groups.append(10003)
+    machine.files.add(CameraPerson().model)
+    results = run_checks(camera_config(config, mqtt=True), machine.probes())
+
+    assert [item.status for item in results] == [OK, "info", OK, OK, "info"]
+    assert "vision service opens it" in one(results, "Presence input cam").message
     assert "broker" in one(results, "Presence input z2m").message
+
+
+def test_a_camera_input_says_how_to_check_the_camera(config: Config, machine: FakeMachine) -> None:
+    results = run_checks(camera_config(config), machine.probes())
+    assert "camera /dev/video0" in one(results, "Presence input cam").message
+    assert "sudo -u wallcal-vision /opt/wallcal-agent/venv/bin/wallcal-vision doctor" in text(
+        one(results, "Presence input cam")
+    )
+
+    machine.container = True
+    results = run_checks(camera_config(config), machine.probes())
+    assert "docker compose run --rm vision wallcal-vision doctor" in text(one(results, "Presence input cam"))
+
+
+def test_the_socket_group_must_be_one_of_the_users(config: Config, machine: FakeMachine) -> None:
+    not_in = one(run_checks(camera_config(config), machine.probes()), "Vision socket group")
+    assert not_in.status == PROBLEM
+    assert "install.sh --vision" in text(not_in)
+
+    machine.user_groups.append(10003)
+    assert one(run_checks(camera_config(config), machine.probes()), "Vision socket group").status == OK
+
+    machine.group_ids.clear()
+    machine.container = True
+    missing = one(run_checks(camera_config(config), machine.probes()), "Vision socket group")
+    assert missing.status == PROBLEM
+    assert "docker compose pull" in text(missing)
+
+
+def test_the_model_is_checked_only_with_person_detection_on(config: Config, machine: FakeMachine) -> None:
+    machine.files.add(CameraPerson().model)
+    present = one(run_checks(camera_config(config), machine.probes()), "Person model")
+    assert present.status == OK
+    assert "0.0 MB" in present.message
+
+    off = one(run_checks(camera_config(config, CameraPerson(enabled=False)), machine.probes()), "Person model")
+    assert off.status == "info"
+    assert "motion only" in off.message
+
+
+def test_a_missing_model_is_a_problem(config: Config, machine: FakeMachine) -> None:
+    systemd = one(run_checks(camera_config(config), machine.probes()), "Person model")
+    assert systemd.status == PROBLEM
+    assert "Camera section" in text(systemd)
+
+    machine.container = True
+    elsewhere = one(run_checks(camera_config(config), machine.probes()), "Person model")
+    assert "pi/models/person.onnx" in text(elsewhere)
+    assert "see only /models" in text(elsewhere)
+
+    under_models = CameraPerson(model="/models/person.onnx")
+    inside = one(run_checks(camera_config(config, under_models), machine.probes()), "Person model")
+    assert "pi/models/person.onnx" in text(inside)
+    assert "see only" not in text(inside)
+
+
+def test_a_model_this_user_can_t_reach_is_only_information(config: Config, machine: FakeMachine) -> None:
+    def refuse(path: str) -> os.stat_result:
+        raise PermissionError(errno.EACCES, "Permission denied", path)
+
+    probes = replace(machine.probes(), stat=refuse)
+    result = one(run_checks(camera_config(config), probes), "Person model")
+    assert result.status == "info"
+    assert "as its own user" in result.message
+
+
+# --- the camera's device node
+
+
+def test_video_nodes_have_their_own_hints(machine: FakeMachine) -> None:
+    missing = device(machine, "/dev/video0")
+    assert missing.status == PROBLEM
+    assert "Plug the webcam in" in text(missing)
+
+    machine.container = True
+    machine.nodes["/dev/video0"] = (81, 0, 44)
+    machine.open_errors["/dev/video0"] = errno.EPERM
+    refused = device(machine, "/dev/video0")
+    assert "video4linux (major 81)" in text(refused)
+    assert "device_cgroup_rules under vision" in text(refused)
+
+
+@pytest.mark.parametrize(
+    ("container", "expected"),
+    [
+        (True, "Set WALLCAL_VIDEO_GID=44 in pi/.env, then run docker compose up -d."),
+        (False, "sudo usermod -aG video wallcal-vision, then sudo systemctl restart wallcal-vision"),
+    ],
+)
+def test_the_vision_service_gets_its_own_group_hints(machine: FakeMachine, container: bool, expected: str) -> None:
+    machine.container = container
+    machine.nodes["/dev/video0"] = (81, 0, 44)
+    machine.open_errors["/dev/video0"] = errno.EACCES
+
+    result = check_device("Camera", "/dev/video0", machine.probes(), service="vision")
+    assert result.status == PROBLEM
+    assert expected in text(result)
+    assert "wallcal-agent" not in text(result)
+    assert "restart agent" in text(check_device("Camera", "/dev/video0", machine.probes())) or not container
 
 
 # --- the serial console

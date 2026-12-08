@@ -2502,6 +2502,15 @@ def test_a_camera_has_the_default_person_detector_unless_it_says_otherwise() -> 
     assert _camera_item(person=None).camera.person == CameraPerson()
 
 
+def test_a_camera_model_defaults_to_the_models_folder_and_the_config_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WALLCAL_MODELS_DIR", "/models")
+
+    assert _camera_item().camera.person.model == "/models/person.onnx"
+    assert _camera_item(person={}).camera.person.model == "/models/person.onnx"
+    assert _camera_item(person={"model": "/srv/m.onnx"}).camera.person.model == "/srv/m.onnx"
+    assert "such as /models/person.onnx" in _refused(_camera(person={"model": "person.onnx"}))
+
+
 def test_a_camera_reads_every_person_key() -> None:
     item = _camera_item(
         person={

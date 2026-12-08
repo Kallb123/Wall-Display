@@ -42,6 +42,24 @@ For each, on each Pi and release: does it work in the container as it does under
 - [ ] `lgpio` from PyPI (what the image uses) against `python3-lgpio` from Raspberry Pi OS: do the button and the OUT pin behave the same on a Pi 4 and a Pi 5? If the PyPI build falls short, the image adds the Raspberry Pi apt repository instead.
 - [ ] Docker's memory overhead: the Pi's free memory with the agent in Docker and under systemd, and Chromium's frame times, against the numbers from the kiosk probes (H.1).
 
+## D.3: the vision container
+
+The camera runs in its own container with no network, a read-only root and device rules for video4linux only (`pi/docker-compose.yml`, `vision`). These checks say whether it costs what the systemd service costs and works as well. Nothing below is measured yet. Do them with a USB webcam on a Pi 5 with a person model, and on a Pi 4 with motion only (`person.enabled: false`, or no `pi/models/person.onnx`).
+
+- [ ] **CPU and memory:** `docker stats` for the vision container with the camera on, against the numbers [H.4](implementation-plan.md) (`hw-probe camera`) measured for the same webcam, mode and model, and against `systemctl status wallcal-vision` under systemd. The limits are 0.6 of a core and 450 MB: note whether the Pi 5 with a model comes near them.
+- [ ] **A camera plugged in again recovers:** pull the webcam out and put it back. The service picks it up without `docker compose restart vision`, and the agent's `pi/presence/detail` goes back from failed to working.
+- [ ] **The video group:** `getent group video` is 44 on both Pis and both releases, so `WALLCAL_VIDEO_GID` is not needed. If not, note it and the number.
+- [ ] **The majors:** `ls -l /dev/video*` shows major 81 on both.
+- [ ] **Doctor agrees:** `docker compose run --rm vision wallcal-vision doctor` and `docker compose run --rm agent wallcal-agent doctor` say nothing is wrong with the camera running, and say the right thing with the webcam unplugged, with the model missing and with `WALLCAL_VIDEO_GID` wrong.
+- [ ] **Chromium's frame times** with the camera container running, against the kiosk probes (H.1).
+
+| | Pi 4, motion only | Pi 5, person detection |
+|---|---|---|
+| Vision container CPU (mean, peak) | not yet measured | not yet measured |
+| Vision container memory (mean, peak) | not yet measured | not yet measured |
+| The same under systemd (H.4) | not yet measured | not yet measured |
+| Video group number | not yet measured | not yet measured |
+
 ## H.1: the monitor (`hw-probe screen`)
 
 [`hw-probe screen`](../tools/hw-probe/README.md#screen-probe) runs on a Pi with the Samsung M80F connected, and its report is the source for the first table. The CEC rows for casting ([casting plan](casting-plan.md) section 1.5) answer two questions: does the Pi's CEC Active Source bring the wall back after the monitor switched to one of its own apps or a cast, and does the monitor say on the CEC bus that it switched away. The first decides whether the agent's `screen.cec.take_input` (on by default) is useful. The second decides whether the agent can publish `pi/screen/input`, which the contract has but the agent does not send yet.

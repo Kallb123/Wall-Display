@@ -17,7 +17,7 @@ The agent only talks to the broker. It holds no state of its own, and the app wo
 
 ## Run with Docker
 
-The agent is also published as a container image, and the [`pi/`](../pi) folder is a Docker Compose project that runs it with the right device access. The systemd install below is the other way to run it, and stays supported. The camera isn't in Docker yet, so for a camera use the systemd install for now.
+The agent is also published as a container image, and the [`pi/`](../pi) folder is a Docker Compose project that runs it with the right device access. The systemd install below is the other way to run it, and stays supported.
 
 You need the kiosk Pi from [`kiosk/README.md`](../kiosk/README.md), and the Wall Display broker reachable from it. Install Docker with its own script, and add yourself to its group (log out and in again afterwards):
 
@@ -56,6 +56,15 @@ Use the broker's IP address in `.env`. A name that ends in `.local` doesn't reso
 
 **Device access.** The container sees the host's `/dev`, read-only, and Docker's device rules allow it to open only the kinds of node the agent uses: I²C, the Pi's UART (`ttyAMA*`, and `ttyS0` and `ttyS1`), USB serial, the GPIO chip and CEC. The entrypoint gives the agent the groups of the nodes its config uses, and it runs as uid 10001 with no capabilities. The GPIO chip and CEC numbers are given out by the kernel when it starts, so they can differ from one Pi and release to another. The Compose file assumes 254 for `/dev/gpiochip*` and 239 for `/dev/cec*`, which have not been measured on real hardware yet (see [`docs/hardware-findings.md`](../docs/hardware-findings.md)). If `ls -l /dev/gpiochip* /dev/cec*` shows other numbers (the major is the first of the two before the date), set `WALLCAL_GPIO_MAJOR` or `WALLCAL_CEC_MAJOR` in `.env`. `wallcal-agent doctor` tells you if that is needed, and what to put.
 
+### The camera in Docker
+
+The camera is a second image, `pi-agent-vision`, that Compose only starts when you ask for it. It is several times the size of the agent's, because it carries OpenCV and ONNX Runtime, so a Pi without a webcam never pulls it. In `pi/.env` set `COMPOSE_PROFILES=camera`, add a `camera` input to `pi/config/agent.yaml` as in [Camera](#camera), and run `docker compose up -d`.
+
+- **The model:** put `person.onnx` in `pi/models/` (see [Getting a model](#getting-a-model)), and set no `person.model`, or one under `/models/`. Both containers see that folder, read-only, as `/models`. Without a model the camera does movement alone. See [`pi/models/README.md`](../pi/models/README.md).
+- **The sandbox:** the vision container has no network at all, a read-only root filesystem, no capabilities, uid 10002, and device rules that let it open webcams and nothing else. It talks to the agent only through a Unix socket in a volume they share. This is the container version of the `wallcal-vision` systemd unit, line for line (see the comments in `pi/docker-compose.yml`). It is limited to 0.6 of a core and 450 MB.
+- **Check it:** `docker compose run --rm vision wallcal-vision doctor` looks for the camera, the model, the agent's socket and the network, and says what to change. `wallcal-agent doctor` says whether the agent can see the socket group and the model file.
+- **If the camera can't be opened:** the container is given the host's video group, which is 44 on Raspberry Pi OS. If `wallcal-vision doctor` says another group owns the camera, set `WALLCAL_VIDEO_GID` in `.env` (`getent group video` shows it) and run `docker compose up -d`.
+
 ### Doctor
 
 `wallcal-agent doctor` checks that the Pi is ready for the config, and says what to change when it isn't. It looks at:
@@ -64,7 +73,8 @@ Use the broker's IP address in `.env`. A name that ends in `.local` doesn't reso
 - whether the broker's host and port accept a connection (TCP only: it doesn't log in);
 - each device node the config uses: whether it is there, whether the agent can open it, and if not, why. That is I²C switched off in `raspi-config`, the serial port switched off or the serial console still on, a device rule missing (it prints the line to add to `.env`, such as `WALLCAL_GPIO_MAJOR=...`), or the node's group not given to the agent;
 - the tools the screen back end needs: `cec-client` for `cec`, `wlopm` or `wlr-randr` for `output`;
-- for `output`, whether the kiosk's Wayland socket is shared with the agent.
+- for `output`, whether the kiosk's Wayland socket is shared with the agent;
+- for a `camera` input, that the agent is in the vision socket's group and, with person detection on, that the model file is there. The camera itself is the vision service's to check: see [The camera in Docker](#the-camera-in-docker).
 
 It only reads: it changes nothing and sends nothing to the broker. It exits 0 when it found no problems, 1 when it found some, and 2 for a config that is wrong. In Docker, run it in a new container (so it sees what the agent sees), and under systemd as the service user:
 
@@ -79,7 +89,7 @@ sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent doctor
 
 1. Make the `.env` as above. You can leave the broker lines empty, and the config file's values are used.
 2. Copy the config, readable by uid 10001: `sudo install -o root -g 10001 -m 0640 /etc/wallcal-agent/config.yaml config/agent.yaml`.
-3. A person-detection model for the camera goes in `pi/models/`, once the camera is in Docker. Leave the camera for now: use the systemd install for it.
+3. For the camera, copy the person-detection model across if you have one (`cp /var/lib/wallcal-agent/models/person.onnx models/`), and set `COMPOSE_PROFILES=camera` in `.env`. If `person.model` in the config names a path, change it to one under `/models/`, or remove it.
 4. `docker compose up -d`.
 5. To keep the camera switch, copy the saved state in and restart: `docker compose cp /var/lib/wallcal-agent/state.json agent:/var/lib/wallcal-agent/`, then `docker compose restart agent`.
 
@@ -521,7 +531,7 @@ presence:
           - [[0.70, 0.00], [1.00, 0.00], [1.00, 0.45], [0.70, 0.45]]
       person:
         enabled: true          # false: movement only. Without a model file it falls back to that anyway
-        model: /var/lib/wallcal-agent/models/person.onnx   # the ONNX file (see "Getting a model")
+        model: /var/lib/wallcal-agent/models/person.onnx   # the ONNX file (see "Getting a model"). In Docker: /models/person.onnx
         model_format: yolov8   # or yolox; yolov8 is also right for YOLO11
         size: 320              # the model's input size in pixels, a multiple of 32, 128 to 640
         runtime: onnxruntime   # or opencv (OpenCV's own, slower)
@@ -583,7 +593,7 @@ No model comes with the agent and nothing downloads one: you choose one, get it 
   That gives `yolov8n.onnx`. Use `model_format: yolov8` (the default) and `size: 320` (or whatever `imgsz` you used). **Licence:** Ultralytics' code and weights are AGPL-3.0, or a commercial licence from Ultralytics. The agent never imports `ultralytics`: the export happens once, on a machine of your choosing, and the agent only reads the resulting ONNX file with `onnxruntime`. Whether that use suits you under the AGPL is your call, not something this project can decide for you.
 - **YOLOX-Nano** (Apache-2.0) is a permissively licensed alternative. Use `model_format: yolox`. The official `yolox_nano.onnx` release is 416 x 416, so set `size: 416`. If you export it yourself, don't pass `--decode_in_inference`: the agent expects the raw output and decodes it itself.
 
-Then install the file so that the `wallcal-vision` user can read it. It is not the agent's user, and the service can't read your home folder:
+In Docker, put the file in `pi/models/` as `person.onnx` (readable by everyone: `chmod 0644`), which the containers see as `/models/person.onnx`, then `docker compose restart vision`. Under systemd, install the file so that the `wallcal-vision` user can read it. It is not the agent's user, and the service can't read your home folder:
 
 ```sh
 sudo install -D -m 0644 person.onnx /var/lib/wallcal-agent/models/person.onnx

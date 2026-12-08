@@ -51,6 +51,9 @@ services:
     volumes:
       - ./config:/config:ro
       - ./recordings:/recordings
+      # The person detection model, so `wallcal-agent doctor` can check the file that config names. The agent never
+      # loads it: that is the vision service's job. Read-only, and an empty folder is fine (motion only).
+      - ./models:/models:ro
       - /dev:/dev:ro
       # The kiosk's Wayland socket (for the output screen back end) is in /run/user/1000, a tmpfs made when the
       # kiosk user logs in, which can be after this container starts. rslave lets a mount made later on the host
@@ -63,7 +66,8 @@ services:
           propagation: rslave
       # state.json, the saved camera switch. It stays through an upgrade.
       - state:/var/lib/wallcal-agent
-      # The heartbeat (and the vision socket, later). A tmpfs, so a stale heartbeat never outlives a reboot.
+      # The heartbeat, and the vision service's socket (vision.sock, which the agent makes). A tmpfs, so a stale
+      # heartbeat or socket never outlives a reboot.
       - run:/run/wallcal-agent
 
     # Which kinds of device node the container may open. Only these, so /dev/mem and the like stay closed.
@@ -78,6 +82,71 @@ services:
       - c 166:* rw # USB serial, /dev/ttyACM*
       - c ${WALLCAL_GPIO_MAJOR:-254}:* rw # /dev/gpiochip* (the button and the presence OUT pin)
       - c ${WALLCAL_CEC_MAJOR:-239}:* rw # /dev/cec* (the cec screen back end)
+
+  # The camera. Only with the camera profile (COMPOSE_PROFILES=camera in .env). It watches the webcam for motion and
+  # people and tells the agent over a Unix socket. It is the part of Wall Display that parses what a camera sends, so
+  # it gets as little as it can. Each line below replaces a line of the systemd unit
+  # (pi-agent/systemd/wallcal-vision.service):
+  #
+  #   network_mode: none             IPAddressDeny=any / PrivateNetwork. Only the socket to the agent gets out.
+  #   cap_drop ALL, no-new-privileges  CapabilityBoundingSet= and NoNewPrivileges=. SETUID and SETGID stay only for the
+  #                                  entrypoint to switch to uid 10002, and it ends with none (see the agent above).
+  #   read_only, tmpfs /tmp          ProtectSystem=strict and PrivateTmp=. No config, no state, no home, no MQTT password.
+  #   cpus, mem_limit, cpu_shares    CPUQuota=60%, MemoryMax=450M and Nice=10. The kiosk's browser comes first.
+  #   device_cgroup_rules            DeviceAllow=. Only video4linux (major 81), so even a flaw in the video code can't
+  #                                  open the UART or the GPIO chip.
+  #   /dev read-only, WALLCAL_EXTRA_GROUPS  SupplementaryGroups=video wallcal-vision.
+  vision:
+    image: ghcr.io/kallb123/wall-display/pi-agent-vision:${WALLCAL_TAG:-latest}
+    profiles: [camera]
+    restart: unless-stopped
+    init: true
+    logging: *logging
+    # The agent makes the socket, and the service waits quietly until it is there, but there is no point starting it
+    # first.
+    depends_on: [agent]
+
+    # No network at all, not even to the broker: there is nothing the service needs from outside, and a flaw in the
+    # video code then has nothing to reach. The socket is a file, so it still works.
+    network_mode: none
+
+    environment:
+      TZ: ${TZ:-Europe/London}
+      # The groups the service is given, with or without a camera plugged in: 10003 is the socket's (the image makes
+      # that group) and the second is the host's video group, 44 on Raspberry Pi OS. If `wallcal-vision doctor` says
+      # the camera can't be opened, set WALLCAL_VIDEO_GID in .env.
+      WALLCAL_EXTRA_GROUPS: 10003,${WALLCAL_VIDEO_GID:-44}
+
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+
+    # The same limits as the systemd unit (CPUQuota=60%, MemoryMax=450M): the camera must never slow the kiosk's browser
+    # down, and a service that has gone wrong must not eat the Pi's memory. 450 MB is room for onnxruntime and the person
+    # model. Motion alone needs far less. The low CPU weight (the unit's Nice=10) means that, under load, the screen
+    # comes first. docs/hardware-findings.md has the numbers from the Pi itself once they are in.
+    cpus: 0.6
+    mem_limit: 450m
+    cpu_shares: 256
+
+    volumes:
+      # The cameras, as for the agent: /dev and not devices:, so a webcam plugged in later opens without a restart.
+      - /dev:/dev:ro
+      # The person detection model. Without a person.onnx in it, the service does motion only.
+      - ./models:/models:ro
+      # The agent's socket. Connecting to a Unix socket works through a read-only mount.
+      - run:/run/wallcal-agent:ro
+
+    # Webcams only: video4linux is major 81.
+    device_cgroup_rules:
+      - c 81:* rw
 
 volumes:
   state:

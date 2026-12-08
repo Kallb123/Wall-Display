@@ -9,6 +9,7 @@ import argparse
 import errno
 import glob as globbing
 import grp
+import importlib
 import os
 import re
 import shutil
@@ -21,6 +22,7 @@ from pathlib import Path
 
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, env_keys, load_config
 from .devices import config_device_uses
+from .vision.protocol import MODEL_FILE_NAME, SOCKET_GROUP
 
 CONNECT_TIMEOUT_SECONDS = 3.0
 DOCKERENV_PATH = "/.dockerenv"
@@ -36,6 +38,10 @@ INFO = "info"
 
 RUN_AS_USER = "sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent doctor"
 RUN_IN_DOCKER = "docker compose run --rm agent wallcal-agent doctor"
+VISION_RUN_AS_USER = "sudo -u wallcal-vision /opt/wallcal-agent/venv/bin/wallcal-vision doctor"
+VISION_RUN_IN_DOCKER = "docker compose run --rm vision wallcal-vision doctor"
+# What the Docker images and Compose file call things, which the hints below name.
+MODELS_MOUNT = "/models"
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,26 @@ def _group_name(gid: int) -> str | None:
         return grp.getgrgid(gid).gr_name
     except KeyError:
         return None
+
+
+def _group_id(name: str) -> int | None:
+    try:
+        return grp.getgrnam(name).gr_gid
+    except KeyError:
+        return None
+
+
+def _net_interfaces() -> list[str]:
+    try:
+        return sorted(os.listdir("/sys/class/net"))
+    except OSError:
+        return []
+
+
+def _import_module(name: str) -> str:
+    """Imports `name` and returns its version, or "" if it has none. Raises ImportError if it can't be loaded."""
+    module = importlib.import_module(name)
+    return str(getattr(module, "__version__", ""))
 
 
 def _read_cmdline() -> str:
@@ -96,6 +122,13 @@ class Probes:
     connect_unix: Callable[[str], None] = _connect_unix
     which: Callable[[str], str | None] = shutil.which
     read_cmdline: Callable[[], str] = _read_cmdline
+    # Added for the camera. `access` is os.access (the real user's rights, no side effects), `group_id` finds a group
+    # by name, `net_interfaces` lists the network interfaces, and `import_module` imports a module and returns its
+    # version (raising ImportError if it can't), so a test needn't have OpenCV installed.
+    access: Callable[[str, int], bool] = os.access
+    group_id: Callable[[str], int | None] = _group_id
+    net_interfaces: Callable[[], list[str]] = _net_interfaces
+    import_module: Callable[[str], str] = _import_module
 
 
 def _kind(path: str) -> str:
@@ -106,6 +139,8 @@ def _kind(path: str) -> str:
         return "gpio"
     if name.startswith("cec"):
         return "cec"
+    if name.startswith("video"):
+        return "video"
     if name in ("serial0", "serial1") or name.startswith(("ttyAMA", "ttyS")):
         return "serial"
     if name.startswith(("ttyUSB", "ttyACM")):
@@ -131,6 +166,8 @@ def _missing_hints(path: str, real: str) -> tuple[str, ...]:
         )
     if kind == "gpio":
         return ("No GPIO chip was found. Is this a Raspberry Pi?",)
+    if kind == "video":
+        return ("There is no camera at that path. Plug the webcam in, or check camera.device in the config.",)
     return ("Check the device name in the config.",)
 
 
@@ -145,14 +182,45 @@ def _refused_by_container_hints(kind: str, major: int) -> tuple[str, ...]:
             f"The container's device rules don't allow major {major}. Add WALLCAL_CEC_MAJOR={major} "
             "to pi/.env, then run docker compose up -d.",
         )
+    if kind == "video":
+        return (
+            f"The container's device rules don't allow major {major}, and the vision container's rules allow only "
+            "video4linux (major 81). Check device_cgroup_rules under vision in pi/docker-compose.yml.",
+        )
     return (
         f"The container's device rules don't allow major {major}. Add c {major}:* rw under the agent's "
         "device_cgroup_rules in a docker-compose.override.yml, then run docker compose up -d.",
     )
 
 
-def check_device(label: str, path: str, probes: Probes) -> Result:
-    """One device node: that it is there, what it is, and that this user can open it."""
+def _no_access_hints(name: str, container: bool, service: str) -> tuple[str, ...]:
+    """What to do when the device's group isn't one of this user's, for the agent or for the vision service."""
+    if service == "vision":
+        if container:
+            return (
+                f"Group {name} owns it and this user is not in it. Set WALLCAL_VIDEO_GID={name} in pi/.env, "
+                "then run docker compose up -d.",
+            )
+        return (
+            f"Group {name} owns it and this user is not in it. Run sudo usermod -aG {name} wallcal-vision, "
+            "then sudo systemctl restart wallcal-vision.",
+        )
+    if container:
+        return (
+            f"Group {name} owns it and this user is not in it. The agent gets the device groups when it "
+            "starts, so run docker compose restart agent.",
+        )
+    return (
+        f"Group {name} owns it and this user is not in it. Run sudo usermod -aG {name} wallcal-agent, "
+        "then sudo systemctl restart wallcal-agent.",
+    )
+
+
+def check_device(label: str, path: str, probes: Probes, service: str = "agent") -> Result:
+    """One device node: that it is there, what it is, and that this user can open it.
+
+    `service` is "agent" or "vision" and only changes the advice: which user to put in the device's group, and how.
+    """
     real = probes.realpath(path)
     shown = path if real == path else f"{path} -> {real}"
     try:
@@ -180,17 +248,9 @@ def check_device(label: str, path: str, probes: Probes) -> Result:
                 )
             return Result(PROBLEM, label, f"{described} is refused: {error.strerror}")
         if error.errno == errno.EACCES:
-            name = group or str(info.st_gid)
-            if container:
-                hints = (
-                    f"Group {name} owns it and this user is not in it. The agent gets the device groups when it "
-                    "starts, so run docker compose restart agent.",
-                )
-            else:
-                hints = (
-                    f"Group {name} owns it and this user is not in it. Run sudo usermod -aG {name} wallcal-agent, "
-                    "then sudo systemctl restart wallcal-agent.",
-                )
+            # In a container the group has to be a number, because the container has no names for the host's groups.
+            name = str(info.st_gid) if container and service == "vision" else (group or str(info.st_gid))
+            hints = _no_access_hints(name, container, service)
             return Result(PROBLEM, label, f"{described} can't be opened", hints)
         return Result(PROBLEM, label, f"{described}: {error.strerror or error}")
     return Result(OK, label, described)
@@ -314,6 +374,57 @@ def check_wayland(config: Config, probes: Probes) -> list[Result]:
     return results
 
 
+def check_socket_group(probes: Probes) -> Result:
+    """The group that owns the vision socket must be one of this user's, or the agent can't hand the socket to it."""
+    label = "Vision socket group"
+    gid = probes.group_id(SOCKET_GROUP)
+    _, _, groups = probes.ids()
+    if gid is not None and gid in groups:
+        return Result(OK, label, f"{SOCKET_GROUP} ({gid}) is one of this user's groups")
+    if probes.in_container():
+        hint = "The image gives the agent this group. Run docker compose pull, then docker compose up -d."
+    else:
+        hint = "Run sudo ./pi-agent/install.sh --vision, which makes the group and puts the agent in it."
+    reason = "there is no such group" if gid is None else "this user is not in it"
+    return Result(PROBLEM, label, f"{SOCKET_GROUP}: {reason}", (hint,))
+
+
+def _megabytes(size: int) -> str:
+    return f"{size / 1_000_000:.1f} MB"
+
+
+def check_model(path: str, enabled: bool, probes: Probes) -> Result:
+    """The person model, which the vision service reads. Only looked at when person detection is on."""
+    label = "Person model"
+    if not enabled:
+        return Result(INFO, label, "person detection is off, so the camera uses motion only")
+    container = probes.in_container()
+    try:
+        info = probes.stat(path)
+    except FileNotFoundError:
+        if container:
+            hints = [
+                f"Put the model in pi/models/{MODEL_FILE_NAME} (the containers see that folder as {MODELS_MOUNT})."
+            ]
+            if not path.startswith(f"{MODELS_MOUNT}/"):
+                hints.append(
+                    f"The containers see only {MODELS_MOUNT}, so set camera.person.model to a path under "
+                    f"{MODELS_MOUNT}/ or leave it unset."
+                )
+        else:
+            hints = [
+                f"Put the model at {path}, or set camera.person.model. The README's Camera section says how to get one."
+            ]
+        return Result(PROBLEM, label, f"{path} is missing", tuple(hints))
+    except PermissionError:
+        return Result(INFO, label, f"{path} can't be read by this user; the vision service reads it as its own user")
+    except OSError as error:
+        return Result(PROBLEM, label, f"{path}: {error.strerror or error}")
+    if not stat.S_ISREG(info.st_mode):
+        return Result(PROBLEM, label, f"{path} is not a file", ("Check camera.person.model in the config.",))
+    return Result(OK, label, f"{path} ({_megabytes(info.st_size)})")
+
+
 def run_checks(config: Config, probes: Probes) -> list[Result]:
     """Every check the config turns on, in a steady order."""
     results = [check_mqtt(config, probes)]
@@ -338,13 +449,23 @@ def run_checks(config: Config, probes: Probes) -> list[Result]:
     elif config.screen.backend == "output":
         results.extend(check_wayland(config, probes))
         others += 1
+    camera_seen = False
     for item in inputs:
         if item.type == "camera":
+            container = probes.in_container()
+            command = VISION_RUN_IN_DOCKER if container else VISION_RUN_AS_USER
             results.append(
                 Result(
-                    INFO, f"Presence input {item.id}", "camera: the vision service opens it, so it is not checked here"
+                    INFO,
+                    f"Presence input {item.id}",
+                    f"camera {item.camera.device}: the vision service opens it. Check it with {command}",
                 )
             )
+            if not camera_seen:
+                results.append(check_socket_group(probes))
+                camera_seen = True
+            person = item.camera.person
+            results.append(check_model(person.model, person.enabled, probes))
             others += 1
         elif item.type == "mqtt":
             results.append(Result(INFO, f"Presence input {item.id}", "read from the broker, so nothing more to check"))

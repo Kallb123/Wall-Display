@@ -176,6 +176,20 @@ displays:
     day_parts: { afternoon: 12, evening: 17 } # where the week by part of day view (week_parts) splits a day: morning is before afternoon, evening from evening on (whole hours, 1 <= afternoon < evening <= 23)
     # weather_on_dates: { month: true, week: true, week_parts: true, agenda: true } # which views show each day's forecast next to its date; every key defaults to true, so list only the ones to turn off, such as { week_parts: false }
     # show_locations: true # default true; the views show an event's location as a quieter line under its title, only where there is room left once every title has what it needs
+    # What this display starts with. Every key is optional, and what you leave out
+    # keeps its usual default (month view, immich, both policies on). It applies
+    # only the first time the display starts, when it has no stored state. After
+    # that the stored state wins, and changing this does nothing to a display that
+    # already has one. It is handy for a demo device that has a display of its own:
+    # auto_presence: false stops it from switching its screen off with the room.
+    # view is month, week, week_parts, week_photo, agenda, photo or night (not
+    # custom, as a layout may not exist yet). photo and week_photo need the photos
+    # block below, and photo_source must be one that is set up there.
+    # initial_state:
+    #   view: agenda
+    #   photo_source: local
+    #   auto_presence: false
+    #   auto_brightness: false
     # Optional built-in schedules: rules that put a view on the wall for part of
     # the day. Each schedule has an id (letters, digits, - and _), an optional
     # name (default: the id) and rules. A rule is a view, from and to ("HH:MM",

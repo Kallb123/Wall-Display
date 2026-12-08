@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { displayStateSchema } from '../../../shared/display'
 import type { Command, DisplayState, View } from '../../../shared/display'
-import { defaultDisplayState, expireState, nextExpiry, reduceCommand } from '../../../server/control/commands'
+import { defaultDisplayState, expireState, initialDisplayState, nextExpiry, reduceCommand } from '../../../server/control/commands'
 import type { ControlCommand, ControlContext } from '../../../server/control/commands'
 import type { LayoutSummary } from '../../../shared/layouts'
 
@@ -37,6 +37,38 @@ function monthAfter(start: DisplayState, now: string, ...commands: Command[]): s
 describe('the default state', () => {
   it('follows the current month in the month view, with the screen on', () => {
     expect(defaultDisplayState()).toMatchObject({ view: 'month', month: null, screen: 'on', overlay: null })
+  })
+})
+
+describe('initialDisplayState', () => {
+  it('is the default state with no config, or an empty block', () => {
+    expect(initialDisplayState()).toEqual(defaultDisplayState())
+    expect(initialDisplayState({})).toEqual(defaultDisplayState())
+  })
+
+  it('takes the view, the photo source and the two policy switches', () => {
+    expect(initialDisplayState({ view: 'agenda', photo_source: 'local', auto_presence: false, auto_brightness: false })).toEqual({
+      ...defaultDisplayState(),
+      view: 'agenda',
+      last_calendar_view: 'agenda',
+      photo_source: 'local',
+      auto_presence: false,
+      auto_brightness: false,
+    })
+  })
+
+  it('changes only what it is given', () => {
+    expect(initialDisplayState({ auto_presence: false })).toEqual({ ...defaultDisplayState(), auto_presence: false })
+  })
+
+  it('makes a view that can be returned to the last calendar view as well', () => {
+    for (const view of ['month', 'week', 'week_parts', 'week_photo', 'agenda', 'night'] as const) {
+      expect(initialDisplayState({ view })).toMatchObject({ view, last_calendar_view: view })
+    }
+  })
+
+  it('keeps month as the last calendar view when it starts on the photo frame', () => {
+    expect(initialDisplayState({ view: 'photo' })).toMatchObject({ view: 'photo', last_calendar_view: 'month' })
   })
 })
 

@@ -501,6 +501,23 @@ def test_settings_from_the_environment_reach_the_agent_and_the_log_names_only_th
     assert PASSWORD not in caplog.text
 
 
+def test_the_log_says_when_the_broker_came_from_the_server_profile(
+    tmp_path: Path, fake_client: FakeMqttClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("WALLCAL_DISPLAY_ID", "kitchen")
+    monkeypatch.setenv("WALLCAL_MQTT_HOST", "")
+    monkeypatch.setenv("WALLCAL_COMPOSE_PROFILES", "camera,server")
+    caplog.set_level(logging.INFO)
+    timer = threading.Timer(0.3, lambda: (fake_client.broker_accepts(), os.kill(os.getpid(), signal.SIGTERM)))
+    timer.start()
+
+    assert cli.main(["--config", str(tmp_path / "none.yaml"), "--fake-hardware"]) == 0
+    timer.join()
+
+    assert fake_client.connect_args == ("mosquitto", 1883, 30)
+    assert "MQTT broker: mosquitto, from the server profile" in caplog.text
+
+
 def test_no_environment_settings_means_no_log_line_about_them(
     config_file: Path, fake_client: FakeMqttClient, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -512,6 +529,7 @@ def test_no_environment_settings_means_no_log_line_about_them(
     timer.join()
 
     assert "Settings from the environment" not in caplog.text
+    assert "server profile" not in caplog.text
 
 
 def test_record_presence_defaults_to_wallcal_record_presence(

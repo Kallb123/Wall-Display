@@ -519,6 +519,8 @@ def main(argv: Sequence[str] | None = None, probes: Probes | None = None) -> int
     if from_environment:
         # Names only: one of them is the password.
         line += f" Settings from the environment: {', '.join(from_environment)}."
+    if config.mqtt.host_from_server_profile:
+        line += f" The broker, {config.mqtt.host}, is the server profile's."
     print(line)
     results = run_checks(config, probes)
     for text in render(results):

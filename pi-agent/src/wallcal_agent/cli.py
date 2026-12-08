@@ -152,6 +152,8 @@ def _run(args: argparse.Namespace, stop: threading.Event) -> int:
     if from_environment:
         # Names only: one of them is the password.
         logger.info("Settings from the environment: %s", ", ".join(from_environment))
+    if config.mqtt.host_from_server_profile:
+        logger.info("MQTT broker: %s, from the server profile (no mqtt.host is set)", config.mqtt.host)
 
     # Opened after the config is known to be good, so that a typo in the config never leaves an empty recording behind,
     # and before the agent starts, so that a path that can't be written is an error now and not a surprise at midnight.

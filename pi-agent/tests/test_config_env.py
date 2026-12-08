@@ -289,3 +289,74 @@ def test_the_password_is_in_no_message(tmp_path: Path) -> None:
         with pytest.raises(ConfigError) as caught:
             load_config(write(tmp_path, text), environ)
         assert PASSWORD not in str(caught.value)
+
+
+# The server profile: Compose passes COMPOSE_PROFILES in as WALLCAL_COMPOSE_PROFILES, and with `server` in it the broker
+# is the Mosquitto service of the same project.
+NO_HOST = "display_id: from-file\n"
+
+
+def test_the_server_profile_defaults_the_broker_to_mosquitto(tmp_path: Path) -> None:
+    config = load_config(write(tmp_path, NO_HOST), {"WALLCAL_COMPOSE_PROFILES": "server"})
+    assert config.mqtt.host == "mosquitto"
+    assert config.mqtt.port == 1883
+    assert config.mqtt.host_from_server_profile is True
+
+
+def test_the_server_profile_works_with_only_a_display_id_and_no_file(tmp_path: Path) -> None:
+    config = load_config(
+        tmp_path / "none.yaml",
+        {"WALLCAL_DISPLAY_ID": "hall", "WALLCAL_COMPOSE_PROFILES": "server", "WALLCAL_MQTT_HOST": ""},
+    )
+    assert (config.display_id, config.mqtt.host) == ("hall", "mosquitto")
+
+
+def test_an_explicit_host_from_the_environment_wins_over_the_server_profile(tmp_path: Path) -> None:
+    config = load_config(
+        write(tmp_path, NO_HOST), {"WALLCAL_COMPOSE_PROFILES": "server", "WALLCAL_MQTT_HOST": "192.168.1.10"}
+    )
+    assert config.mqtt.host == "192.168.1.10"
+    assert config.mqtt.host_from_server_profile is False
+
+
+def test_the_files_host_wins_over_the_server_profile(tmp_path: Path) -> None:
+    config = load_config(write(tmp_path), {"WALLCAL_COMPOSE_PROFILES": "server"})
+    assert config.mqtt.host == "file-broker"
+    assert config.mqtt.host_from_server_profile is False
+
+
+def test_the_server_profile_keeps_the_rest_of_the_files_mqtt_section(tmp_path: Path) -> None:
+    text = NO_HOST + "mqtt:\n  username: u\n  password: p\n  port: 1885\n"
+    config = load_config(write(tmp_path, text), {"WALLCAL_COMPOSE_PROFILES": "server"})
+    assert (config.mqtt.host, config.mqtt.port, config.mqtt.username) == ("mosquitto", 1885, "u")
+
+
+@pytest.mark.parametrize("profiles", ["camera", "", "  ", "servers", "camera,observer", None])
+def test_without_the_server_profile_there_is_no_default_broker(tmp_path: Path, profiles: str | None) -> None:
+    environ = {"WALLCAL_DISPLAY_ID": "hall"}
+    if profiles is not None:
+        environ["WALLCAL_COMPOSE_PROFILES"] = profiles
+    with pytest.raises(ConfigError, match=r"mqtt: is required"):
+        load_config(tmp_path / "none.yaml", environ)
+
+
+@pytest.mark.parametrize("profiles", ["server", " server ", "Server", "camera,server", "camera , SERVER", ",server,"])
+def test_the_profile_list_ignores_spaces_and_case(tmp_path: Path, profiles: str) -> None:
+    assert load_config(write(tmp_path, NO_HOST), {"WALLCAL_COMPOSE_PROFILES": profiles}).mqtt.host == "mosquitto"
+
+
+def test_the_profile_alone_does_not_make_a_missing_file_good(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"^file not found$"):
+        load_config(tmp_path / "none.yaml", {"WALLCAL_COMPOSE_PROFILES": "server"})
+
+
+def test_the_default_host_faces_the_same_checks_as_any_other(tmp_path: Path) -> None:
+    # A password needs a username: the error is the usual one, and the default does not hide it.
+    text = NO_HOST + "mqtt:\n  password: p\n"
+    with pytest.raises(ConfigError, match=r"mqtt.password: needs a username"):
+        load_config(write(tmp_path, text), {"WALLCAL_COMPOSE_PROFILES": "server"})
+
+
+def test_a_file_whose_mqtt_section_is_not_a_mapping_is_still_its_own_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"mqtt"):
+        load_config(write(tmp_path, NO_HOST + "mqtt: nope\n"), {"WALLCAL_COMPOSE_PROFILES": "server"})

@@ -59,7 +59,8 @@ WALLCAL_SENSORS=
 # black (default) | cec | output. See "Screen power" in pi-agent/README.md.
 WALLCAL_SCREEN_BACKEND=black
 
-# What to run on this Pi. Add camera for the webcam, server to run the app and Mosquitto here too,
+# What to run on this Pi. Add camera for the webcam, server to run the app and Mosquitto here too (leave
+# WALLCAL_MQTT_HOST empty then),
 # airplay to mirror to the wall from an iPhone and airplay-speaker for an AirPlay 2 speaker (casting-plan.md).
 COMPOSE_PROFILES=
 # Image tag for every service: latest follows main; pin a release (1.2.3) to hold still.
@@ -70,9 +71,12 @@ TZ=Europe/London
 # `wallcal-agent doctor` tells you if they need changing.
 # WALLCAL_GPIO_MAJOR=254
 # WALLCAL_CEC_MAJOR=239
+
+# With the server profile: where the app keeps its data, such as a USB SSD (owned by uid 1000). Default ../data.
+# WALLCAL_DATA_DIR=/mnt/ssd/wallcal-data
 ```
 
-`COMPOSE_PROFILES` in `.env` is read by Compose itself, which is what lets a bare `docker compose up -d` start the camera or the server parts on the Pis that want them.
+`COMPOSE_PROFILES` in `.env` is read by Compose itself, which is what lets a bare `docker compose up -d` start the camera or the server parts on the Pis that want them. The agent container is given the same value as `WALLCAL_COMPOSE_PROFILES` (a container isn't told which profiles are on), which is how it knows about `server` (section 6).
 
 ---
 
@@ -151,7 +155,9 @@ A new command, run as `docker compose run --rm agent wallcal-agent doctor` (it w
 
 ## 6. The `server` profile: a Pi that is its own server
 
-With `COMPOSE_PROFILES=server`, the same `docker compose up -d` also runs `calendar-app` and `mosquitto` on the Pi, from the same images as on a home server. They use the repo's root `config/`, `data/` and `mosquitto/` folders, so the README's server set-up applies unchanged. The agent then reaches the broker as `mosquitto`, and the kiosk's URL is `http://localhost:8080/display?id=<id>`. This is for a household without a home server. The README recommends a Pi 5 with 4 GB or more and the `data/` folder on a USB SSD rather than the SD card, and H.1's render numbers say what Chromium has left.
+With `COMPOSE_PROFILES=server`, the same `docker compose up -d` also runs `calendar-app` and `mosquitto` on the Pi, from the same images as on a home server. They use the repo's root `config/`, `data/` and `mosquitto/` folders, so the README's server set-up applies unchanged. The app's data is `../data` unless `WALLCAL_DATA_DIR` in `.env` points elsewhere, such as a USB SSD (owned by uid 1000). Mosquitto's port 1883 is published, for Home Assistant and other displays.
+
+The agent reaches the broker as `mosquitto` without being told. Compose passes it `WALLCAL_COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}`, and when that list has `server` in it (words trimmed, any case) and neither `WALLCAL_MQTT_HOST` nor `mqtt.host` in the config file is set, the agent's broker host is `mosquitto`. An explicit host, from the environment or the file, still wins, so with the server profile `WALLCAL_MQTT_HOST` stays empty in `.env`. The start-up log and `wallcal-agent doctor` say the broker came from the server profile. This works only with `COMPOSE_PROFILES=server` in `.env`: Compose gives the container no sign of `docker compose --profile server` on the command line, and the agent would then need `WALLCAL_MQTT_HOST=mosquitto`. The kiosk's URL is `http://localhost:8080/display?id=<id>`. This is for a household without a home server. The README recommends a Pi 5 with 4 GB or more and the `data/` folder on a USB SSD rather than the SD card, and H.1's render numbers say what Chromium has left.
 
 ---
 
@@ -187,7 +193,8 @@ The systemd install stays tested in CI (`test_install.py`, `kiosk/test`) and doc
   - starts it with a bad config and checks that it stays up, unhealthy, with one error in the log;
   - runs the entrypoint against a fake `/dev` and checks the groups it gives and that the agent runs as 10001 with no capabilities;
   - starts `vision` with no camera, and checks that it retries quietly and has no network interface but `lo`;
-  - runs `docker compose config` for every mix of profiles, so the Compose file can't drift out of date.
+  - runs `docker compose config` for every mix of profiles, so the Compose file can't drift out of date, and checks that the server profile's services use the repo root's folders;
+  - runs `agent` and `mosquitto` from the server profile with no `WALLCAL_MQTT_HOST`, and checks that the agent reaches the Compose Mosquitto (`online`) and says the broker came from the profile.
 - The device-major rules and the real hardware are checked by hand on a Pi 4 and a Pi 5 in D.2 and D.3. The findings go in `docs/hardware-findings.md`.
 
 ---

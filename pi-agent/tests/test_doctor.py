@@ -680,6 +680,17 @@ def test_all_good_prints_the_user_the_config_and_no_problems(
     assert out[-1] == "No problems found."
 
 
+def test_doctor_says_when_the_broker_is_the_server_profiles(
+    tmp_path: Path, machine: FakeMachine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "agent.yaml"
+    path.write_text("display_id: hall\n")
+
+    doctor.main(["--config", str(path)], machine.probes({"WALLCAL_COMPOSE_PROFILES": "server"}))
+
+    assert "The broker, mosquitto, is the server profile's." in capsys.readouterr().out
+
+
 def test_problems_are_counted_with_the_right_wording(
     tmp_path: Path, machine: FakeMachine, capsys: pytest.CaptureFixture[str]
 ) -> None:

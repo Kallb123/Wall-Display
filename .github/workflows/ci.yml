@@ -554,6 +554,8 @@ jobs:
       - name: Check the doctors
         working-directory: pi
         run: |
+          # Without pipefail a pipeline's status is tee's, and the doctor's exit code would be lost.
+          set -o pipefail
           code=0
           docker compose run --rm vision wallcal-vision doctor | tee "$RUNNER_TEMP/vision-doctor" || code=$?
           test "$code" = 1

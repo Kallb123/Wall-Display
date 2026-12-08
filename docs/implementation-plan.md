@@ -2,6 +2,8 @@
 
 This plan turns [architecture.md](architecture.md) into milestones and pull requests. Each PR should be small enough to review in one sitting and should leave `main` deployable.
 
+**Progress is tracked in GitHub issues, one for each track with open work, each with a checkbox per PR.** This file is the design and the plan. When a PR merges, tick it in its issue rather than marking it here. Open tracks: Pi in Docker [#137](https://github.com/Kallb123/Wall-Display/issues/137), videos and animations [#138](https://github.com/Kallb123/Wall-Display/issues/138), share to the wall [#139](https://github.com/Kallb123/Wall-Display/issues/139), casting [#140](https://github.com/Kallb123/Wall-Display/issues/140), special days S.5 [#141](https://github.com/Kallb123/Wall-Display/issues/141), Milestone 5's PR 5.15 [#142](https://github.com/Kallb123/Wall-Display/issues/142), hardware validation [#143](https://github.com/Kallb123/Wall-Display/issues/143), and the backlog with PR 4.4 [#144](https://github.com/Kallb123/Wall-Display/issues/144).
+
 **Decisions this plan is built on**
 
 | Topic | Decision |
@@ -54,6 +56,8 @@ PR sizes: **S** is under a day, **M** is 1–3 days, **L** is 3–5 days.
 ---
 
 ## Hardware track — standalone test kit
+
+**Tracking:** [#143](https://github.com/Kallb123/Wall-Display/issues/143) (running the probes on the wall and recording the findings). The optional H.6 is in the casting issue, [#140](https://github.com/Kallb123/Wall-Display/issues/140).
 
 **Goal:** answer the hardware questions (architecture §12) with a small tool that doesn't depend on the calendar app, so app development never waits for parts to arrive. This track runs alongside Milestones 0–2 and starts when the Pi and the M80F are on hand.
 
@@ -130,6 +134,8 @@ flowchart LR
 
 ## Special days track
 
+**Tracking:** [#141](https://github.com/Kallb123/Wall-Display/issues/141) (S.5, the last PR in this track).
+
 **Goal:** birthdays and holidays get their own art on the calendar, and on the day itself the wall takes on that day's look. This is all set up from the browser.
 
 The track needs the month view (PR 1.7) and the settings shell (PR 2.5). It touches its own server module, one settings tab and the display's theme layer, so it can run alongside Milestones 3 and 4. See architecture §6 for the full behaviour.
@@ -168,6 +174,8 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 ## Milestone 4 — Photo frame mode
 
+**Tracking:** [#138](https://github.com/Kallb123/Wall-Display/issues/138) (videos and animations, PRs 4.6 to 4.9). The deferred PR 4.4 is in the backlog issue, [#144](https://github.com/Kallb123/Wall-Display/issues/144).
+
 **Goal:** a separate, fullscreen photo frame mode, fed from local providers and kept independent of the calendar views. PRs 4.6 to 4.9 add videos and animations to it (see the note below).
 
 | PR | Title | Size | Contents |
@@ -191,6 +199,8 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 ---
 
 ## Milestone 5 — Polish
+
+**Tracking:** [#142](https://github.com/Kallb123/Wall-Display/issues/142) (PR 5.15, the last open PR in this milestone).
 
 | PR | Title | Size | Contents |
 |---|---|---|---|
@@ -264,6 +274,8 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 ## Pi in Docker track
 
+**Tracking:** [#137](https://github.com/Kallb123/Wall-Display/issues/137).
+
 **Goal:** everything on the Pi apart from the kiosk and the hardware probes runs from one Compose project in a new `pi/` folder: the agent, the camera's vision service (profile `camera`) and, for a Pi that is its own server, the app and Mosquitto (profile `server`). A Pi is set up with a clone, a few lines of `.env` and `docker compose up -d`, and upgraded with `docker compose pull`. The design, the hardware access, the security mapping from the systemd units, the risks and the exit criteria are in [pi-docker-plan.md](pi-docker-plan.md).
 
 | PR | Title | Size | Contents |
@@ -279,6 +291,8 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 ---
 
 ## Casting track
+
+**Tracking:** [#140](https://github.com/Kallb123/Wall-Display/issues/140).
 
 **Goal:** casting from a phone works with the wall rather than against it. The M80F is already a Google Cast and AirPlay 2 target, so YouTube, Google Photos and Immich cast to it directly, but it switches away from the Pi's input to do so. PRs C.1 and C.1a let the wall take the screen back whenever it turns the screen on, and with a **Show the wall** command: over HDMI-CEC from the Pi, or through the monitor's `media_player` entity in Home Assistant, which can also turn the monitor itself on and off and say what it is showing. The Pi can't be a Google Cast target (Cast receivers need a certificate Google issues only to hardware makers), but it can be an AirPlay target, so the optional PRs C.2 to C.6 add AirPlay receivers on the Pi for iPhones that should cast *inside* the wall: the screen wakes and is held on, the wall shows a pairing code and a Now playing card, and Home Assistant sees what is playing. They run in Docker as profiles of the Pi's Compose project (`airplay`, `airplay-speaker`), and the kiosk gets PipeWire and a window rule from `setup.sh`. The design, why not Google Cast, the security of the host-network containers, the risks and the exit criteria are in [casting-plan.md](casting-plan.md).
 
@@ -298,6 +312,8 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 ## Share to the wall track
 
+**Tracking:** [#139](https://github.com/Kallb123/Wall-Display/issues/139).
+
 **Goal:** a photo from any phone goes on the wall now. The remote, installed on an Android phone, is a share target, so **Kitchen wall** appears in the share sheet of Google Photos, Immich, the camera and the gallery; any phone, iPhones included, can use the remote's **Share a photo** button, and an iPhone Shortcut puts the wall in the iOS share sheet. The photo is cleaned (turned upright, location and other metadata stripped) and stored on the server in a **Shared** feed, then forced onto the wall: the screen wakes, the wall goes to the photo frame and holds the photo (several in turn) for a few minutes, then goes back to what it was doing. Shared photos stay in their feed for a display or pool to rotate through. The design, the hold and its end cases, the storage, the security and the exit criteria are in [share-to-wall-plan.md](share-to-wall-plan.md).
 
 | PR | Title | Size | Contents |
@@ -311,6 +327,8 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 ---
 
 ## Backlog (not scheduled)
+
+**Tracking:** [#144](https://github.com/Kallb123/Wall-Display/issues/144).
 
 - **Soft day grid and star chart in a pane.** `paneFit` counts a `days` or `stars` pane as columns × tile with no padding, but Soft keeps its 24px margin and gaps in a pane, so a Soft tile at the minimum is drawn smaller than the minimum (about 514×160 for a star card) and can clip. Classic is drawn flush in a pane (PR 5.7d). Either draw Soft flush too or count the padding in `paneFit`; both change Soft baselines.
 - **Photo behind the calendar (opt-in).** Per-view setting, a heavily blurred and darkened layer, and an automatic contrast check that falls back to the plain background. See architecture §4.5.

@@ -158,6 +158,8 @@ iOS doesn't offer web apps in its share sheet, but a Shortcut can be: the README
 
 ## 7. Pull requests
 
+**Tracking:** [#139](https://github.com/Kallb123/Wall-Display/issues/139). Tick the PRs there as they merge.
+
 | PR | Title | Size | Contents |
 |---|---|---|---|
 | W.1 | Shared photos on the server | M | `share` in the config schema and settings. `POST /api/displays/:id/share` with the size limits, type check, upright and stripped WebP, and `/data/shared/` storage; the `shared_photos` table (a migration). The `show_shared` and `end_shared` commands and the `shared` state with its hold timer, view and screen restore, presence and night action hold, and ending on a change. `GET /api/photos/next` answering from a share, with the caption as the credit. The `shared` source and provider (`PHOTO_SOURCES`, pools, layouts, schedules), keeping and deleting, `DELETE /api/shared/:id`, and the settings Photos tab's Shared list. MQTT `shared/set` and the HA binary sensor, in the contract. Tests: Vitest for the upload (limits, types, HEIC, SVG, GPS stripped), the command and state rules, the end cases and the feed; e2e for the route, the PIN, and the secrets lists; visual baselines for the settings tab. |

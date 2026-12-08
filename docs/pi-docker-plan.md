@@ -186,6 +186,8 @@ The systemd install stays tested in CI (`test_install.py`, `kiosk/test`) and doc
 
 ## 10. Pull requests
 
+**Tracking:** [#137](https://github.com/Kallb123/Wall-Display/issues/137). Tick the PRs there as they merge.
+
 | PR | Title | Size | Contents |
 |---|---|---|---|
 | D.1 | Agent image | M | `pi-agent/Dockerfile` (a wheel built in one stage, installed on `python:3.11-slim-bookworm` with `cec-utils`, `wlopm` and `lgpio`); the entrypoint that collects the device groups and drops to uid 10001 with `setpriv`; `WALLCAL_*` environment overrides on top of the config file, logged by key; `WALLCAL_CONFIG_WAIT` (wait and re-read rather than exit on a bad config); `wallcal-agent health` and the heartbeat file, as the image's `HEALTHCHECK`; publishing for arm64 and amd64; the `pi-images` CI job's agent checks. pytest for the overrides, the waiting and the health command, and a shell test for the entrypoint. |

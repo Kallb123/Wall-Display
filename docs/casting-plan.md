@@ -320,6 +320,8 @@ Open questions:
 
 ## 10. Pull requests
 
+**Tracking:** [#140](https://github.com/Kallb123/Wall-Display/issues/140). Tick the PRs there as they merge.
+
 | PR | Title | Size | Contents |
 |---|---|---|---|
 | C.1 | Show the wall, and the CEC route | S | The `show_wall` command, sent with every screen on, with W.1's shares and with `set_camera`, by the display's route. **Show the wall** in HA, on the remote and as a button action. The agent's `screen.cec_take_input` (Active Source after `on`) and the `WALL` payload, in the contract. If H.1 finds the M80F announces switching away: `pi/screen/input`. The `monitor_input` state, the "Showing the wall" HA sensor and the remote's line. H.1 gains the CEC checks and the manual Home Assistant list (§1.5). The README's casting section. |

@@ -132,6 +132,8 @@ Like the rest of the hardware track, nothing waits on H.5: PRs 4.6 and 4.7 are b
 
 ## 7. Pull requests
 
+**Tracking:** [#138](https://github.com/Kallb123/Wall-Display/issues/138). Tick the PRs there as they merge.
+
 | PR | Title | Size | Contents |
 |---|---|---|---|
 | H.5 | Video playback probe | S | `hw-probe render --video`: generates test clips with `ffmpeg` on the Pi (720p, 1080p, 1440p and 2160p; H.264, plus HEVC on a Pi 5), plays each in the kiosk's Chromium flags, alone and crossfading to and from a photo under the overlay pill, and records dropped frames, CPU and memory. It suggests `photos.video.max_height` and any Chromium flag the kiosk needs, and adds a section to `docs/hardware-findings.md`. |

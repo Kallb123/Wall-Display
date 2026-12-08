@@ -113,6 +113,36 @@ The settings for a back end you haven't chosen are still checked, and so are the
 
 A config that is wrong makes the agent print what is wrong, naming the key (such as `mqtt.port: must be 1 to 65535`), and exit with status 2. systemd then restarts it every 5 seconds until the file is fixed. The password is never logged.
 
+### Environment variables
+
+Some settings can come from the environment instead of the file, so a container can start with an id, a broker and its login and no file at all. They win over the file. A variable that is unset or empty is ignored, so `WALLCAL_MQTT_USERNAME=` in a `.env` file means "use the file's value".
+
+| Variable | Sets | Notes |
+| --- | --- | --- |
+| `WALLCAL_DISPLAY_ID` | `display_id` | |
+| `WALLCAL_MQTT_HOST` | `mqtt.host` | |
+| `WALLCAL_MQTT_PORT` | `mqtt.port` | A whole number, 1 to 65535. |
+| `WALLCAL_MQTT_USERNAME` | `mqtt.username` | |
+| `WALLCAL_MQTT_PASSWORD` | `mqtt.password` | Always text, so `1234` needs no quotes. Needs a username. |
+| `WALLCAL_MQTT_TLS` | `mqtt.tls` | `true` or `false` (also `1`/`0`, `yes`/`no`, `on`/`off`). |
+| `WALLCAL_SENSORS` | `sensors` | Any of `button`, `presence` and `light`, separated by commas, or `none`. It replaces the file's whole `sensors` section. |
+| `WALLCAL_SCREEN_BACKEND` | `screen.backend` | `black`, `cec` or `output`. |
+
+The settings go through the same checks as the file, and an error names the variable (`mqtt.port: must be 1 to 65535 (set by WALLCAL_MQTT_PORT)`). When there is no file, the variables alone are enough. At start-up the agent logs which keys came from the environment, `Settings from the environment: display_id, mqtt.host`, and never their values. These variables change how the agent runs:
+
+| Variable | What it does |
+| --- | --- |
+| `WALLCAL_CONFIG` | The config file, instead of `/etc/wallcal-agent/config.yaml`. `--config` wins. |
+| `WALLCAL_CONFIG_WAIT` | `1`, `true` or `yes`: a config that is wrong is reported once, and read again every 30 seconds until it is good, instead of the agent exiting with status 2. For a container, where an exit would only mean a restart loop. A stop signal ends the wait. |
+| `WALLCAL_RECORD_PRESENCE` | The file for `--record-presence`. The option wins. |
+| `WALLCAL_HEARTBEAT_FILE` | Where the heartbeat is written, instead of `/run/wallcal-agent/heartbeat`. |
+
+### Health
+
+The agent writes a small heartbeat file every 10 seconds. `wallcal-agent health` reads it, prints one line and exits 0 if the agent is well or 1 if not: a heartbeat more than 30 seconds old, no heartbeat at all, or a config that is waiting to be fixed (the line says what is wrong with it). It is made for a Docker healthcheck, but works anywhere (`--heartbeat PATH` and `--max-age SECONDS` change what it looks at). A broker that can't be reached does not make the agent unhealthy, since it keeps retrying and the fallback keeps the screen going; the line says `MQTT not connected`.
+
+`wallcal-agent devices` prints the device nodes the config makes the agent open (`/dev/gpiochip*`, the serial ports, `/dev/i2c-<bus>`, `/dev/cec*`), one per line, and exits 2 if the config is wrong. A container's entrypoint uses it to give the agent only the groups it needs. A Docker image comes with the `pi/` folder in a later change.
+
 ## Screen power
 
 The app publishes the screen it wants (`on` or `off`) to `pi/screen/set`, retained, and the agent follows it. Which way it does that is `screen.backend`:

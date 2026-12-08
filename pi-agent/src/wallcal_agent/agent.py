@@ -82,6 +82,7 @@ chose at the wall. A save that fails is a warning and not an error: the switch s
 """
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -336,15 +337,33 @@ class Agent:
         self._start_button()
         self._start_light()
 
-    def run(self, stop: threading.Event) -> None:
-        """Publishes the diagnostics every interval until `stop` is set."""
+    def run(self, stop: threading.Event, on_tick: Callable[[], None] | None = None, tick_seconds: float = 10.0) -> None:
+        """Publishes the diagnostics every interval until `stop` is set.
+
+        `on_tick`, if given, is called at once and then at least every `tick_seconds`, between the diagnostics. The
+        command line uses it to write the heartbeat file. Without it the waits are the diagnostics interval alone."""
         interval = self._config.diagnostics_interval_seconds
         due = self._clock() + interval
-        while not stop.wait(max(0.0, due - self._clock())):
-            # Counting from the due time keeps the rhythm steady; if the Pi was suspended, don't fire a burst.
-            due = max(due + interval, self._clock())
-            if self._connected.is_set():
-                self.publish_diagnostics()
+        next_tick = math.inf
+        if on_tick is not None:
+            on_tick()
+            next_tick = self._clock() + tick_seconds
+        while not stop.wait(max(0.0, min(due, next_tick) - self._clock())):
+            now = self._clock()
+            if on_tick is not None and now >= next_tick:
+                on_tick()
+                next_tick = max(next_tick + tick_seconds, now)
+            # Without a tick, every wake is the diagnostics, as the wait was for nothing else.
+            if on_tick is None or now >= due:
+                # Counting from the due time keeps the rhythm steady; if the Pi was suspended, don't fire a burst.
+                due = max(due + interval, self._clock())
+                if self._connected.is_set():
+                    self.publish_diagnostics()
+
+    @property
+    def connected(self) -> bool:
+        """Whether the agent is connected to the broker now."""
+        return self._connected.is_set()
 
     def stop(self) -> None:
         """Says the Pi is offline, then disconnects. Safe to call more than once."""

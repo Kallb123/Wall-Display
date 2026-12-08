@@ -41,6 +41,11 @@ describe('classicCellBackground', () => {
     expect(classicCellBackground({ today: false, date: '2026-10-31' }, decorated)).toBe('color-mix(in oklch, orange var(--classic-tint), var(--bg))')
     expect(classicCellBackground({ today: false, date: '2026-10-30' }, decorated)).toBe('transparent')
   })
+
+  it('mixes a linked person\'s colour in OKLab, so a blue doesn\'t turn green on the way to the page', () => {
+    const linked = new Map([['2026-10-30', { id: 'theo-birthday', accent: '#5F94C4', linked: true, art: [], people: [] }]])
+    expect(classicCellBackground({ today: false, date: '2026-10-30' }, linked)).toBe('color-mix(in oklab, #5F94C4 var(--classic-tint), var(--bg))')
+  })
 })
 
 describe('classicTimedStyle', () => {

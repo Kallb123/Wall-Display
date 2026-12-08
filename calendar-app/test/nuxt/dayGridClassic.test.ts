@@ -147,4 +147,18 @@ describe('Classic DayGridView', () => {
     expect(wrapper.find('.badge').exists()).toBe(true)
     expect(wrapper.find('.tint').exists()).toBe(false)
   })
+
+  it('draws a dot in the person\'s colour for a linked day, and none for an unlinked one', async () => {
+    const theo = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+    const linked = { id: 'bday', name: 'Birthday', palette: 'warm', tile_art: null, person: theo } as never
+    const plain = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: null, person: null } as never
+    const wrapper = await open({ specialDays: { tiles: [{ date: '2026-10-31', days: [linked] }, { date: '2026-10-30', days: [plain] }], takeover: null } })
+
+    const dot = tile(wrapper, '2026-10-31').find('[data-testid="special-person"]')
+    expect(dot.attributes('data-variant')).toBe('dot')
+    expect(dot.attributes('data-person')).toBe('theo')
+    expect(dot.attributes('style')).toContain('background: #4A7FC1')
+    expect(dot.text()).toBe('')
+    expect(tile(wrapper, '2026-10-30').find('[data-testid="special-person"]').exists()).toBe(false)
+  })
 })

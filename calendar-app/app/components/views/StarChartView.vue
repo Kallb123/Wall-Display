@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpecialPerson from './SpecialPerson.vue'
 import { Check, Star } from 'lucide-vue-next'
 import {
   CLASSIC_STAR_SECTION_PADDING, STAR_GRID_GAP, STAR_GRID_PADDING, STAR_HEAD_HEIGHT, STAR_EXTRA_WIDTH, STAR_PROGRESS_GAP, STAR_PROGRESS_HEIGHT, STAR_SECTION_GAP, STAR_TILE_PADDING, STAR_WEEK_HEIGHT,
@@ -67,6 +68,8 @@ const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
 const style = computed(() => styleOf(props, 'stars'))
 const classic = computed(() => style.value === 'classic')
 /** Classic only: the takeover's greeting, which goes under the title (Soft's chart has none), so it needs the title. */
+/** The person the takeover's day is linked to, if any (Classic is the style that shows the greeting). */
+const person = computed(() => props.specialDays.takeover?.person ?? null)
 const greeting = computed(() => classic.value && options.value.show_title ? props.specialDays.takeover?.greeting ?? null : null)
 const grid = computed(() => props.starGrid ?? DEFAULT_STAR_GRID)
 
@@ -126,6 +129,7 @@ const cssVars = computed(() => ({
       <span class="range">{{ classic ? '' : 'This week · ' }}{{ layout.weekRange }}</span>
       <div v-if="greeting" class="greeting" data-testid="greeting" :style="{ fontSize: `${greetingSize(greeting)}px` }">
         {{ greeting }}
+        <SpecialPerson v-if="person" :person="person" variant='dot' size="0.28em" inline />
       </div>
     </header>
 

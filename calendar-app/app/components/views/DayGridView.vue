@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { useWrapFit } from '~/composables/useWrapFit'
-import { tileArt } from '~/utils/specialDays'
+import { decorationAccent, decorationPeople, tileArt } from '~/utils/specialDays'
 import { eventLabel } from '~/utils/eventLabel'
 import { eventFill } from '~/utils/eventFill'
-import { paletteAccent, tileTint } from '~/utils/themes'
+import { tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import {
   CLASSIC_DAY_LINE_GAP, CLASSIC_DAY_LINE_HEIGHT, CLASSIC_DAY_MORE_HEIGHT,
@@ -18,6 +18,7 @@ import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { eventLocation } from '../../../shared/location'
 import type { CalendarEvent } from '../../../shared/types/events'
 import type { ItemPeople } from '../../../shared/month-layout'
+import SpecialPerson from './SpecialPerson.vue'
 import { specialDayArtUrl } from '../../../shared/special-days'
 import { todayIn } from '../../../shared/dates'
 import { eventSpan } from '../../../shared/event-days'
@@ -128,7 +129,7 @@ function forecastOf(date: string) {
 /** What a decorated date has: the first day's id and accent (they set the tint) and every day's art. */
 const decorated = computed(() => new Map(props.specialDays.tiles.flatMap(({ date, days }) => {
   const first = days[0]
-  return first ? [[date, { id: first.id, accent: paletteAccent(first.palette), art: tileArt(days) }] as const] : []
+  return first ? [[date, { id: first.id, accent: decorationAccent(first), art: tileArt(days), people: decorationPeople(days) }] as const] : []
 })))
 
 function tileBackground(cell: DayGridCell): string {
@@ -242,7 +243,14 @@ const cssVars = computed(() => classic.value
             <span class="weekday">{{ cell.weekday }}</span>
             <span v-if="cell.month" class="month" data-testid="tile-month">{{ cell.month }}</span>
           </span>
-          <span v-if="decorated.get(cell.date)?.art.length" class="tile-art">
+          <span v-if="decorated.get(cell.date)?.art.length || decorated.get(cell.date)?.people.length" class="tile-art">
+            <SpecialPerson
+              v-for="person in decorated.get(cell.date)!.people"
+              :key="person.id"
+              :person="person"
+              :variant="classic ? 'dot' : 'badge'"
+              :size="classic ? '16px' : '36px'"
+            />
             <img
               v-for="(name, index) in decorated.get(cell.date)!.art"
               :key="`${name}-${index}`"

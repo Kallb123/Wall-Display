@@ -25,6 +25,7 @@ export function toSpecialDay(row: SpecialDayRow): SpecialDay {
     repeat: row.repeat,
     scene_id: row.sceneId,
     who: row.who,
+    person_id: row.personId,
     since_year: row.sinceYear,
     lead: row.lead,
     lead_days: row.leadDays,

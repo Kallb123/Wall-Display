@@ -22,7 +22,7 @@ function sceneInput(overrides: Partial<SpecialDaySceneInput> = {}): SpecialDaySc
 
 function dayInput(overrides: Partial<SpecialDayInput> = {}): SpecialDayInput {
   return {
-    name: 'Isla\'s birthday', month: 3, day: 14, year: null, repeat: 'yearly', scene_id: 'birthday', who: 'Isla', since_year: 2019,
+    name: 'Isla\'s birthday', month: 3, day: 14, year: null, repeat: 'yearly', scene_id: 'birthday', who: 'Isla', person_id: null, since_year: 2019,
     lead: null, lead_days: null, takeover: null, greeting: null, palette: null, ...overrides,
   }
 }
@@ -251,6 +251,16 @@ describe('deleteScene', () => {
   })
 
   describe('with detach', () => {
+    it('leaves a day\'s person alone', () => {
+      const { db } = migratedMemoryDb()
+      createScene(db, sceneInput(), NOW)
+      createSpecialDay(db, dayInput({ person_id: 'isla' }), NOW)
+
+      deleteScene(db, 'birthday', { detach: true })
+
+      expect(getSpecialDay(db, 'isla-s-birthday')).toMatchObject({ scene_id: null, person_id: 'isla' })
+    })
+
     it('gives each day the scene\'s value for every field it left null, and takes it off the scene', () => {
       const { db } = migratedMemoryDb()
       createScene(db, sceneInput(), NOW)
@@ -352,6 +362,16 @@ describe('portrait art', () => {
 })
 
 describe('saveDayAsScene', () => {
+  it('leaves the person on the day, since scenes have none', () => {
+    const { db } = migratedMemoryDb()
+    createSpecialDay(db, dayInput({ scene_id: null, lead: 'week', takeover: true, greeting: 'Hi {who}', palette: 'night', person_id: 'isla' }), NOW)
+
+    const saved = saveDayAsScene(db, 'isla-s-birthday', undefined, LATER)!
+
+    expect(saved.day.person_id).toBe('isla')
+    expect(saved.scene).not.toHaveProperty('person_id')
+  })
+
   it('makes a scene from the day\'s own look and moves the day onto it with its own look cleared', () => {
     const { db } = migratedMemoryDb()
     createSpecialDay(db, dayInput({ name: 'First birthday', scene_id: null, lead: 'days', lead_days: 4, takeover: true, greeting: 'Happy {nth}, {who}!', palette: 'night' }), NOW)
@@ -474,6 +494,10 @@ describe('saveDayAsScene', () => {
   })
 })
 
+const PEOPLE = [{ id: 'isla', name: 'Isla', initial: 'I', colour: '#C2549A' }, { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }]
+const checkDay = (db: Db, input: SpecialDayInput, id?: string, people = PEOPLE) => checkDayInput(db, input, people, id)
+const checkScene = (db: Db, id: string, input: SpecialDaySceneInput, people = PEOPLE) => checkSceneInput(db, id, input, people)
+
 describe('checkDayInput', () => {
   const caught = (run: () => void) => {
     try {
@@ -487,25 +511,25 @@ describe('checkDayInput', () => {
     const { db } = migratedMemoryDb()
     createScene(db, sceneInput(), NOW)
 
-    expect(() => checkDayInput(db, dayInput({ scene_id: null, greeting: 'Hello' }))).not.toThrow()
-    expect(() => checkDayInput(db, dayInput())).not.toThrow()
-    expect(() => checkDayInput(db, dayInput({ greeting: '{who} is {years}' }))).not.toThrow()
+    expect(() => checkDay(db, dayInput({ scene_id: null, greeting: 'Hello' }))).not.toThrow()
+    expect(() => checkDay(db, dayInput())).not.toThrow()
+    expect(() => checkDay(db, dayInput({ greeting: '{who} is {years}' }))).not.toThrow()
   })
 
   it('refuses a scene that is not there with a 400', () => {
     const { db } = migratedMemoryDb()
 
-    expect(caught(() => checkDayInput(db, dayInput({ scene_id: 'nothing' })))).toMatchObject({ statusCode: 400, message: 'scene_id is not a scene: "nothing"' })
+    expect(caught(() => checkDay(db, dayInput({ scene_id: 'nothing' })))).toMatchObject({ statusCode: 400, message: 'scene_id is not a scene: "nothing"' })
   })
 
   it('refuses a greeting of its own it can\'t fill, naming the day and what is missing', () => {
     const { db } = migratedMemoryDb()
 
-    const error = caught(() => checkDayInput(db, dayInput({ scene_id: null, who: null, since_year: null, greeting: 'Happy {nth}, {who}!' }), 'isla-s-birthday'))
+    const error = caught(() => checkDay(db, dayInput({ scene_id: null, who: null, since_year: null, greeting: 'Happy {nth}, {who}!' }), 'isla-s-birthday'))
 
     expect(error).toMatchObject({
       statusCode: 400,
-      message: 'greeting can\'t be filled for Isla\'s birthday: {nth} needs since_year and {who} needs who',
+      message: 'greeting can\'t be filled for Isla\'s birthday: {nth} needs since_year and {who} needs who or a person',
       days: [{ id: 'isla-s-birthday', name: 'Isla\'s birthday' }],
     })
   })
@@ -514,10 +538,48 @@ describe('checkDayInput', () => {
     const { db } = migratedMemoryDb()
     createScene(db, sceneInput(), NOW)
 
-    expect(caught(() => checkDayInput(db, dayInput({ since_year: null }))))
+    expect(caught(() => checkDay(db, dayInput({ since_year: null }))))
       .toMatchObject({ statusCode: 400, message: 'greeting can\'t be filled for Isla\'s birthday: {nth} needs since_year', days: [] })
     // Its own greeting replaces the scene's, so the scene's {nth} no longer matters.
-    expect(() => checkDayInput(db, dayInput({ since_year: null, greeting: 'Hello {who}' }))).not.toThrow()
+    expect(() => checkDay(db, dayInput({ since_year: null, greeting: 'Hello {who}' }))).not.toThrow()
+  })
+})
+
+describe('checkDayInput with people', () => {
+  const caught = (run: () => void) => {
+    try {
+      run()
+    } catch (error) {
+      return error
+    }
+  }
+
+  it('refuses a person_id that is not a configured person with a 400', () => {
+    const { db } = migratedMemoryDb()
+
+    expect(caught(() => checkDay(db, dayInput({ scene_id: null, person_id: 'nobody' }))))
+      .toMatchObject({ statusCode: 400, message: 'person_id is not a configured person: "nobody"' })
+    expect(() => checkDay(db, dayInput({ scene_id: null, person_id: 'isla' }))).not.toThrow()
+    expect(() => checkDay(db, dayInput({ scene_id: null, person_id: null }))).not.toThrow()
+  })
+
+  it('counts a linked person as filling {who} and {initial}', () => {
+    const { db } = migratedMemoryDb()
+
+    expect(() => checkDay(db, dayInput({ scene_id: null, who: null, person_id: 'isla', greeting: 'Hi {who} ({initial})' }))).not.toThrow()
+    expect(caught(() => checkDay(db, dayInput({ scene_id: null, who: 'Isla', person_id: null, greeting: 'Hi {who} ({initial})' }))))
+      .toMatchObject({ message: 'greeting can\'t be filled for Isla\'s birthday: {initial} needs a person' })
+  })
+})
+
+describe('checkSceneInput with people', () => {
+  it('counts a day linked to a configured person as having one, and one linked to someone who left as having none', () => {
+    const { db } = migratedMemoryDb()
+    createScene(db, sceneInput({ greeting: 'Hello' }), NOW)
+    createSpecialDay(db, dayInput({ who: null, person_id: 'isla' }), NOW)
+
+    expect(() => checkScene(db, 'birthday', sceneInput({ greeting: 'Hi {who}' }))).not.toThrow()
+    expect(() => checkScene(db, 'birthday', sceneInput({ greeting: 'Hi {who}' }), [])).toThrow('{who} needs who or a person')
   })
 })
 
@@ -535,8 +597,8 @@ describe('checkSceneInput', () => {
     createScene(db, sceneInput(), NOW)
     createSpecialDay(db, dayInput(), NOW)
 
-    expect(() => checkSceneInput(db, 'birthday', sceneInput({ greeting: 'Hello {who}, {years} today' }))).not.toThrow()
-    expect(() => checkSceneInput(db, 'birthday', sceneInput({ greeting: null }))).not.toThrow()
+    expect(() => checkScene(db, 'birthday', sceneInput({ greeting: 'Hello {who}, {years} today' }))).not.toThrow()
+    expect(() => checkScene(db, 'birthday', sceneInput({ greeting: null }))).not.toThrow()
   })
 
   it('names every day the new greeting would leave unfilled, in one error', () => {
@@ -546,11 +608,11 @@ describe('checkSceneInput', () => {
     createSpecialDay(db, dayInput({ name: 'Isla\'s birthday', since_year: null }), NOW)
     createSpecialDay(db, dayInput({ name: 'Fine', month: 5, day: 5 }), NOW)
 
-    const error = caught(() => checkSceneInput(db, 'birthday', sceneInput()))
+    const error = caught(() => checkScene(db, 'birthday', sceneInput()))
 
     expect(error).toMatchObject({
       statusCode: 400,
-      message: 'greeting can\'t be filled for Isla\'s birthday ({nth} needs since_year) and Theo\'s birthday ({who} needs who)',
+      message: 'greeting can\'t be filled for Isla\'s birthday ({nth} needs since_year) and Theo\'s birthday ({who} needs who or a person)',
       days: [{ id: 'isla-s-birthday', name: 'Isla\'s birthday' }, { id: 'theo-s-birthday', name: 'Theo\'s birthday' }],
     })
   })
@@ -562,17 +624,17 @@ describe('checkSceneInput', () => {
     createSpecialDay(db, dayInput({ since_year: null, greeting: 'Own greeting' }), NOW)
     createSpecialDay(db, dayInput({ name: 'Elsewhere', scene_id: 'other', since_year: null }), NOW)
 
-    expect(() => checkSceneInput(db, 'birthday', sceneInput())).not.toThrow()
+    expect(() => checkScene(db, 'birthday', sceneInput())).not.toThrow()
   })
 
   it('does not stop a day from being moved off the scene first', () => {
     const { db } = migratedMemoryDb()
     createScene(db, sceneInput({ greeting: 'Hello' }), NOW)
     createSpecialDay(db, dayInput({ since_year: null }), NOW)
-    expect(() => checkSceneInput(db, 'birthday', sceneInput())).toThrow()
+    expect(() => checkScene(db, 'birthday', sceneInput())).toThrow()
 
     updateSpecialDay(db, 'isla-s-birthday', dayInput({ scene_id: null, since_year: null, greeting: 'Hi' }), LATER)
 
-    expect(() => checkSceneInput(db, 'birthday', sceneInput())).not.toThrow()
+    expect(() => checkScene(db, 'birthday', sceneInput())).not.toThrow()
   })
 })

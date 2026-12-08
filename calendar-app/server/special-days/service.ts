@@ -1,6 +1,6 @@
 import { addDays, todayIn } from '../../shared/dates'
 import { resolutionRange, resolveSpecialDays } from '../../shared/special-days'
-import type { SpecialDay, SpecialDayScene, SpecialDaysResolution } from '../../shared/special-days'
+import type { SpecialDay, SpecialDayPerson, SpecialDayScene, SpecialDaysResolution } from '../../shared/special-days'
 import { zonedWallTimeToUtc } from '../sources/time'
 
 // Keeps the special days resolved for today, and resolves them again at local
@@ -13,6 +13,8 @@ import { zonedWallTimeToUtc } from '../sources/time'
 export interface SpecialDaysData {
   days: SpecialDay[]
   scenes: SpecialDayScene[]
+  /** The configured people, for the days linked to one. */
+  people: SpecialDayPerson[]
 }
 
 export interface SpecialDaysServiceOptions {
@@ -76,8 +78,8 @@ export function createSpecialDaysService(options: SpecialDaysServiceOptions): Sp
     if (stopped) return
     const today = todayIn(now(), timeZone)
     try {
-      const { days, scenes } = load()
-      const resolution = resolveSpecialDays(days, scenes, { ...resolutionRange(today), today })
+      const { days, scenes, people } = load()
+      const resolution = resolveSpecialDays(days, scenes, { ...resolutionRange(today), today, people })
       if (loggedError !== null) log.info('[special-days] working again')
       loggedError = null
       if (latest === null) log.info(`[special-days] ${days.length} special ${days.length === 1 ? 'day' : 'days'}`)

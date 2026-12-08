@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Check, Copy, Eye, Trash2 } from 'lucide-vue-next'
 import { MAX_SPECIAL_DAY_GREETING, MAX_SPECIAL_DAY_NAME } from '../../../shared/special-days'
-import type { GreetingPlaceholder, SpecialDay, SpecialDayLead, SpecialDayScene } from '../../../shared/special-days'
+import type { GreetingPlaceholder, SpecialDay, SpecialDayLead, SpecialDayPerson, SpecialDayScene } from '../../../shared/special-days'
 import type { ArtSlot } from '~/utils/artUpload'
 import {
   daysUsing,
@@ -29,6 +29,8 @@ const props = withDefaults(defineProps<{
   saved: SpecialDayScene | null
   /** Every day, to list the ones that use this scene. */
   days: readonly SpecialDay[]
+  /** The people in the config, so the preview can fill a linked day's {who} and {initial}. */
+  people?: SpecialDayPerson[]
   /** Today at the wall, `YYYY-MM-DD`. */
   today: string
   /** Which action is running (`save`, `delete`, `duplicate` or `preview`), or null. */
@@ -37,7 +39,7 @@ const props = withDefaults(defineProps<{
   uploads: Partial<Record<ArtSlot, { progress: number | null, error: string | null }>>
   /** What the server said about the last save. */
   serverError?: string | null
-}>(), { serverError: null })
+}>(), { serverError: null, people: () => [] })
 
 const emit = defineEmits<{
   'dirty': [dirty: boolean]
@@ -93,10 +95,10 @@ function setLead(lead: SpecialDayLead) {
 
 /** What a placeholder a day can't fill needs: the fields that fill them are Who and Since. */
 function missingText(missing: readonly GreetingPlaceholder[]): string {
-  return missing.map(name => name === 'who' ? 'needs Who' : 'needs Since').join(', ')
+  return missing.map(name => name === 'who' ? 'needs Who or a Person' : name === 'initial' ? 'needs a Person' : 'needs Since').join(', ')
 }
 
-const preview = computed(() => sceneGreetingPreview(draft.value, props.days, props.saved?.id ?? null, props.today))
+const preview = computed(() => sceneGreetingPreview(draft.value, props.days, props.saved?.id ?? null, props.today, props.people))
 /** The line under the greeting: how it reads on the first day that uses it, or that it is filled in for each. */
 const previewLine = computed(() => {
   if (draft.value.greeting.trim() === '') return null
@@ -279,7 +281,7 @@ const running = (action: string) => props.busy === action
             data-testid="scene-greeting"
           >
           <p id="scene-greeting-hint" class="sd-hint">
-            Use {who}, {years} and {nth} to fill in each day's name and years.
+            Use {who}, {initial}, {years} and {nth} to fill in each day's name, initial and years.
           </p>
           <p v-if="previewLine" class="preview" aria-live="polite" data-testid="greeting-preview">
             {{ previewLine }}

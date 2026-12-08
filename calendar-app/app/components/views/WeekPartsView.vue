@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { greetingSize, tileArt } from '~/utils/specialDays'
+import SpecialPerson from './SpecialPerson.vue'
+import { decorationAccent, greetingSize, tileArt } from '~/utils/specialDays'
 import { eventLabel } from '~/utils/eventLabel'
 import { eventFill } from '~/utils/eventFill'
-import { paletteAccent, personFill, tileTint } from '~/utils/themes'
+import { personFill, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
@@ -152,7 +153,7 @@ const forecasts = computed(() => layout.value.rows.map((row) => {
 /** What a decorated date has: the first day's id and accent (they set the tint) and every day's art, side by side. */
 const decorated = computed(() => new Map(props.specialDays.tiles.flatMap(({ date, days }) => {
   const first = days[0]
-  return first ? [[date, { id: first.id, accent: paletteAccent(first.palette), art: tileArt(days) }] as const] : []
+  return first ? [[date, { id: first.id, accent: decorationAccent(first), art: tileArt(days) }] as const] : []
 })))
 
 /** A Classic row's tint, the shape behind the whole of the day: today's own, or a decorated day's lighter one, or none. */
@@ -204,6 +205,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
         :style="classic ? undefined : { fontSize: `${greetingSize(specialDays.takeover.greeting)}px` }"
       >
         {{ specialDays.takeover.greeting }}
+        <SpecialPerson v-if="specialDays.takeover.person" :person="specialDays.takeover.person" :variant="classic ? 'dot' : 'badge'" :size="classic ? '0.28em' : '0.7em'" inline />
       </div>
     </header>
 

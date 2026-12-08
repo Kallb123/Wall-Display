@@ -6,6 +6,7 @@ import { classicCellBackground, classicGround, classicTimedStyle } from '~/utils
 import { cellWeatherOf, monthBarStyle, numberColours } from '~/utils/monthSoft'
 import type { Decorations } from '~/utils/monthSoft'
 import type { WeekRow } from '../../../../shared/month-layout'
+import SpecialPerson from '../SpecialPerson.vue'
 import { specialDayArtUrl } from '../../../../shared/special-days'
 import type { WeatherSnapshot } from '../../../../shared/weather'
 
@@ -38,10 +39,13 @@ const props = defineProps<{
   compactTiles: boolean
 }>()
 
+/** Whether a special day's art or its person's dot holds the top-right of a cell. */
+const hasArtOn = (date: string) => !!(props.decorated.get(date)?.art.length || props.decorated.get(date)?.people.length)
+
 const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.today, {
   shown: props.cellWeather,
   compact: props.compactTiles,
-  hasArt: !!props.decorated.get(date)?.art.length,
+  hasArt: hasArtOn(date),
 })
 </script>
 
@@ -56,7 +60,14 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
         :data-today="cell.today"
         :data-special="decorated.get(cell.date)?.id"
       />
-      <div v-if="decorated.get(cell.date)?.art.length" class="cell-art" :style="{ gridColumn: cell.column + 1 }">
+      <div v-if="hasArtOn(cell.date)" class="cell-art" :style="{ gridColumn: cell.column + 1 }">
+        <SpecialPerson
+          v-for="person in decorated.get(cell.date)!.people"
+          :key="person.id"
+          :person="person"
+          variant="dot"
+          size="16px"
+        />
         <img
           v-for="(name, index) in decorated.get(cell.date)!.art"
           :key="`${name}-${index}`"
@@ -183,6 +194,10 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
   gap: 6px;
   padding: 6px 18px 0 0;
   pointer-events: none;
+}
+
+.cell-art .special-person {
+  margin-top: 12px;
 }
 
 .cell-art img {

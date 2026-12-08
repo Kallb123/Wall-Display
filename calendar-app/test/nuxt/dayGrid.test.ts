@@ -159,11 +159,25 @@ describe('DayGridView', () => {
   })
 
   it('tints and decorates a special day\'s tile', async () => {
-    const day = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: 'pumpkin.png' } as never
+    const day = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: 'pumpkin.png', person: null } as never
     const wrapper = await open({ specialDays: { tiles: [{ date: '2026-10-31', days: [day] }], takeover: null } })
 
     expect(tile(wrapper, '2026-10-31').attributes('data-special')).toBe('pumpkin')
     expect(tile(wrapper, '2026-10-30').attributes('data-special')).toBeUndefined()
+  })
+
+  it('draws a linked day\'s person as a badge in the tile, and nothing on an unlinked one', async () => {
+    const theo = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+    const linked = { id: 'bday', name: 'Birthday', palette: 'warm', tile_art: null, person: theo } as never
+    const plain = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: null, person: null } as never
+    const wrapper = await open({ specialDays: { tiles: [{ date: '2026-10-31', days: [linked] }, { date: '2026-10-30', days: [plain] }], takeover: null } })
+
+    const badge = tile(wrapper, '2026-10-31').find('[data-testid="special-person"]')
+    expect(badge.text()).toBe('T')
+    expect(badge.attributes('data-person')).toBe('theo')
+    expect(badge.attributes('data-variant')).toBe('badge')
+    expect(badge.attributes('style')).toContain('background: #4A7FC1')
+    expect(tile(wrapper, '2026-10-30').find('[data-testid="special-person"]').exists()).toBe(false)
   })
 })
 

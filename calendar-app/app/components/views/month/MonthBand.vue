@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
 import MonthDayRows from './MonthDayRows.vue'
+import type { SpecialDayPerson } from '../../../../shared/special-days'
 import MonthGreeting from './MonthGreeting.vue'
 import MonthNow from './MonthNow.vue'
 import type { FittedPanelDay } from '~/utils/monthPanel'
@@ -13,6 +14,8 @@ import type { FittedPanelDay } from '~/utils/monthPanel'
 defineProps<{
   /** The takeover's greeting; null for none. The band is a `takeover` all the same when there is a takeover without one. */
   greeting: string | null
+  /** The person the takeover's day is linked to, for the greeting's badge. */
+  person?: SpecialDayPerson | null
   takeover: boolean
   dayNumber: number
   weekday: string
@@ -28,7 +31,7 @@ defineProps<{
 <template>
   <div class="panel band" :class="{ takeover }" data-testid="today-band">
     <div class="band-now">
-      <MonthGreeting v-if="greeting" :greeting="greeting" />
+      <MonthGreeting v-if="greeting" :greeting="greeting" :person="person" />
 
       <MonthNow :day-number="dayNumber" :weekday="weekday" :weather="nowWeather">
         <div v-if="highLow" class="high-low" data-testid="today-high-low">

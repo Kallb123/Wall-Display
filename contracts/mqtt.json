@@ -642,6 +642,39 @@
       ],
       "invalid_examples": []
     },
+    "special_day/attributes": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "The attributes of the special day sensor: the name of the person today's special day is linked to, or null when there is no special day or it is linked to nobody.",
+      "payload": {
+        "encoding": "json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "person": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "person"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "examples": [
+        "{\"person\":\"Theo\"}",
+        "{\"person\":null}"
+      ],
+      "invalid_examples": [
+        "{}",
+        "{\"person\":3}",
+        "{\"person\":\"Theo\",\"colour\":\"blue\"}",
+        "Theo"
+      ]
+    },
     "pi/button": {
       "direction": "from_pi",
       "retained": false,

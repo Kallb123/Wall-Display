@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { greetingSize } from '~/utils/specialDays'
+import type { SpecialDayPerson } from '../../../../shared/special-days'
+import SpecialPerson from '../SpecialPerson.vue'
 
 // A takeover's greeting in the Classic month (architecture §4.6a, mock 5c):
 // the heading font at 56px in the palette's accent, above the weather card, or
@@ -8,12 +10,15 @@ import { greetingSize } from '~/utils/specialDays'
 // can place it with a class of its own, which falls through to the root.
 defineProps<{
   greeting: string
+  /** The person the day is linked to: their dot follows the greeting. */
+  person?: SpecialDayPerson | null
 }>()
 </script>
 
 <template>
   <div class="greeting" data-testid="greeting" :style="{ fontSize: `${greetingSize(greeting)}px` }">
     {{ greeting }}
+    <SpecialPerson v-if="person" :person="person" variant='dot' size="0.28em" inline />
   </div>
 </template>
 

@@ -10,7 +10,7 @@ import type { EventBus } from '../../../server/events/bus'
 import { createMqttBridge, MAX_RECONNECT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
-import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
+import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
 
 // The bridge with a fake MQTT client and fake timers: no network. The fake
 // records what is published and subscribed, and the test plays the broker by
@@ -109,7 +109,7 @@ function emitSpecialDays(bus: EventBus): void {
 
 const SCHEDULES = [{ id: 'mornings', name: 'Morning agenda' }, { id: 'daytime-photos', name: 'Daytime photos' }]
 
-function setup(options: { displays?: string[], schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => string | null | undefined, layouts?: LayoutSummary[] } = {}) {
+function setup(options: { displays?: string[], schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[] } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -1515,8 +1515,10 @@ describe('last sync', () => {
 
 describe('special day', () => {
   const TOPIC = 'wallcal/hallway/special_day/state'
+  const ATTRIBUTES = 'wallcal/hallway/special_day/attributes'
+  const today = (name: string | null, person: string | null = null) => ({ name, person })
   it('publishes the name, retained at QoS 1, when a connection comes up', () => {
-    const { client } = setup({ specialDay: () => 'Christmas' })
+    const { client } = setup({ specialDay: () => today('Christmas') })
 
     client().up()
 
@@ -1526,8 +1528,34 @@ describe('special day', () => {
     expect(client().payloadsOn(TOPIC)).toEqual([specialDayPayload('Christmas')])
   })
 
+  it('publishes the person\'s name as the sensor\'s attributes, retained at QoS 1, and null for nobody', () => {
+    const linked = setup({ specialDay: () => today('Theo\'s birthday', 'Theo') })
+    linked.client().up()
+    const unlinked = setup({ specialDay: () => today('Christmas') })
+    unlinked.client().up()
+    const none = setup({ specialDay: () => today(null) })
+    none.client().up()
+
+    expect(linked.client().published.filter(message => message.topic === ATTRIBUTES)).toEqual([{ topic: ATTRIBUTES, payload: '{"person":"Theo"}', qos: 1, retain: true }])
+    expect(linked.client().payloadsOn(ATTRIBUTES)).toEqual([specialDayAttributesPayload('Theo')])
+    expect(unlinked.client().payloadsOn(ATTRIBUTES)).toEqual(['{"person":null}'])
+    expect(none.client().payloadsOn(ATTRIBUTES)).toEqual(['{"person":null}'])
+  })
+
+  it('publishes a changed person when only the link changed', () => {
+    let person: string | null = null
+    const { client, bus } = setup({ specialDay: () => today('Birthday', person) })
+    client().up()
+    client().clear()
+
+    person = 'Isla'
+    emitSpecialDays(bus)
+
+    expect(client().published.map(({ topic, payload }) => [topic, payload])).toEqual([[ATTRIBUTES, '{"person":"Isla"}']])
+  })
+
   it('publishes it empty when there is no special day today', () => {
-    const { client } = setup({ specialDay: () => null })
+    const { client } = setup({ specialDay: () => today(null) })
 
     client().up()
 
@@ -1542,17 +1570,19 @@ describe('special day', () => {
 
     expect(unknown.client().payloadsOn(TOPIC)).toEqual([])
     expect(none.client().payloadsOn(TOPIC)).toEqual([])
+    expect(unknown.client().payloadsOn(ATTRIBUTES)).toEqual([])
+    expect(none.client().payloadsOn(ATTRIBUTES)).toEqual([])
   })
 
   it('follows each new resolution, and publishes only what changed', () => {
     let name: string | null | undefined
-    const { client, bus } = setup({ specialDay: () => name })
+    const { client, bus } = setup({ specialDay: () => (name === undefined ? undefined : today(name)) })
     client().up()
     client().clear()
 
     name = 'Christmas'
     emitSpecialDays(bus)
-    expect(client().published.map(({ topic, payload }) => [topic, payload])).toEqual([[TOPIC, 'Christmas']])
+    expect(client().published.map(({ topic, payload }) => [topic, payload])).toEqual([[TOPIC, 'Christmas'], [ATTRIBUTES, '{"person":null}']])
 
     // The same day again, as when an edit changes only the art.
     client().clear()
@@ -1567,7 +1597,7 @@ describe('special day', () => {
 
   it('goes out on every display\'s connection', () => {
     let name: string | null = null
-    const { client, bus } = setup({ displays: ['hallway', 'kitchen'], specialDay: () => name })
+    const { client, bus } = setup({ displays: ['hallway', 'kitchen'], specialDay: () => (name === undefined ? undefined : today(name)) })
     client('hallway').up()
     client('kitchen').up()
     client('hallway').clear()
@@ -1581,7 +1611,7 @@ describe('special day', () => {
   })
 
   it('sends it again after a reconnect', () => {
-    const { client } = setup({ specialDay: () => 'Christmas' })
+    const { client } = setup({ specialDay: () => today('Christmas') })
     client().up()
     client().down()
     vi.advanceTimersByTime(SECOND)
@@ -1857,7 +1887,7 @@ describe('stop', () => {
 
   it('stops following special day changes', async () => {
     let name: string | null = null
-    const { bridge, client, bus } = setup({ specialDay: () => name })
+    const { bridge, client, bus } = setup({ specialDay: () => (name === undefined ? undefined : today(name)) })
     client().up()
     await bridge.stop()
     client().clear()

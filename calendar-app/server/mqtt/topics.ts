@@ -47,6 +47,9 @@ export const LAST_SYNC_TOPIC = 'last_sync/state'
 /** Today's special day name, or empty when there is none. Retained, and a fact about the app like `LAST_SYNC_TOPIC`, so not one of `STATE_TOPICS`. */
 export const SPECIAL_DAY_TOPIC = 'special_day/state'
 
+/** The attributes of the special day sensor (PR S.5): a JSON object with the name of the person today's special day is linked to, or null. Retained, and the sensor's `json_attributes_topic`. */
+export const SPECIAL_DAY_ATTRIBUTES_TOPIC = 'special_day/attributes'
+
 /** Which custom layout to show (PR 5.17): the layout's id, or its exact name, which is what Home Assistant's select sends. Not one of `COMMAND_TOPICS`: the payload only means something with the layouts at hand (`parseLayoutPayload`), so `parseCommandPayload` can't read it. */
 export const LAYOUT_SET_TOPIC = 'layout/set'
 
@@ -328,6 +331,11 @@ export function lastSyncPayload(at: Date): string {
 /** What `special_day/state` carries: today's special day name, or empty when there is none. */
 export function specialDayPayload(name: string | null): string {
   return name ?? ''
+}
+
+/** What `special_day/attributes` carries: `{"person":"Theo"}`, or `{"person":null}` when there is no special day or it is linked to nobody. */
+export function specialDayAttributesPayload(person: string | null): string {
+  return JSON.stringify({ person })
 }
 
 /** What `pi/screen/set` carries: `state.screen` as it is, `on` or `off`. */

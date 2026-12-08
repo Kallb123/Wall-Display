@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { tileArt } from '~/utils/specialDays'
-import { paletteAccent, PORTRAIT_WEEK_TILE_TINT, tileTint } from '~/utils/themes'
+import { decorationAccent, tileArt } from '~/utils/specialDays'
+import { PORTRAIT_WEEK_TILE_TINT, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
@@ -159,7 +159,7 @@ const anyWeather = computed(() => forecasts.value.some(forecast => forecast !== 
 /** What a decorated date has: the first day's id and accent (they set the tint) and every day's art, side by side. */
 const decorated = computed(() => new Map(props.specialDays.tiles.flatMap(({ date, days }) => {
   const first = days[0]
-  return first ? [[date, { id: first.id, accent: paletteAccent(first.palette), art: tileArt(days) }] as const] : []
+  return first ? [[date, { id: first.id, accent: decorationAccent(first), art: tileArt(days) }] as const] : []
 })))
 
 /** A tile's background: today's own or the ordinary one, with a special day's tint mixed into it. */
@@ -203,6 +203,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
       :title="title"
       :short-title="shortTitle"
       :greeting="specialDays.takeover?.greeting"
+      :person="specialDays.takeover?.person ?? null"
     />
 
     <div class="grid" :style="{ gridTemplateRows: gridRows }">

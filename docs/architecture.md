@@ -564,6 +564,7 @@ SpecialDay {
   repeat: yearly | once,
   scene_id,                // the scene it uses, or null
   who,                     // e.g. "Isla", or null; fills {who}
+  person_id,               // a configured person (§3.3), or null; fills {who} when who is blank, and {initial}
   since_year,              // e.g. 2019, or null; fills {years} and {nth}. Yearly days only
   // Its own version of the scene's look. Each is null to use the scene's.
   lead, lead_days, tile_art, takeover, full_art, greeting, palette,
@@ -585,6 +586,7 @@ SpecialDay {
 | `extra_art` | A transparent layer drawn on top of the full art, for the one thing that differs on this day: a "7" balloon, a name banner. The scene's picture is shared and only the extra is drawn per day. Takeover only. |
 | `extra_art_portrait` | The day's own layer for a portrait wall, cropped to 1440×2560 so it lines up with `full_art_portrait`. Takeover only; scenes have none. |
 | `who`, `since_year` | Fill the greeting's placeholders (below). |
+| `person_id` | The configured person the day is linked to, or null. The person's colour tints the day's tile, and their name and initial fill `{who}` and `{initial}`. See **Linked to a person**, below. |
 
 **The look a day uses** is worked out one field at a time: the day's own value if it has one, otherwise its scene's, otherwise a default (no art, no greeting, `warm`, lead `day`, no takeover). `lead` and `lead_days` count as one field. A day with no scene simply has all of its own values. This is how S.1 stored every day, so those days carry on unchanged. A scene can't be based on another scene: one level (day over scene) covers "nearly the same, with an extra thing", and a chain would make it hard to see where a value comes from. Copying (below) covers a scene that is mostly like another.
 
@@ -592,21 +594,26 @@ SpecialDay {
 
 | Placeholder | Becomes | Example |
 |---|---|---|
-| `{who}` | the day's `who` | Isla |
+| `{who}` | the day's `who`, or the linked person's name when `who` is blank | Isla |
+| `{initial}` | the linked person's initial | I |
 | `{years}` | the year of this occurrence minus `since_year` | 7 |
 | `{nth}` | the same, as an ordinal | 7th |
 
-They are filled in for each occurrence, so the same birthday says "7th" this year and "8th" next year. Any other `{…}` is rejected. A save is refused if it would leave some day with a greeting it can't fill, for example a scene greeting that uses `{nth}` while one of its days has no `since_year`, and the error names those days. A day with a `since_year` doesn't show in that year or before it.
+They are filled in for each occurrence, so the same birthday says "7th" this year and "8th" next year. Any other `{…}` is rejected. A save is refused if it would leave some day with a greeting it can't fill, for example a scene greeting that uses `{nth}` while one of its days has no `since_year`, and the error names those days. A linked day can fill `{who}` and `{initial}`, so the errors read "{who} needs who or a person" and "{initial} needs a person", beside "{years} needs since_year". A day linked to a person who has left the config counts as unlinked here, as it does on the wall. A day with a `since_year` doesn't show in that year or before it.
 
 **Copying.** Three actions make something new from something that exists. All of them copy rather than link:
 
-- **Duplicate a day.** The copy keeps the scene, `who`, `since_year` and its own values, and is named "Copy of …" for you to change along with the date. Theo's birthday starts as a copy of Isla's.
+- **Duplicate a day.** The copy keeps the scene, `who`, the person link, `since_year` and its own values, and is named "Copy of …" for you to change along with the date. Theo's birthday starts as a copy of Isla's.
 - **Duplicate a scene.** An independent copy, for a look that is mostly like another: "Birthday" becomes "Birthday (garden party)", and you change what differs.
-- **Save as scene.** Makes a new scene from a day's look and moves the day onto it, clearing its own values. For when the first birthday was set up by hand and now a second is coming.
+- **Save as scene.** Makes a new scene from a day's look and moves the day onto it, clearing its own values. The person link stays on the day: scenes have no person. For when the first birthday was set up by hand and now a second is coming.
 
 Art files are named by a hash of their content, so a copy shares the files rather than storing them twice. A file is deleted once no scene or day refers to it.
 
 A scene in use can't be deleted on its own. The editor offers **Copy into days and delete**, which first gives each of its days the scene's values as their own, so nothing changes on the wall. Save as scene and this delete both leave the days' `updated_at` as it was: the wall looks the same afterwards, so which day wins a shared date (§6.3) mustn't move. Only an edit made to a day itself changes it.
+
+**Linked to a person.** A day can be linked to one of the people in the config (§3.3) with the **Person** picker in the day editor, which lists them and **Nobody**. The link is stored as `person_id` (migration 0015) and is optional, so every earlier day carries on unlinked. Saving a day with a `person_id` that isn't in the config is a 400. The person's name, initial and colour are read from the config each time days are resolved, not copied, so a rename or a new colour reaches the wall at once. A day linked to someone who has since left the config is drawn unlinked, with no tint or badge, and is marked "Person not in the config" in the days list, with a warning under its Person field, so it can be fixed. The resolution carries the person (`id`, `name`, `initial`, `colour`) on each tile decoration, on the takeover and on `current`.
+
+**Matching.** A day whose `who` is a person's name or alias, whole and ignoring case and spacing (the rules person detection uses, §3.3), gets a suggestion in the editor: **Link to Isla?**. One tap links it. It is never done for you, and "Isla's party" matches nobody.
 
 One day with several dates was considered instead of scenes. Each birthday needs its own name, greeting and age anyway, so that would need a set of changes per date, which is what a day on a scene already is.
 
@@ -614,8 +621,9 @@ One day with several dates was considered instead of scenes. Each birthday needs
 
 Here and in §6.3, a day's lead, art, palette and greeting are the ones it uses after its scene is applied (§6.1). While the lead period is running, the day's tile in the month view (both styles) gets:
 
-- a **tint** taken from the special day's palette accent, mixed into the tile at about 26%
+- a **tint** taken from the special day's palette accent, mixed into the tile at about 26%. A day linked to a person (§6.1) uses that person's colour instead, at the same strength. The palette itself doesn't change: palettes are contrast-checked as whole sets, so a person's colour only ever tints a tile
 - the **tile art**, drawn about 60 px tall in the tile's top-right corner, beside the date number and clear of the event lanes
+- for a linked day, the person's **initial badge** (Soft) or a **dot** in their colour (Classic), drawn beside the tile art. The day grid draws the same badge or dot beside its tile art
 
 Events on that day draw as normal. If a special day has no tile art, only the tint shows. Tile art also stays on the day itself and is dimmed with the other past days afterwards.
 
@@ -624,7 +632,7 @@ Events on that day draw as normal. If a special day has no tile art, only the ti
 From midnight to midnight (`Europe/London`) on a special day with `takeover` on, every calendar view changes:
 
 - **Palette.** The display swaps its theme tokens for the special day's palette (§6.4). This covers the page background, tiles, panel, text and accents.
-- **Greeting.** The greeting, with its placeholders filled in (§6.1), appears in large heading type at the top of the today panel (Soft month), above the weather card (Classic month), and above today's list in the agenda view.
+- **Greeting.** The greeting, with its placeholders filled in (§6.1), appears in large heading type at the top of the today panel (Soft month), above the weather card (Classic month), and above today's list in the agenda view. A linked day's greeting carries the person's badge (Soft) or dot (Classic) beside it.
 - **Art.** The full-screen art (2560×1440) is a layer behind the view, with the backdrop, if there is one, under it and the day's extra art, if it has any, drawn on top of it. A portrait wall draws the portrait pair (1440×2560) in the same way and never the landscape one, because a 16:9 picture does not crop well to 9:16; with no portrait art it shows the takeover's palette, greeting and tile art only, and the admin page marks the days that have none. Tiles and panels stay solid, so text contrast doesn't depend on the art. The art shows in the margins, the gaps between tiles and the empty lower part of the side panel, where the mock puts its scene. Artists should keep the busy parts of the picture out from behind text.
 - **Art over the view.** A display's `takeover_art` (`behind` by default, `over_in_portrait` or `over`; set in config or on the Displays tab) can put the art over the view instead: after it in the stage, so the whole picture shows and the view shows through its clear parts, but still under the preview and offline badges, the overlay banner and the camera. `over_in_portrait` does that on the portrait stage only, where the layouts fill the stage and art behind them hardly shows. The view is then its own stacking context (`isolation: isolate`), so nothing inside it, such as the week's now line, paints over the art. The backdrop stays behind the view whatever `takeover_art` says, so art drawn in layers (a sky as the backdrop, the decorations as the full art, as the starters are) works either way. Full art that fills the picture itself, with no backdrop, would hide the calendar over the view. In a custom layout the art goes over the photo pane too.
 
@@ -649,7 +657,7 @@ More palettes can be added in code. They aren't user-editable, so every palette 
 - **Midnight.** A timer in the app fires at local midnight, and on DST change days too. It re-resolves and broadcasts, so a takeover starts and ends at midnight without a page reload. The display preloads (`img.decode()`) the next day's art in the evening, so the switch is instant. The resolution lists it as `tomorrow_art`: tomorrow's takeover art and the tile art of every tile decorated tomorrow.
 - **Preview on wall.** The admin page's "Preview on wall" button sends a `preview_special_day` command. The display shows that day's takeover and tile art for 60 seconds (`seconds`, from 5 to 600), as if today were that day, with a small "Preview" badge. The server sets `preview` in the state, and clears it when the time is up, so the display goes back on its own. The display gets the answer from `GET /api/special-days/preview?special_day=<id>` (or `?scene=<id>`), which resolves the day for the date it next falls on, so a day months away still shows, and with its own takeover even if another day shares the date. A scene can be previewed too (`preview_special_day { scene }`): it is shown through the first day that uses it, so the placeholders are filled in, or with them as typed if no day uses it yet.
 - **Uploads.** Tile art is PNG, WebP or SVG, up to 2 MB. Raster images are resized to fit 512×512. SVGs are sanitised on upload (no scripts, event handlers or external references) and served with a locked-down `Content-Security-Policy` and `X-Content-Type-Options: nosniff`. Full-screen art can be any image `sharp` reads, up to 20 MB. It is cropped to fill 2560×1440 and saved as WebP. Extra art is the same, but must have transparency (PNG, WebP or SVG), keeps it, and is cropped the same way so it lines up with the full art. A backdrop (`backdrop`, days and scenes) follows the full art's rules: any image, opaque or not. The portrait slots (`full-portrait` and `backdrop-portrait` for days and scenes, `extra-portrait` for days) follow the same rules and limits but are cropped to fill 1440×2560. Scenes and days both take uploads. Files are named by a hash of their content, so they can be cached for good: they are served at `/special-days/<hash>.<webp|svg>` with `Cache-Control: public, max-age=31536000, immutable` and `X-Content-Type-Options: nosniff` (SVGs also with the `Content-Security-Policy` above), outside `/api` so the displays need no PIN to load them. A file is deleted only once no day or scene refers to it in any of its art columns (tile, full, portrait full, extra, portrait extra), because copies share files. Duplicating a day or scene copies the portrait art along with the rest.
-- **Home Assistant.** The app publishes today's special day name (or empty) as a sensor, so automations can react to it, for example with themed lights.
+- **Home Assistant.** The app publishes today's special day name (or empty) as a sensor, so automations can react to it, for example with themed lights. The sensor also has a `person` attribute, the name of the person that day is linked to, or null, so an automation can tell whose day it is (§7.3).
 
 ### 6.6 Starter scenes
 
@@ -755,6 +763,7 @@ The base is `wallcal/<display_id>/`.
 | `…/refresh` | → app | (any). Forces a calendar re-sync. |
 | `…/last_sync/state` | app → | ISO 8601 instant (UTC) of the last successful calendar sync, such as `2026-10-28T12:00:00.000Z` (retained). Not published until a calendar has synced. |
 | `…/special_day/state` | app → | today's special day name, or empty (retained) |
+| `…/special_day/attributes` | app → | JSON `{ "person": "Theo" }`, the name of the person today's special day is linked to, or `{ "person": null }` when there is no special day or it is linked to nobody (retained). It is the Special day sensor's `json_attributes_topic`. |
 | `…/pi/button` | pi → | `single` \| `double` \| `long` |
 | `…/pi/presence` | pi → | `ON` \| `OFF` (retained): whether someone is there. Published on every change the agent confirms and again on every connect, so the app learns the current state at once. |
 | `…/pi/presence/detail` | pi → | JSON, not retained: why the answer is what it is. `state` (`ON`, `OFF` or `null` before the first answer), `mode` (`any`, `confirm` or `score`), `reason` (a short sentence, such as `radar at 2.1 m, confirmed by camera: 1 person`), `failed` (every input has failed, so the last state stands) and `inputs`, one entry for each configured input with its `present`, `healthy`, `blind` and `ghosts`, and its `distance_m` for an LD2420, or `motion`, `people` (the number of people the camera counted, or `null`) and `off` for a camera (`off`: switched off or in its `off_hours`, which also counts as blind). Published when any of that changes except a distance, at most once a second, and at least every 30 seconds. |
@@ -796,7 +805,7 @@ The app and the agent publish **MQTT discovery** configs, so HA creates two devi
 | Next photo | `button` |
 | Refresh calendars | `button` |
 | Last sync | `sensor` (timestamp) |
-| Special day | `sensor` (today's special day name, or empty) |
+| Special day | `sensor` (today's special day name, or empty; a `person` attribute with the linked person's name, or null) |
 
 **Device: Wall Calendar Pi** (published by `pi-agent`)
 
@@ -915,13 +924,13 @@ It talks to the same command handler as MQTT, so it works even if HA is down. It
 
 **Special days editor.** The left column has a **Days** / **Scenes** switch above its list.
 
-- **Days** lists the special days, each with a date chip (day and month), its name and a summary such as "Birthday scene · 2 changes" or "Every year · tile art · full screen", plus an **Add** button.
+- **Days** lists the special days, each with a date chip (day and month), its name (with the person's badge when it is linked) and a summary such as "Birthday scene · 2 changes" or "Every year · tile art · full screen", plus an **Add** button. A day whose person has left the config is marked "Person not in the config".
 - **Scenes** lists the scenes, each with its tile art, its name and how many days use it ("Used by 4 days"), plus an **Add** button and **Add a starter scene**, which opens a picker of the ready-made scenes (§6.6). Adding one asks about unsaved changes first, copies it into the list and opens the copy.
 
 On the right, a selected day has:
 
 - name, date, and **Repeats** (Every year or Once)
-- **Scene**: a picker (or None), with **Who** and **Since** (a year) next to it for the greeting's placeholders
+- **Scene**: a picker (or None), with **Who**, **Person** and **Since** (a year) next to it for the greeting's placeholders. **Person** lists the people in the config and **Nobody**; when **Who** is a person's name or alias and the day isn't linked, a **Link to Isla?** button under it links them in one tap
 - **Day tile art**: a square drop zone for the drawing, and **Show on the calendar from** (On the day, A week before, All month, or a number of days before)
 - **Full-screen takeover**: an on/off toggle. When it's on, there's a 16:9 drop zone for the 2560×1440 art, a second one for the **Extra layer**, a **Greeting** field and **Palette** swatches (Warm, Night, Frost, Sage). When it's off, these fade out.
 - **Delete**, **Duplicate**, **Save as scene**, **Preview on wall** and **Save**
@@ -1204,7 +1213,7 @@ A **special days** track (model, art uploads, display takeover, admin page) can 
 - The home server runs Ubuntu 18.04, which is past standard support. This doesn't block anything, because containers bring their own userland. Plan an OS upgrade at some point anyway.
 - Month style: ~~Do we still want Classic as an option, or can it be dropped?~~ Kept, and widened: every calendar view and layout component gets a Classic style alongside Soft, chosen per display, per view and per layout pane (implementation plan, PRs 5.7 to 5.7d).
 - Takeover art: is a full-wall layer behind solid tiles (§6.3) right, or should the art only fill the side panel's lower area, as in the mock?
-- Tile tint: the mock tints a birthday with the child's colour, but the admin page has no colour picker. This doc takes the tint from the palette. Should a special day be linkable to a person instead? A day's `who` (§6.1) is free text for now, but matching it to a configured person's name or alias would be a natural way to do it. *Planned:* PR S.5 links a day to a configured person, whose colour then tints its tile.
+- Tile tint: ~~the mock tints a birthday with the child's colour, but the admin page has no colour picker. Should a special day be linkable to a person instead?~~ Yes: PR S.5 links a day to a configured person (`person_id`, §6.1), whose colour tints its tile. A day with no link keeps its palette's accent. There is still no colour picker: the colour is the person's, from the config.
 - Month picker: is 15 minutes the right time before the wall goes back to the current month?
 - Designs still to do: agenda, week, night and photo frame views, the scenes half of the special days editor (mock 3a only has days), the brightness and refresh controls on the remote, and the other settings tabs.
 - Google OAuth redirects to the app's existing local HTTPS hostname. This works as long as that hostname is under a public domain; Google rejects `.local`, `.lan` and bare IPs. Google never needs to reach the server, because the redirect happens in the browser.

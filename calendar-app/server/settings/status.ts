@@ -1,6 +1,6 @@
 import type { DisplayState, SocketRole } from '../../shared/display'
 import type { PhotoPool } from '../../shared/photoPools'
-import type { CalendarStatus, ConnectionsStatus, DisplayStatus, MqttLinkState, PhotoProviderSettings, PhotosSettingsStatus, SettingsPerson } from '../../shared/settings'
+import type { CalendarStatus, ConnectionsStatus, DisplayStatus, MqttLinkState, PhotoMediaItem, PhotoProviderSettings, PhotosSettingsStatus, SettingsPerson } from '../../shared/settings'
 import { resolveStyles } from '../../shared/styles'
 import type { AppConfig, CalendarConfig, DisplayConfig, MqttConfig, PhotosConfig, UnsplashConfig } from '../config/schema'
 import type { Db } from '../db/client'
@@ -172,6 +172,11 @@ function unsplashWhere(settings: Pick<UnsplashConfig, 'query' | 'collections' | 
   return text.length > MAX_WHERE ? `${text.slice(0, MAX_WHERE - 1)}…` : text
 }
 
+/** An item copied out field by field, so nothing else the service holds can reach the page. */
+function mediaItemOf({ id, kind, name, feed, feed_name }: PhotoMediaItem): PhotoMediaItem {
+  return { id, kind, name, feed, feed_name }
+}
+
 /**
  * The Photos tab: each running photo feed (the sources set up, then
  * `photos.feeds`) with its pool, what is cached and how its last listing went,
@@ -197,6 +202,7 @@ export function photosStatus({ config, status, pools = [] }: PhotosStatusArgs): 
       mode: feed.source === 'immich' ? feed.settings.mode : null,
       where: feed.source === 'immich' ? hostOf(feed.settings.url) : feed.source === 'local' ? feed.settings.path : unsplashWhere(feed.settings),
       photos: live?.photos ?? 0,
+      kinds: live ? { ...live.kinds } : { photo: 0, animation: 0, video: 0 },
       cached: live?.cached ?? 0,
       last_success_at: live?.last_success_at ?? null,
       last_error: live?.last_error ?? null,
@@ -211,6 +217,12 @@ export function photosStatus({ config, status, pools = [] }: PhotosStatusArgs): 
     match_orientation: config.match_orientation || config.landscape_only,
     cache_bytes: status?.cache_bytes ?? 0,
     cache_max_bytes: config.cache_max_mb * 1024 * 1024,
+    cache_by_kind: status ? { ...status.cache_by_kind } : { photo: 0, animation: 0, video: 0 },
+    transcoding: status
+      ? { available: status.transcoding.available, waiting: status.transcoding.waiting, current: status.transcoding.current ? mediaItemOf(status.transcoding.current) : null }
+      : { available: false, waiting: 0, current: null },
+    unplayable: (status?.unplayable ?? []).map(item => ({ ...mediaItemOf(item), reason: item.reason })),
+    unplayable_count: status?.unplayable_count ?? 0,
     providers,
     google_ignored: config.google !== undefined,
   }

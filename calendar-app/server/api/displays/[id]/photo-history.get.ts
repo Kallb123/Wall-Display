@@ -9,6 +9,11 @@ const query = z.object({
   limit: z.coerce.number().int().min(1).max(PHOTO_HISTORY_MAX_LIMIT).default(PHOTO_HISTORY_DEFAULT_LIMIT),
 })
 
+// With `?media=1` each entry also says what it was (`kind`) and how long a video
+// played (`duration_ms`), as with `GET /api/photos/next`. Without it the entries
+// have exactly the fields they always had, because the remote validates the
+// answer strictly and a page loaded before an upgrade would reject a new one.
+
 export default defineEventHandler((event): PhotoHistoryResponse => {
   const id = getRouterParam(event, 'id') ?? ''
   if (!useDisplayControl().hasDisplay(id)) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown display "${id}"` })
@@ -17,5 +22,7 @@ export default defineEventHandler((event): PhotoHistoryResponse => {
   if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: `limit must be a whole number from 1 to ${PHOTO_HISTORY_MAX_LIMIT}` })
 
   setResponseHeader(event, 'Cache-Control', 'no-store')
-  return { entries: usePhotos()?.history(id, parsed.data.limit) ?? [] }
+  const entries = usePhotos()?.history(id, parsed.data.limit) ?? []
+  if (getQuery(event).media === '1') return { entries }
+  return { entries: entries.map(({ kind: _kind, duration_ms: _duration, ...stillOnly }) => stillOnly) }
 })

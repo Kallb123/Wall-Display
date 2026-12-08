@@ -44,7 +44,7 @@ describe('photo pools', async () => {
   }
 
   it('lists nothing at first, and says what the config offers', async () => {
-    expect(await list()).toEqual({ configured: true, unsplash_available: false, immich_available: false, feeds: [{ id: 'local', name: expect.any(String), source: 'local' }], pools: [] })
+    expect(await list()).toEqual({ configured: true, unsplash_available: false, immich_available: false, immich_media: null, feeds: [{ id: 'local', name: expect.any(String), source: 'local' }], pools: [] })
   })
 
   it('answers 401 to a write without the PIN', async () => {
@@ -57,7 +57,7 @@ describe('photo pools', async () => {
 
     const { pools } = await list()
     expect(pools).toHaveLength(1)
-    expect(pools[0]).toMatchObject({ id: 'garden', used_by: [], status: [{ problem: null, photos: expect.any(Number), cached: expect.any(Number) }] })
+    expect(pools[0]).toMatchObject({ id: 'garden', used_by: [], status: [{ problem: null, photos: expect.any(Number), kinds: { photo: expect.any(Number), animation: expect.any(Number), video: expect.any(Number) }, cached: expect.any(Number) }] })
     expect(pools[0]!.status).toHaveLength(1)
   })
 

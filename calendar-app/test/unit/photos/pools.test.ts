@@ -53,6 +53,28 @@ describe('poolFeedsOf', () => {
     })
   })
 
+  it('passes an album\'s media switches to its provider, and lets the ones it leaves out follow the block', () => {
+    const settings = (source: PhotoPoolSource, photos = block) => poolFeedsOf([pool('p', [source])], photos).feeds.get(poolSourceProviderId(source))!.settings
+    const followed = { ...block, immich: { ...immich, videos: true, live_photos: 'motion' as const, animations: false } }
+
+    // Nothing set: all three come from the block.
+    expect(settings({ kind: 'immich_album', album_id: 'abc-1' }, followed)).toMatchObject({ videos: true, live_photos: 'motion', animations: false })
+    // One set: it wins, and the other two still follow the block.
+    expect(settings({ kind: 'immich_album', album_id: 'abc-1', videos: false }, followed)).toMatchObject({ videos: false, live_photos: 'motion', animations: false })
+    expect(settings({ kind: 'immich_album', album_id: 'abc-1', live_photos: 'still', animations: true }, followed)).toMatchObject({ videos: true, live_photos: 'still', animations: true })
+  })
+
+  it('keeps an album with no switches on the provider it had, and gives one with switches a provider of its own', () => {
+    const plain: PhotoPoolSource = { kind: 'immich_album', album_id: 'abc-1' }
+    const withVideos: PhotoPoolSource = { kind: 'immich_album', album_id: 'abc-1', videos: true }
+
+    // The id an album had before the switches existed: a hash of `immich_album|abc-1`.
+    expect(poolSourceProviderId(plain)).toBe('~eea43852431eca8b')
+    expect(poolSourceProviderId(withVideos)).not.toBe(poolSourceProviderId(plain))
+    const { feeds } = poolFeedsOf([pool('p', [plain, withVideos])], block)
+    expect(feeds.size).toBe(2)
+  })
+
   it('leaves out a source whose block is missing and a feed that is not set up', () => {
     const { feeds, groups } = poolFeedsOf([
       pool('p', [{ kind: 'unsplash_topic', topic: 'nature' }, { kind: 'immich_album', album_id: 'a' }, { kind: 'feed', feed: 'gone' }, { kind: 'feed', feed: 'local' }]),

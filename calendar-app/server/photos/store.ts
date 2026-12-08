@@ -1,5 +1,6 @@
+import { basename } from 'node:path'
 import { and, eq, isNotNull } from 'drizzle-orm'
-import type { CacheRendition } from '../../shared/photos'
+import type { CacheRendition, MediaCounts } from '../../shared/photos'
 import type { Db } from '../db/client'
 import { photoAssets, photoPlaylists, photoRenditions } from '../db/schema'
 import type { PhotoAssetRow, PhotoOrientation, PhotoRenditionRow } from '../db/schema'
@@ -114,6 +115,47 @@ export function markUnplayable(db: Db, id: string, reason: string): void {
 /** Every photo that was marked unplayable, for the settings page. */
 export function listUnplayable(db: Db): PhotoAssetRow[] {
   return db.select().from(photoAssets).where(isNotNull(photoAssets.unplayable)).all()
+}
+
+/** A photo's kind counted in each kind, for a pool's "how many photos, animations and videos". */
+export function countKinds(rows: readonly Pick<PhotoAssetRow, 'kind'>[]): MediaCounts {
+  const counts: MediaCounts = { photo: 0, animation: 0, video: 0 }
+  for (const row of rows) counts[row.kind]++
+  return counts
+}
+
+/**
+ * The bytes the cache holds of each kind of item. A file is counted once, under
+ * the kind of the first asset that owns it, so a video's poster and its clip
+ * both count as `video` and a file shared by renditions is not added twice.
+ */
+export function cacheBytesByKind(db: Db): MediaCounts {
+  const counts: MediaCounts = { photo: 0, animation: 0, video: 0 }
+  const seen = new Set<string>()
+  const rows = db
+    .select({ cacheFile: photoRenditions.cacheFile, cacheBytes: photoRenditions.cacheBytes, kind: photoAssets.kind })
+    .from(photoRenditions)
+    .innerJoin(photoAssets, eq(photoAssets.id, photoRenditions.assetId))
+    .all()
+  for (const row of rows) {
+    if (seen.has(row.cacheFile)) continue
+    seen.add(row.cacheFile)
+    counts[row.kind] += row.cacheBytes
+  }
+  return counts
+}
+
+/**
+ * What to call an item on the settings page: its file name (the last part of
+ * a path, so no folder shows), else its caption, else its id within the source
+ * (also cut to its last part, since a local folder's ids are paths). Never a URL.
+ */
+export function mediaItemName(row: Pick<PhotoAssetRow, 'details' | 'providerAssetId'>): string {
+  const fileName = row.details?.file_name?.trim()
+  if (fileName) return basename(fileName)
+  const description = row.details?.description?.trim()
+  if (description) return description
+  return basename(row.providerAssetId)
 }
 
 export function getAsset(db: Db, id: string): PhotoAssetRow | undefined {

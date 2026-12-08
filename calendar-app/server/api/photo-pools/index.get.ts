@@ -22,6 +22,7 @@ export default defineEventHandler((): PhotoPoolsResponse => {
       const provider = providers.find(candidate => candidate.id === poolSourceProviderId(source))
       return {
         photos: provider?.photos ?? 0,
+        kinds: provider ? { ...provider.kinds } : { photo: 0, animation: 0, video: 0 },
         cached: provider?.cached ?? 0,
         last_success_at: provider?.last_success_at ?? null,
         last_error: provider?.last_error ?? null,
@@ -35,6 +36,7 @@ export default defineEventHandler((): PhotoPoolsResponse => {
     configured: photos !== undefined,
     unsplash_available: photos?.unsplash !== undefined,
     immich_available: photos?.immich !== undefined,
+    immich_media: photos?.immich ? { videos: photos.immich.videos, live_photos: photos.immich.live_photos, animations: photos.immich.animations } : null,
     feeds,
     pools,
   }

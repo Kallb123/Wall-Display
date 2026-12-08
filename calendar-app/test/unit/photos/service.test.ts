@@ -1071,15 +1071,26 @@ describe('refreshing', () => {
 
   it('reports each provider\'s state', async () => {
     const context = await setup({ local: ['a', 'b'] }, { now: () => new Date('2026-10-28T12:00:00Z') })
-    expect(context.service.status()).toEqual({ providers: [{ id: 'local', source: 'local', name: 'Local folder', photos: 0, cached: 0, last_success_at: null, last_error: null }], cache_bytes: 0 })
+    expect(context.service.status()).toEqual({
+      providers: [{ id: 'local', source: 'local', name: 'Local folder', photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 0, last_success_at: null, last_error: null }],
+      cache_bytes: 0,
+      cache_by_kind: { photo: 0, animation: 0, video: 0 },
+      transcoding: { available: false, waiting: 0, current: null },
+      unplayable: [],
+      unplayable_count: 0,
+    })
 
     await context.service.refresh()
     await context.service.next('hallway', 'local')
     await context.service.idle()
 
     expect(context.service.status()).toEqual({
-      providers: [{ id: 'local', source: 'local', name: 'Local folder', photos: 2, cached: 2, last_success_at: '2026-10-28T12:00:00.000Z', last_error: null }],
+      providers: [{ id: 'local', source: 'local', name: 'Local folder', photos: 2, kinds: { photo: 2, animation: 0, video: 0 }, cached: 2, last_success_at: '2026-10-28T12:00:00.000Z', last_error: null }],
       cache_bytes: 200,
+      cache_by_kind: { photo: 200, animation: 0, video: 0 },
+      transcoding: { available: false, waiting: 0, current: null },
+      unplayable: [],
+      unplayable_count: 0,
     })
   })
 })
@@ -1224,6 +1235,73 @@ describe('items that move', () => {
     expect(fake.transcoded).toEqual(['v'])
     expect(log.warn).toHaveBeenCalledTimes(1)
     expect(String(log.warn.mock.calls[0]![0])).not.toContain(dir)
+  })
+
+  it('counts the pool and the cache by kind, a clip and its poster both under its kind', async () => {
+    const { service } = await withClips(['v', 'a', 'p'], { videos: ['v'], animations: ['a'] })
+    await service.next('hallway', 'local')
+    await service.next('hallway', 'local')
+    await service.next('hallway', 'local')
+    await service.idle()
+
+    const status = service.status()
+    expect(status.providers[0]!.kinds).toEqual({ photo: 1, animation: 1, video: 1 })
+    expect(status.transcoding).toEqual({ available: true, waiting: 0, current: null })
+    // Each kind has at least one file (the clip and the poster of a moving one, the still of a photo), and together they are the whole cache.
+    expect(status.cache_by_kind.photo).toBeGreaterThan(0)
+    expect(status.cache_by_kind.video).toBeGreaterThan(0)
+    expect(status.cache_by_kind.animation).toBeGreaterThan(0)
+    expect(status.cache_by_kind.photo + status.cache_by_kind.animation + status.cache_by_kind.video).toBe(status.cache_bytes)
+  })
+
+  it('names the clip being made and how many wait behind it', async () => {
+    const { service, fake } = await withClips(['v', 'w', 'x'], { videos: ['v', 'w', 'x'] })
+    let release!: () => void
+    fake.gate = new Promise<void>((resolve) => { release = resolve })
+    await service.next('hallway', 'local')
+    await service.next('hallway', 'local')
+    await service.next('hallway', 'local')
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    const { transcoding } = service.status()
+    expect(transcoding.current).toMatchObject({ kind: 'video', feed: 'local', feed_name: 'Local folder' })
+    expect(transcoding.current!.id).toMatch(/^local:[vwx]$/)
+    expect(transcoding.current!.name).toBe(transcoding.current!.id.slice('local:'.length))
+    expect(transcoding.waiting).toBeLessThanOrEqual(2)
+    release()
+    await service.idle()
+    expect(service.status().transcoding).toMatchObject({ waiting: 0, current: null })
+  })
+
+  it('lists the clips that can\'t be played, by feed then name, with a short reason and no path', async () => {
+    const { service, fake, db, dir } = await withClips(['b.mp4', 'a.mp4'], { videos: ['b.mp4', 'a.mp4'] })
+    fake.failing.set('a.mp4', new MediaError('could not be read as a video'))
+    fake.failing.set('b.mp4', new MediaError('took too long', 'timeout'))
+    for (let i = 0; i < 3; i++) {
+      await service.next('hallway', 'local')
+      await service.idle()
+    }
+
+    const status = service.status()
+    expect(status.unplayable_count).toBe(2)
+    expect(status.unplayable.map(({ id, name, kind, feed, feed_name, reason }) => ({ id, name, kind, feed, feed_name, reason }))).toEqual([
+      { id: 'local:a.mp4', name: 'a.mp4', kind: 'video', feed: 'local', feed_name: 'Local folder', reason: 'could not be read as a video' },
+      { id: 'local:b.mp4', name: 'b.mp4', kind: 'video', feed: 'local', feed_name: 'Local folder', reason: 'took too long' },
+    ])
+    expect(JSON.stringify(status)).not.toContain(dir)
+    expect(db).toBeDefined()
+  })
+
+  it('says a video\'s kind and length in the history', async () => {
+    const { service } = await withClips(['v', 'p'], { videos: ['v'] })
+    for (let i = 0; i < 2; i++) {
+      await service.next('hallway', 'local')
+      await service.idle()
+    }
+
+    const entries = service.history('hallway', 10)
+    expect(entries.map(entry => [entry.photo_id, entry.kind])).toEqual(expect.arrayContaining([['local:v', 'video'], ['local:p', 'photo']]))
+    expect(entries.find(entry => entry.photo_id === 'local:p')!.duration_ms).toBeNull()
   })
 
   it('tries a clip again later when the provider failed, and does not mark it', async () => {

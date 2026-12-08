@@ -1,5 +1,6 @@
-import { LOOK_FIELDS, SPECIAL_DAY_PALETTES, effectiveLook, fillGreeting, hasOwnPicture, specialDayInputSchema, specialDaySceneInputSchema, unfillablePlaceholders } from '../../shared/special-days'
-import type { GreetingPlaceholder, PictureField, SpecialDay, SpecialDayLead, SpecialDayLook, SpecialDayPalette, SpecialDayRepeat, SpecialDayScene } from '../../shared/special-days'
+import { LOOK_FIELDS, SPECIAL_DAY_PALETTES, effectiveLook, fillGreeting, hasOwnPicture, linkedPerson, specialDayInputSchema, specialDaySceneInputSchema, unfillablePlaceholders } from '../../shared/special-days'
+import type { GreetingFacts, GreetingPlaceholder, PictureField, SpecialDay, SpecialDayLead, SpecialDayLook, SpecialDayPalette, SpecialDayPerson, SpecialDayRepeat, SpecialDayScene } from '../../shared/special-days'
+import { personNamed } from '../../shared/people'
 import { requestFailure } from './remote'
 import { SERVER_UNREACHABLE } from './settings'
 
@@ -26,6 +27,8 @@ export interface DayDraft {
   repeat: SpecialDayRepeat
   scene_id: string | null
   who: string
+  /** The id of the person the day is linked to; blank is Nobody. */
+  person_id: string
   /** Text; blank is none. Only used when `repeat` is `yearly`. */
   since_year: string
   lead: SpecialDayLead | null
@@ -61,6 +64,7 @@ export function newDayDraft(today: string): DayDraft {
     repeat: 'yearly',
     scene_id: null,
     who: '',
+    person_id: '',
     since_year: '',
     lead: null,
     lead_days: '',
@@ -80,6 +84,7 @@ export function dayDraftFrom(day: SpecialDay): DayDraft {
     repeat: day.repeat,
     scene_id: day.scene_id,
     who: day.who ?? '',
+    person_id: day.person_id ?? '',
     since_year: text(day.since_year),
     lead: day.lead,
     lead_days: text(day.lead_days),
@@ -133,7 +138,7 @@ const textOrNull = (value: string | null): string | null => isBlank(value) ? nul
  * The request body for `POST` and `PUT /api/special-days`, from the draft:
  * trimmed, the numbers parsed, `year` null unless the day happens once,
  * `since_year` null unless it is yearly, `lead_days` null unless `lead` is
- * `days`, and a blank `who` or greeting null. Not validated: `validateDay` does that.
+ * `days`, and a blank `who`, person or greeting null. Not validated: `validateDay` does that.
  */
 export function dayBody(draft: DayDraft): Record<string, unknown> {
   return {
@@ -144,8 +149,7 @@ export function dayBody(draft: DayDraft): Record<string, unknown> {
     repeat: draft.repeat,
     scene_id: draft.scene_id,
     who: textOrNull(draft.who),
-    // The draft has no person yet (PR S.5, the Person picker, adds it), so saving from this form unlinks the day.
-    person_id: null,
+    person_id: textOrNull(draft.person_id),
     since_year: draft.repeat === 'yearly' ? typedNumber(draft.since_year) : null,
     lead: draft.lead,
     lead_days: draft.lead === 'days' ? typedNumber(draft.lead_days) : null,
@@ -182,6 +186,7 @@ const FIELD_LABELS: Record<string, string> = {
   repeat: 'Repeats',
   scene_id: 'Scene',
   who: 'Who',
+  person_id: 'Person',
   since_year: 'Since',
   lead: 'Show on the calendar from',
   lead_days: 'Days before',
@@ -364,9 +369,28 @@ export function nextOccurrence(draft: DayDraft, today: string): string | null {
   return null
 }
 
-/** What fills a greeting's placeholders for a draft: its `who`, and its `since_year` if it is yearly. */
-function greetingFacts(draft: DayDraft): Pick<SpecialDay, 'who' | 'since_year'> {
-  return { who: textOrNull(draft.who), since_year: draft.repeat === 'yearly' ? wholeOrNull(draft.since_year) : null }
+/** What fills a greeting's placeholders for a draft: its `who`, the person it is linked to (if still in `people`), and its `since_year` if it is yearly. */
+function greetingFacts(draft: DayDraft, people: readonly SpecialDayPerson[]): GreetingFacts {
+  return {
+    who: textOrNull(draft.who),
+    since_year: draft.repeat === 'yearly' ? wholeOrNull(draft.since_year) : null,
+    person: linkedPerson({ person_id: textOrNull(draft.person_id) }, people),
+  }
+}
+
+/** The configured person the draft's `who` names (by name or alias) when the day is not linked to anyone yet: the one "Link to ...?" offers. */
+export function suggestedPerson<P extends SpecialDayPerson & { aliases: readonly string[] }>(draft: DayDraft, people: readonly P[]): P | null {
+  return textOrNull(draft.person_id) === null ? personNamed(draft.who, people) : null
+}
+
+/** Whether the draft is linked to a person who is not in `people`: the wall draws such a day unlinked. */
+export function personIsMissing(draft: Pick<DayDraft, 'person_id'>, people: readonly SpecialDayPerson[]): boolean {
+  return textOrNull(draft.person_id) !== null && linkedPerson({ person_id: textOrNull(draft.person_id) }, people) === null
+}
+
+/** Whether a saved day is linked to a person who is not in `people`. */
+export function dayPersonIsMissing(day: Pick<SpecialDay, 'person_id'>, people: readonly SpecialDayPerson[]): boolean {
+  return personIsMissing({ person_id: day.person_id ?? '' }, people)
 }
 
 /**
@@ -376,10 +400,10 @@ function greetingFacts(draft: DayDraft): Pick<SpecialDay, 'who' | 'since_year'> 
  * `missing` lists the placeholders the day has nothing to fill, which stay as
  * typed in `text`. A day with no next occurrence is filled for today's year.
  */
-export function greetingPreview(draft: DayDraft, scene: SpecialDayScene | null, today: string): { text: string, date: string | null, missing: GreetingPlaceholder[] } | null {
+export function greetingPreview(draft: DayDraft, scene: SpecialDayScene | null, today: string, people: readonly SpecialDayPerson[] = []): { text: string, date: string | null, missing: GreetingPlaceholder[] } | null {
   const greeting = textOrNull(draft.greeting) ?? textOrNull(scene?.greeting ?? null)
   if (greeting === null) return null
-  const facts = greetingFacts(draft)
+  const facts = greetingFacts(draft, people)
   const date = nextOccurrence(draft, today)
   const year = Number((date ?? today).slice(0, 4))
   return { text: fillGreeting(greeting, facts, year), date, missing: unfillablePlaceholders(facts, { greeting }) }
@@ -390,13 +414,14 @@ export function greetingPreview(draft: DayDraft, scene: SpecialDayScene | null, 
  * as the wall's preview does, with that day's name and the date it next falls
  * on. Null when the greeting is blank or no day uses the scene.
  */
-export function sceneGreetingPreview(draft: SceneDraft, days: readonly SpecialDay[], sceneId: string | null, today: string): { text: string, day: string, date: string | null, missing: GreetingPlaceholder[] } | null {
+export function sceneGreetingPreview(draft: SceneDraft, days: readonly SpecialDay[], sceneId: string | null, today: string, people: readonly SpecialDayPerson[] = []): { text: string, day: string, date: string | null, missing: GreetingPlaceholder[] } | null {
   const greeting = textOrNull(draft.greeting)
   const day = sceneId === null ? undefined : days.find(candidate => candidate.scene_id === sceneId)
   if (greeting === null || !day) return null
   const date = nextOccurrence(dayDraftFrom(day), today)
   const year = Number((date ?? today).slice(0, 4))
-  return { text: fillGreeting(greeting, day, year), day: day.name, date, missing: unfillablePlaceholders(day, { greeting }) }
+  const facts: GreetingFacts = { who: day.who, since_year: day.since_year, person: linkedPerson(day, people) }
+  return { text: fillGreeting(greeting, facts, year), day: day.name, date, missing: unfillablePlaceholders(facts, { greeting }) }
 }
 
 // List rows
@@ -517,4 +542,21 @@ export function writeFailure(error: unknown, fallback: string): string {
   if (status === null) return SERVER_UNREACHABLE
   if ((status === 400 || status === 409) && message) return upperFirst(message)
   return fallback
+}
+
+// Person
+
+/** What the Person field says for a person who is no longer in the config. */
+export function missingPersonLabel(id: string): string {
+  return `${id} (not in the config)`
+}
+
+/** The warning under the Person field for one who is no longer in the config. */
+export const MISSING_PERSON_WARNING = 'This person is not in the config, so the wall draws the day unlinked. Pick someone else, or Nobody.'
+
+/** What a greeting placeholder the day can't fill needs, in words for under the field. */
+export function missingPlaceholderText(name: GreetingPlaceholder, repeat: DayDraft['repeat']): string {
+  if (name === 'who') return 'Add Who or a Person to fill {who}'
+  if (name === 'initial') return 'Pick a Person to fill {initial}'
+  return repeat === 'once' ? `{${name}} needs a day that repeats every year` : `Add Since to fill {${name}}`
 }

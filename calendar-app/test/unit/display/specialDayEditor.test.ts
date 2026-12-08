@@ -16,8 +16,13 @@ import {
   draftLook,
   fieldOrigin,
   greetingPreview,
+  dayPersonIsMissing,
   lacksPortraitArt,
   leadLabel,
+  missingPersonLabel,
+  missingPlaceholderText,
+  personIsMissing,
+  suggestedPerson,
   newDayDraft,
   newSceneDraft,
   nextOccurrence,
@@ -94,6 +99,7 @@ describe('drafts', () => {
       repeat: 'yearly',
       scene_id: null,
       who: '',
+      person_id: '',
       since_year: '',
       lead: null,
       lead_days: '',
@@ -117,6 +123,7 @@ describe('drafts', () => {
       day(),
       day({ repeat: 'once', year: 2027, month: 2, day: 28 }),
       day({ scene_id: 'birthday', who: 'Isla', since_year: 2020 }),
+      day({ who: null, person_id: 'isla' }),
       day({ lead: 'days', lead_days: 10, takeover: true, greeting: 'Hello {who}', palette: 'night', who: 'Isla' }),
       day({ lead: 'month', takeover: false, palette: 'sage' }),
     ]
@@ -800,5 +807,66 @@ describe('writeFailure', () => {
     expect(writeFailure(failure(500, 'boom'), 'Couldn\'t save')).toBe('Couldn\'t save')
     expect(writeFailure(failure(404, 'not found'), 'Couldn\'t save')).toBe('Couldn\'t save')
     expect(writeFailure(failure(400), 'Couldn\'t save')).toBe('Couldn\'t save')
+  })
+})
+
+describe('the person a day is linked to', () => {
+  const people = [
+    { id: 'isla', name: 'Isla', initial: 'I', colour: '#E07A9B', aliases: ['Izzy'] },
+    { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1', aliases: [] },
+  ]
+  const draft = (extra: Partial<ReturnType<typeof newDayDraft>> = {}) => ({ ...newDayDraft(TODAY), name: 'Party', month: 3, day: 14, ...extra })
+
+  it('round trips the id, with Nobody as a blank', () => {
+    expect(dayDraftFrom(day({ person_id: 'isla' })).person_id).toBe('isla')
+    expect(dayDraftFrom(day()).person_id).toBe('')
+    expect(dayBody(draft({ person_id: ' isla ' })).person_id).toBe('isla')
+    expect(dayBody(draft()).person_id).toBeNull()
+    expect(validateDay(draft({ person_id: 'isla' }))).toEqual({})
+  })
+
+  it('is dirty once a person is chosen', () => {
+    expect(dayIsDirty(draft({ person_id: 'isla' }), null, TODAY)).toBe(true)
+    expect(dayIsDirty(dayDraftFrom(day({ person_id: 'isla' })), day({ person_id: 'isla' }), TODAY)).toBe(false)
+    expect(dayIsDirty({ ...dayDraftFrom(day({ person_id: 'isla' })), person_id: '' }, day({ person_id: 'isla' }), TODAY)).toBe(true)
+  })
+
+  it('fills {who} from the person when Who is blank, and {initial} from the person', () => {
+    const linked = draft({ person_id: 'isla', greeting: '{who} {initial}' })
+    expect(greetingPreview(linked, null, TODAY, people)).toMatchObject({ text: 'Isla I', missing: [] })
+    expect(greetingPreview({ ...linked, who: 'Everyone' }, null, TODAY, people)).toMatchObject({ text: 'Everyone I', missing: [] })
+  })
+
+  it('says what a greeting still needs without a person', () => {
+    expect(greetingPreview(draft({ greeting: '{who} {initial}' }), null, TODAY, people)).toMatchObject({ text: '{who} {initial}', missing: ['who', 'initial'] })
+    expect(greetingPreview(draft({ person_id: 'gone', greeting: '{who}' }), null, TODAY, people)?.missing).toEqual(['who'])
+    expect(missingPlaceholderText('who', 'yearly')).toBe('Add Who or a Person to fill {who}')
+    expect(missingPlaceholderText('initial', 'yearly')).toBe('Pick a Person to fill {initial}')
+    expect(missingPlaceholderText('nth', 'yearly')).toBe('Add Since to fill {nth}')
+    expect(missingPlaceholderText('years', 'once')).toBe('{years} needs a day that repeats every year')
+  })
+
+  it('fills a scene preview through the first day\'s person', () => {
+    const days = [day({ scene_id: 'birthday', person_id: 'theo', since_year: 2018 })]
+    const sceneDraft = { ...newSceneDraft(), greeting: '{who} {initial}' }
+    expect(sceneGreetingPreview(sceneDraft, days, 'birthday', TODAY, people)).toMatchObject({ text: 'Theo T', missing: [] })
+    expect(sceneGreetingPreview(sceneDraft, days, 'birthday', TODAY)).toMatchObject({ missing: ['who', 'initial'] })
+  })
+
+  it('suggests the person Who names, only while unlinked and only for the whole name', () => {
+    expect(suggestedPerson(draft({ who: 'isla' }), people)?.id).toBe('isla')
+    expect(suggestedPerson(draft({ who: ' Izzy ' }), people)?.id).toBe('isla')
+    expect(suggestedPerson(draft({ who: 'Isla\'s party' }), people)).toBeNull()
+    expect(suggestedPerson(draft({ who: '' }), people)).toBeNull()
+    expect(suggestedPerson(draft({ who: 'Isla', person_id: 'theo' }), people)).toBeNull()
+  })
+
+  it('knows a person who has left the config', () => {
+    expect(personIsMissing({ person_id: 'gone' }, people)).toBe(true)
+    expect(personIsMissing({ person_id: 'isla' }, people)).toBe(false)
+    expect(personIsMissing({ person_id: '' }, people)).toBe(false)
+    expect(dayPersonIsMissing(day({ person_id: 'gone' }), people)).toBe(true)
+    expect(dayPersonIsMissing(day(), people)).toBe(false)
+    expect(missingPersonLabel('gone')).toBe('gone (not in the config)')
   })
 })

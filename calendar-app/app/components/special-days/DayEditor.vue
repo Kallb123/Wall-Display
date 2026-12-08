@@ -6,6 +6,7 @@ import {
   MAX_SPECIAL_DAY_WHO,
 } from '../../../shared/special-days'
 import type { GreetingPlaceholder, SpecialDay, SpecialDayLead, SpecialDayScene } from '../../../shared/special-days'
+import type { SetupStatus } from '../../../shared/settings'
 import type { ArtSlot } from '~/utils/artUpload'
 import {
   MONTH_OPTIONS,
@@ -17,8 +18,13 @@ import {
   draftLook,
   fieldOrigin,
   greetingPreview,
+  MISSING_PERSON_WARNING,
+  missingPersonLabel,
+  missingPlaceholderText,
   newDayDraft,
+  personIsMissing,
   resetField,
+  suggestedPerson,
   validateDay,
   withScene,
 } from '~/utils/specialDayEditor'
@@ -37,6 +43,8 @@ const props = withDefaults(defineProps<{
   /** The day as saved, or null for a new one. */
   saved: SpecialDay | null
   scenes: readonly SpecialDayScene[]
+  /** The people in the config, for the Person field. Empty when they couldn't be loaded. */
+  people?: SetupStatus['people']
   /** Today at the wall, `YYYY-MM-DD`: the next time the day falls is worked out from it. */
   today: string
   /** Which action is running (`save`, `delete`, `duplicate`, `save-as-scene` or `preview`), or null. */
@@ -45,7 +53,7 @@ const props = withDefaults(defineProps<{
   uploads: Partial<Record<ArtSlot, { progress: number | null, error: string | null }>>
   /** What the server said about the last save, such as a greeting it can't fill. */
   serverError?: string | null
-}>(), { serverError: null })
+}>(), { serverError: null, people: () => [] })
 
 const emit = defineEmits<{
   'dirty': [dirty: boolean]
@@ -151,17 +159,12 @@ function dateLabel(date: string): string {
   return `${fields.weekday} ${fields.day} ${fields.month} ${fields.year}`
 }
 
-/** What a placeholder the day can't fill needs: the fields that fill them are Who and Since. */
+/** What a placeholder the day can't fill needs: the fields that fill them are Who, Person and Since. */
 function missingText(missing: readonly GreetingPlaceholder[], repeat: DayDraft['repeat']): string {
-  return missing
-    .map((name) => {
-      if (name === 'who') return 'Add Who to fill {who}'
-      return repeat === 'once' ? `{${name}} needs a day that repeats every year` : `Add Since to fill {${name}}`
-    })
-    .join(' · ')
+  return missing.map(name => missingPlaceholderText(name, repeat)).join(' · ')
 }
 
-const preview = computed(() => greetingPreview(draft.value, scene.value, props.today))
+const preview = computed(() => greetingPreview(draft.value, scene.value, props.today, props.people))
 /** The line under the greeting: the greeting as the wall will show it, or what stops it being filled. */
 const previewLine = computed(() => {
   const value = preview.value
@@ -169,6 +172,13 @@ const previewLine = computed(() => {
   if (value.missing.length > 0) return { warning: true, text: missingText(value.missing, draft.value.repeat) }
   return { warning: false, text: value.date ? `${value.text} · on ${dateLabel(value.date)}` : value.text }
 })
+
+// Person
+
+/** The person the draft is linked to has left the config (or was never in it). */
+const personMissing = computed(() => personIsMissing(draft.value, props.people))
+/** Isla, when Who says "Isla" and the day isn't linked yet. */
+const suggestion = computed(() => suggestedPerson(draft.value, props.people))
 
 // Checking
 
@@ -187,12 +197,13 @@ const CONTROL_IDS: Partial<Record<keyof DayDraft, string>> = {
   day: 'day-day',
   year: 'day-year',
   who: 'day-who',
+  person_id: 'day-person',
   since_year: 'day-since',
   lead_days: 'day-lead-days',
   greeting: 'day-greeting',
 }
 /** The fields in the order they are on the page. */
-const FIELD_ORDER: (keyof DayDraft)[] = ['name', 'month', 'day', 'year', 'repeat', 'scene_id', 'who', 'since_year', 'lead', 'lead_days', 'takeover', 'greeting', 'palette']
+const FIELD_ORDER: (keyof DayDraft)[] = ['name', 'month', 'day', 'year', 'repeat', 'scene_id', 'who', 'person_id', 'since_year', 'lead', 'lead_days', 'takeover', 'greeting', 'palette']
 
 const invalid = (field: keyof DayDraft) => errors.value[field] ? 'true' : undefined
 /** The ids of the lines that describe a field: its hint, then its problem. */
@@ -384,6 +395,43 @@ const running = (action: string) => props.busy === action
           </p>
         </div>
       </div>
+
+      <div class="sd-field">
+        <label for="day-person" class="sd-label">Person</label>
+        <span class="sd-select">
+          <select
+            id="day-person"
+            v-model="draft.person_id"
+            class="sd-input"
+            :aria-invalid="invalid('person_id')"
+            :aria-describedby="describedby('person_id', 'day-person-hint')"
+            data-testid="day-person"
+          >
+            <option value="">Nobody</option>
+            <option v-if="personMissing" :value="draft.person_id">{{ missingPersonLabel(draft.person_id) }}</option>
+            <option v-for="person in people" :key="person.id" :value="person.id">{{ person.name }}</option>
+          </select>
+          <AppIcon :icon="ChevronDown" :size="20" />
+        </span>
+        <p id="day-person-hint" class="sd-hint">
+          Tints the day's tile with their colour, and fills {who} when Who is blank.
+        </p>
+        <p v-if="personMissing" class="sd-error" data-testid="person-missing-warning">
+          {{ MISSING_PERSON_WARNING }}
+        </p>
+        <button
+          v-if="suggestion"
+          type="button"
+          class="link"
+          data-testid="link-person-suggestion"
+          @click="draft.person_id = suggestion.id"
+        >
+          Link to {{ suggestion.name }}?
+        </button>
+        <p v-if="errors.person_id" id="day-person_id-error" class="sd-error" data-testid="field-error-person_id">
+          {{ errors.person_id }}
+        </p>
+      </div>
     </SettingsCard>
 
     <SettingsCard aria-labelledby="day-heading-calendar">
@@ -572,7 +620,7 @@ const running = (action: string) => props.busy === action
             @input="draft.greeting = ($event.target as HTMLInputElement).value"
           >
           <p id="day-greeting-hint" class="sd-hint">
-            Use {who}, {years} and {nth} to fill in the name and the years.
+            Use {who}, {initial}, {years} and {nth} to fill in the name, the initial and the years.
           </p>
           <p
             v-if="previewLine"

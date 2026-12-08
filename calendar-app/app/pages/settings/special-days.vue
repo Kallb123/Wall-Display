@@ -2,6 +2,7 @@
 import { PartyPopper, WifiOff } from 'lucide-vue-next'
 import { todayIn } from '../../../shared/dates'
 import type { DisplaySettings } from '../../../shared/display'
+import type { SetupStatus } from '../../../shared/settings'
 import type { SpecialDay, SpecialDayScene } from '../../../shared/special-days'
 import { ART_SLOT_LABELS, artFileProblem, uploadArt, uploadFailure } from '~/utils/artUpload'
 import type { ArtSlot } from '~/utils/artUpload'
@@ -36,6 +37,8 @@ const today = computed(() => todayIn(now.value, timezone.value))
 
 const days = ref<SpecialDay[]>([])
 const scenes = ref<SpecialDayScene[]>([])
+/** The configured people, for the Person field. Empty when they can't be loaded: the page works without them. */
+const people = ref<SetupStatus['people']>([])
 /** The first load has been tried. */
 const loaded = ref(false)
 const unreachable = ref(false)
@@ -50,6 +53,8 @@ async function load() {
     days.value = nextDays
     scenes.value = nextScenes
     unreachable.value = false
+    // A failure here must not take the page down; with no people, every Person field offers Nobody only.
+    people.value = await $fetch<SetupStatus>('/api/settings/setup').then(setup => setup.people ?? [], () => people.value)
   } catch {
     unreachable.value = true
   } finally {
@@ -466,6 +471,7 @@ async function clearArt(slots: ArtSlot[]) {
         :mode="mode"
         :days="days"
         :scenes="scenes"
+        :people="people"
         :selected="selected"
         :dirty="dirty"
         @update:mode="switchMode"
@@ -484,6 +490,7 @@ async function clearArt(slots: ArtSlot[]) {
           :key="editorKey"
           :saved="savedDay"
           :scenes="scenes"
+          :people="people"
           :today="today"
           :busy="busy"
           :uploads="uploads"
@@ -503,6 +510,7 @@ async function clearArt(slots: ArtSlot[]) {
           :key="editorKey"
           :saved="savedScene"
           :days="days"
+          :people="people"
           :today="today"
           :busy="busy"
           :uploads="uploads"

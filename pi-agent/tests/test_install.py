@@ -291,3 +291,105 @@ def test_the_agent_unit_has_the_state_directory_the_saved_camera_switch_lives_in
     unit = UNIT_SOURCE.read_text()
 
     assert re.search(r"^StateDirectory=wallcal-agent$", unit, re.MULTILINE)
+
+
+def run_uninstall(target: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return run_install("--uninstall", "--target", str(target), *args)
+
+
+def make_installed(target: Path, *, vision: bool = False, state: bool = True, model: bool = True) -> None:
+    result = run_install("--target", str(target), *(["--vision"] if vision else []))
+    assert result.returncode == 0, result.stderr
+    python = target / "opt/wallcal-agent/venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    state_dir = target / "var/lib/wallcal-agent"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    if state:
+        (state_dir / "state.json").write_text("{}\n")
+    if model:
+        (state_dir / "models").mkdir(exist_ok=True)
+        (state_dir / "models/person.onnx").write_text("model\n")
+
+
+def test_help_mentions_the_uninstall_option() -> None:
+    result = run_install("--help")
+    assert result.returncode == 0
+    assert "--uninstall" in result.stdout
+
+
+def test_uninstall_with_vision_is_a_usage_error() -> None:
+    result = run_install("--uninstall", "--vision")
+    assert result.returncode == 2
+    assert "--uninstall" in result.stderr
+
+
+@pytest.mark.parametrize("vision", [False, True])
+def test_uninstall_removes_the_install_and_keeps_the_config_and_state(tmp_path: Path, vision: bool) -> None:
+    make_installed(tmp_path, vision=vision)
+
+    result = run_uninstall(tmp_path)
+    assert result.returncode == 0, result.stderr
+
+    assert not (tmp_path / "etc/systemd/system/wallcal-agent.service").exists()
+    assert not (tmp_path / "etc/systemd/system/wallcal-vision.service").exists()
+    assert not (tmp_path / "opt/wallcal-agent").exists()
+    assert (tmp_path / "etc/wallcal-agent/config.yaml").read_text() == CONFIG_SOURCE.read_text()
+    assert (tmp_path / "var/lib/wallcal-agent/state.json").exists()
+    assert (tmp_path / "var/lib/wallcal-agent/models/person.onnx").exists()
+    assert "/etc/wallcal-agent" in result.stdout
+    assert "/var/lib/wallcal-agent" in result.stdout
+    assert "userdel" in result.stdout
+
+
+def test_uninstall_prints_the_steps_for_moving_to_docker(tmp_path: Path) -> None:
+    make_installed(tmp_path)
+
+    result = run_uninstall(tmp_path)
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert "cp .env.example .env" in out
+    assert "sudo install -o root -g 10001 -m 0640 /etc/wallcal-agent/config.yaml config/agent.yaml" in out
+    assert "sudo cp /var/lib/wallcal-agent/models/* models/" in out
+    assert "docker compose up -d" in out
+    assert "docker compose cp /var/lib/wallcal-agent/state.json agent:/var/lib/wallcal-agent/" in out
+    assert "docker compose restart agent" in out
+    assert "Run with Docker" in out
+    assert str(tmp_path) not in out
+
+
+def test_uninstall_leaves_out_the_state_and_model_steps_when_there_are_none(tmp_path: Path) -> None:
+    make_installed(tmp_path, state=False, model=False)
+
+    result = run_uninstall(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "docker compose up -d" in result.stdout
+    assert "state.json" not in result.stdout
+    assert "models/" not in result.stdout
+
+
+def test_uninstall_on_an_empty_target_says_there_is_nothing_to_remove(tmp_path: Path) -> None:
+    result = run_uninstall(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("nothing to remove") == 3
+    assert "Kept:" not in result.stdout
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_uninstall_twice_is_safe(tmp_path: Path) -> None:
+    make_installed(tmp_path, vision=True)
+
+    assert run_uninstall(tmp_path).returncode == 0
+    result = run_uninstall(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("nothing to remove") == 3
+    assert (tmp_path / "etc/wallcal-agent/config.yaml").exists()
+
+
+def test_uninstall_touches_nothing_outside_the_target(tmp_path: Path) -> None:
+    make_installed(tmp_path, vision=True)
+    before = {path.relative_to(tmp_path).parts[0] for path in tmp_path.rglob("*")}
+
+    assert run_uninstall(tmp_path).returncode == 0
+    after = {path.relative_to(tmp_path).parts[0] for path in tmp_path.rglob("*")}
+    assert after <= before

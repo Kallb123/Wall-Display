@@ -36,6 +36,8 @@ export function tileWidthOn(stageWidth: number, portrait: boolean, showSidebar: 
 export interface Decoration {
   id: string
   accent: string
+  /** Whether the accent is the first day's person's colour rather than its palette's. Left out, it is the palette's. */
+  linked?: boolean
   art: string[]
   people: SpecialDayPerson[]
 }
@@ -45,7 +47,7 @@ export type Decorations = Map<string, Decoration>
 export function decorationsOf(tiles: SpecialDaysResolution['tiles']): Decorations {
   return new Map(tiles.flatMap(({ date, days }) => {
     const first = days[0]
-    return first ? [[date, { id: first.id, accent: decorationAccent(first), art: tileArt(days), people: decorationPeople(days) }] as const] : []
+    return first ? [[date, { id: first.id, accent: decorationAccent(first), linked: !!first.person, art: tileArt(days), people: decorationPeople(days) }] as const] : []
   }))
 }
 

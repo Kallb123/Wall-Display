@@ -40,13 +40,18 @@ export function classicTileWidthOn(stageWidth: number, portrait: boolean, showSi
 
 /**
  * A day's background in the grid: today's tint, else a special day's tint
- * (26% of its palette accent mixed into the page), else none. The tint is the
- * same shape for both and today wins where they meet (architecture §4.6a).
+ * (26% of its palette accent, or its linked person's colour, mixed into the
+ * page), else none. The tint is the same shape for both and today wins where
+ * they meet (architecture §4.6a).
  */
 export function classicCellBackground(cell: Pick<DayCell, 'today' | 'date'>, decorated: Decorations): string {
   if (cell.today) return 'var(--today-cell)'
   const special = decorated.get(cell.date)
-  return special ? `color-mix(in oklch, ${special.accent} var(--classic-tint), var(--bg))` : 'transparent'
+  if (!special) return 'transparent'
+  // A person's colour is mixed in OKLab, as the Soft tiles are, because OKLCH takes the short way round the hue
+  // circle and turns a blue (Theo's) green on its way to the warm page. The palettes' accents stay as they were.
+  const space = special.linked ? 'oklab' : 'oklch'
+  return `color-mix(in ${space}, ${special.accent} var(--classic-tint), var(--bg))`
 }
 
 /** The colour a day's dots are ringed in where they overlap: what the cell is on, which is the page unless the cell has a tint. */

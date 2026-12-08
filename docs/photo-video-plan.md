@@ -69,7 +69,7 @@ The app image gets Debian's `ffmpeg` package (`node:24-bookworm-slim` already ha
 
 - `PhotoListing` gains `kind` (`photo` | `animation` | `video`) and, for videos, `duration_ms`. The listing table `photo_assets` gains the two columns in a migration. A row stored before it is a `photo`.
 - **Local:** a file with a video extension is a `video` (when `videos` is on). Its duration and size come from `ffprobe`, run once when the file is first listed and kept in the table, and re-run only when the file's size or modification time changes. A GIF, WebP or PNG is an `animation` when `sharp` says it has more than one frame. The date comes from the container's `creation_time` tag, else the file's modification time.
-- **Immich:** with `videos: true`, the album and random searches ask for `type: 'VIDEO'` as well as `'IMAGE'` (two requests, or no type filter, whichever Immich's API makes cheaper; this is decided in PR 4.8). A video's duration is Immich's `duration`. With `live_photos: motion`, a photo that has a `livePhotoVideoId` is listed as a `video`, using that id's file and the photo's own details. Archived and binned assets, and any asset whose id is not a UUID, stay out as now.
+- **Immich:** with `videos: true`, the album and random searches send no `type` filter, which is one request and one paging pass rather than two typed ones, and the provider keeps only `IMAGE` and `VIDEO` assets (decided in PR 4.8; with `videos: false` the searches still send `type: 'IMAGE'`, so existing requests don't change). A video's duration is Immich's `duration`. With `live_photos: motion`, a photo that has a `livePhotoVideoId` is listed as a `video` under the photo's own id, using that id's file and the photo's own details; the hidden motion asset is never listed on its own. A GIF is an `animation` unless `animations: false`. Archived and binned assets, and any asset whose id is not a UUID, stay out as now.
 
 ### 3.3 Renditions
 
@@ -163,7 +163,7 @@ Like the rest of the hardware track, nothing waits on H.5: PRs 4.6 and 4.7 are b
 
 ## 9. Open questions
 
-- Should the Immich search ask for photos and videos in one request with no type filter, or two typed requests? (Settled in PR 4.8 against Immich's API.)
+- ~~Should the Immich search ask for photos and videos in one request with no type filter, or two typed requests?~~ Settled in PR 4.8: with `videos: true` one request with no type filter, keeping only `IMAGE` and `VIDEO`; with `videos: false` `type: 'IMAGE'` as before, so existing requests don't change.
 - Is 1080p the right default on a Pi 5, which decodes H.264 in software? (H.5 answers this.)
 - Should a pool be able to ask for videos only, for a "clips" layout?
 

@@ -1,11 +1,15 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { extname, join } from 'node:path'
 import type { PhotoSource } from '../../shared/display'
 import { PHOTO_SOURCES } from '../../shared/display'
 import { photoDetailsSchema } from '../../shared/photoHistory'
 import type { PhotoHistoryEntry } from '../../shared/photoHistory'
 import { coversBox, PHOTO_SOURCE_NAMES, photoUrl } from '../../shared/photos'
-import type { PhotoBox, PhotoInfo, PhotoRendition, StageRendition } from '../../shared/photos'
+import type { CacheRendition, MediaKind, PhotoBox, PhotoInfo, PhotoRendition, StageRendition } from '../../shared/photos'
 import type { Db } from '../db/client'
-import type { PhotoAssetRow } from '../db/schema'
+import type { PhotoVideoConfig } from '../config/schema'
+import type { PhotoAssetRow, PhotoOrientation } from '../db/schema'
 import { createPhotoCache } from './cache'
 import { listHistory, recordShown } from './history'
 import { peek, take } from './playlist'
@@ -13,7 +17,9 @@ import type { Random } from './playlist'
 import type { PhotoGroup } from './pools'
 import { PhotoRenderError } from './render'
 import type { RenderedPhoto } from './render'
-import { cachedRenditions, getAsset, getRendition, listPool, loadPlaylist, markShown, savePlaylist, syncListing } from './store'
+import { cachedRenditions, getAsset, getRendition, listPool, loadPlaylist, markShown, markUnplayable, savePlaylist, syncListing } from './store'
+import { createTranscodeQueue, MediaError } from './transcode'
+import type { Transcoder } from './transcode'
 import { PhotoProviderError, safePhotoError } from './types'
 import type { PhotoProvider } from './types'
 
@@ -38,8 +44,20 @@ import type { PhotoProvider } from './types'
 // belongs to. The pools can change while the server runs (`setPools`), which adds
 // and removes the providers made for them. Each photo handed out is also noted in
 // the photo history (history.ts), which `history` reads back for the remote; a
-// failure to note it is logged and never stops the photo being shown. Everything it touches comes in through the options, so
-// a test uses a fake provider, fake timers and an in-memory database.
+// failure to note it is logged and never stops the photo being shown.
+//
+// An item can also move (PR 4.6): a video, or an animated GIF, WebP or PNG when
+// ffmpeg is there. It is turned once into a small silent MP4 by a queue that
+// runs one transcode at a time, and is shown only once that file is in the
+// cache: until then the playlist passes it over (it keeps its place) and asks for
+// its transcode, so a display never waits for one. Its still image, the poster
+// that `url` carries, is cut from the MP4 for a video and rendered from the
+// original for an animation, and goes through the same renditions as a photo.
+// The answer says the item's kind, the MP4's address, how long it plays and
+// whether it loops. A clip that ffmpeg can't read is marked unplayable and left
+// out of the pool until its source changes; one that fails because the provider
+// is down is tried again a little later. Everything it touches comes in through
+// the options, so a test uses a fake provider, a fake transcoder, fake timers and an in-memory database.
 
 export interface PhotoServiceOptions {
   db: Db
@@ -53,6 +71,16 @@ export interface PhotoServiceOptions {
   matchOrientation: boolean
   /** Turns the bytes of a photo into the image to cache, drawn for the shape of stage. Injected so the service doesn't load sharp until a photo needs it. */
   render: (input: Buffer, rendition: PhotoRendition) => Promise<RenderedPhoto>
+  /** How a video is made fit to play (`photos.video`). Default: the config's own defaults. */
+  video?: PhotoVideoConfig
+  /** The current seconds between photos, which decides whether a short video loops. Default: 15. */
+  intervalSeconds?: () => number
+  /**
+   * The tools that make videos and animations play, or undefined while ffmpeg is
+   * not known to be there: videos are then left out of the pool and an animation
+   * is shown as its first frame. Asked each time, so it can become available after boot.
+   */
+  transcoder?: () => Transcoder | undefined
   /** The time between listings of each provider's pool. Default: 10 minutes. */
   refreshIntervalMs?: number
   /** For tests. Default: `Math.random`. */
@@ -124,8 +152,16 @@ export interface PhotoService {
 
 export const REFRESH_INTERVAL_MS = 10 * 60 * 1000
 
+/** How long a clip that failed for want of its provider is left alone before it is tried again. */
+const TRANSCODE_RETRY_MS = 60 * 1000
+
+const DEFAULT_VIDEO: PhotoVideoConfig = { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 }
+
 /** Why a photo can't be had when a listing took it out of the pool while it was being chosen: not a failure of the provider. */
 const LEFT_THE_POOL = new Error('The photo is no longer in the pool')
+
+/** A video's still was asked for before its clip was in the cache (or after it was evicted): not a failure of anyone. */
+const NOT_READY = new Error('The clip is not in the cache yet')
 
 /** How many photos `next` tries before it gives up: a few bad ones in a row shouldn't blank the frame, but a pool of bad ones shouldn't spin. */
 const MAX_ATTEMPTS = 8
@@ -133,7 +169,7 @@ const MAX_ATTEMPTS = 8
 /** A photo a display has or is about to have, in one rendition, and the file it was in the cache as. */
 interface Held {
   id: string
-  rendition: PhotoRendition
+  rendition: CacheRendition
   file: string | null
 }
 
@@ -159,7 +195,7 @@ interface ProviderState {
 }
 
 export function createPhotoService(options: PhotoServiceOptions): PhotoService {
-  const { db, providers: staticProviders, matchOrientation, render, refreshIntervalMs = REFRESH_INTERVAL_MS, random = Math.random, now = () => new Date(), log = console } = options
+  const { db, providers: staticProviders, matchOrientation, render, refreshIntervalMs = REFRESH_INTERVAL_MS, random = Math.random, now = () => new Date(), log = console, video = DEFAULT_VIDEO, intervalSeconds = () => 15, transcoder = () => undefined } = options
   let started = false
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -191,6 +227,18 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
   const background = new Set<Promise<unknown>>()
   const queues = new Map<string, Promise<unknown>>()
 
+  /** Why clips could not be transcoded, noted so the same failure is logged once; and when a clip whose provider failed may be tried again. */
+  const loggedTranscodes = new Set<string>()
+  const retryAfter = new Map<string, number>()
+  /** How long a video plays when its source didn't say, learnt from the transcoded file. Only kept in memory. */
+  const playedLength = new Map<string, number>()
+  // Every failure a job expects is handled in the job; this is for the one it doesn't.
+  const queue = createTranscodeQueue({
+    onError: (key, error) => {
+      if (!stopped) log.error(`[photos] ${key}: transcoding failed unexpectedly: ${safePhotoError(error)}`)
+    },
+  })
+
   const held = () => [...shown.values(), ...upcoming.values()]
   const cache = createPhotoCache({
     db,
@@ -198,6 +246,8 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     maxBytes: options.maxBytes,
     now,
     log,
+    // The running job's download, frames and temporary output are not on any row yet.
+    busy: () => queue.current() !== null,
     protect: () => {
       const files = new Set<string>()
       for (const { id, rendition, file } of [...held(), ...working.values()]) {
@@ -205,10 +255,23 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
         if (file) files.add(file)
         const current = getRendition(db, id, rendition)?.cacheFile
         if (current) files.add(current)
+        // An item that moves is shown from its clip as well as its poster, and a transcode in progress replaces the clip.
+        const clip = getRendition(db, id, 'video')?.cacheFile
+        if (clip) files.add(clip)
       }
       return files
     },
   })
+
+  /** Whether an item is shown as a clip: a video always, an animation when there is something to turn it into one. */
+  const moves = (row: PhotoAssetRow): boolean => row.kind === 'video' || (row.kind === 'animation' && transcoder() !== undefined)
+
+  /** How long a video plays, in ms: its length, cut to `max_seconds` when long clips are trimmed. Null when not known. */
+  function playedMs(row: PhotoAssetRow): number | null {
+    if (row.kind !== 'video') return null
+    if (row.durationMs === null) return playedLength.get(row.id) ?? null
+    return video.long === 'trim' && row.durationMs > video.max_seconds * 1000 ? video.max_seconds * 1000 : row.durationMs
+  }
 
   /**
    * What a display gets: the first of `preferred` that is set up, otherwise the
@@ -239,7 +302,14 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
    * their own shape.
    */
   function poolOf(members: readonly PhotoProvider[]): string[] {
-    return members.flatMap(provider => listPool(db, provider.id)).filter(row => !broken.has(row.id)).map(row => row.id)
+    const tools = transcoder()
+    // A clip that can't be played (or is too long, with `long: skip`) is left out; so are all videos while there is no ffmpeg.
+    const playable = (row: PhotoAssetRow): boolean => {
+      if (broken.has(row.id) || row.unplayable !== null) return false
+      if (row.kind !== 'video') return true
+      return !!tools && !(video.long === 'skip' && row.durationMs !== null && row.durationMs > video.max_seconds * 1000)
+    }
+    return members.flatMap(provider => listPool(db, provider.id)).filter(playable).map(row => row.id)
   }
 
   /** Whether a photo may be shown on a stage of this shape: always, unless the shapes are to match. */
@@ -253,6 +323,31 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
   const isCached = (id: string, rendition: PhotoRendition): boolean => {
     const file = getRendition(db, id, rendition)?.cacheFile
     return !!file && cache.has(file)
+  }
+
+  /** Whether the item's clip is in the cache. */
+  const clipFile = (id: string): string | null => {
+    const file = getRendition(db, id, 'video')?.cacheFile
+    return file && cache.has(file) ? file : null
+  }
+
+  /**
+   * Whether an item can be shown now. A still always can; an item that moves only once its clip is
+   * cached, and otherwise its transcode is asked for (at most `allowance` of them for one
+   * look through the playlist, so a pool of clips is not all queued by one pick). The playlist passes
+   * over the ones that are not ready and they keep their place.
+   */
+  function clipsReady(allowance = 2): (id: string) => boolean {
+    let left = allowance
+    return (id) => {
+      const row = getAsset(db, id)
+      if (!row || !moves(row) || clipFile(id)) return true
+      if (left > 0) {
+        left--
+        requestClip(id)
+      }
+      return false
+    }
   }
 
   /**
@@ -351,6 +446,90 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
   // -------------------------------------------------------------------------
   // Picking
 
+  /** A frame cut from the video's cached clip, to be rendered as its still. */
+  async function posterOf(row: PhotoAssetRow, provider: PhotoProvider): Promise<Buffer> {
+    const tools = transcoder()
+    const clip = clipFile(row.id)
+    if (!tools || !clip) throw NOT_READY
+    try {
+      return await tools.extractPoster(join(options.dir, clip), { durationMs: playedMs(row) ?? undefined })
+    } catch (error) {
+      if (error instanceof MediaError && (error.code === 'unreadable' || error.code === 'timeout')) {
+        log.warn(`[photos] ${provider.id}: ${row.id} can't be shown (${error.message}); it is skipped`)
+        broken.add(row.id)
+        throw new PhotoRenderError(error.message)
+      }
+      throw error
+    }
+  }
+
+  /** Asks for the clip of an item that moves to be made, unless it is being made, or its provider failed a moment ago. */
+  function requestClip(id: string): void {
+    const tools = transcoder()
+    if (!tools || stopped || queue.has(id) || (retryAfter.get(id) ?? 0) > now().getTime()) return
+    queue.enqueue(id, signal => makeClip(id, tools, signal))
+  }
+
+  /** Downloads the original, turns it into the clip and stores it. Failures are dealt with here: a bad file is marked, a provider that is down is tried again later. */
+  async function makeClip(id: string, tools: Transcoder, signal: AbortSignal): Promise<void> {
+    const key = `${id}:video`
+    working.set(key, { id, rendition: 'video', file: null })
+    let jobDir: string | undefined
+    const output = join(options.dir, `.${randomBytes(8).toString('hex')}.tmp`)
+    try {
+      const row = getAsset(db, id)
+      const provider = row && providerById(row.provider)
+      if (!row || !provider || !moves(row) || clipFile(id)) return
+      jobDir = await mkdtemp(join(cache.workDir(), 'job-'))
+      const source = join(jobDir, `source${extname(row.providerAssetId).toLowerCase().replace(/[^.a-z0-9]/g, '')}`)
+      if (provider.fetchFile) await provider.fetchFile(row.providerAssetId, source)
+      else await writeFile(source, await provider.fetch(row.providerAssetId))
+      if (signal.aborted) return
+      const info = await tools.probe(source, { signal })
+      const settings = { maxHeight: video.max_height, maxSeconds: video.max_seconds, signal, workDir: jobDir, info }
+      const made = row.kind === 'video'
+        ? await tools.transcodeVideo(source, output, settings)
+        : await tools.transcodeAnimation(source, output, settings)
+      // The listing may have changed or removed it while it was being made: then the clip is of nothing.
+      if (stopped || signal.aborted || !getAsset(db, id)) {
+        await rm(output, { force: true })
+        return
+      }
+      const orientation: PhotoOrientation = info.height > info.width ? 'portrait' : 'landscape'
+      // The photo's size stays the source's, upright: the poster is judged by it, not by the clip's.
+      await cache.storeFile(id, 'video', output, { width: info.width, height: info.height, orientation })
+      if (row.kind === 'video') playedLength.set(id, made.durationMs)
+      retryAfter.delete(id)
+    } catch (error) {
+      await rm(output, { force: true })
+      reportClipFailure(id, error)
+    } finally {
+      working.delete(key)
+      if (jobDir) await rm(jobDir, { recursive: true, force: true })
+    }
+  }
+
+  function reportClipFailure(id: string, error: unknown): void {
+    if (stopped) return
+    if (error instanceof MediaError) {
+      if (error.code === 'aborted') return
+      if (error.code === 'unreadable' || error.code === 'timeout') {
+        // A short reason with no path in it: the settings page shows it.
+        markUnplayable(db, id, error.message)
+        log.warn(`[photos] ${id} can't be played (${error.message}); it is left out`)
+        return
+      }
+    }
+    // The provider is down, or ffmpeg is gone: nothing wrong with the file, so try again later.
+    const message = error instanceof MediaError ? 'ffmpeg is not available' : safePhotoError(error)
+    retryAfter.set(id, now().getTime() + TRANSCODE_RETRY_MS)
+    const logged = `${id}:${message}`
+    if (!loggedTranscodes.has(logged)) {
+      loggedTranscodes.add(logged)
+      log.warn(`[photos] ${id} can't be turned into a clip now (${message}); it is tried again later`)
+    }
+  }
+
   /** Makes sure the photo has a rendered file in the cache for this shape of stage, fetching and rendering it if not. Many callers for the same photo and shape share one fetch. */
   function ensureCached(id: string, rendition: PhotoRendition): Promise<Cached> {
     const row = getAsset(db, id)
@@ -366,7 +545,8 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     working.set(key, { id, rendition, file: null })
     const job = (async () => {
       // The original is fetched again for each shape: it is not kept, only what is drawn from it.
-      const bytes = await provider.fetch(row.providerAssetId)
+      // A video's still is a frame of its clip, which is already here.
+      const bytes = row.kind === 'video' ? await posterOf(row, provider) : await provider.fetch(row.providerAssetId)
       let rendered: RenderedPhoto
       try {
         rendered = await render(bytes, rendition)
@@ -381,8 +561,13 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       if (stopped) throw new Error('stopped')
       // A listing may have taken it out of the pool while it was being fetched (a random pick from
       // Immich replaces the pool at every listing). It is not stored: nothing would refer to the file.
-      if (!getAsset(db, id)) throw LEFT_THE_POOL
-      const stored = cache.store(id, rendition, rendered)
+      const current = getAsset(db, id)
+      if (!current) throw LEFT_THE_POOL
+      // A video's still is drawn from its clip, which may be smaller than the source: the size the
+      // asset already has (the source's, upright) is kept, so it doesn't change with every poster.
+      const stored = cache.store(id, rendition, current.kind === 'video' && current.width > 0
+        ? { ...rendered, width: current.width, height: current.height, orientation: current.orientation }
+        : rendered)
       return { asset: getAsset(db, id)!, file: stored, rendition }
     })().finally(() => {
       working.delete(key)
@@ -416,7 +601,14 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     return variantOf(id, rendition, box) === 'cover' ? cover() : composite
   }
 
-  function toInfo(row: PhotoAssetRow, file: string, source: PhotoSource): PhotoInfo {
+  /**
+   * What is handed out for an item: the poster in `url`, as for a photo, and the
+   * fields of a clip. `clip` is the MP4's file name when the item is shown as a
+   * clip. An animation with no clip (no ffmpeg) is a still, as it always was.
+   */
+  function toInfo(row: PhotoAssetRow, file: string, source: PhotoSource, clip: string | null): PhotoInfo {
+    const kind: MediaKind = clip ? row.kind : 'photo'
+    const played = clip ? playedMs(row) : null
     return {
       id: row.id,
       url: photoUrl(file),
@@ -426,15 +618,19 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       taken_at: row.takenAt?.toISOString() ?? null,
       provider: source,
       credit: row.credit ?? null,
+      kind,
+      video_url: clip ? photoUrl(clip) : null,
+      duration_ms: played,
+      loop: kind === 'animation' || (kind === 'video' && video.loop_short && played !== null && played < intervalSeconds() * 1000),
     }
   }
 
   /** Notes in the photo history that the display is now showing this photo. The history must never stop the frame, so a failure is only logged. */
-  function noteShown(displayId: string, rendition: StageRendition, feed: string, cached: Cached, source: PhotoSource): void {
+  function noteShown(displayId: string, rendition: StageRendition, feed: string, cached: Cached, source: PhotoSource, info: PhotoInfo): void {
     try {
       const row = getAsset(db, cached.asset.id)
       if (!row) return
-      recordShown(db, { displayId, rendition, asset: row, feed, source, cacheFile: cached.file, now: now() })
+      recordShown(db, { displayId, rendition, asset: row, feed, source, cacheFile: cached.file, kind: info.kind ?? 'photo', durationMs: info.duration_ms ?? null, now: now() })
     } catch (error) {
       log.warn(`[photos] could not note a photo in the history: ${error instanceof Error ? error.name : 'unknown error'}`)
     }
@@ -454,6 +650,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       return
     }
     const entry: Held = { id, rendition: variantOf(id, rendition, box) ?? rendition, file: null }
+    // A clip is asked for here already, when it is chosen as the next item (see `clipsReady`).
     upcoming.set(heldKey, entry)
     const job = ensureShown(id, rendition, box).then((cached) => {
       entry.rendition = cached.rendition
@@ -477,11 +674,15 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     let playlist = loadPlaylist(db, displayId, key)
     // Once a provider has failed, only its photos already cached are candidates.
     const down = new Set<string>()
-    const usable = (id: string) => fits(id, rendition) && (!down.has(providerIdOf(id)) || isReady(id, rendition, box))
+    // An item that moves is passed over until its clip is made, and keeps its place. The check comes last so only an item that would otherwise be shown has its clip asked for.
+    const accepts = (): (id: string) => boolean => {
+      const ready = clipsReady()
+      return id => fits(id, rendition) && (!down.has(providerIdOf(id)) || isReady(id, rendition, box)) && ready(id)
+    }
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS && !stopped; attempt++) {
       const pool = poolOf(members)
-      const taken = take(playlist, pool, random, down.size > 0 ? usable : id => fits(id, rendition))
+      const taken = take(playlist, pool, random, accepts())
       if (!taken.id) {
         savePlaylist(db, displayId, key, taken.playlist, now())
         return null
@@ -494,7 +695,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
         if (error instanceof PhotoRenderError) {
           // Already noted as broken, so it is not in the pool next time.
           playlist = taken.playlist
-        } else if (error !== LEFT_THE_POOL) {
+        } else if (error !== LEFT_THE_POOL && error !== NOT_READY) {
           const owner = providerIdOf(taken.id)
           const message = safePhotoError(error)
           const state = states.get(owner)
@@ -516,14 +717,19 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
         continue
       }
 
+      // The clip of an item that moves; it may have been evicted since the item was chosen.
+      const clip = moves(cached.asset) ? clipFile(cached.asset.id) : null
+      if (cached.asset.kind === 'video' && !clip) continue
       markShown(db, cached.asset.id, cached.rendition, now())
-      noteShown(displayId, rendition, key, cached, providerById(cached.asset.provider)?.source ?? members[0]!.source)
+      if (clip) markShown(db, cached.asset.id, 'video', now())
+      const source = providerById(cached.asset.provider)?.source ?? members[0]!.source
+      const info = toInfo(getAsset(db, cached.asset.id)!, cached.file, source, clip)
+      noteShown(displayId, rendition, key, cached, source, info)
       shown.set(heldKey, { id: cached.asset.id, rendition: cached.rendition, file: cached.file })
       savePlaylist(db, displayId, key, taken.playlist, now())
       cache.evict()
-      prepare(heldKey, peek(taken.playlist, poolOf(members), random, id => fits(id, rendition)), rendition, box)
-      const row = getAsset(db, cached.asset.id)!
-      return toInfo(row, cached.file, providerById(row.provider)?.source ?? members[0]!.source)
+      prepare(heldKey, peek(taken.playlist, poolOf(members), random, accepts()), rendition, box)
+      return info
     }
     return null
   }
@@ -550,6 +756,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       stopped = true
       clearTimeout(timer)
       timer = undefined
+      queue.stop()
     },
 
     configured: () => [...new Set(staticProviders.map(provider => provider.source))],
@@ -642,7 +849,10 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     },
 
     async idle() {
-      while (background.size > 0 || listingNew.size > 0) await Promise.allSettled([...background, ...listingNew])
+      // The clips being made are waited for too, and what is prepared once they are.
+      while (background.size > 0 || listingNew.size > 0 || queue.current() !== null || queue.size() > 0) {
+        await Promise.allSettled([...background, ...listingNew, queue.idle()])
+      }
     },
   }
 }

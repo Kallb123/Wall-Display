@@ -47,6 +47,12 @@ export interface PhotoCacheOptions {
   maxBytes: number
   /** The cache files that must stay: those on a display now, and those about to be. Asked afresh at every eviction. */
   protect: () => ReadonlySet<string>
+  /**
+   * Whether a transcode is running: its temporary output and its work folder are
+   * then left alone by `sweep`, which would otherwise delete them from under it.
+   * Default: never.
+   */
+  busy?: () => boolean
   /** For tests. Default: the real time. */
   now?: () => Date
   /** For tests. Default: the console. */
@@ -76,14 +82,14 @@ export interface PhotoCache {
   evict: () => EvictedRendition[]
   /** Deletes those of `files` that no rendition refers to and that are not protected. */
   release: (files: Iterable<string>) => void
-  /** Deletes files nothing refers to, leftover temporary files and everything in the work folder. For start-up. */
+  /** Deletes files nothing refers to, leftover temporary files and everything in the work folder (the last two not while a transcode is running, see `busy`). */
   sweep: () => void
   /** The bytes the cached files take (a file shared by several renditions counts once). */
   bytes: () => number
 }
 
 export function createPhotoCache(options: PhotoCacheOptions): PhotoCache {
-  const { db, dir, maxBytes, protect, now = () => new Date(), log = console } = options
+  const { db, dir, maxBytes, protect, busy = () => false, now = () => new Date(), log = console } = options
 
   /** Each file in use, with its size and how many renditions refer to it. */
   function usage() {
@@ -211,13 +217,15 @@ export function createPhotoCache(options: PhotoCacheOptions): PhotoCache {
       if (!existsSync(dir)) return
       const used = new Set(usage().keys())
       const keep = protect()
+      // A running transcode has files that no row refers to yet: its download and frames, and its output under a temporary name.
+      const working = busy()
       for (const name of readdirSync(dir)) {
         if (name === WORK_DIR_NAME) {
           // Nothing in it survives a restart: a job that was running is not resumed.
-          rmSync(join(dir, name), { recursive: true, force: true })
+          if (!working) rmSync(join(dir, name), { recursive: true, force: true })
           continue
         }
-        const orphan = PHOTO_FILE_NAME.test(name) ? !used.has(name) && !keep.has(name) : name.startsWith('.') && name.endsWith('.tmp')
+        const orphan = PHOTO_FILE_NAME.test(name) ? !used.has(name) && !keep.has(name) : !working && name.startsWith('.') && name.endsWith('.tmp')
         if (!orphan) continue
         try {
           unlinkSync(join(dir, name))

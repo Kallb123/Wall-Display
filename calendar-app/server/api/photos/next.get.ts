@@ -18,8 +18,16 @@ import { photoFeedPreferences } from '../../control/photoFeed'
 // the answer is as it always was. A GET that changes something, like the playlist's position,
 // because the display calls it on its own; the PIN guards the commands that
 // make it happen from outside.
+//
+// With `?media=1` the answer also says what the item is (PR 4.6): `kind`
+// (`photo`, `animation` or `video`), `video_url` (the clip, null for a photo),
+// `duration_ms` (how long a video plays) and `loop`; `url` is then the clip's
+// poster. Without it the answer has exactly the fields it always had, because the
+// page validates the answer strictly and one loaded before an upgrade would
+// reject a field it doesn't know. A video then arrives as its poster. A video that is handed out holds the
+// display's timer for its length, so the next photo doesn't cut it off.
 export default defineEventHandler(async (event): Promise<PhotoResponse> => {
-  const { display, orientation, width, height } = getQuery(event)
+  const { display, orientation, width, height, media } = getQuery(event)
   if (typeof display !== 'string' || display === '') {
     throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: 'display is required' })
   }
@@ -35,6 +43,13 @@ export default defineEventHandler(async (event): Promise<PhotoResponse> => {
   const photos = usePhotos()
   if (!photos) return { photo: null }
   // The feed to show: the schedule window's, then the layout's, then the display's own choice (control/photoFeed.ts). The service uses the first that is set up.
-  const photo = await photos.next(display, photoFeedPreferences(control.getState(display), useLayouts().summaries()), rendition, box)
-  return { photo, interval_seconds: useSettings().config().photos?.interval_seconds }
+  const handedOut = await photos.next(display, photoFeedPreferences(control.getState(display), useLayouts().summaries()), rendition, box)
+  const interval_seconds = useSettings().config().photos?.interval_seconds
+  if (media !== '1') {
+    if (!handedOut) return { photo: null, interval_seconds }
+    const { kind: _kind, video_url: _videoUrl, duration_ms: _duration, loop: _loop, ...stillOnly } = handedOut
+    return { photo: stillOnly, interval_seconds }
+  }
+  if (handedOut?.kind === 'video' && handedOut.duration_ms) usePhotoRotation()?.hold(display, handedOut.duration_ms + 1000)
+  return { photo: handedOut, interval_seconds }
 })

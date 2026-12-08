@@ -1,17 +1,23 @@
 import type { Stats } from 'node:fs'
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { copyFile, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { exifTakenAt } from './exif'
 import { uprightSize } from './render'
 import { loadSharp } from './sharp'
 import { cleanText } from './text'
+import { isAnimated, probeMedia } from './transcode'
+import type { MediaInfo } from './transcode'
 import { PhotoProviderError } from './types'
 import type { PhotoListing, PhotoProvider } from './types'
 
 // The local folder provider (architecture §5.4): every picture in a folder and
 // the folders under it. A photo's id is its path inside the folder, with `/`
 // between the parts. The folder is the person's own, so a symlink in it is
-// followed, but no id can ask for a file outside it.
+// followed, but no id can ask for a file outside it. With `videos` on, video
+// files are listed too (their size, length and date come from ffprobe), and with
+// `animations` on a GIF, WebP or PNG with several frames is listed as an
+// animation. Every listing carries a version (size and modification time), so a
+// file that is replaced is transcoded again.
 
 export interface LocalProviderOptions {
   /** The feed id this provider is. Default: `local`, the source's own. */
@@ -20,9 +26,25 @@ export interface LocalProviderOptions {
   name?: string
   /** The folder to read. */
   path: string
+  /** Also list video files. Default: no. */
+  videos?: boolean
+  /** List a picture with several frames as an animation. Default: yes. */
+  animations?: boolean
+  /** Reads a video's size and length. For tests. Default: ffprobe. */
+  probe?: (file: string) => Promise<MediaInfo>
+  /** Whether a picture has several frames. For tests. Default: the image library's answer. */
+  animated?: (file: string) => Promise<boolean>
   /** For tests. Default: the console. */
   log?: Pick<Console, 'info' | 'warn'>
 }
+
+/** The video files the provider lists with `videos`, lowercase with the dot. */
+export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['.mp4', '.m4v', '.mov', '.webm'])
+
+/** The picture files that can have several frames. */
+const ANIMATED_EXTENSIONS: ReadonlySet<string> = new Set(['.gif', '.webp', '.png', '.apng'])
+
+const extensionOf = (name: string): string => name.slice(name.lastIndexOf('.')).toLowerCase()
 
 /** How many folders deep the search goes: far more than a library has, and a stop for a loop of links. */
 const MAX_DEPTH = 24
@@ -58,7 +80,7 @@ export function resolveInside(root: string, assetId: string): string | null {
 
 export function createLocalProvider(options: LocalProviderOptions): PhotoProvider {
   const feedId = options.id ?? 'local'
-  const { log = console } = options
+  const { log = console, videos = false, animations = true, probe = probeMedia, animated = isAnimated } = options
   const root = resolve(options.path)
   // What was read from a file last time, so a listing every few minutes re-reads only the files that changed.
   const known = new Map<string, { mtimeMs: number, size: number, listing: PhotoListing | null }>()
@@ -98,18 +120,35 @@ export function createLocalProvider(options: LocalProviderOptions): PhotoProvide
 
   async function describe(id: string, file: string): Promise<PhotoListing | null> {
     const info = await stat(file)
+    const version = `${info.size}:${Math.trunc(info.mtimeMs)}`
     const before = known.get(id)
     if (before && before.mtimeMs === info.mtimeMs && before.size === info.size) return before.listing
 
     let listing: PhotoListing | null = null
+    const details = { file_name: cleanText(id, 500) }
     try {
-      const sharp = await loadSharp()
-      const meta = await sharp(file).metadata()
-      if (meta.width && meta.height) {
-        listing = { providerAssetId: id, ...uprightSize(meta.width, meta.height, meta.orientation), takenAt: exifTakenAt(meta.exif), details: { file_name: cleanText(id, 500) } }
+      if (VIDEO_EXTENSIONS.has(extensionOf(id))) {
+        const media = await probe(file)
+        if (media.width > 0 && media.height > 0) {
+          listing = { providerAssetId: id, kind: 'video', width: media.width, height: media.height, durationMs: media.durationMs, takenAt: media.takenAt ?? new Date(info.mtimeMs), version, details }
+        }
+      } else {
+        const sharp = await loadSharp()
+        const meta = await sharp(file).metadata()
+        if (meta.width && meta.height) {
+          const moves = animations && ANIMATED_EXTENSIONS.has(extensionOf(id)) && await animated(file)
+          listing = {
+            providerAssetId: id,
+            ...uprightSize(meta.width, meta.height, meta.orientation),
+            ...(moves ? { kind: 'animation' as const } : {}),
+            takenAt: exifTakenAt(meta.exif),
+            version,
+            details,
+          }
+        }
       }
     } catch {
-      // Not a picture after all, or damaged: left out of the pool.
+      // Not a picture or a video after all, or damaged: left out of the pool.
     }
     known.set(id, { mtimeMs: info.mtimeMs, size: info.size, listing })
     return listing
@@ -123,7 +162,9 @@ export function createLocalProvider(options: LocalProviderOptions): PhotoProvide
     async list() {
       let files: { id: string, file: string }[]
       try {
-        files = await walk(await supportedExtensions())
+        const extensions = new Set(await supportedExtensions())
+        if (videos) for (const extension of VIDEO_EXTENSIONS) extensions.add(extension)
+        files = await walk(extensions)
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
         throw new PhotoProviderError(feedId, code === 'ENOENT' || code === 'ENOTDIR'
@@ -161,6 +202,16 @@ export function createLocalProvider(options: LocalProviderOptions): PhotoProvide
       if (!file) throw new PhotoProviderError(feedId, 'That is not a photo in the folder')
       try {
         return await readFile(file)
+      } catch {
+        throw new PhotoProviderError(feedId, 'The photo is no longer in the folder')
+      }
+    },
+
+    async fetchFile(providerAssetId, dest) {
+      const file = resolveInside(root, providerAssetId)
+      if (!file) throw new PhotoProviderError(feedId, 'That is not a photo in the folder')
+      try {
+        await copyFile(file, dest)
       } catch {
         throw new PhotoProviderError(feedId, 'The photo is no longer in the folder')
       }

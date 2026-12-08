@@ -13,7 +13,8 @@ import type { EventBus } from '../events/bus'
 // skip is never followed straight away by a scheduled change. Moving between
 // photo views keeps the timer running, and leaving them all stops it. A change to
 // the custom layouts is looked at again, as a photo pane may have been added to
-// the layout on the wall, or taken out of it. The interval can be changed while it runs
+// the layout on the wall, or taken out of it. A video longer than the interval holds its display's timer
+// (`hold`) so it plays to its end. The interval can be changed while it runs
 // (`setIntervalSeconds`, from the settings page). Everything it touches comes in through the options, so a
 // test uses fake timers and a bus of its own.
 
@@ -34,6 +35,12 @@ export interface PhotoRotationOptions {
 export interface PhotoRotation {
   /** Whether a display's timer is running. For tests. */
   isRunning: (displayId: string) => boolean
+  /**
+   * Keeps a display on what it shows for at least `ms` from now: a running timer is re-armed
+   * for the longer of that and the interval, so a video is not cut off by the next photo. A
+   * display with no timer running is left alone.
+   */
+  hold: (displayId: string, ms: number) => void
   /** Changes the interval: every running timer restarts with a whole new interval from now, and timers started later use it too. */
   setIntervalSeconds: (seconds: number) => void
   /** Stops every timer and listens to the bus no more. */
@@ -52,8 +59,8 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
     timers.delete(displayId)
   }
 
-  /** (Re)starts a display's timer for a whole interval from now. */
-  function arm(displayId: string): void {
+  /** (Re)starts a display's timer for a whole interval from now, or for `delayMs` when given (see `hold`). */
+  function arm(displayId: string, delayMs = intervalSeconds * 1000): void {
     clear(displayId)
     if (stopped) return
     timers.set(displayId, setTimeout(() => {
@@ -61,7 +68,7 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
       // The bus handler below arms the next wait, as it does for every `photo.next`; this is for the case where it does not get to.
       bus.emit('photo.next', { displayId })
       if (!stopped && !timers.has(displayId) && inPhotoView(displayId)) arm(displayId)
-    }, intervalSeconds * 1000))
+    }, delayMs))
   }
 
   /** Whether a state shows photos, with its layout looked up in the library as it is now. */
@@ -106,6 +113,9 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
 
   return {
     isRunning: displayId => timers.has(displayId),
+    hold(displayId, ms) {
+      if (timers.has(displayId)) arm(displayId, Math.max(intervalSeconds * 1000, ms))
+    },
     setIntervalSeconds(seconds) {
       intervalSeconds = seconds
       for (const displayId of [...timers.keys()]) arm(displayId)

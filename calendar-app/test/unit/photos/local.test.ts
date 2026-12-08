@@ -1,8 +1,11 @@
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 import { createLocalProvider, resolveInside, supportedExtensions } from '../../../server/photos/local'
+import { ffmpegAvailable } from '../../../server/photos/transcode'
 import { PhotoProviderError } from '../../../server/photos/types'
 import { tempDir } from './helpers'
 
@@ -181,5 +184,167 @@ describe('supportedExtensions', () => {
 
     for (const extension of ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.tif', '.tiff', '.avif']) expect(extensions.has(extension)).toBe(true)
     expect(extensions.has('.svg')).toBe(false)
+  })
+})
+
+// Videos and animations (PR 4.6). Real clips made with ffmpeg and animated GIFs
+// made with sharp, in temporary folders; nothing is kept in the repository.
+const exec = promisify(execFile)
+const hasFfmpeg = await ffmpegAvailable()
+if (!hasFfmpeg) console.warn('[local.test] ffmpeg or ffprobe is not installed: the tests of video files are skipped')
+
+async function makeClip(file: string, { size = '160x90', seconds = 1, created }: { size?: string, seconds?: number, created?: string } = {}) {
+  await exec('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-f', 'lavfi', '-i', `testsrc=s=${size}:r=10:d=${seconds}`, '-pix_fmt', 'yuv420p',
+    ...(created ? ['-metadata', `creation_time=${created}`] : []), file])
+}
+
+async function makeGif(file: string, frames: number) {
+  const data = Buffer.concat(Array.from({ length: frames }, (_, i) => Buffer.alloc(40 * 20 * 3, i * 60)))
+  await sharp(data, { raw: { width: 40, height: 20 * frames, channels: 3, pageHeight: 20 } }).gif({ delay: Array(frames).fill(100), loop: 0 }).toFile(file)
+}
+
+describe('the local provider and animations', () => {
+  it('lists a GIF with several frames as an animation, and a single-frame GIF as a photo', async () => {
+    const dir = await folder()
+    await makeGif(join(dir, 'moving.gif'), 4)
+    await makeGif(join(dir, 'still.gif'), 1)
+
+    const listing = await createLocalProvider({ path: dir, log: quiet() }).list()
+
+    expect(listing.find(item => item.providerAssetId === 'moving.gif')).toMatchObject({ kind: 'animation', width: 40, height: 20 })
+    const still = listing.find(item => item.providerAssetId === 'still.gif')!
+    expect(still.kind).toBeUndefined()
+    // The other pictures are photos, as before.
+    expect(listing.filter(item => item.kind === 'animation')).toHaveLength(1)
+  })
+
+  it('lists an animation as a photo when animations are off', async () => {
+    const dir = await tempDir()
+    await makeGif(join(dir, 'moving.gif'), 4)
+
+    const [listing] = await createLocalProvider({ path: dir, animations: false, log: quiet() }).list()
+
+    expect(listing).toMatchObject({ providerAssetId: 'moving.gif', width: 40, height: 20 })
+    expect(listing!.kind).toBeUndefined()
+  })
+
+  it('asks the check only about files that can have frames', async () => {
+    const dir = await folder()
+    const animated = vi.fn(async () => true)
+
+    const listing = await createLocalProvider({ path: dir, animated, log: quiet() }).list()
+
+    // `portrait.PNG` and `square.webp`, not the JPEG.
+    expect(animated).toHaveBeenCalledTimes(2)
+    expect(listing.find(item => item.providerAssetId === 'landscape.jpg')!.kind).toBeUndefined()
+    expect(listing.find(item => item.providerAssetId === 'holiday/portrait.PNG')!.kind).toBe('animation')
+  })
+
+  it('gives every listing a version that changes with the file, and reads a file again only when it changed', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'a.jpg')
+    await writeFile(file, await picture(160, 90).jpeg().toBuffer())
+    await utimes(file, 1_700_000_000, 1_700_000_000)
+    const provider = createLocalProvider({ path: dir, log: quiet() })
+
+    const [first] = await provider.list()
+    const [again] = await provider.list()
+    await writeFile(file, await picture(160, 90).jpeg().toBuffer())
+    await utimes(file, 1_700_000_100, 1_700_000_100)
+    const [changed] = await provider.list()
+
+    expect(first!.version).toMatch(/^\d+:1700000000000$/)
+    expect(again).toBe(first)
+    expect(changed!.version).toMatch(/^\d+:1700000100000$/)
+  })
+
+  it('copies a file to where the transcoder will read it, and refuses a path outside the folder', async () => {
+    const dir = await folder()
+    const out = await tempDir()
+    const provider = createLocalProvider({ path: dir, log: quiet() })
+
+    await provider.fetchFile!('holiday/portrait.PNG', join(out, 'copy.png'))
+
+    expect(await readFile(join(out, 'copy.png'))).toEqual(await readFile(join(dir, 'holiday', 'portrait.PNG')))
+    await expect(provider.fetchFile!('../x', join(out, 'x'))).rejects.toBeInstanceOf(PhotoProviderError)
+    await expect(provider.fetchFile!('gone.jpg', join(out, 'x'))).rejects.toBeInstanceOf(PhotoProviderError)
+  })
+})
+
+describe('the local provider and videos', () => {
+  it('leaves video files out unless videos is on', async () => {
+    const dir = await folder()
+    await writeFile(join(dir, 'clip.mp4'), 'not really a video')
+
+    const listing = await createLocalProvider({ path: dir, log: quiet() }).list()
+
+    expect(listing.map(item => item.providerAssetId)).not.toContain('clip.mp4')
+  })
+
+  it('lists the video extensions in any case, with the probe\'s size and length, and a date from the container', async () => {
+    const dir = await folder()
+    for (const name of ['a.mp4', 'b.M4V', 'c.mov', 'd.webm', 'sub.txt']) await writeFile(join(dir, name), name)
+    const probe = vi.fn(async () => ({ width: 1080, height: 1920, durationMs: 4200, takenAt: new Date('2023-04-05T06:07:08Z') }))
+
+    const listing = await createLocalProvider({ path: dir, videos: true, probe, log: quiet() }).list()
+
+    const videos = listing.filter(item => item.kind === 'video')
+    expect(videos.map(item => item.providerAssetId)).toEqual(['a.mp4', 'b.M4V', 'c.mov', 'd.webm'])
+    expect(videos[0]).toMatchObject({ width: 1080, height: 1920, durationMs: 4200, takenAt: new Date('2023-04-05T06:07:08Z'), details: { file_name: 'a.mp4' } })
+    expect(videos[0]!.version).toMatch(/^\d+:\d+$/)
+    expect(listing.map(item => item.providerAssetId)).not.toContain('sub.txt')
+  })
+
+  it('takes the date from the file when the container has none, and leaves out a video that can\'t be probed', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'good.mp4'), 'x')
+    await writeFile(join(dir, 'bad.mp4'), 'y')
+    await utimes(join(dir, 'good.mp4'), 1_700_000_000, 1_700_000_000)
+    const probe = async (file: string) => {
+      if (file.endsWith('bad.mp4')) throw new Error('unreadable')
+      return { width: 160, height: 90, durationMs: 1000, takenAt: null }
+    }
+    const log = quiet()
+
+    const listing = await createLocalProvider({ path: dir, videos: true, probe, log }).list()
+
+    expect(listing).toHaveLength(1)
+    expect(listing[0]).toMatchObject({ providerAssetId: 'good.mp4', takenAt: new Date(1_700_000_000_000) })
+    expect(log.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('probes a file again only when it has changed', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'a.mp4'), 'x')
+    const probe = vi.fn(async () => ({ width: 160, height: 90, durationMs: 1000, takenAt: null }))
+    const provider = createLocalProvider({ path: dir, videos: true, probe, log: quiet() })
+
+    await provider.list()
+    await provider.list()
+    expect(probe).toHaveBeenCalledTimes(1)
+
+    await writeFile(join(dir, 'a.mp4'), 'a longer file now')
+    await provider.list()
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  describe.skipIf(!hasFfmpeg)('with real clips', () => {
+    it('reads a real clip\'s size, length and creation time with ffprobe', async () => {
+      const dir = await tempDir()
+      await makeClip(join(dir, 'real.mp4'), { size: '160x90', seconds: 2, created: '2023-04-05T06:07:08Z' })
+
+      const [listing] = await createLocalProvider({ path: dir, videos: true, log: quiet() }).list()
+
+      expect(listing).toMatchObject({ providerAssetId: 'real.mp4', kind: 'video', width: 160, height: 90, takenAt: new Date('2023-04-05T06:07:08Z') })
+      expect(listing!.durationMs).toBeGreaterThan(1800)
+      expect(listing!.durationMs).toBeLessThan(2300)
+    })
+
+    it('leaves out a file that only claims to be a video', async () => {
+      const dir = await tempDir()
+      await writeFile(join(dir, 'fake.mp4'), 'this is not a video')
+
+      expect(await createLocalProvider({ path: dir, videos: true, log: quiet() }).list()).toEqual([])
+    })
   })
 })

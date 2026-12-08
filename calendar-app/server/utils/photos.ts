@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 import { resolveDataDir } from '../db/paths'
 import { PHOTO_DIR_NAME } from '../photos/cache'
-import { getPhotos } from '../photos/state'
+import type { PhotoRotation } from '../photos/rotation'
+import { getPhotoRotation, getPhotos } from '../photos/state'
 import type { PhotoService } from '../photos/service'
 
 /**
@@ -16,4 +17,9 @@ export function usePhotos(): PhotoService | undefined {
 /** The folder the rendered photos are kept in, under the data directory. Server code only. */
 export function usePhotoDir(): string {
   return join(resolveDataDir({ env: process.env, dev: import.meta.dev, rootDir: process.cwd() }), PHOTO_DIR_NAME)
+}
+
+/** The photo frame's rotation timers, or undefined when there is no `photos` block. Server code only. */
+export function usePhotoRotation(): PhotoRotation | undefined {
+  return getPhotoRotation()
 }

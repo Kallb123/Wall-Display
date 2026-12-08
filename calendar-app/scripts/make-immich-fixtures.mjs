@@ -24,7 +24,7 @@ const OWNER = id('owner')
 
 /** One asset as Immich describes it, with `withExif: true`. */
 function asset(name, { type = 'IMAGE', width = 4032, height = 3024, orientation = '1', taken = '2023-08-12T14:03:22.000Z', make = 'Apple', model = 'iPhone 14', ...flags } = {}) {
-  const ext = type === 'IMAGE' ? 'JPG' : 'MOV'
+  const ext = type === 'IMAGE' ? 'JPG' : type === 'AUDIO' ? 'MP3' : 'MOV'
   const base = {
     id: id(name),
     deviceAssetId: `IMG_${name}`,
@@ -34,7 +34,7 @@ function asset(name, { type = 'IMAGE', width = 4032, height = 3024, orientation 
     type,
     originalPath: `/usr/src/app/upload/upload/${OWNER}/${id(name).slice(0, 2)}/${id(name).slice(2, 4)}/${id(name)}.${ext.toLowerCase()}`,
     originalFileName: `${name}.${ext}`,
-    originalMimeType: type === 'IMAGE' ? 'image/jpeg' : 'video/quicktime',
+    originalMimeType: type === 'IMAGE' ? 'image/jpeg' : type === 'AUDIO' ? 'audio/mpeg' : 'video/quicktime',
     thumbhash: 'YBgGDQK3eIh/dnh4h4eIdnd3d4B4B4cH',
     fileCreatedAt: taken,
     fileModifiedAt: taken,
@@ -100,6 +100,31 @@ write('search-metadata-album-b.json', page([
   asset('sideways', { orientation: '8', width: 4000, height: 3000, taken: '2018-06-01T10:00:00.000Z' }),
 ], null))
 
+// Album C is for videos, Live Photos and GIFs (PR 4.8). Immich lists the hidden motion part of
+// a Live Photo as a video of its own, which is not to be shown; the bin, the archive, audio and
+// anything else it can't play are left out as well.
+const moving = { exifInfo: { exifImageWidth: 1920, exifImageHeight: 1080, orientation: '1', dateTimeOriginal: '2024-05-01T10:00:00.000Z', city: 'Leeds', country: 'United Kingdom' } }
+const holiday = asset('holiday', { type: 'VIDEO', taken: '2024-05-01T10:00:00.000Z', duration: '0:01:05.25000', ...moving })
+const livephoto = asset('livephoto', { taken: '2024-06-02T08:30:00.000Z', livePhotoVideoId: id('livephoto-motion') })
+const dance = asset('dance', { width: 480, height: 270, taken: '2024-03-03T12:00:00.000Z', originalFileName: 'dance.gif', originalMimeType: 'image/gif' })
+write('search-metadata-album-c.json', page([
+  asset('sunset', { taken: '2024-04-04T19:00:00.000Z' }),
+  holiday,
+  livephoto,
+  asset('livephoto-motion', { type: 'VIDEO', visibility: 'hidden', taken: '2024-06-02T08:30:00.000Z', duration: '0:00:02.30000', ...moving }),
+  dance,
+  asset('logo', { width: 64, height: 64, taken: '2024-03-04T12:00:00.000Z', originalFileName: 'logo.gif', originalMimeType: 'image/gif' }),
+  asset('zero-length', { type: 'VIDEO', taken: '2024-05-02T10:00:00.000Z', duration: '0:00:00.00000', ...moving }),
+  asset('binned-clip', { type: 'VIDEO', isTrashed: true, taken: '2024-05-03T10:00:00.000Z', ...moving }),
+  asset('archived-clip', { type: 'VIDEO', visibility: 'archive', taken: '2024-05-04T10:00:00.000Z', ...moving }),
+  asset('song', { type: 'AUDIO', taken: '2024-05-05T10:00:00.000Z', duration: '0:03:10.00000' }),
+  asset('sticker', { type: 'OTHER', taken: '2024-05-06T10:00:00.000Z' }),
+], null))
+// What `GET /api/assets/{id}` answers for an item that moves: the same asset as in a listing.
+write('asset-holiday.json', holiday)
+write('asset-livephoto.json', livephoto)
+write('asset-dance.json', dance)
+
 // A random pick is a plain list. Two photos have no EXIF size or no date.
 const noExif = asset('no-exif', { taken: '2024-06-01T10:00:00.000Z' })
 delete noExif.exifInfo
@@ -143,3 +168,9 @@ const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="480" hei
   <path d="M0 270 L0 190 Q120 120 240 190 T480 180 L480 270 Z" fill="#2f6b4f"/>
 </svg>`)
 await sharp(svg).jpeg({ quality: 70, mozjpeg: true }).toFile(join(out, 'thumbnail.jpg'))
+
+// The originals of the two GIFs: `dance` has three frames and `logo` has one.
+const frame = (shade) => Buffer.alloc(16 * 16 * 3, shade)
+await sharp(Buffer.concat([frame(40), frame(140), frame(240)]), { raw: { width: 16, height: 48, channels: 3, pageHeight: 16 } })
+  .gif({ loop: 0, delay: [100, 100, 100] }).toFile(join(out, 'dance.gif'))
+await sharp(frame(140), { raw: { width: 16, height: 16, channels: 3 } }).gif().toFile(join(out, 'logo.gif'))

@@ -18,6 +18,7 @@ export const ids = new Map<string, string>(
     ...items('search-metadata-album-a-page-1.json'),
     ...items('search-metadata-album-a-page-2.json'),
     ...items('search-metadata-album-b.json'),
+    ...items('search-metadata-album-c.json'),
     ...items('search-random.json', answer => answer),
     ...(json('memories.json') as { assets: Item[] }[]).flatMap(memory => memory.assets),
   ].map(item => [item.originalFileName.replace(/\.\w+$/, ''), item.id]),
@@ -30,6 +31,7 @@ export const idOf = (name: string): string => {
 
 export const ALBUM_A = '0b6a1c52-7a3e-4a47-9c1d-1d8d4a8f1a01'
 export const ALBUM_B = '9d2f4e6a-5b1c-4f3a-8a7e-2c4b6d8e0f02'
+export const ALBUM_C = '3e8a0c4d-6f2b-4d9e-b1a5-7c9e1a3b5f04'
 export const PERSON = '5c7e9a1b-3d5f-4b7a-9c2e-4f6a8b0c2d03'
 export const KEY = 'imm-key-0123456789-SECRET-abcdef'
 export const BASE = 'http://immich.example.test:2283'
@@ -65,16 +67,29 @@ export function immich(handler: Handler) {
   return { calls, fetch: fetchStub }
 }
 
+/** What the playback endpoint sends for a video: not a real one, but something that says whose it is. */
+export const videoBytes = (id: string) => Buffer.from(`video of ${id}`)
+export const videoResponse = (id: string) => new Response(new Uint8Array(videoBytes(id)), { status: 200, headers: { 'Content-Type': 'video/mp4' } })
+/** The GIF originals in the fixtures, by the id of the asset: `dance` has three frames, `logo` has one. */
+const gifs = () => new Map([[idOf('dance'), 'dance.gif'], [idOf('logo'), 'logo.gif']])
+/** What `GET /api/assets/{id}` answers, for the assets that have a fixture of their own. */
+const assetAnswers = () => new Map([[idOf('holiday'), 'asset-holiday.json'], [idOf('livephoto'), 'asset-livephoto.json'], [idOf('dance'), 'asset-dance.json']])
+
 /** The usual server: albums A and B, a random pick, memories, and thumbnails. */
 export const server = (overrides: { memories?: unknown, random?: unknown } = {}): Handler => (call) => {
   const path = call.url.pathname
   if (path === '/api/search/metadata') {
     if (call.body.albumIds[0] === ALBUM_A) return jsonResponse(json(call.body.page === 1 ? 'search-metadata-album-a-page-1.json' : 'search-metadata-album-a-page-2.json'))
     if (call.body.albumIds[0] === ALBUM_B) return jsonResponse(json('search-metadata-album-b.json'))
+    if (call.body.albumIds[0] === ALBUM_C) return jsonResponse(json('search-metadata-album-c.json'))
   }
   if (path === '/api/search/random') return jsonResponse(overrides.random ?? json('search-random.json'))
   if (path === '/api/memories') return jsonResponse(overrides.memories ?? json('memories.json'))
   if (/^\/api\/assets\/[^/]+\/thumbnail$/.test(path)) return imageResponse()
+  const [, id, what] = /^\/api\/assets\/([^/]+)(?:\/(video\/playback|original))?$/.exec(path) ?? []
+  if (id && what === 'video/playback') return videoResponse(id)
+  if (id && what === 'original' && gifs().has(id)) return new Response(new Uint8Array(fixture(gifs().get(id)!)), { headers: { 'Content-Type': 'image/gif' } })
+  if (id && !what && assetAnswers().has(id)) return jsonResponse(json(assetAnswers().get(id)!))
   return new Response(null, { status: 404 })
 }
 

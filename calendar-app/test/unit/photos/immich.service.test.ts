@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createImmichProvider } from '../../../server/photos/immich'
 import { renderPhoto } from '../../../server/photos/render'
 import { createPhotoService } from '../../../server/photos/service'
+import { getAsset } from '../../../server/photos/store'
 import { migratedMemoryDb } from '../db/helpers'
-import { ALBUM_A, KEY, immich, json, jsonResponse, server } from './immichServer'
+import { ALBUM_A, ALBUM_C, KEY, idOf, immich, json, jsonResponse, server } from './immichServer'
 import type { Handler } from './immichServer'
-import { quietLog, seeded, tempDir } from './helpers'
+import { MediaError, fakeRender, fakeTranscoder, quietLog, seeded, tempDir } from './helpers'
 
 // The photo service over a real Immich provider (its `fetch` stubbed) and the
 // real renderer: what happens to the cache and the playlist when Immich is down,
@@ -31,13 +32,13 @@ async function pictureFor(path: string): Promise<Response> {
 
 type Mode = 'albums' | 'random'
 
-async function setup(mode: Mode, handler: Handler) {
+async function setup(mode: Mode, handler: Handler, extra: { settings?: Partial<Parameters<typeof createImmichProvider>[0]>, transcoder?: ReturnType<typeof fakeTranscoder>, albums?: string[] } = {}) {
   const stub = immich(handler)
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
   const dir = join(await tempDir(), 'photos')
   const { db } = migratedMemoryDb()
   const provider = createImmichProvider(
-    { url: 'http://immich.example.test:2283', api_key: KEY, mode, album_ids: mode === 'albums' ? [ALBUM_A] : [], random: { count: 200, person_ids: [] } },
+    { url: 'http://immich.example.test:2283', api_key: KEY, mode, album_ids: mode === 'albums' ? (extra.albums ?? [ALBUM_A]) : [], random: { count: 200, person_ids: [] }, videos: false, live_photos: 'still', animations: true, ...extra.settings },
     { fetch: stub.fetch, log },
   )
   const service = createPhotoService({
@@ -46,12 +47,14 @@ async function setup(mode: Mode, handler: Handler) {
     providers: [provider],
     maxBytes: 50_000_000,
     matchOrientation: false,
-    render: renderPhoto,
+    // The fake transcoder's clips are text, and so are the frames cut from them.
+    render: (input, rendition) => input.toString().startsWith('video of ') ? fakeRender()(input, rendition) : renderPhoto(input, rendition),
+    ...(extra.transcoder ? { transcoder: () => extra.transcoder!.transcoder } : {}),
     random: seeded(3),
     log: { ...quietLog(), ...log },
   })
   const files = () => existsSync(dir) ? readdirSync(dir).filter(name => !name.startsWith('.')) : []
-  return { ...stub, service, log, files, dir }
+  return { ...stub, service, log, files, dir, db }
 }
 
 /** `handler` for everything but the thumbnails, which are a picture of the photo's own colour. */
@@ -196,5 +199,68 @@ describe('a random pick is a new pool at every listing', () => {
     await service.refresh()
     expect(files()).toHaveLength(1)
     expect(files()[0]).toBe(photo!.url.split('/').pop())
+  })
+})
+
+describe('videos and Live Photos (PR 4.8)', () => {
+  /** An album with a video, a Live Photo in motion, a video that can't be made into a clip, and photos. */
+  async function withVideos() {
+    const fake = fakeTranscoder()
+    const context = await setup('albums', thumbnails(server()), { albums: [ALBUM_C], settings: { videos: true, live_photos: 'motion', animations: false }, transcoder: fake })
+    // What the fake provider-side download is, as the fake transcoder reads it.
+    fake.failing.set(`video of ${idOf('zero-length')}`, new MediaError('could not be read as a video'))
+    await context.service.refresh()
+    return { ...context, fake }
+  }
+
+  /** Asks for photos until nothing new turns up, letting the clips be made in between. */
+  async function shownIds(service: Awaited<ReturnType<typeof withVideos>>['service'], count = 24) {
+    const kinds = new Map<string, string>()
+    for (let i = 0; i < count; i++) {
+      const info = await service.next('hallway', 'immich')
+      if (info) kinds.set(info.id, info.kind)
+      await service.idle()
+    }
+    return kinds
+  }
+
+  it('makes the clip of a video and of a Live Photo from the playback download, and shows both as videos', async () => {
+    const { service, calls, fake, dir } = await withVideos()
+
+    const kinds = await shownIds(service)
+
+    expect(kinds.get(`immich:${idOf('holiday')}`)).toBe('video')
+    expect(kinds.get(`immich:${idOf('livephoto')}`)).toBe('video')
+    expect(kinds.get(`immich:${idOf('sunset')}`)).toBe('photo')
+    // The clip of each is of what the playback endpoint sent: the video, and the motion part of the photo.
+    expect(fake.transcoded).toContain(`video of ${idOf('holiday')}`)
+    expect(fake.transcoded).toContain(`video of ${idOf('livephoto-motion')}`)
+    const paths = calls.map(call => call.url.pathname)
+    expect(paths).toContain(`/api/assets/${idOf('holiday')}/video/playback`)
+    expect(paths).toContain(`/api/assets/${idOf('livephoto-motion')}/video/playback`)
+    expect(paths.some(path => path.endsWith('/original'))).toBe(false)
+    expect(readdirSync(dir).filter(name => name.endsWith('.mp4'))).toHaveLength(2)
+  })
+
+  it('marks a video whose transcode fails as unplayable and leaves it out', async () => {
+    const { service, db, log } = await withVideos()
+
+    const kinds = await shownIds(service)
+
+    expect(kinds.has(`immich:${idOf('zero-length')}`)).toBe(false)
+    expect(getAsset(db, `immich:${idOf('zero-length')}`)!.unplayable).toBe('could not be read as a video')
+    expect(getAsset(db, `immich:${idOf('holiday')}`)!.unplayable).toBeNull()
+    expect(JSON.stringify([...log.warn.mock.calls, ...log.error.mock.calls])).not.toContain(KEY)
+  })
+
+  it('shows nothing of a video without ffmpeg, and the rest of the album as usual', async () => {
+    const context = await setup('albums', thumbnails(server()), { albums: [ALBUM_C], settings: { videos: true, live_photos: 'motion', animations: false } })
+    await context.service.refresh()
+
+    const kinds = await shownIds(context.service)
+
+    expect([...kinds.values()].every(kind => kind === 'photo')).toBe(true)
+    expect(kinds.has(`immich:${idOf('sunset')}`)).toBe(true)
+    expect(kinds.has(`immich:${idOf('holiday')}`)).toBe(false)
   })
 })

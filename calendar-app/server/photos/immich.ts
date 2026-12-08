@@ -1,15 +1,20 @@
+import { rm } from 'node:fs/promises'
 import { z } from 'zod'
 import type { ImmichConfig } from '../config/schema'
 import { discard, errorCode } from '../sources/http'
 import type { PhotoDetails } from '../../shared/photoHistory'
-import { readBytes } from './http'
+import { readBytes, writeBody } from './http'
 import { cleanText, compactDetails, joinText } from './text'
+import { isAnimated } from './transcode'
 import { PhotoProviderError } from './types'
 import type { PhotoListing, PhotoProvider } from './types'
 
 // The Immich provider (architecture §5.2). It lists the pool by album, at
 // random, or from today's memories, and fetches `thumbnail?size=preview` of a
-// photo: a display-sized image, never the original. The API key goes in the
+// photo: a display-sized image, never the original. With `videos`, `live_photos`
+// or `animations` set it also lists videos, Live Photos and GIFs as items that
+// move (PR 4.8), and downloads what plays: a video's playback file, the motion
+// part of a Live Photo, or a GIF's original. The API key goes in the
 // `x-api-key` header and nowhere else. Every message is written here as plain
 // text and never built from the request, the response or the error that was
 // caught, because those can quote the address and Node's can carry the whole URL.
@@ -23,19 +28,26 @@ export interface ImmichProviderOptions {
   fetch?: typeof fetch
   /** For each request, the body included. Default 30 000. */
   timeoutMs?: number
+  /** For the download of a video or a GIF, which is far bigger than a preview. Default 300 000 (five minutes). */
+  videoTimeoutMs?: number
   /** For tests. Default: the real time. */
   now?: () => Date
   /** For tests. Default: the console. */
   log?: Pick<Console, 'info' | 'warn'>
 }
 
-type Settings = Pick<ImmichConfig, 'url' | 'api_key' | 'mode' | 'album_ids' | 'random'>
+type Settings = Pick<ImmichConfig, 'url' | 'api_key' | 'mode' | 'album_ids' | 'random' | 'videos' | 'live_photos' | 'animations'>
 
 const DEFAULT_TIMEOUT_MS = 30_000
+const DEFAULT_VIDEO_TIMEOUT_MS = 5 * 60_000
 /** The largest JSON answer accepted: a page of 1000 assets with their EXIF is a few MB. */
 const MAX_JSON_BYTES = 64 * 1024 * 1024
 /** The largest preview accepted. They are a few hundred KB. */
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024
+/** The largest video accepted: the playback file is already transcoded by Immich, but a long one is big. */
+const MAX_VIDEO_BYTES = 2048 * 1024 * 1024
+/** The largest GIF original accepted. */
+const MAX_GIF_BYTES = 64 * 1024 * 1024
 /** What the search asks for per page, which is the most Immich gives. */
 const PAGE_SIZE = 1000
 /** A stop for a server whose paging never ends: 500 pages is half a million photos in one album. */
@@ -44,6 +56,7 @@ const MAX_PAGES = 500
 const KEEP_SHOWN = 100
 
 const GONE = 'That photo is no longer in Immich'
+const STILL_GIF = 'That GIF has only one frame, so it is shown as a photo'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -59,6 +72,13 @@ const asset = z.object({
   localDateTime: optional(z.string()),
   fileCreatedAt: optional(z.string()),
   originalFileName: optional(z.string()),
+  originalMimeType: optional(z.string()),
+  // A base64 SHA-1 of the file: it changes when the file does.
+  checksum: optional(z.string()),
+  // "H:MM:SS.ffffff", and "0:00:00.00000" for a photo.
+  duration: optional(z.string()),
+  // The motion part of a Live Photo: a separate video asset, hidden from the timeline.
+  livePhotoVideoId: optional(z.string()),
   // The people Immich has recognised in it; only the named ones are kept (see `detailsOf`).
   people: optional(z.array(z.object({ name: optional(z.string()) }).catch({}))),
   exifInfo: optional(z.object({
@@ -140,13 +160,47 @@ function detailsOf(item: ImmichAsset, baseUrl: string | undefined): PhotoDetails
   })
 }
 
+/** What to list besides still photos. All off lists photos only. */
+export interface ListingRules {
+  /** List videos. */
+  videos: boolean
+  /** List a Live Photo as its motion part (`motion`) or as a photo (`still`). */
+  live: 'still' | 'motion'
+  /** List a GIF as an animation. */
+  animations: boolean
+}
+
+const PHOTOS_ONLY: ListingRules = { videos: false, live: 'still', animations: false }
+
+/** What a download of an item that moves is: a video's playback file, a Live Photo's motion part, or a GIF's original. */
+interface Media {
+  source: 'video' | 'live' | 'gif'
+  /** The asset to download for a Live Photo: its motion part. */
+  videoId?: string
+  checksum?: string
+}
+
+/** A video's length in milliseconds from Immich's "H:MM:SS.ffffff", or null when it is zero, missing or not that. */
+function durationOf(text: string | null | undefined): number | null {
+  const match = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/.exec(text?.trim() ?? '')
+  if (!match) return null
+  const ms = Math.round((Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000)
+  return Number.isFinite(ms) && ms > 0 ? ms : null
+}
+
+const isGif = (item: ImmichAsset): boolean =>
+  item.originalMimeType ? item.originalMimeType.toLowerCase() === 'image/gif' : /\.gif$/i.test(item.originalFileName ?? '')
+
 /**
- * The listing for an asset, or null if it isn't a photo to show: not an image,
- * in the bin, archived, or with an id that can't be fetched. `baseUrl` is the
- * configured Immich address, for the link to the photo in its web app.
+ * The listing for an asset, and what to download for it if it moves, or null if
+ * it isn't something to show: not an image (or a video, if they are wanted), in
+ * the bin, archived, hidden (the motion part of a Live Photo is), or with an id
+ * that can't be fetched. `baseUrl` is the configured Immich address, for the link
+ * to the photo in its web app.
  */
-export function toListing(item: ImmichAsset, baseUrl?: string): PhotoListing | null {
-  if (item.type !== 'IMAGE' || item.isTrashed === true || item.isArchived === true) return null
+function classify(item: ImmichAsset, baseUrl: string | undefined, rules: ListingRules): { listing: PhotoListing, media?: Media } | null {
+  const video = item.type === 'VIDEO' && rules.videos
+  if ((item.type !== 'IMAGE' && !video) || item.isTrashed === true || item.isArchived === true) return null
   if (item.visibility != null && item.visibility !== 'timeline') return null
   if (!UUID.test(item.id)) return null
 
@@ -164,16 +218,45 @@ export function toListing(item: ImmichAsset, baseUrl?: string): PhotoListing | n
     listing.width = Math.round(turned ? height : width)
     listing.height = Math.round(turned ? width : height)
   }
-  return listing
+  const checksum = item.checksum || undefined
+  const checked = checksum === undefined ? {} : { checksum }
+
+  if (video) {
+    listing.kind = 'video'
+    listing.durationMs = durationOf(item.duration)
+    if (checksum !== undefined) listing.version = checksum
+    return { listing, media: { source: 'video', ...checked } }
+  }
+  // The motion part is learnt when it is transcoded, so its length isn't known here. It is listed
+  // under the photo's own id, so that the details, the link and the history stay the photo's.
+  if (rules.live === 'motion' && item.livePhotoVideoId && UUID.test(item.livePhotoVideoId)) {
+    listing.kind = 'video'
+    listing.durationMs = null
+    listing.version = `${checksum ?? ''}:${item.livePhotoVideoId}`
+    return { listing, media: { source: 'live', videoId: item.livePhotoVideoId, ...checked } }
+  }
+  if (rules.animations && item.type === 'IMAGE' && isGif(item)) {
+    listing.kind = 'animation'
+    if (checksum !== undefined) listing.version = checksum
+    return { listing, media: { source: 'gif', ...checked } }
+  }
+  return { listing }
+}
+
+/** The listing for an asset, or null if it isn't one to show. By default only photos are shown. */
+export function toListing(item: ImmichAsset, baseUrl?: string, rules: ListingRules = PHOTOS_ONLY): PhotoListing | null {
+  return classify(item, baseUrl, rules)?.listing ?? null
 }
 
 /** The assets in `items` that are photos to show. Anything that isn't shaped like an asset is skipped, not an error: one odd asset shouldn't empty the frame. */
-function listings(items: readonly unknown[], baseUrl?: string): PhotoListing[] {
+function listings(items: readonly unknown[], baseUrl: string | undefined, rules: ListingRules, media?: Map<string, Media>): PhotoListing[] {
   const found: PhotoListing[] = []
   for (const item of items) {
     const parsed = asset.safeParse(item)
-    const listing = parsed.success ? toListing(parsed.data, baseUrl) : null
-    if (listing) found.push(listing)
+    const classified = parsed.success ? classify(parsed.data, baseUrl, rules) : null
+    if (!classified) continue
+    found.push(classified.listing)
+    if (classified.media) media?.set(classified.listing.providerAssetId, classified.media)
   }
   return found
 }
@@ -187,8 +270,12 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
   const feedId = options.id ?? 'immich'
   const fetchFn = options.fetch ?? fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const videoTimeoutMs = options.videoTimeoutMs ?? DEFAULT_VIDEO_TIMEOUT_MS
   const now = options.now ?? (() => new Date())
   const log = options.log ?? console
+  const rules: ListingRules = { videos: settings.videos, live: settings.live_photos, animations: settings.animations }
+  // Videos are only asked for when wanted: the request of a config without them is what it always was.
+  const typeFilter = settings.videos ? {} : { type: 'IMAGE' }
 
   /** `<url>/api/<path>`, whether or not the base has a trailing slash or a path of its own. */
   function endpoint(path: string, search = ''): string {
@@ -204,11 +291,11 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
     return url.href
   }
 
-  /** One request, answered with its body read up to `maxBytes`. */
-  async function send(path: string, search: string, body: unknown, accept: string, maxBytes: number, notFound?: string): Promise<{ bytes: Buffer, type: string }> {
+  /** One request, answered when Immich says it is fine; the body is left for the caller to read. */
+  async function request(path: string, search: string, body: unknown, accept: string, limitMs: number, notFound?: string): Promise<Response> {
     const headers: Record<string, string> = { 'x-api-key': settings.api_key, 'Accept': accept }
     // Not followed: a redirect would send the key on to wherever it points.
-    const init: RequestInit = { headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) }
+    const init: RequestInit = { headers, redirect: 'manual', signal: AbortSignal.timeout(limitMs) }
     if (body !== undefined) {
       init.method = 'POST'
       init.body = JSON.stringify(body)
@@ -220,25 +307,51 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
     try {
       response = await fetchFn(url, init)
     } catch (error) {
-      throw unreachable(error)
+      throw unreachable(error, limitMs)
     }
 
     if (!response.ok) {
       await discard(response)
       throw refused(response.status, notFound)
     }
+    return response
+  }
+
+  /** One request, answered with its body read up to `maxBytes`. */
+  async function send(path: string, search: string, body: unknown, accept: string, maxBytes: number, notFound?: string): Promise<{ bytes: Buffer, type: string }> {
+    const response = await request(path, search, body, accept, timeoutMs, notFound)
     try {
       return { bytes: await readBytes(response, maxBytes, feedId, 'Immich'), type: response.headers.get('content-type') ?? '' }
     } catch (error) {
       if (error instanceof PhotoProviderError) throw error
-      throw unreachable(error)
+      throw unreachable(error, timeoutMs)
     }
   }
 
-  function unreachable(error: unknown): PhotoProviderError {
+  /** One request, answered with its body written to `dest` (and nothing left there if it fails) and its content type checked. */
+  async function download(path: string, accept: string, maxBytes: number, type: string, wrong: string, dest: string, notFound: string): Promise<void> {
+    const response = await request(path, '', undefined, accept, videoTimeoutMs, notFound)
+    if (!(response.headers.get('content-type') ?? '').toLowerCase().startsWith(type)) {
+      await discard(response)
+      throw new PhotoProviderError(feedId, wrong)
+    }
+    let written: number
+    try {
+      written = await writeBody(response, dest, maxBytes, feedId, 'Immich')
+    } catch (error) {
+      if (error instanceof PhotoProviderError) throw error
+      throw unreachable(error, videoTimeoutMs)
+    }
+    if (written === 0) {
+      await rm(dest, { force: true })
+      throw new PhotoProviderError(feedId, wrong)
+    }
+  }
+
+  function unreachable(error: unknown, limitMs: number): PhotoProviderError {
     const name = error instanceof Error ? error.name : ''
     if (name === 'TimeoutError' || name === 'AbortError') {
-      return new PhotoProviderError(feedId, `Immich could not be reached (no answer within ${+(timeoutMs / 1000).toFixed(2)} s)`)
+      return new PhotoProviderError(feedId, `Immich could not be reached (no answer within ${+(limitMs / 1000).toFixed(2)} s)`)
     }
     const code = errorCode(error)
     return new PhotoProviderError(feedId, code ? `Immich could not be reached (${code})` : 'Immich could not be reached')
@@ -254,8 +367,8 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
     return new PhotoProviderError(feedId, `Immich answered with an unexpected status (HTTP ${status})`)
   }
 
-  async function json<Schema extends z.ZodType>(path: string, schema: Schema, request: { search?: string, body?: unknown } = {}): Promise<z.output<Schema>> {
-    const { bytes } = await send(path, request.search ?? '', request.body, 'application/json', MAX_JSON_BYTES)
+  async function json<Schema extends z.ZodType>(path: string, schema: Schema, options: { search?: string, body?: unknown, notFound?: string } = {}): Promise<z.output<Schema>> {
+    const { bytes } = await send(path, options.search ?? '', options.body, 'application/json', MAX_JSON_BYTES, options.notFound)
     let parsed: unknown
     try {
       parsed = JSON.parse(bytes.toString('utf8'))
@@ -276,9 +389,9 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
     let page = 1
     for (let pages = 0; pages < MAX_PAGES; pages++) {
       const answer = await json('/search/metadata', searchPage, {
-        body: { albumIds: [albumId], type: 'IMAGE', page, size: PAGE_SIZE, withExif: true, withPeople: true },
+        body: { albumIds: [albumId], ...typeFilter, page, size: PAGE_SIZE, withExif: true, withPeople: true },
       })
-      found.push(...listings(answer.assets.items, settings.url))
+      found.push(...listings(answer.assets.items, settings.url, rules, fresh))
       const next = answer.assets.nextPage == null ? null : Number(answer.assets.nextPage)
       if (next === null) return found
       // A page that doesn't move on would ask for ever.
@@ -298,21 +411,27 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
 
   async function fromRandom(): Promise<PhotoListing[]> {
     const { count, person_ids: personIds, taken_after: takenAfter, taken_before: takenBefore } = settings.random
-    const body: Record<string, unknown> = { size: count, type: 'IMAGE', withExif: true, withPeople: true }
+    const body: Record<string, unknown> = { size: count, ...typeFilter, withExif: true, withPeople: true }
     if (personIds.length > 0) body.personIds = personIds
     if (takenAfter) body.takenAfter = takenAfter
     if (takenBefore) body.takenBefore = takenBefore
     // The answer is a plain list of assets.
-    return unique(listings(await json('/search/random', z.array(z.unknown()), { body }), settings.url))
+    return unique(listings(await json('/search/random', z.array(z.unknown()), { body }), settings.url, rules, fresh))
   }
 
   async function fromMemories(): Promise<PhotoListing[]> {
     const answer = await json('/memories', memories, { search: new URLSearchParams({ for: now().toISOString() }).toString() })
-    return unique(answer.flatMap(memory => listings(memory.assets, settings.url)))
+    return unique(answer.flatMap(memory => listings(memory.assets, settings.url, rules, fresh)))
   }
 
   // -------------------------------------------------------------------------
 
+  /** What was found out about the items that move in the listing being made, by id. */
+  let fresh = new Map<string, Media>()
+  /** What each item that moves is, and so what to download for it: everything listed last time and the photos shown from earlier batches. */
+  let media = new Map<string, Media>()
+  /** GIFs found to have one frame, by id, with the checksum they had: they are listed as photos until the file changes. */
+  const stills = new Map<string, string | undefined>()
   /** Everything listed last time and the photos kept from before, by id, for the size and date of a photo fetched. */
   const known = new Map<string, PhotoListing>()
   /** Photos shown from earlier random batches, oldest first. */
@@ -351,9 +470,26 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
     ...(options.name === undefined ? {} : { name: options.name }),
 
     async list() {
-      const listing = await pool()
+      fresh = new Map()
+      const found = await pool()
+      const kept = new Map<string, Media>()
+      const listing = found.map((item) => {
+        const id = item.providerAssetId
+        const record = fresh.get(id) ?? media.get(id)
+        if (record) kept.set(id, record)
+        if (record?.source !== 'gif' || !stills.has(id)) return item
+        // A GIF with one frame stays a photo for as long as it is the same file.
+        if (stills.get(id) !== record.checksum) {
+          stills.delete(id)
+          return item
+        }
+        const { kind, durationMs, version, ...photo } = item
+        return photo
+      })
+      media = kept
       known.clear()
       for (const item of listing) known.set(item.providerAssetId, item)
+      for (const id of stills.keys()) if (!kept.has(id)) stills.delete(id)
       return listing
     },
 
@@ -381,6 +517,50 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
         }
       }
       return image.bytes
+    },
+
+    async fetchFile(providerAssetId, dest) {
+      if (!UUID.test(providerAssetId)) throw new PhotoProviderError(feedId, 'That is not a photo in Immich')
+      if (stills.has(providerAssetId)) throw new PhotoProviderError(feedId, STILL_GIF)
+      const id = providerAssetId.toLowerCase()
+
+      let record = media.get(providerAssetId)
+      if (!record) {
+        // Not listed since this started (or not any more): Immich says what it is.
+        const found = await json(`/assets/${id}`, asset, { notFound: 'That video is no longer in Immich' }).catch((error: unknown) => {
+          if (error instanceof PhotoProviderError && error.message.endsWith('(HTTP 404)')) shown.delete(providerAssetId)
+          throw error
+        })
+        record = classify(found, undefined, rules)?.media
+        if (!record) throw new PhotoProviderError(feedId, 'That is not a video or an animation in Immich')
+        media.set(providerAssetId, record)
+      }
+
+      const gif = record.source === 'gif'
+      const from = record.source === 'live' ? record.videoId!.toLowerCase() : id
+      try {
+        await download(
+          gif ? `/assets/${id}/original` : `/assets/${from}/video/playback`,
+          gif ? 'image/*' : 'video/*',
+          gif ? MAX_GIF_BYTES : MAX_VIDEO_BYTES,
+          gif ? 'image/' : 'video/',
+          gif ? 'Immich did not send an image' : 'Immich did not send a video',
+          dest,
+          gif ? 'That animation is no longer in Immich' : 'That video is no longer in Immich',
+        )
+      } catch (error) {
+        if (error instanceof PhotoProviderError && error.message.endsWith('is no longer in Immich (HTTP 404)')) {
+          shown.delete(providerAssetId)
+          media.delete(providerAssetId)
+        }
+        throw error
+      }
+      if (gif && !await isAnimated(dest)) {
+        // One frame is a photo. The next listing says so, and the store turns the item into one.
+        await rm(dest, { force: true })
+        stills.set(providerAssetId, record.checksum)
+        throw new PhotoProviderError(feedId, STILL_GIF)
+      }
     },
   }
 }

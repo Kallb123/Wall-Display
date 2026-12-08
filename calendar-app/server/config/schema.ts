@@ -606,6 +606,11 @@ const immich = z.strictObject({
   mode: z.enum(['albums', 'random', 'memories']).optional(),
   album_ids: z.array(text).default([]),
   random: immichRandom.prefault({}),
+  // Videos are left out unless asked for. A Live Photo is its still unless `live_photos` is `motion`.
+  videos: z.boolean().default(false),
+  live_photos: z.enum(['still', 'motion']).default('still'),
+  // Play animated GIFs; off shows their first frame, as for the local folder.
+  animations: z.boolean().default(true),
 }).superRefine((value, ctx) => {
   if (value.mode === 'albums' && value.album_ids.length === 0) {
     ctx.addIssue({ code: 'custom', message: 'mode "albums" needs at least one album id in album_ids', path: ['album_ids'] })
@@ -666,11 +671,16 @@ const unsplash = z.strictObject({
 const unsplashFeed = z.strictObject(unsplashPool).superRefine(oneUnsplashChoice)
 
 // A feed that uses Immich: the address and key come from `photos.immich`, and
-// what is set here is laid over its `mode`, `album_ids` and `random`.
+// what is set here is laid over its `mode`, `album_ids`, `random`, `videos`,
+// `live_photos` and `animations`.
 const immichFeed = z.strictObject({
   mode: z.enum(['albums', 'random', 'memories']).optional(),
   album_ids: z.array(text).optional(),
   random: immichRandomFeed().optional(),
+  // Left out, they follow `photos.immich`.
+  videos: z.boolean().optional(),
+  live_photos: z.enum(['still', 'motion']).optional(),
+  animations: z.boolean().optional(),
 })
 
 // `photos.feeds`: named pools of photos, each from one source. A layout or a

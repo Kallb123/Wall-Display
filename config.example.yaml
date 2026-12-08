@@ -353,7 +353,7 @@ photos:
     long: trim # trim: play the first max_seconds of a longer clip. skip: leave a longer clip out
     loop_short: false # true: a clip shorter than interval_seconds loops until the interval is up
     max_height: 1080 # 240 to 2160, even; the height of a landscape clip (the width of a portrait one). Never enlarged
-  immich: # photos from Immich. Previews only (thumbnail?size=preview), never the originals
+  immich: # photos from Immich. A photo is downloaded as its preview (thumbnail?size=preview), never the original
     url: http://immich.local:2283 # may have a path if Immich is behind a reverse proxy; no user name or password in it
     api_key: !secret immich_api_key # Immich -> Account Settings -> API Keys; sent as the x-api-key header
     # Which photos: albums (every photo in album_ids), random (a random pick from the
@@ -367,6 +367,9 @@ photos:
     #   person_ids: ["5c7e9a1b-3d5f-4b7a-9c2e-4f6a8b0c2d03"] # only photos of these people (Immich -> People)
     #   taken_after: "2022-01-01" # quote dates; a day starts at midnight UTC
     #   taken_before: "2024-12-31" # and this one includes the whole day
+    videos: false # true: also show the videos (Immich's own playback copy). Off by default: they take much more disk space and server time
+    live_photos: still # still: a Live Photo is a photo. motion: show its moving part as a video (works without videos)
+    animations: true # false: a gif shows as a still, from its preview. On, its original is downloaded (up to 64 MB), so the API key needs asset.download
   google: # not built yet: accepted, but ignored
     client_id: example.apps.googleusercontent.com
     client_secret: !secret google_client_secret
@@ -417,6 +420,8 @@ photos:
       unsplash: { query: "mountain lake", orientation: landscape }
     # - id: holidays
     #   immich: { mode: albums, album_ids: ["0b6a1c52-7a3e-4a47-9c1d-1d8d4a8f1a01"] }
+    # - id: family-clips
+    #   immich: { album_ids: ["0b6a1c52-7a3e-4a47-9c1d-1d8d4a8f1a01"], videos: true, live_photos: motion } # animations follows the immich block when a feed leaves it out
     # - id: garden
     #   local: { path: ./photos/garden }
     # - id: clips

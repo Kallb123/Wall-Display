@@ -83,7 +83,11 @@ export default defineNitroPlugin((nitroApp) => {
   // Whether ffmpeg is there is found out in the background, so the boot doesn't wait for it: until then videos are out of the pool
   // and animations are stills. A warning says so once if something set up wants it.
   let transcoder: Transcoder | undefined
-  const wantsMedia = photoFeedsOf(photos).some(feed => feed.source === 'local' && (feed.settings.videos || feed.settings.animations))
+  const wantsMedia = photoFeedsOf(photos).some((feed) => {
+    if (feed.source === 'local') return feed.settings.videos || feed.settings.animations
+    if (feed.source === 'immich') return feed.settings.videos || feed.settings.animations || feed.settings.live_photos === 'motion'
+    return false
+  })
   void ffmpegAvailable().then((available) => {
     if (available) transcoder = defaultTranscoder
     else if (wantsMedia) console.warn('[photos] ffmpeg is not installed, so videos are left out and animated pictures are shown as their first frame')

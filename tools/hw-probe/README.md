@@ -2,6 +2,8 @@
 
 `hw-probe` answers the hardware questions from architecture §12 on the real Pi and monitor, without the calendar app. It needs no server, MQTT or config, and nothing from pip: just the Pi's own Python (3.11 on Bookworm) and a few apt packages. The sensor probes (`button`, `mmwave` and `light`) run the Pi agent's own sensor code from [`pi-agent/src`](../../pi-agent/src), so the timings and thresholds you choose with them behave exactly as they will in the agent. Each probe prints a pass/fail summary and adds a section to a markdown report, which you commit as [`docs/hardware-findings.md`](../../docs/hardware-findings.md).
 
+The probes stay native and don't run in Docker: they are one-off, interactive checks of bare hardware and of Chromium's own rendering, made before anything else (the agent's containers included) is installed.
+
 | Command | What it finds out |
 |---|---|
 | `hw-probe screen` | Whether the monitor can be switched off and on over HDMI-CEC, whether it reports its power state, whether switching the Pi's HDMI output off puts it into standby, how long each takes to wake, and whether DDC/CI brightness works. It ends with the screen back end to use as the Pi agent's default. |

@@ -224,6 +224,8 @@ Check <http://localhost:8080/api/health> (use the server's address from another 
 - To build the image from the checkout instead, `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 - Back up `./data` and `./config`. Special days and their art, and star charts, are stored only in `./data`.
 
+No home server? A Raspberry Pi 5 can run the app and Mosquitto itself, from the same images and these same `config/`, `data/` and `mosquitto/` folders: see "A Pi that is its own server" in [`pi-agent/README.md`](pi-agent/README.md#a-pi-that-is-its-own-server).
+
 ## Casting to the monitor
 
 The M80F is a Google Cast and AirPlay 2 target itself, so YouTube, Google Photos and Immich cast to it from a phone, like to a TV. Give the monitor a name in its settings that says which wall it is. A cast plays in the monitor's own apps and costs the Pi nothing, but the monitor switches away from the Pi's HDMI input to do it, so the wall is hidden until something switches it back. [docs/casting-plan.md](docs/casting-plan.md) has the whole design.
@@ -244,6 +246,8 @@ sudo ./kiosk/setup.sh --url 'http://<server>:8080/display?id=hallway'
 
 For a panel hung in portrait, add `--rotate 90` (or `270`) so the Pi turns its output and the display page lays itself out portrait.
 
+The kiosk is the one part of the Pi that stays native, not in Docker: it needs the console's auto-login, the GPU and a real Wayland session on the Pi's own screen. On a Pi that is its own server (see [Pi agent](#pi-agent)) the URL is `http://localhost:8080/display?id=hallway`.
+
 [`kiosk/README.md`](kiosk/README.md) covers reflashing the Pi, the setup options, extra Chromium flags, logs and troubleshooting.
 
 ## Hardware probes
@@ -252,12 +256,17 @@ For a panel hung in portrait, add `--rotate 90` (or `270`) so the Pi turns its o
 
 ## Pi agent
 
-A small Python service on the Pi that reports to the same MQTT broker as the app. It publishes `pi/availability` (with a last will) and creates a "Wall Calendar Pi" device in Home Assistant with CPU temperature and uptime sensors and a panel power sensor. It follows the display's screen state (`pi/screen/set`) by turning the panel on or off with one of three back ends, chosen in its config: `black` (the default: the wall page goes black and the panel stays on), `cec` (HDMI-CEC standby with `cec-client`, which also switches the monitor back to the Pi's input: see [Casting to the monitor](#casting-to-the-monitor)) or `output` (the Pi's HDMI output off with `wlopm` or `wlr-randr`, so the monitor goes to standby). The button (GPIO17: single, double and long press) is published on `pi/button`, and as an event entity in Home Assistant. The mmWave presence sensor (an LD2410: its OUT pin on GPIO27 by default, or its UART frames) is published retained on `pi/presence`, and as an occupancy sensor in Home Assistant. The light sensor (a VEML7700 or BH1750 on I²C, which needs I²C switched on in `raspi-config`) is published on `pi/illuminance`, and as an illuminance sensor in Home Assistant. [`pi-agent/install.sh`](pi-agent/install.sh) installs it as a systemd service:
+A small Python service on the Pi that reports to the same MQTT broker as the app. It publishes `pi/availability` (with a last will) and creates a "Wall Calendar Pi" device in Home Assistant with CPU temperature and uptime sensors and a panel power sensor. It follows the display's screen state (`pi/screen/set`) by turning the panel on or off with one of three back ends, chosen in its config: `black` (the default: the wall page goes black and the panel stays on), `cec` (HDMI-CEC standby with `cec-client`, which also switches the monitor back to the Pi's input: see [Casting to the monitor](#casting-to-the-monitor)) or `output` (the Pi's HDMI output off with `wlopm` or `wlr-randr`, so the monitor goes to standby). The button (GPIO17: single, double and long press) is published on `pi/button`, and as an event entity in Home Assistant. The mmWave presence sensor (an LD2410: its OUT pin on GPIO27 by default, or its UART frames) is published retained on `pi/presence`, and as an occupancy sensor in Home Assistant. The light sensor (a VEML7700 or BH1750 on I²C, which needs I²C switched on in `raspi-config`) is published on `pi/illuminance`, and as an illuminance sensor in Home Assistant. The agent runs in Docker. The [`pi/`](pi) folder is a Compose project for it. Install Docker (`curl -fsSL https://get.docker.com | sh`, then `sudo usermod -aG docker $USER` and log in again), then on the Pi:
 
 ```sh
-sudo ./pi-agent/install.sh
-sudo nano /etc/wallcal-agent/config.yaml   # display id and MQTT host
-sudo systemctl restart wallcal-agent
+git clone --depth 1 https://github.com/kallb123/wall-display.git
+cd wall-display/pi
+cp .env.example .env
+chmod 600 .env     # it holds the MQTT password
+nano .env          # the display id, the broker, which sensors
+docker compose up -d
 ```
 
-The agent also runs in Docker: the [`pi/`](pi) folder is a Compose project for it (`cp .env.example .env`, then `docker compose up -d`), and "Run with Docker" in [`pi-agent/README.md`](pi-agent/README.md#run-with-docker) covers it. [`pi-agent/README.md`](pi-agent/README.md) covers the config, logs and development.
+Updating is `git pull && docker compose pull && docker compose up -d`. Adding `camera` to `COMPOSE_PROFILES` in `.env` also runs the webcam service. Adding `server` runs the app and Mosquitto on the Pi too, for a household without a home server. [`pi-agent/README.md`](pi-agent/README.md#run-with-docker) covers all of it, with the config, logs, troubleshooting and development.
+
+To run the agent without Docker, [`pi-agent/install.sh`](pi-agent/install.sh) installs it as a systemd service. See [Install without Docker (systemd)](pi-agent/README.md#install-without-docker-systemd).

@@ -32,6 +32,8 @@ jobs:
           cache-dependency-path: calendar-app/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
+      # The transcoder's tests and the photo route's e2e test generate tiny clips with ffmpeg.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Check the migrations match the schema
         run: |
           pnpm db:generate

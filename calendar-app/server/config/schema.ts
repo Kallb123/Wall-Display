@@ -683,10 +683,28 @@ const photoFeed = (baseDir: string) => z.strictObject({
   name: text.optional(),
   unsplash: unsplashFeed.optional(),
   immich: immichFeed.optional(),
-  local: z.strictObject({ path: text.transform(value => folderPath(value, baseDir)) }).optional(),
+  // `videos` and `animations` are left out unless the feed differs from `photos.local`.
+  local: z.strictObject({
+    path: text.transform(value => folderPath(value, baseDir)),
+    videos: z.boolean().optional(),
+    animations: z.boolean().optional(),
+  }).optional(),
 }).superRefine((feed, ctx) => {
   const given = (['unsplash', 'immich', 'local'] as const).filter(source => feed[source] !== undefined)
   if (given.length !== 1) ctx.addIssue({ code: 'custom', message: 'needs exactly one of unsplash, immich or local to say where its photos come from', path: [given[1] ?? 'id'] })
+})
+
+// `photos.video`: how a video is made fit to play on a display (see
+// docs/photo-video-plan.md §2). `max_height` is the one that depends on the
+// hardware; it is even, as H.264 in yuv420p needs.
+const photoVideo = z.strictObject({
+  /** A longer clip plays only its first `max_seconds` (or is left out, with `long: skip`). */
+  max_seconds: z.number().int().min(1).max(600).default(60),
+  long: z.enum(['trim', 'skip']).default('trim'),
+  /** A clip shorter than the interval loops until the interval is up. */
+  loop_short: z.boolean().default(false),
+  /** The transcoded height of a landscape clip (the width of a portrait one). */
+  max_height: z.number().int().min(240).max(2160).refine(value => value % 2 === 0, 'must be an even number').default(1080),
 })
 
 // `local.path` is a folder: absolute, or relative to the config file's folder
@@ -704,8 +722,13 @@ const photos = (baseDir: string) => z.strictObject({
     client_id: text,
     client_secret: text,
   }).optional(),
+  video: photoVideo.prefault({}),
   local: z.strictObject({
     path: text.transform(value => folderPath(value, baseDir)),
+    /** Also show the folder's video files. Off, because they take far more disk space and server work. */
+    videos: z.boolean().default(false),
+    /** Animated GIF, WebP and PNG files move (as looping clips). */
+    animations: z.boolean().default(true),
   }).optional(),
   unsplash: unsplash.optional(),
   feeds: z.array(photoFeed(baseDir)).default([]),
@@ -994,6 +1017,7 @@ export type TimersConfig = NonNullable<AppConfig['timers']>
 export type TimerEntityConfig = TimersConfig['entities'][number]
 export type MonitorConfig = NonNullable<DisplayConfig['monitor']>
 export type PhotosConfig = NonNullable<AppConfig['photos']>
+export type PhotoVideoConfig = PhotosConfig['video']
 export type ImmichConfig = NonNullable<PhotosConfig['immich']>
 export type UnsplashConfig = NonNullable<PhotosConfig['unsplash']>
 export type PhotoFeedConfig = PhotosConfig['feeds'][number]

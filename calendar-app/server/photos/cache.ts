@@ -1,15 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { PhotoRendition } from '../../shared/photos'
+import type { CacheRendition } from '../../shared/photos'
 import type { Db } from '../db/client'
 import type { RenderedPhoto } from './render'
+import type { PhotoOrientation } from '../db/schema'
 import { cachedRenditions, clearCached, getRendition, recordCached } from './store'
 
 // The rendered photos on disk (architecture §5.1): named after a hash of their
 // bytes, so the same picture is stored once however many assets render to it.
 // A photo has one file per rendition (the shape of stage it was drawn for), and
 // each is cached, shown and evicted on its own.
+// A video's rendition is an `.mp4` in the same folder, named after a hash of its
+// bytes like the rest and cached, shown and evicted the same way.
 // The cache has a size cap; over it, the photos shown least recently go first,
 // and never one a display is showing now. Synchronous on purpose, like the
 // special day art files: writing a file, noting it in the database and
@@ -20,11 +23,21 @@ import { cachedRenditions, clearCached, getRendition, recordCached } from './sto
 export const PHOTO_DIR_NAME = 'photos'
 
 /** The only names the photo folder holds, and the only ones that are served or deleted: no paths get in. */
-export const PHOTO_FILE_NAME = /^[0-9a-f]{64}\.webp$/
+export const PHOTO_FILE_NAME = /^[0-9a-f]{64}\.(?:webp|mp4)$/
 
-/** The name a file with these bytes is stored under: their SHA-256 and `.webp`. */
-export function photoFileName(data: Buffer): string {
-  return `${createHash('sha256').update(data).digest('hex')}.webp`
+/** The folder inside the photo folder where originals are downloaded and frames are cut while transcoding. Emptied at start-up. */
+export const WORK_DIR_NAME = '.work'
+
+/** The name a file with these bytes is stored under: their SHA-256 and the extension (`webp` unless it is a video's `mp4`). */
+export function photoFileName(data: Buffer, ext: 'webp' | 'mp4' = 'webp'): string {
+  return `${createHash('sha256').update(data).digest('hex')}.${ext}`
+}
+
+/** What is known about a stored file besides its bytes, noted on the asset: for a video, the source's upright size. */
+export interface StoredFileRecord {
+  width: number
+  height: number
+  orientation: PhotoOrientation
 }
 
 export interface PhotoCacheOptions {
@@ -42,19 +55,28 @@ export interface PhotoCacheOptions {
 
 export interface EvictedRendition {
   id: string
-  rendition: PhotoRendition
+  rendition: CacheRendition
 }
 
 export interface PhotoCache {
   /** Whether the file is on disk. */
   has: (file: string) => boolean
   /** Stores a rendered photo for the asset in this rendition, notes it in the database, and evicts if that put the cache over its cap. Returns the file name. */
-  store: (assetId: string, rendition: PhotoRendition, rendered: RenderedPhoto) => string
+  store: (assetId: string, rendition: CacheRendition, rendered: RenderedPhoto) => string
+  /**
+   * Stores a file that is already on disk, such as a transcoded video: `tempPath` must be inside the cache folder
+   * and named like `.<something>.tmp` (so a crash leaves nothing `sweep` won't remove). It is hashed by streaming,
+   * which is the only thing awaited: it is then renamed into place, recorded, the replaced file released and the
+   * cache evicted, all in one go. Returns the file name. The temp file is deleted if this fails.
+   */
+  storeFile: (assetId: string, rendition: CacheRendition, tempPath: string, record: StoredFileRecord) => Promise<string>
+  /** Where originals are downloaded and frames cut while transcoding. Made when asked for; emptied by `sweep`. */
+  workDir: () => string
   /** Evicts, least recently shown first, until the cache is under its cap. Returns the renditions evicted. */
   evict: () => EvictedRendition[]
   /** Deletes those of `files` that no rendition refers to and that are not protected. */
   release: (files: Iterable<string>) => void
-  /** Deletes files nothing refers to, and leftover temporary files. For start-up. */
+  /** Deletes files nothing refers to, leftover temporary files and everything in the work folder. For start-up. */
   sweep: () => void
   /** The bytes the cached files take (a file shared by several renditions counts once). */
   bytes: () => number
@@ -113,6 +135,38 @@ export function createPhotoCache(options: PhotoCacheOptions): PhotoCache {
       return file
     },
 
+    async storeFile(assetId, rendition, tempPath, record) {
+      let file: string
+      let bytes: number
+      try {
+        const hash = createHash('sha256')
+        for await (const chunk of createReadStream(tempPath)) hash.update(chunk as Buffer)
+        file = `${hash.digest('hex')}.${rendition === 'video' ? 'mp4' : 'webp'}`
+        bytes = statSync(tempPath).size
+      } catch (error) {
+        rmSync(tempPath, { force: true })
+        throw error
+      }
+      // From here to the end nothing is awaited, so no other photo can slip in between "is this file used?" and "delete it".
+      try {
+        renameSync(tempPath, join(dir, file))
+      } catch (error) {
+        rmSync(tempPath, { force: true })
+        throw error
+      }
+      const before = getRendition(db, assetId, rendition)?.cacheFile
+      recordCached(db, assetId, rendition, { cacheFile: file, cacheBytes: bytes, ...record }, now())
+      if (before && before !== file) cache.release([before])
+      cache.evict()
+      return file
+    },
+
+    workDir() {
+      const work = join(dir, WORK_DIR_NAME)
+      mkdirSync(work, { recursive: true })
+      return work
+    },
+
     evict() {
       const files = usage()
       let total = 0
@@ -158,6 +212,11 @@ export function createPhotoCache(options: PhotoCacheOptions): PhotoCache {
       const used = new Set(usage().keys())
       const keep = protect()
       for (const name of readdirSync(dir)) {
+        if (name === WORK_DIR_NAME) {
+          // Nothing in it survives a restart: a job that was running is not resumed.
+          rmSync(join(dir, name), { recursive: true, force: true })
+          continue
+        }
         const orphan = PHOTO_FILE_NAME.test(name) ? !used.has(name) && !keep.has(name) : name.startsWith('.') && name.endsWith('.tmp')
         if (!orphan) continue
         try {

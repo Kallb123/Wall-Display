@@ -343,6 +343,16 @@ photos:
   match_orientation: false # true shows each display only photos of its own shape: no portrait photos on a landscape display, no landscape ones on a portrait display
   # landscape_only: false # the older name of match_orientation, which it still means
   cache_max_mb: 2048 # size cap of the rendered photos; the ones shown longest ago go first
+  # How videos (and animations, which are played as short looping clips) are
+  # made fit to play on a display. The server transcodes each one once with
+  # ffmpeg (in the Docker image; install it yourself otherwise), and it is
+  # cached like a photo, so raise cache_max_mb when videos are on. A clip that
+  # can't be transcoded is left out. Every line here is optional.
+  video:
+    max_seconds: 60 # 1 to 600; a longer clip plays only its first max_seconds
+    long: trim # trim: play the first max_seconds of a longer clip. skip: leave a longer clip out
+    loop_short: false # true: a clip shorter than interval_seconds loops until the interval is up
+    max_height: 1080 # 240 to 2160, even; the height of a landscape clip (the width of a portrait one). Never enlarged
   immich: # photos from Immich. Previews only (thumbnail?size=preview), never the originals
     url: http://immich.local:2283 # may have a path if Immich is behind a reverse proxy; no user name or password in it
     api_key: !secret immich_api_key # Immich -> Account Settings -> API Keys; sent as the x-api-key header
@@ -366,6 +376,8 @@ photos:
     # holding this file. In Docker, mount it, e.g. ./photos:/photos:ro. A folder
     # that is not there is a warning in the log, not an error.
     path: /photos
+    videos: false # true: also show the folder's video files (mp4, m4v, mov, webm). Off by default: they take much more disk space and server time
+    animations: true # false: an animated gif, webp or png shows its first frame only, as a still
   unsplash: # photos from Unsplash (unsplash.com). Each photo is shown with "Photo by <name> on Unsplash"
     # Create an application at unsplash.com/oauth/applications and use its Access Key
     # (not the Secret Key). It is sent as `Authorization: Client-ID <key>` to
@@ -407,3 +419,5 @@ photos:
     #   immich: { mode: albums, album_ids: ["0b6a1c52-7a3e-4a47-9c1d-1d8d4a8f1a01"] }
     # - id: garden
     #   local: { path: ./photos/garden }
+    # - id: clips
+    #   local: { path: ./photos/clips, videos: true } # videos and animations follow the local block when a feed leaves them out

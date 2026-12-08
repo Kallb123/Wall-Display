@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { PhotoDetails } from '../../shared/photoHistory'
-import { PHOTO_STAGE_RENDITIONS, PHOTO_RENDITIONS } from '../../shared/photos'
+import { CACHE_RENDITIONS, MEDIA_KINDS, PHOTO_STAGE_RENDITIONS } from '../../shared/photos'
 import { PHOTO_SOURCES } from '../../shared/display'
 import { STAR_PERIODS } from '../../shared/stars'
 
@@ -121,6 +121,14 @@ export const photoAssets = sqliteTable('photo_assets', {
   credit: text('credit'),
   /** What its source says about it (place, caption, camera, links), as JSON; null when it says nothing. */
   details: text('details', { mode: 'json' }).$type<PhotoDetails>(),
+  /** A still photo, an animation (played as a looping clip) or a video. Rows from before videos are photos. */
+  kind: text('kind', { enum: MEDIA_KINDS }).notNull().default('photo'),
+  /** How long a video plays, in milliseconds: the source's length until it is transcoded, then the played length. Null for a photo or when unknown. */
+  durationMs: integer('duration_ms'),
+  /** What its source says changed it (a size and time, an etag): another value means the original is new. Null when the source doesn't say. */
+  version: text('version'),
+  /** Why it could not be turned into a playable clip. Set means it is left out of the pool until its source changes. */
+  unplayable: text('unplayable'),
   /** When this photo was last on any display, in any rendition. */
   lastShownAt: timestamp('last_shown_at'),
   createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
@@ -136,7 +144,7 @@ export const photoAssets = sqliteTable('photo_assets', {
  */
 export const photoRenditions = sqliteTable('photo_renditions', {
   assetId: text('asset_id').notNull().references(() => photoAssets.id, { onDelete: 'cascade' }),
-  rendition: text('rendition', { enum: PHOTO_RENDITIONS }).notNull(),
+  rendition: text('rendition', { enum: CACHE_RENDITIONS }).notNull(),
   /** File name in the photo cache. */
   cacheFile: text('cache_file').notNull(),
   cacheBytes: integer('cache_bytes').notNull(),
@@ -173,6 +181,9 @@ export const photoHistory = sqliteTable('photo_history', {
   takenAt: timestamp('taken_at'),
   credit: text('credit'),
   details: text('details', { mode: 'json' }).$type<PhotoDetails>(),
+  /** What kind of item it was, and for a video how long it played (milliseconds). */
+  kind: text('kind', { enum: MEDIA_KINDS }).notNull().default('photo'),
+  durationMs: integer('duration_ms'),
   /** The rendered file that was served, for the thumbnail while it is still in the cache. */
   cacheFile: text('cache_file'),
 }, table => [

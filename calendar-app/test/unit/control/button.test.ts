@@ -22,6 +22,7 @@ describe('buttonCommand', () => {
     ['prev_week', { type: 'set_week', week: 'prev' }],
     ['this_week', { type: 'set_week', week: 'current' }],
     ['refresh', { type: 'refresh' }],
+    ['show_wall', { type: 'show_wall' }],
     ['ha', null],
     ['none', null],
   ])('maps %s', (action, command) => {

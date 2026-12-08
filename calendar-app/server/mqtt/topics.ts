@@ -1,5 +1,5 @@
-import { commandSchema, currentMonth, currentWeek, scheduleIdSchema } from '../../shared/display'
-import type { Command, DisplayState } from '../../shared/display'
+import { commandSchema, currentMonth, currentWeek, MONITOR_INPUTS, scheduleIdSchema } from '../../shared/display'
+import type { Command, DisplayState, MonitorInput } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
 import { presenceDetailSchema } from '../../shared/presence'
 import type { PresenceDetail } from '../../shared/presence'
@@ -24,6 +24,7 @@ export const COMMAND_TOPICS = [
   'overlay/set',
   'photo/next',
   'refresh',
+  'show_wall',
 ] as const
 export type CommandTopic = (typeof COMMAND_TOPICS)[number]
 
@@ -44,6 +45,12 @@ export type StateTopic = (typeof STATE_TOPICS)[number]
 /** When the last calendar sync finished. Retained, but not one of `STATE_TOPICS`: those are the display's settings, each paired with a command topic, and this is a fact about the app. */
 export const LAST_SYNC_TOPIC = 'last_sync/state'
 
+/** Whether the monitor is showing the wall: `wall`, `other` (one of its own apps, a cast) or `unknown` when nothing has said. Retained, and a fact the app reports like `LAST_SYNC_TOPIC`, so not one of `STATE_TOPICS`: it has no command topic of its own (`show_wall` is the command). Home Assistant's "Showing the wall" binary sensor reads it. */
+export const MONITOR_INPUT_TOPIC = 'monitor_input/state'
+
+/** What `monitor_input/state` carries when the monitor's input is not known. */
+export const MONITOR_INPUT_UNKNOWN = 'unknown'
+
 /** Today's special day name, or empty when there is none. Retained, and a fact about the app like `LAST_SYNC_TOPIC`, so not one of `STATE_TOPICS`. */
 export const SPECIAL_DAY_TOPIC = 'special_day/state'
 
@@ -58,6 +65,12 @@ export const LAYOUT_STATE_TOPIC = 'layout/state'
 
 /** What the Pi agent should make the panel: `on` or `off`. It is for the agent, so it is under `pi/` (the topic the agent subscribes to), and retained so an agent that starts later still gets the last request. Not one of `STATE_TOPICS`: those are the display's settings, each paired with a command topic, and this is the same `screen` setting told to the panel. */
 export const PI_SCREEN_TOPIC = 'pi/screen/set'
+
+/** Which input the monitor is showing, as the Pi agent says it: `wall` or `other`. It is under `pi/` like the others, and a state, so retained: the app takes a retained message, and an empty one (the retained value cleared) means the input is not known. The agent only publishes it where the monitor announces switching away, so it may never come. */
+export const PI_SCREEN_INPUT_TOPIC = 'pi/screen/input'
+
+/** What `pi/screen/set` carries to switch the monitor to the Pi's input (Show the wall). Sent without retain, so the retained `on` or `off` stays on the broker. */
+export const PI_SCREEN_WALL_PAYLOAD = 'WALL'
 
 /** A press of the physical button, as the Pi agent classifies it. The app subscribes to it (it is under `pi/`, like `pi/screen/set`), but it is not a command topic: the payload is a gesture, and the `button:` config decides what it does. Not retained, so a press is never replayed. */
 export const PI_BUTTON_TOPIC = 'pi/button'
@@ -179,6 +192,8 @@ function candidateFor(suffix: CommandTopic, payload: string): Candidate {
     case 'overlay/set': return overlayCandidate(payload)
     case 'photo/next': return { command: { type: 'photo_next' } }
     case 'refresh': return { command: { type: 'refresh' } }
+    // The payload is ignored, like the refresh's.
+    case 'show_wall': return { command: { type: 'show_wall' } }
   }
 }
 
@@ -219,6 +234,11 @@ export function cameraStatePayloadReason(payload: string): string {
 /** The warning reason for a `pi/illuminance` payload that is not a number of lux: names the topic and quotes at most 60 characters of the payload, like the button's. */
 export function illuminancePayloadReason(payload: string): string {
   return `${PI_ILLUMINANCE_TOPIC}: must be a number of lux such as 12.5 (got ${quote(payload)})`
+}
+
+/** The warning reason for a `pi/screen/input` payload that is not `wall` or `other`: names the topic and quotes at most 60 characters of the payload, like the button's. */
+export function screenInputPayloadReason(payload: string): string {
+  return `${PI_SCREEN_INPUT_TOPIC}: must be wall or other (got ${quote(payload)})`
 }
 
 /** Turns a command topic's payload into a Command, validated with commandSchema. `reason` is safe to log: it names the topic and the fault, and quotes at most 60 characters of the payload. */
@@ -285,6 +305,11 @@ export function cameraSetPayload(on: boolean): 'ON' | 'OFF' {
   return on ? 'ON' : 'OFF'
 }
 
+/** The input a `pi/screen/input` payload names, or null for anything else. An exact match, like the contract: `WALL` and `wall ` are not inputs. */
+export function parseScreenInputPayload(payload: string): MonitorInput | null {
+  return (MONITOR_INPUTS as readonly string[]).includes(payload) ? payload as MonitorInput : null
+}
+
 /** A `pi/illuminance` payload as the contract allows it: a plain decimal number, with no sign, no exponent, no leading zeros and no comma. */
 const LUX = /^(0|[1-9]\d*)(\.\d+)?$/
 
@@ -341,4 +366,9 @@ export function specialDayAttributesPayload(person: string | null): string {
 /** What `pi/screen/set` carries: `state.screen` as it is, `on` or `off`. */
 export function piScreenPayload(state: DisplayState): string {
   return state.screen
+}
+
+/** What `monitor_input/state` carries: `state.monitor_input` as it is, `wall` or `other`, or `unknown` when nothing has said. */
+export function monitorInputPayload(state: Pick<DisplayState, 'monitor_input'>): string {
+  return state.monitor_input ?? MONITOR_INPUT_UNKNOWN
 }

@@ -1,16 +1,17 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IClientOptions } from 'mqtt'
-import type { Command, DisplayState } from '../../../shared/display'
+import type { DisplayState } from '../../../shared/display'
 import type { LayoutSummary } from '../../../shared/layouts'
 import type { ButtonConfig, MqttConfig } from '../../../server/config/schema'
 import { defaultDisplayState, expireState, reduceCommand } from '../../../server/control/commands'
+import type { ControlCommand } from '../../../server/control/commands'
 import { createEventBus } from '../../../server/events/bus'
 import type { EventBus } from '../../../server/events/bus'
 import { createMqttBridge, MAX_RECONNECT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
-import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
+import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
 
 // The bridge with a fake MQTT client and fake timers: no network. The fake
 // records what is published and subscribed, and the test plays the broker by
@@ -97,8 +98,8 @@ class FakeClient extends EventEmitter implements MqttLink {
   }
 }
 
-/** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch) and light sensor. */
-const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
+/** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch), light sensor and monitor input. */
+const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
 
 const bridges: MqttBridge[] = []
 
@@ -125,7 +126,7 @@ function setup(options: { displays?: string[], schedules?: Record<string, { id: 
       return state
     }),
     weekStartOf: vi.fn((): 'monday' | 'sunday' => 'monday'),
-    applyCommand: vi.fn((displayId: string, command: Command): DisplayState => {
+    applyCommand: vi.fn((displayId: string, command: ControlCommand): DisplayState => {
       const next = reduceCommand(control.getState(displayId), command, { now: new Date(), timeZone: 'Europe/London', monthReturnMinutes: 15, weekStart: 'monday', photosConfigured: false, layouts: library })
       states.set(displayId, next)
       bus.emit('state.updated', { displayId, state: next })
@@ -237,7 +238,7 @@ describe('connecting', () => {
     const [first, ...rest] = client().published
     expect(first).toEqual({ topic: 'wallcal/hallway/availability', payload: 'online', qos: 1, retain: true })
     expect(client().subscribed).toEqual([{ topics: OWN_TOPICS, qos: 1 }])
-    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, PI_SCREEN_TOPIC, LAYOUT_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, PI_SCREEN_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
     expect(rest.every(message => message.qos === 1 && message.retain)).toBe(true)
     expect(Object.fromEntries(rest.map(message => [message.topic.replace('wallcal/hallway/', ''), message.payload]))).toEqual({
       'view/state': 'month',
@@ -251,6 +252,7 @@ describe('connecting', () => {
       'overlay/state': '',
       'pi/screen/set': 'on',
       'layout/state': '',
+      'monitor_input/state': 'unknown',
     })
     expect(log.info).toHaveBeenCalledWith('[mqtt] hallway: connected to mqtt://broker.local:1883')
   })
@@ -265,7 +267,7 @@ describe('connecting', () => {
     expect(topics).toEqual([
       'wallcal/hallway/availability',
       ...configs,
-      ...[...STATE_TOPICS, PI_SCREEN_TOPIC, LAYOUT_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`),
+      ...[...STATE_TOPICS, PI_SCREEN_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`),
     ])
   })
 
@@ -341,7 +343,7 @@ describe('publishing the state', () => {
     client().up()
     expect(client().payloadsOn('wallcal/hallway/availability')).toEqual(['online'])
     // Everything, not just the change: the broker may have lost it, and a new connection can't know.
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
     expect(client().payloadsOn('wallcal/hallway/view/state')).toEqual(['photo'])
   })
 
@@ -858,6 +860,156 @@ describe('what the Pi agent says about presence, for the API', () => {
 
     expect(client().published.filter(message => message.topic === CAMERA_SET)).toEqual([])
     expect(log.warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('showing the wall', () => {
+  const SCREEN_SET = `wallcal/hallway/${PI_SCREEN_TOPIC}`
+  const INPUT = `wallcal/hallway/${PI_SCREEN_INPUT_TOPIC}`
+  const MONITOR_STATE = 'wallcal/hallway/monitor_input/state'
+
+  it('sends WALL on pi/screen/set, not retained, when asked', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+    client().clear()
+
+    expect(bridge.showWall('hallway')).toBe(true)
+
+    expect(client().published).toEqual([{ topic: SCREEN_SET, payload: 'WALL', qos: 1, retain: false }])
+    expect(log.info).toHaveBeenCalledWith('[mqtt] hallway: asked the Pi agent to switch the monitor to the wall')
+  })
+
+  it('does not touch the retained on or off, and leaves the dedupe of it alone', () => {
+    const { bridge, bus, client, control, states } = setup()
+    client().up()
+    expect(client().payloadsOn(SCREEN_SET)).toEqual(['on'])
+    client().clear()
+
+    bridge.showWall('hallway')
+    // The screen state has not changed, and a state publish must not send `on` again, nor skip a later change.
+    bus.emit('state.updated', { displayId: 'hallway', state: states.get('hallway')! })
+    expect(client().payloadsOn(SCREEN_SET)).toEqual(['WALL'])
+
+    client().clear()
+    control.applyCommand('hallway', { type: 'set_screen', screen: 'off' })
+    expect(client().published.filter(message => message.topic === SCREEN_SET)).toEqual([{ topic: SCREEN_SET, payload: 'off', qos: 1, retain: true }])
+  })
+
+  it('says it could not, and sends nothing, when the connection is not up, the display is not one of its own or it has stopped', async () => {
+    const { bridge, client } = setup()
+    expect(bridge.showWall('hallway')).toBe(false)
+    expect(bridge.showWall('attic')).toBe(false)
+
+    client().up()
+    client().down()
+    expect(bridge.showWall('hallway')).toBe(false)
+    client().connected = true
+    client().emit('connect')
+    client().clear()
+
+    await bridge.stop()
+
+    expect(bridge.showWall('hallway')).toBe(false)
+    expect(client().payloadsOn(SCREEN_SET)).toEqual([])
+  })
+
+  it('shows the wall when the bus says so, and warns when it cannot', () => {
+    const { bus, client, log } = setup()
+    bus.emit('wall.show', { displayId: 'hallway' })
+    expect(log.warn).toHaveBeenCalledWith('[mqtt] hallway: could not switch the monitor to the wall: MQTT is not connected')
+
+    client().up()
+    client().clear()
+    bus.emit('wall.show', { displayId: 'hallway' })
+
+    expect(client().published).toEqual([{ topic: SCREEN_SET, payload: 'WALL', qos: 1, retain: false }])
+    expect(log.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops listening to the bus when it stops', async () => {
+    const { bridge, bus, client, log } = setup()
+    client().up()
+    client().clear()
+
+    await bridge.stop()
+    log.warn.mockClear()
+    bus.emit('wall.show', { displayId: 'hallway' })
+
+    expect(client().payloadsOn(SCREEN_SET)).toEqual([])
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it('publishes monitor_input/state retained: unknown until the monitor says, then what it says', () => {
+    const { client, control } = setup()
+    client().up()
+    expect(client().published.filter(message => message.topic === MONITOR_STATE)).toEqual([{ topic: MONITOR_STATE, payload: 'unknown', qos: 1, retain: true }])
+
+    client().clear()
+    control.applyCommand('hallway', { type: 'monitor_input', input: 'other' })
+    expect(client().published).toEqual([{ topic: MONITOR_STATE, payload: 'other', qos: 1, retain: true }])
+
+    client().clear()
+    control.applyCommand('hallway', { type: 'monitor_input', input: 'wall' })
+    expect(client().payloadsOn(MONITOR_STATE)).toEqual(['wall'])
+  })
+
+  it('keeps what the Pi agent says about the input, retained or not', () => {
+    const { client, control, log } = setup()
+    client().up()
+
+    client().message(INPUT, 'other', true)
+    expect(control.applyCommand).toHaveBeenLastCalledWith('hallway', { type: 'monitor_input', input: 'other', app: null })
+    expect(control.getState('hallway')).toMatchObject({ monitor_input: 'other', monitor_app: null })
+
+    client().message(INPUT, 'wall')
+    expect(control.getState('hallway').monitor_input).toBe('wall')
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it('takes an empty retained message as the input being cleared, without a warning', () => {
+    const { client, control, log } = setup()
+    client().up()
+    client().message(INPUT, 'other', true)
+
+    client().message(INPUT, '', true)
+
+    expect(control.getState('hallway').monitor_input).toBeNull()
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it.each(['WALL', 'unknown', 'hdmi2', 'wall '])('warns about the payload %j and keeps the last input', (payload) => {
+    const { client, control, log } = setup()
+    client().up()
+    client().message(INPUT, 'other', true)
+    control.applyCommand.mockClear()
+
+    client().message(INPUT, payload, true)
+
+    expect(control.applyCommand).not.toHaveBeenCalled()
+    expect(control.getState('hallway').monitor_input).toBe('other')
+    expect(log.warn).toHaveBeenCalledTimes(1)
+    expect(log.warn.mock.calls[0]![0]).toContain('pi/screen/input: must be wall or other')
+  })
+
+  it('does not apply another display\'s input', () => {
+    const { client, control } = setup({ displays: ['hallway', 'kitchen'] })
+    client('hallway').up()
+    client('kitchen').up()
+
+    client('kitchen').message('wallcal/kitchen/pi/screen/input', 'other', true)
+
+    expect(control.getState('kitchen').monitor_input).toBe('other')
+    expect(control.getState('hallway').monitor_input).toBeNull()
+  })
+
+  it('takes show_wall as a command from Home Assistant\'s button, whatever the payload', () => {
+    const { client, control } = setup()
+    client().up()
+
+    client().message('wallcal/hallway/show_wall', '')
+    client().message('wallcal/hallway/show_wall', 'PRESS')
+
+    expect(control.applyCommand.mock.calls).toEqual([['hallway', { type: 'show_wall' }], ['hallway', { type: 'show_wall' }]])
   })
 })
 
@@ -1497,7 +1649,7 @@ describe('last sync', () => {
 
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not read the last sync time: database is locked')
     expect(client().payloadsOn(TOPIC)).toEqual([])
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
 
     expect(() => bus.emit('sync.succeeded', { calendarId: 'family' })).not.toThrow()
     expect(log.error).toHaveBeenCalledTimes(2)
@@ -1630,7 +1782,7 @@ describe('special day', () => {
 
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not read today\'s special day: not ready')
     expect(client().payloadsOn(TOPIC)).toEqual([])
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
 
     expect(() => emitSpecialDays(bus)).not.toThrow()
     expect(log.error).toHaveBeenCalledTimes(2)
@@ -1967,6 +2119,7 @@ describe('schedules', () => {
       'wallcal/hallway/schedule/daytime-photos/state',
       'wallcal/hallway/pi/screen/set',
       'wallcal/hallway/layout/state',
+      'wallcal/hallway/monitor_input/state',
     ])
     expect(client().payloadsOn('wallcal/hallway/schedule/mornings/state')).toEqual(['ON'])
     expect(client().published.filter(message => message.topic.includes('/schedule/')).every(message => message.qos === 1 && message.retain)).toBe(true)

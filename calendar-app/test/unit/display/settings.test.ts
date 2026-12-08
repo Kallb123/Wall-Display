@@ -411,6 +411,7 @@ describe('the Setup tab\'s labels', () => {
 
   it('says what a button gesture does', () => {
     expect(buttonActionLabel('toggle_screen')).toBe('Screen on or off')
+    expect(buttonActionLabel('show_wall')).toBe('Show the wall')
     expect(buttonActionLabel('none')).toBe('Nothing')
   })
 
@@ -433,6 +434,7 @@ describe('the Setup tab\'s labels', () => {
     expect(commandLabel({ type: 'set_camera', camera: null, seconds: 60, wake: true })).toBe('Take the camera down')
     expect(commandLabel({ type: 'set_presence_camera', on: true })).toBe('Switch the presence camera on')
     expect(commandLabel({ type: 'set_presence_camera', on: false })).toBe('Switch the presence camera off')
+    expect(commandLabel({ type: 'show_wall' })).toBe('Show the wall (switch the monitor back to the Pi)')
     expect(commandLabel({ type: 'set_view', view: 'week_parts' })).toBe('Switch to the Week by part of day view')
     expect(commandLabel({ type: 'set_screen', screen: 'on' })).toBe('Turn the screen on')
     expect(commandLabel({ type: 'set_overlay', overlay: null })).toBe('Clear the message')

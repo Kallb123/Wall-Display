@@ -2,8 +2,9 @@
 import { Settings } from 'lucide-vue-next'
 import type { CommandInput } from '../../../shared/display'
 
-// The "More" section: the panel's brightness, a refresh of the calendars, and the
-// way to the settings page.
+// The "More" section: the panel's brightness, a refresh of the calendars, Show
+// the wall (which works whatever the monitor says it is showing, as not every
+// monitor says) and the way to the settings page.
 
 const props = defineProps<{
   /** The brightness the wall is at, in per cent. */
@@ -44,6 +45,26 @@ async function refreshCalendars() {
     refresh.value = 'idle'
   }, 2500)
 }
+
+const wall = ref<'idle' | 'sending' | 'asked'>('idle')
+const WALL_LABELS = { idle: 'Show the wall', sending: 'Showing…', asked: 'Asked' } as const
+let wallTimer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(wallTimer))
+
+async function showWall() {
+  wall.value = 'sending'
+  const sent = await props.send({ type: 'show_wall' })
+  clearTimeout(wallTimer)
+  if (!sent) {
+    wall.value = 'idle'
+    return
+  }
+  // The monitor takes a moment to switch, and may not say that it has: say it was asked, then go back.
+  wall.value = 'asked'
+  wallTimer = setTimeout(() => {
+    wall.value = 'idle'
+  }, 2500)
+}
 </script>
 
 <template>
@@ -75,6 +96,15 @@ async function refreshCalendars() {
         @click="refreshCalendars"
       >
         {{ REFRESH_LABELS[refresh] }}
+      </button>
+      <button
+        type="button"
+        class="button"
+        :disabled="wall === 'sending'"
+        data-testid="show-wall"
+        @click="showWall"
+      >
+        {{ WALL_LABELS[wall] }}
       </button>
       <NuxtLink to="/settings" class="button settings-link" data-testid="settings-link">
         <AppIcon :icon="Settings" :size="22" />

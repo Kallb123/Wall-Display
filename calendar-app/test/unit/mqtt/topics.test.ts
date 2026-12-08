@@ -25,12 +25,18 @@ import {
   presenceDetailPayloadReason,
   PI_ILLUMINANCE_TOPIC,
   PI_PRESENCE_TOPIC,
+  PI_SCREEN_INPUT_TOPIC,
   illuminancePayloadReason,
+  MONITOR_INPUT_TOPIC,
+  monitorInputPayload,
+  parseScreenInputPayload,
+  screenInputPayloadReason,
   presencePayloadReason,
   SCHEDULE_SET_TEMPLATE,
   SCHEDULE_STATE_TEMPLATE,
   schedulePayloads,
   scheduleTopic,
+  STATE_TOPICS,
   statePayloads,
   topicFor,
 } from '../../../server/mqtt/topics'
@@ -366,6 +372,10 @@ describe('parseCommandPayload', () => {
     }
   })
 
+  it('takes any payload for show_wall', () => {
+    for (const payload of ['', '1', 'now', '{"a":1}']) expect(command('show_wall', payload)).toEqual({ type: 'show_wall' })
+  })
+
   it('rejects a word that is not in the set, whatever its case or spacing', () => {
     for (const [suffix, payload] of [
       ['view/set', 'Month'],
@@ -574,5 +584,30 @@ describe('schedulePayloads', () => {
   it('gives nothing for a display without schedules, and leaves out an id that is no longer configured', () => {
     expect(schedulePayloads(state(), [])).toEqual({})
     expect(schedulePayloads(state({ schedules_off: ['gone'] }), ['mornings'])).toEqual({ 'schedule/mornings/state': 'ON' })
+  })
+})
+
+describe('the monitor\'s input', () => {
+  it('reads wall and other from pi/screen/input, exactly, and nothing else', () => {
+    expect(parseScreenInputPayload('wall')).toBe('wall')
+    expect(parseScreenInputPayload('other')).toBe('other')
+    for (const payload of ['', 'WALL', 'Wall', 'wall ', ' other', 'unknown', 'hdmi2', 'ON']) expect(parseScreenInputPayload(payload), JSON.stringify(payload)).toBeNull()
+  })
+
+  it('words the warning for a payload that is not an input, quoting at most 60 characters of it', () => {
+    expect(screenInputPayloadReason('hdmi2')).toBe(`${PI_SCREEN_INPUT_TOPIC}: must be wall or other (got "hdmi2")`)
+    expect(screenInputPayloadReason('x'.repeat(100))).toBe(`${PI_SCREEN_INPUT_TOPIC}: must be wall or other (got "${'x'.repeat(60)}…")`)
+  })
+
+  it('publishes wall, other or unknown on monitor_input/state', () => {
+    expect(MONITOR_INPUT_TOPIC).toBe('monitor_input/state')
+    expect(monitorInputPayload({ monitor_input: 'wall' })).toBe('wall')
+    expect(monitorInputPayload({ monitor_input: 'other' })).toBe('other')
+    expect(monitorInputPayload({ monitor_input: null })).toBe('unknown')
+  })
+
+  it('does not count monitor_input/state among the state topics, as it has no command of its own', () => {
+    expect(STATE_TOPICS).not.toContain(MONITOR_INPUT_TOPIC)
+    expect(Object.keys(statePayloads(defaultDisplayState(), new Date('2026-10-28T12:00:00Z'), 'Europe/London', 'monday'))).not.toContain(MONITOR_INPUT_TOPIC)
   })
 })

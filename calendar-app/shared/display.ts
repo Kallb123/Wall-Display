@@ -48,6 +48,9 @@ export type PhotoSource = (typeof PHOTO_SOURCES)[number]
 export const SCREEN_STATES = ['on', 'off'] as const
 export type ScreenState = (typeof SCREEN_STATES)[number]
 
+/** What the monitor can be showing: the Pi's input (the wall), or something else (one of its own apps, a cast, another input). */
+export const MONITOR_INPUTS = ['wall', 'other'] as const
+
 /** The base themes, set per display in config. A special day's palette (later) is another set of the same tokens. */
 export const THEMES = ['light', 'dark'] as const
 export type Theme = (typeof THEMES)[number]
@@ -291,12 +294,17 @@ export const displayStateSchema = z.object({
   camera: cameraStateSchema.nullable().default(null),
   /** The layout the custom view shows. Sticky: it stays when the view changes away, so coming back to `custom` shows the same layout. */
   layout: layoutIdSchema.nullable().default(null),
+  /** What the monitor is showing: the Pi's input (`wall`), something else such as one of its own apps or a cast (`other`), or null when nothing has said. Kept by the `monitor_input` command, from the Pi agent's `pi/screen/input`. */
+  monitor_input: z.enum(MONITOR_INPUTS).nullable().default(null),
+  /** The name of the monitor's app when the route reports one ("Netflix"). Nothing sets it until the Home Assistant route (PR C.1a), which watches the monitor; it only means something with `monitor_input` `other`, and is null otherwise. */
+  monitor_app: z.string().min(1).max(60).nullable().default(null),
   /** The ids of this display's schedules that are turned off (from Home Assistant). A schedule not listed is on. Sorted, no repeats. */
   schedules_off: z.array(scheduleIdSchema).default([]),
   /** The schedule window in charge of the view, or null. Kept by the command handler. */
   schedule: scheduleWindowSchema.nullable().default(null),
 })
 
+export type MonitorInput = (typeof MONITOR_INPUTS)[number]
 export type Overlay = z.output<typeof overlaySchema>
 export type Preview = z.output<typeof previewSchema>
 export type CameraState = z.output<typeof cameraStateSchema>
@@ -344,6 +352,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   }),
   // Switches the Pi agent's camera (the one that senses presence) on or off, by `pi/camera/set`. Nothing in the display's state changes. Not to be confused with `set_camera`, which shows a camera feed over the view.
   z.strictObject({ type: z.literal('set_presence_camera'), on: z.boolean() }),
+  // Switches the monitor back to the Pi's input (the wall), after a cast or one of the monitor's own apps. Nothing in the display's state changes; the MQTT bridge sends it to the Pi agent as `WALL` on `pi/screen/set`.
+  z.strictObject({ type: z.literal('show_wall') }),
   z.strictObject({ type: z.literal('photo_next') }),
   // The photo frame if it isn't on, otherwise the view it replaced (`last_calendar_view`). The button's double press, not an MQTT topic.
   z.strictObject({ type: z.literal('toggle_photo') }),
@@ -359,7 +369,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .max(MAX_PREVIEW_SECONDS, `must be from ${MIN_PREVIEW_SECONDS} to ${MAX_PREVIEW_SECONDS}`)
       .default(DEFAULT_PREVIEW_SECONDS),
   }).refine(command => (command.id === undefined) !== (command.scene === undefined), { message: 'needs exactly one of id and scene' }),
-], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, photo_next, toggle_photo, refresh or preview_special_day' })
+], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, show_wall, photo_next, toggle_photo, refresh or preview_special_day' })
 
 export type Command = z.output<typeof commandSchema>
 /** A command as it is sent, before the schema fills in the defaults (`set_camera`'s `seconds` and `wake`, say). */

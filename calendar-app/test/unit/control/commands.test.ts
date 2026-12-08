@@ -458,6 +458,32 @@ describe('the other commands', () => {
     expect(reduceCommand(start, { type: 'set_presence_camera', on: false }, ctx())).toEqual(start)
   })
 
+  it('show_wall changes nothing: the monitor is the Pi agent\'s', () => {
+    const start = defaultDisplayState()
+    expect(reduceCommand(start, { type: 'show_wall' }, ctx())).toEqual(start)
+  })
+
+  it('monitor_input records what the monitor shows, and its app only when it is something else', () => {
+    const start = defaultDisplayState()
+
+    const wall = reduceCommand(start, { type: 'monitor_input', input: 'wall' }, ctx())
+    expect(wall).toMatchObject({ monitor_input: 'wall', monitor_app: null })
+
+    const other = reduceCommand(wall, { type: 'monitor_input', input: 'other', app: 'Netflix' }, ctx())
+    expect(other).toMatchObject({ monitor_input: 'other', monitor_app: 'Netflix' })
+    expect(reduceCommand(other, { type: 'monitor_input', input: 'other', app: null }, ctx())).toMatchObject({ monitor_input: 'other', monitor_app: null })
+    expect(reduceCommand(other, { type: 'monitor_input', input: 'other' }, ctx())).toMatchObject({ monitor_input: 'other', monitor_app: null })
+
+    // An app means nothing on the wall, or when nothing is known.
+    expect(reduceCommand(other, { type: 'monitor_input', input: 'wall', app: 'Netflix' }, ctx())).toMatchObject({ monitor_input: 'wall', monitor_app: null })
+    expect(reduceCommand(other, { type: 'monitor_input', input: null }, ctx())).toMatchObject({ monitor_input: null, monitor_app: null })
+  })
+
+  it('monitor_input leaves everything else as it was', () => {
+    const start = pinned('2026-12', NOW, { brightness: 55 })
+    expect(reduceCommand(start, { type: 'monitor_input', input: 'other' }, ctx())).toEqual({ ...start, monitor_input: 'other' })
+  })
+
   it('photo_next and refresh change nothing', () => {
     const start = pinned('2026-12')
 

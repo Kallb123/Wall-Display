@@ -10,7 +10,7 @@ import { buttonCommand } from '../control/button'
 import type { DisplayControl } from '../control/service'
 import type { EventBus } from '../events/bus'
 import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_TOPIC, piScreenPayload, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScreenInputPayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, screenInputPayloadReason, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -27,7 +27,12 @@ import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStateP
 // beyond that (why, in `pi/presence/detail`, and whether the camera may run,
 // in `pi/camera/state`) for `presence()`, which the API shows on the settings
 // page and the remote, and switches the agent's camera with `setCamera()`
-// (`pi/camera/set`, not retained) when the bus says someone asked. Each of a display's built-in schedules (architecture §7.8) has a
+// (`pi/camera/set`, not retained) when the bus says someone asked. It also
+// listens for which input the monitor is showing, on `pi/screen/input`, which
+// it keeps in the display's state, and publishes that for Home Assistant on
+// `monitor_input/state`; `showWall()` switches the monitor back to the Pi's
+// input by sending `WALL` on `pi/screen/set`, not retained, when the bus says
+// someone asked (and not through the retained on/off, which stays as it is). Each of a display's built-in schedules (architecture §7.8) has a
 // switch topic in each direction: `schedule/<id>/set` in, `schedule/<id>/state` out. This file decides when to connect, retry and publish; the topics
 // and payloads are in topics.ts and discovery.ts, and the MQTT client itself
 // is injected, so a test drives it with a fake and fake timers. A broker that
@@ -108,6 +113,8 @@ export interface MqttBridge {
   isConnected: (displayId: string) => boolean
   /** Asks the Pi agent to switch its camera on or off, on `pi/camera/set` (not retained). Returns false, and sends nothing, when the display's connection is not up or the bridge has stopped. True means it was handed to the broker, not that the agent acted: `pi/camera/state` says that. */
   setCamera: (displayId: string, on: boolean) => boolean
+  /** Asks the Pi agent to switch the monitor to the Pi's input, as `WALL` on `pi/screen/set`, not retained (the retained `on` or `off` stays on the broker, and an agent that starts later must not take the input on its own). Returns false, and sends nothing, when the display's connection is not up or the bridge has stopped. True means it was handed to the broker, not that the monitor switched. */
+  showWall: (displayId: string) => boolean
   /** Publishes `offline`, ends every connection and cancels the timers. Resolves within a few seconds even if the broker is gone. */
   stop: () => Promise<void>
 }
@@ -146,7 +153,7 @@ interface Link {
   client: MqttLink | undefined
   state: MqttBridgeStatus['state']
   lastError: string | null
-  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `pi/screen/set` and each `schedule/<id>/state`). Emptied on every connect, so a connect publishes everything. */
+  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `pi/screen/set`, `monitor_input/state` and each `schedule/<id>/state`). Emptied on every connect, so a connect publishes everything. */
   published: Map<string, string>
   /** Connections that failed or dropped since the last one that lasted `STABLE_MS`. */
   failures: number
@@ -270,6 +277,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       ...Object.entries(schedulePayloads(state, link.schedules.map(schedule => schedule.id))),
       [PI_SCREEN_TOPIC, piScreenPayload(state)],
       [LAYOUT_STATE_TOPIC, layoutStatePayload(state, layoutsNow(link))],
+      [MONITOR_INPUT_TOPIC, monitorInputPayload(state)],
       ...lastSyncEntry(link),
       ...specialDayEntry(link),
     ]
@@ -293,7 +301,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
     publish(link, AVAILABILITY_TOPIC, ONLINE)
     if (config.discovery) publishDiscovery(link)
-    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC].map(suffix => topicFor(link.displayId, suffix))
+    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC].map(suffix => topicFor(link.displayId, suffix))
     // One wildcard rather than a topic per schedule: a switch published for an id the display doesn't have (a typo, or a
     // schedule since removed from the config) then gets a warning, where a topic per schedule would drop it silently.
     // Without schedules there is nothing to switch, so nothing is subscribed.
@@ -302,7 +310,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     if (config.discovery) topics.push(birthTopic(config.discovery_prefix))
     client.subscribe(topics, { qos: 1 }, (error, granted) => {
       if (error) {
-        if (!stopped) log.warn(`[mqtt] ${link.displayId}: could not subscribe to the command, button, presence, camera and illuminance topics: ${describe(error)}`)
+        if (!stopped) log.warn(`[mqtt] ${link.displayId}: could not subscribe to the command, button, presence, camera, illuminance and monitor input topics: ${describe(error)}`)
         return
       }
       // A broker that refuses a topic (its access rules) grants QoS 128 for it.
@@ -400,6 +408,20 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     link.camera = camera
   }
 
+  /** Which input the monitor is showing, as the agent says it. Retained, so a retained message is the current one and is taken. An empty one is the retained message being cleared: the input is not known, which is not worth a warning. One that is not `wall` or `other` is warned about and ignored, and the last good one stays. */
+  function onScreenInput(link: Link, payload: string): void {
+    const input = payload === '' ? null : parseScreenInputPayload(payload)
+    if (input === null && payload !== '') {
+      log.warn(`[mqtt] ${link.displayId}: ignored a message: ${screenInputPayloadReason(payload)}`)
+      return
+    }
+    try {
+      control.applyCommand(link.displayId, { type: 'monitor_input', input, app: null })
+    } catch (error) {
+      log.error(`[mqtt] ${link.displayId}: could not apply the monitor input from ${PI_SCREEN_INPUT_TOPIC}: ${describe(error)}`)
+    }
+  }
+
   /** What the Pi agent's light sensor reads. A reading is a measurement and the agent never retains one, so a retained message is someone else's and old news, which must not be taken for the light now. It is ignored with a warning, as a retained press is. An empty message says nothing, and is ignored without a warning. */
   function onIlluminance(link: Link, topic: string, payload: string, retained: boolean): void {
     if (retained) {
@@ -486,6 +508,10 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
     if (topic === topicFor(link.displayId, PI_ILLUMINANCE_TOPIC)) {
       onIlluminance(link, topic, payload.toString('utf8'), retained)
+      return
+    }
+    if (topic === topicFor(link.displayId, PI_SCREEN_INPUT_TOPIC)) {
+      onScreenInput(link, payload.toString('utf8'))
       return
     }
     if (topic === topicFor(link.displayId, LAYOUT_SET_TOPIC)) {
@@ -577,6 +603,10 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   const unsubscribeCamera = bus.on('presence_camera.set', ({ displayId, on }) => {
     if (!setCamera(displayId, on)) log.warn(`[mqtt] ${displayId}: could not switch the camera ${on ? 'on' : 'off'}: MQTT is not connected`)
   })
+  // Someone asked for the monitor to be switched to the Pi's input (the remote, Home Assistant, a trigger, or a camera going up).
+  const unsubscribeWall = bus.on('wall.show', ({ displayId }) => {
+    if (!showWall(displayId)) log.warn(`[mqtt] ${displayId}: could not switch the monitor to the wall: MQTT is not connected`)
+  })
   const recheck = setInterval(() => links.forEach(publishState), RECHECK_MS)
   recheck.unref()
 
@@ -590,6 +620,15 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     // Not retained: a request replayed after the agent or the broker restarts would undo what someone chose at the wall.
     send(link, topicFor(displayId, PI_CAMERA_SET_TOPIC), PI_CAMERA_SET_TOPIC, cameraSetPayload(on), undefined, false)
     log.info(`[mqtt] ${displayId}: asked the Pi agent to switch the camera ${on ? 'on' : 'off'}`)
+    return true
+  }
+
+  function showWall(displayId: string): boolean {
+    const link = links.find(candidate => candidate.displayId === displayId)
+    if (!link || !isConnected(displayId)) return false
+    // Not retained, and not through `link.published`: the retained `on` or `off` must stay on the broker, and a retained WALL would make an agent that starts later take the input.
+    send(link, topicFor(displayId, PI_SCREEN_TOPIC), PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, undefined, false)
+    log.info(`[mqtt] ${displayId}: asked the Pi agent to switch the monitor to the wall`)
     return true
   }
 
@@ -650,6 +689,8 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
     setCamera,
 
+    showWall,
+
     stop() {
       stopping ??= (async () => {
         // Before anything is awaited, so nothing new is published or retried.
@@ -659,6 +700,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
         unsubscribeSpecialDays()
         unsubscribeLayouts()
         unsubscribeCamera()
+        unsubscribeWall()
         clearInterval(recheck)
         await Promise.all(links.map(close))
       })()

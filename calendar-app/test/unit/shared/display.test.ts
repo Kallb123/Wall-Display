@@ -19,9 +19,26 @@ describe('the display state schema', () => {
       preview: null,
       camera: null,
       layout: null,
+      monitor_input: null,
+      monitor_app: null,
       schedules_off: [],
       schedule: null,
     })
+  })
+
+  it('does not know what the monitor shows for a stored document that predates it, and keeps what it has', () => {
+    expect(displayStateSchema.parse({ view: 'week' })).toMatchObject({ monitor_input: null, monitor_app: null })
+    expect(displayStateSchema.parse({ monitor_input: 'wall' })).toMatchObject({ monitor_input: 'wall', monitor_app: null })
+    expect(displayStateSchema.parse({ monitor_input: 'other', monitor_app: 'Netflix' })).toMatchObject({ monitor_input: 'other', monitor_app: 'Netflix' })
+  })
+
+  it.each([
+    ['an input that is not wall or other', { monitor_input: 'hdmi2' }],
+    ['an unknown input as text', { monitor_input: 'unknown' }],
+    ['an empty app', { monitor_app: '' }],
+    ['an app over 60 characters', { monitor_app: 'x'.repeat(61) }],
+  ])('rejects %s', (_name, stored) => {
+    expect(displayStateSchema.safeParse(stored).success).toBe(false)
   })
 
   it('turns both automatic policies on for a stored document that predates them', () => {
@@ -125,6 +142,7 @@ describe('the command schema', () => {
     [{ type: 'photo_next' }],
     [{ type: 'toggle_photo' }],
     [{ type: 'refresh' }],
+    [{ type: 'show_wall' }],
     [{ type: 'preview_special_day', id: 'christmas', seconds: 60 }],
     [{ type: 'preview_special_day', scene: 'birthday', seconds: 5 }],
     [{ type: 'preview_special_day', id: 'christmas', seconds: 600 }],
@@ -180,6 +198,8 @@ describe('the command schema', () => {
     ['a preview length as a string', { type: 'preview_special_day', id: 'christmas', seconds: '60' }],
     ['a presence camera switch with no state', { type: 'set_presence_camera' }],
     ['a presence camera switch as text', { type: 'set_presence_camera', on: 'ON' }],
+    ['show_wall with a key', { type: 'show_wall', on: true }],
+    ['the monitor_input command, which is not a public one', { type: 'monitor_input', input: 'wall' }],
     ['a misspelt preview key', { type: 'preview_special_day', special_day: 'christmas' }],
   ])('rejects %s', (_name, command) => {
     expect(commandSchema.safeParse(command).success).toBe(false)

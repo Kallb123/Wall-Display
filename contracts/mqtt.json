@@ -1156,6 +1156,56 @@
         ""
       ]
     },
+    "pi/screen/backend": {
+      "direction": "from_pi",
+      "retained": true,
+      "description": "Which back end the agent switches the panel with (its screen.backend): black, cec or output. The agent publishes it on every connect, retained, because it is a state. The app uses it to warn when the agent's cec back end and the display's monitor.power would both switch the monitor's power.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "black",
+            "cec",
+            "output"
+          ]
+        }
+      },
+      "examples": [
+        "black",
+        "cec",
+        "output"
+      ],
+      "invalid_examples": [
+        "CEC",
+        "hdmi",
+        ""
+      ]
+    },
+    "pi/screen/route": {
+      "direction": "to_pi",
+      "retained": true,
+      "description": "Who switches the monitor's power for this display: homeassistant when the display's monitor.power is on (the app turns the monitor on and off through Home Assistant), agent otherwise. The app publishes it on every connect, retained. The agent only warns: with homeassistant and the cec back end both would switch the monitor's power, so it logs it once per change, and doctor reads the retained message and warns too. It changes nothing else, and a bad payload is ignored.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "homeassistant"
+          ]
+        }
+      },
+      "examples": [
+        "agent",
+        "homeassistant"
+      ],
+      "invalid_examples": [
+        "HA",
+        "Agent",
+        ""
+      ]
+    },
     "availability": {
       "direction": "from_app",
       "retained": true,

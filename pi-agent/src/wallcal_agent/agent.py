@@ -299,6 +299,9 @@ class Agent:
         # The newest valid pi/screen/set, applied again at the hand-back. An app that never went away (it was the
         # Pi that lost the broker) does not publish it again, and the fallback may have switched the panel since.
         self._latest_request: bool | None = None
+        # The newest valid pi/screen/route, so a repeat (every reconnect replays the retained one) is not warned about
+        # again. Forgotten when the retained message is cleared.
+        self._route: str | None = None
 
     def _topic(self, name: str) -> str:
         return topics.topic_for(self._config.display_id, name)
@@ -471,6 +474,8 @@ class Agent:
                 client.subscribe(self._topic(name), qos=1)
         # Retained, so the last request arrives straight away: an agent that starts late still obeys it.
         client.subscribe(self._topic(topics.SCREEN_SET), qos=1)
+        # Retained too. It only ever produces a warning, so it is subscribed to whatever the back end is.
+        client.subscribe(self._topic(topics.SCREEN_ROUTE), qos=1)
         if self._camera_configured:
             # Not retained, so nothing arrives at once: the saved choice is the agent's own, and it publishes it below.
             client.subscribe(self._topic(topics.CAMERA_SET), qos=1)
@@ -479,6 +484,7 @@ class Agent:
         for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
             client.subscribe(topic, qos=1)
         self.publish_diagnostics()
+        self._publish_screen_backend()
         self._announce_on_connect()
         self._restart_light_reports()
         self._restart_presence_reports()
@@ -515,6 +521,8 @@ class Agent:
         text = message.payload.decode("utf-8", errors="replace")
         if message.topic == self._topic(topics.SCREEN_SET):
             self._on_screen_request(message.topic, text, message.retain)
+        elif message.topic == self._topic(topics.SCREEN_ROUTE):
+            self._on_screen_route(message.topic, text)
         elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SET):
             self._on_camera_request(message.topic, text, message.retain)
         elif message.topic in {self._topic(name) for name in topics.WATCHED}:
@@ -555,6 +563,35 @@ class Agent:
             shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
             logger.warning('Ignoring %s: expected "online" or "offline", got %r', topic, shown)
         self._feed_app(bool(up))
+
+    def _publish_screen_backend(self) -> None:
+        """Publishes the screen back end, retained, so the app can tell whether it and `cec` would both switch power."""
+        client = self._client
+        if client is None or not self._connected.is_set():
+            return
+        payload = topics.screen_backend_payload(self._config.screen.backend)
+        client.publish(self._topic(topics.SCREEN_BACKEND), payload, qos=1, retain=True)
+
+    def _on_screen_route(self, topic: str, text: str) -> None:
+        """Runs on paho's thread. Warns, once per change, when the app says Home Assistant switches the monitor's power
+        and the `cec` back end does too. Changes nothing else: a bad payload is logged and ignored, and an empty one
+        (a cleared retained message) forgets what was said."""
+        route = topics.parse_route_payload(text)
+        if route is None:
+            if text == "":
+                self._route = None
+            else:
+                shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
+                logger.warning('Ignoring %s: expected "agent" or "homeassistant", got %r', topic, shown)
+            return
+        if route == self._route:
+            return
+        self._route = route
+        if route == topics.ROUTE_HOME_ASSISTANT and self._config.screen.backend == "cec":
+            logger.warning(
+                "The app says Home Assistant switches the monitor's power (monitor.power), and screen.backend: cec "
+                "does too. Turn one off: set screen.backend: black here, or monitor.power: false in the app's config"
+            )
 
     def _on_screen_request(self, topic: str, text: str, retained: bool = False) -> None:
         """Runs on paho's thread, so it only passes the request on."""

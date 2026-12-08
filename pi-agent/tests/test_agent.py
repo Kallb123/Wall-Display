@@ -44,6 +44,8 @@ AVAILABILITY = "wallcal/hallway/pi/availability"
 CPU = "wallcal/hallway/pi/cpu_temperature"
 UPTIME = "wallcal/hallway/pi/uptime"
 SCREEN_SET = "wallcal/hallway/pi/screen/set"
+SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
+SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
 SCREEN_STATE = "wallcal/hallway/pi/screen/state"
 BUTTON = "wallcal/hallway/pi/button"
 BUTTON_DISCOVERY = "homeassistant/event/wallcal_pi_hallway/button/config"
@@ -100,7 +102,7 @@ def test_connecting_says_online_and_publishes_discovery_and_diagnostics(rig: Age
         assert published[message.topic] == Published(message.topic, message.payload, 1, True)
     assert published[CPU] == Published(CPU, "48.3", 1, False)
     assert published[UPTIME] == Published(UPTIME, "3600", 1, False)
-    assert rig.client.subscriptions == [("homeassistant/status", 1), (SCREEN_SET, 1)]
+    assert rig.client.subscriptions == [("homeassistant/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1)]
 
 
 def test_availability_is_published_before_the_rest(rig: AgentRig) -> None:
@@ -116,8 +118,8 @@ def test_discovery_off_publishes_no_configs_and_does_not_subscribe(
     quiet.agent.start()
     quiet.client.broker_accepts()
 
-    assert sorted(p.topic for p in quiet.client.publishes) == sorted([AVAILABILITY, CPU, UPTIME])
-    assert quiet.client.subscriptions == [(SCREEN_SET, 1)]
+    assert sorted(p.topic for p in quiet.client.publishes) == sorted([AVAILABILITY, CPU, UPTIME, SCREEN_BACKEND])
+    assert quiet.client.subscriptions == [(SCREEN_SET, 1), (SCREEN_ROUTE, 1)]
 
 
 def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentRig], config: Config) -> None:
@@ -126,7 +128,7 @@ def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentR
     custom.client.broker_accepts()
 
     assert "ha/custom/sensor/wallcal_pi_hallway/uptime/config" in by_topic(custom.client)
-    assert custom.client.subscriptions == [("ha/custom/status", 1), (SCREEN_SET, 1)]
+    assert custom.client.subscriptions == [("ha/custom/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1)]
 
 
 def test_the_discovery_config_uses_the_diagnostics_interval(
@@ -4897,7 +4899,9 @@ def test_no_new_subscription_without_an_mqtt_input(
 ) -> None:
     presence_rig.client.broker_accepts()
     rig.client.broker_accepts()
-    expected = {(topics.topic_for("hallway", name), 1) for name in (topics.SCREEN_SET, *topics.WATCHED)}
+    expected = {
+        (topics.topic_for("hallway", name), 1) for name in (topics.SCREEN_SET, topics.SCREEN_ROUTE, *topics.WATCHED)
+    }
     expected.add(("homeassistant/status", 1))
 
     for client in (presence_rig.client, rig.client, multi.client, radar_rig.client):

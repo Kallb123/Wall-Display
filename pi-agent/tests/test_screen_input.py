@@ -244,3 +244,113 @@ def test_the_fallback_turning_the_panel_on_takes_the_input_too(
 
     assert rig.screen.set_calls == [True]
     assert rig.screen.input_calls == 1
+
+
+# The app's word on who switches the monitor's power (pi/screen/route), and the agent's own back end.
+SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
+SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
+
+
+@pytest.mark.parametrize("backend", ["black", "cec", "output"])
+def test_the_backend_is_published_retained_on_every_connect(
+    config: Config, make_agent: Callable[[Config], AgentRig], backend: str
+) -> None:
+    rig = make_agent(replace(config, screen=ScreenConfig(backend=backend)))
+    rig.agent.start()
+
+    for _ in range(2):
+        rig.client.clear()
+        rig.client.broker_accepts()
+        sent = [p for p in rig.client.publishes if p.topic == SCREEN_BACKEND]
+        assert [(p.payload, p.qos, p.retain) for p in sent] == [(backend, 1, True)]
+        rig.client.connection_drops()
+
+
+def route(rig: AgentRig, payload: str) -> None:
+    rig.client.message_arrives(SCREEN_ROUTE, payload, retain=True)
+
+
+def warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_homeassistant_with_cec_warns_once_and_says_what_to_turn_off(
+    cec_rig: AgentRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger=AGENT_LOGGER):
+        route(cec_rig, "homeassistant")
+        route(cec_rig, "homeassistant")
+
+    [message] = warnings(caplog)
+    assert "screen.backend: black" in message
+    assert "monitor.power: false" in message
+
+
+def test_the_warning_comes_again_after_a_change_and_not_for_a_reconnect(
+    cec_rig: AgentRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger=AGENT_LOGGER):
+        route(cec_rig, "homeassistant")
+        route(cec_rig, "agent")
+        route(cec_rig, "homeassistant")
+        assert len(warnings(caplog)) == 2
+
+        cec_rig.client.connection_drops()
+        cec_rig.client.broker_accepts()
+        route(cec_rig, "homeassistant")
+        assert len(warnings(caplog)) == 2
+
+
+def test_an_empty_route_forgets_it_so_the_next_homeassistant_warns(
+    cec_rig: AgentRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger=AGENT_LOGGER):
+        route(cec_rig, "homeassistant")
+        route(cec_rig, "")
+        route(cec_rig, "homeassistant")
+
+    assert len(warnings(caplog)) == 2
+
+
+@pytest.mark.parametrize("payload", ["agent", ""])
+def test_agent_or_empty_route_is_quiet(cec_rig: AgentRig, caplog: pytest.LogCaptureFixture, payload: str) -> None:
+    with caplog.at_level(logging.DEBUG, logger=AGENT_LOGGER):
+        route(cec_rig, payload)
+
+    assert warnings(caplog) == []
+
+
+def test_an_invalid_route_is_logged_and_ignored(cec_rig: AgentRig, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger=AGENT_LOGGER):
+        route(cec_rig, "HA")
+
+    [message] = warnings(caplog)
+    assert "pi/screen/route" in message
+    assert "'HA'" in message
+    assert "switches the monitor" not in message
+
+
+@pytest.mark.parametrize("backend", ["black", "output"])
+def test_homeassistant_with_another_backend_is_quiet(
+    config: Config, make_agent: Callable[[Config], AgentRig], caplog: pytest.LogCaptureFixture, backend: str
+) -> None:
+    rig = make_agent(replace(config, screen=ScreenConfig(backend=backend)))
+    rig.agent.start()
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.DEBUG, logger=AGENT_LOGGER):
+        route(rig, "homeassistant")
+
+    assert warnings(caplog) == []
+
+
+def test_the_route_changes_nothing_else(cec_rig: AgentRig) -> None:
+    cec_rig.screen.set_calls.clear()
+    cec_rig.screen.input_calls = 0
+
+    route(cec_rig, "homeassistant")
+    work(cec_rig)
+
+    assert cec_rig.screen.set_calls == []
+    assert cec_rig.screen.input_calls == 0
+    assert cec_rig.client.publishes == []

@@ -359,6 +359,20 @@ const initialState = z.strictObject({
   auto_brightness: z.boolean({ error: 'must be true or false' }).optional(),
 })
 
+// The display's monitor, as a Home Assistant media_player (casting-plan §1.3).
+// `wall_source` is the source that is the Pi, as the entity names it. With
+// `power` the app turns the monitor on and off with the wall's screen, which is
+// a screen route of its own, so the agent should stay on its `black` back end.
+// `track_input` reads the entity's source (and app name) to know when the
+// monitor is showing something else; turn it off for an integration that
+// reports the last source Home Assistant chose rather than the real one.
+const monitor = z.strictObject({
+  entity_id: z.string().regex(/^media_player\.[a-z0-9_]+$/, 'must be a media_player entity id like "media_player.kitchen_monitor"'),
+  wall_source: text,
+  power: z.boolean({ error: 'must be true or false' }).default(false),
+  track_input: z.boolean({ error: 'must be true or false' }).default(true),
+})
+
 const display = z.strictObject({
   id: slug,
   name: text,
@@ -382,6 +396,8 @@ const display = z.strictObject({
   schedules: z.array(schedule).default([]),
   /** Where the display starts when it has no stored state yet (PR 5.5): its view, photo source and the two policy switches. */
   initial_state: initialState.optional(),
+  /** The monitor as a Home Assistant media_player (PR C.1a): the app switches it to the wall, and can turn it on and off. Not a setting on the settings page. */
+  monitor: monitor.optional(),
 }).superRefine((value, ctx) => {
   if (value.month_style !== undefined && value.styles.month !== undefined) {
     ctx.addIssue({ code: 'custom', message: 'set styles.month or month_style, not both: month_style is the older name for styles.month', path: ['month_style'] })
@@ -789,7 +805,7 @@ type RawConfig = {
   people: { id: string, name: string, aliases: string[] }[]
   groups: { id: string, name: string, aliases: string[], people: string[] }[]
   calendars: { id: string, person: string, rules: { people: string[] }[], source: { type: string } }[]
-  displays: { id: string, night_text: string, initial_state?: { view?: string | undefined, photo_source?: string | undefined } | undefined, schedules: { id: string, rules: { view: string, layout?: string | undefined, photo_feed?: string | undefined }[] }[] }[]
+  displays: { id: string, monitor?: unknown, night_text: string, initial_state?: { view?: string | undefined, photo_source?: string | undefined } | undefined, schedules: { id: string, rules: { view: string, layout?: string | undefined, photo_feed?: string | undefined }[] }[] }[]
   homeassistant?: unknown
   photos?: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: { id: string }[] } | undefined
   weather?: unknown
@@ -877,6 +893,11 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
     issue(['alarm'], 'reads a Home Assistant alarm entity, but there is no "homeassistant" block (it needs a url and token)')
   }
   const displayIds = new Set(config.displays.map(display => display.id))
+  config.displays.forEach((display, index) => {
+    if (display.monitor && !config.homeassistant) {
+      issue(['displays', index, 'monitor'], 'controls a Home Assistant media player, but there is no "homeassistant" block (it needs a url and token)')
+    }
+  })
   if (config.timers) {
     if (!config.homeassistant) {
       issue(['timers'], 'reads Home Assistant timer entities, but there is no "homeassistant" block (it needs a url and token)')
@@ -971,6 +992,7 @@ export type WeatherConfig = NonNullable<AppConfig['weather']>
 export type AlarmConfig = NonNullable<AppConfig['alarm']>
 export type TimersConfig = NonNullable<AppConfig['timers']>
 export type TimerEntityConfig = TimersConfig['entities'][number]
+export type MonitorConfig = NonNullable<DisplayConfig['monitor']>
 export type PhotosConfig = NonNullable<AppConfig['photos']>
 export type ImmichConfig = NonNullable<PhotosConfig['immich']>
 export type UnsplashConfig = NonNullable<PhotosConfig['unsplash']>

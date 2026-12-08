@@ -22,7 +22,7 @@ export interface BusEvents {
   'photo.next': { displayId: string }
   /** Someone asked for the Pi agent's camera (presence sensing) to be switched on or off: the remote's Camera switch, or a trigger's `set_presence_camera`. The MQTT bridge sends it to the Pi on `pi/camera/set`. */
   'presence_camera.set': { displayId: string, on: boolean }
-  /** Someone asked for the monitor to be switched back to the Pi's input: the remote's Show the wall, Home Assistant's button, a trigger's `show_wall`, or a camera going up (so it shows even if the monitor was on one of its own apps). The MQTT bridge sends it to the Pi as `WALL` on `pi/screen/set`. */
+  /** Someone asked for the monitor to be switched back to the Pi's input: the remote's Show the wall, Home Assistant's button, a trigger's `show_wall`, or a camera going up (so it shows even if the monitor was on one of its own apps). The MQTT bridge sends it to the Pi as `WALL` on `pi/screen/set`, unless the display has a `monitor` block, when the monitor plugin switches it through Home Assistant. */
   'wall.show': { displayId: string }
   /** A calendar synced successfully, whether or not its events changed. */
   'sync.succeeded': { calendarId: string }

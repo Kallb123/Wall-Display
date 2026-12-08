@@ -110,7 +110,7 @@ function emitSpecialDays(bus: EventBus): void {
 
 const SCHEDULES = [{ id: 'mornings', name: 'Morning agenda' }, { id: 'daytime-photos', name: 'Daytime photos' }]
 
-function setup(options: { displays?: string[], schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[] } = {}) {
+function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[] } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -143,7 +143,7 @@ function setup(options: { displays?: string[], schedules?: Record<string, { id: 
   const bridge = createMqttBridge({
     config: options.config ?? CONFIG,
     // The name is the id with a capital: hallway is "Hallway".
-    displays: displays.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1), schedules: options.schedules?.[id] })),
+    displays: displays.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1), schedules: options.schedules?.[id], monitor: options.monitors?.[id] })),
     lastSync: options.lastSync,
     specialDay: options.specialDay,
     layouts: () => library,
@@ -926,6 +926,30 @@ describe('showing the wall', () => {
     expect(log.warn).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves wall.show to Home Assistant for a display with a monitor block, without a warning', () => {
+    const { bus, client, log } = setup({ displays: ['hallway', 'kitchen'], monitors: { kitchen: { track_input: true } } })
+    client('hallway').up()
+    client('kitchen').up()
+    client('hallway').clear()
+    client('kitchen').clear()
+
+    bus.emit('wall.show', { displayId: 'kitchen' })
+    expect(client('kitchen').payloadsOn(`wallcal/kitchen/${PI_SCREEN_TOPIC}`)).toEqual([])
+    expect(log.warn).not.toHaveBeenCalled()
+
+    // Another display, with no monitor block, still goes through the Pi agent.
+    bus.emit('wall.show', { displayId: 'hallway' })
+    expect(client('hallway').payloadsOn(SCREEN_SET)).toEqual(['WALL'])
+  })
+
+  it('does not warn about a monitored display whose connection is down', () => {
+    const { bus, log } = setup({ monitors: { hallway: { track_input: false } } })
+
+    bus.emit('wall.show', { displayId: 'hallway' })
+
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
   it('stops listening to the bus when it stops', async () => {
     const { bridge, bus, client, log } = setup()
     client().up()
@@ -989,6 +1013,29 @@ describe('showing the wall', () => {
     expect(control.getState('hallway').monitor_input).toBe('other')
     expect(log.warn).toHaveBeenCalledTimes(1)
     expect(log.warn.mock.calls[0]![0]).toContain('pi/screen/input: must be wall or other')
+  })
+
+  it('ignores pi/screen/input for a display whose monitor tracks the input, and says so once, not as a warning', () => {
+    const { client, control, log } = setup({ monitors: { hallway: { track_input: true } } })
+    client().up()
+
+    client().message(INPUT, 'other', true)
+    client().message(INPUT, 'wall')
+    client().message(INPUT, 'nonsense')
+
+    expect(control.applyCommand).not.toHaveBeenCalled()
+    expect(control.getState('hallway').monitor_input).toBeNull()
+    expect(log.warn).not.toHaveBeenCalled()
+    expect(log.info.mock.calls.filter(([line]) => String(line).includes('ignoring pi/screen/input'))).toHaveLength(1)
+  })
+
+  it('still takes pi/screen/input for a monitor that does not track the input', () => {
+    const { client, control } = setup({ monitors: { hallway: { track_input: false } } })
+    client().up()
+
+    client().message(INPUT, 'other', true)
+
+    expect(control.getState('hallway').monitor_input).toBe('other')
   })
 
   it('does not apply another display\'s input', () => {

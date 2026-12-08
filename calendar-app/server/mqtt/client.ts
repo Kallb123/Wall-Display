@@ -64,7 +64,7 @@ const connectWithMqttJs = (url: string, options: IClientOptions): MqttLink => mq
 export interface MqttBridgeOptions {
   config: MqttConfig
   /** The displays in the config: each one gets a connection. The name is what Home Assistant calls the device when there is more than one display. The schedules are the display's built-in ones: each gets a switch in Home Assistant and a pair of topics. */
-  displays: readonly { id: string, name: string, schedules?: readonly { id: string, name: string }[] }[]
+  displays: readonly { id: string, name: string, schedules?: readonly { id: string, name: string }[], monitor?: { track_input: boolean } | undefined }[]
   /** When the last calendar sync succeeded, for `last_sync/state`. Called on every check, so it should be cheap. Default: never synced. */
   lastSync?: () => Date | null
   /** Today's special day, for `special_day/state` (its name) and `special_day/attributes` (its person's name): `name` is `null` when there is none (published as empty), `person` is `null` when it is linked to nobody, and the whole answer is `undefined` while that isn't known yet (not published). Called on every check, so it should be cheap. Default: not known. */
@@ -150,6 +150,8 @@ interface Link {
   displayName: string
   /** The display's schedules, in config order. */
   schedules: readonly { id: string, name: string }[]
+  /** The display's `monitor` block, if it has one: Home Assistant switches that monitor, so the bridge leaves it alone (and, with `track_input`, leaves what it shows to Home Assistant too). */
+  monitor: { track_input: boolean } | undefined
   client: MqttLink | undefined
   state: MqttBridgeStatus['state']
   lastError: string | null
@@ -168,6 +170,8 @@ interface Link {
   detail: { detail: PresenceDetail, receivedAt: number } | null
   /** The last `pi/camera/state`, or null when it has not been said or was cleared. Kept across reconnects, as the camera's retained value arrives again on connect anyway. */
   camera: 'on' | 'off' | null
+  /** Whether a `pi/screen/input` message has been ignored (and said so) because Home Assistant tracks the monitor's input. */
+  ignoredScreenInput: boolean
 }
 
 export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
@@ -185,10 +189,11 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     return message
   }
 
-  const links: Link[] = options.displays.map(({ id, name, schedules = [] }) => ({
+  const links: Link[] = options.displays.map(({ id, name, schedules = [], monitor }) => ({
     displayId: id,
     displayName: name,
     schedules,
+    monitor,
     client: undefined,
     state: 'connecting',
     lastError: null,
@@ -200,6 +205,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     present: null,
     detail: null,
     camera: null,
+    ignoredScreenInput: false,
   }))
 
   /** Publishes at QoS 1 on `topic`, which is the whole topic, retained unless `retain` says not. `name` is what a warning calls it. */
@@ -410,6 +416,12 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
   /** Which input the monitor is showing, as the agent says it. Retained, so a retained message is the current one and is taken. An empty one is the retained message being cleared: the input is not known, which is not worth a warning. One that is not `wall` or `other` is warned about and ignored, and the last good one stays. */
   function onScreenInput(link: Link, payload: string): void {
+    // With `track_input` Home Assistant reads what the monitor shows, so the agent's word is not taken. Said once, as the agent's retained message arrives on every connect.
+    if (link.monitor?.track_input) {
+      if (!link.ignoredScreenInput) log.info(`[mqtt] ${link.displayId}: ignoring ${PI_SCREEN_INPUT_TOPIC}: the display's monitor.track_input reads the monitor through Home Assistant`)
+      link.ignoredScreenInput = true
+      return
+    }
     const input = payload === '' ? null : parseScreenInputPayload(payload)
     if (input === null && payload !== '') {
       log.warn(`[mqtt] ${link.displayId}: ignored a message: ${screenInputPayloadReason(payload)}`)
@@ -605,6 +617,8 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   })
   // Someone asked for the monitor to be switched to the Pi's input (the remote, Home Assistant, a trigger, or a camera going up).
   const unsubscribeWall = bus.on('wall.show', ({ displayId }) => {
+    // A display with a monitor block is switched through Home Assistant (the monitor plugin), not by the Pi agent.
+    if (links.find(link => link.displayId === displayId)?.monitor) return
     if (!showWall(displayId)) log.warn(`[mqtt] ${displayId}: could not switch the monitor to the wall: MQTT is not connected`)
   })
   const recheck = setInterval(() => links.forEach(publishState), RECHECK_MS)

@@ -66,6 +66,13 @@ export { MAX_PHOTO_FEED_ID, photoFeedIdSchema } from './display'
 export const MEDIA_KINDS = ['photo', 'animation', 'video'] as const
 export type MediaKind = (typeof MEDIA_KINDS)[number]
 
+/** A number for each kind of item: how many a feed has, or the bytes the cache holds of each (PR 4.9). */
+export type MediaCounts = Record<MediaKind, number>
+
+/** How an Immich source shows a Live Photo: its `still`, or its moving part as a video (`motion`). */
+export const LIVE_PHOTO_MODES = ['still', 'motion'] as const
+export type LivePhotoMode = (typeof LIVE_PHOTO_MODES)[number]
+
 /** Where a rendered photo or video (a `<sha256>.webp` or `<sha256>.mp4` name) is served from. */
 export function photoUrl(name: string): string {
   return `/photos/${name}`

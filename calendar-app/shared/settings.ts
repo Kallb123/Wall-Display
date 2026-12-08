@@ -1,5 +1,6 @@
 import type { StyleOverrides, Style, ViewStyles } from './styles'
 import type { CameraKind, Command, DayParts, DisplayState, Motion, NightText, Orientation, PhotoSource, SocketRole, TakeoverArtPlace, Theme, View, WeatherOnDates, WeekHours } from './display'
+import type { MediaCounts, MediaKind } from './photos'
 
 // What the settings pages (architecture §7.6) and the server agree on. Pure
 // types: no I/O, and no imports from server/, so the pages can use them too.
@@ -151,13 +152,57 @@ export interface PhotoProviderSettings {
    * `collections 317099`, `topics nature`). An API key never appears.
    */
   where: string | null
-  /** Photos in the pool, as last listed. */
+  /** Photos in the pool, as last listed (every kind of item). */
   photos: number
+  /** The same, by kind: stills, animations and videos (PR 4.9). */
+  kinds: MediaCounts
   /** How many of them are rendered and in the cache now. */
   cached: number
   last_success_at: string | null
   /** The last failure's safe message (never a URL or a key), or null after a success. */
   last_error: string | null
+}
+
+/** An item named for the Photos tab: the one being transcoded, or one that can't be played. */
+export interface PhotoMediaItem {
+  /** `<feed>:<provider asset id>`, as in the photo's id. */
+  id: string
+  kind: MediaKind
+  /** What to call it: its file name (the last part of a path), else its description, else its id within the source. Never a URL. */
+  name: string
+  /** The feed (provider) it was listed by, and that feed's name: a feed's own, or a pool source's ("Immich album …"). */
+  feed: string
+  feed_name: string
+}
+
+/** The transcoding queue (PR 4.6): clips are made one at a time, in the background. */
+export interface PhotoTranscodingStatus {
+  /** Whether ffmpeg is there. Without it videos are left out and animations show as stills. */
+  available: boolean
+  /** Clips waiting to be made, not counting the one being made. */
+  waiting: number
+  /** The item whose clip is being made now, or null. */
+  current: PhotoMediaItem | null
+}
+
+/** A video or an animation that couldn't be turned into a clip, and is left out until its file changes. */
+export interface PhotoUnplayableItem extends PhotoMediaItem {
+  /** Why, in a few words, with no path, URL or key in it. */
+  reason: string
+}
+
+/** The most unplayable items `GET /api/settings/photos` lists; `unplayable_count` says how many there are in all. */
+export const MAX_UNPLAYABLE_LISTED = 50
+
+/** What `photos.video` sets (the Setup tab shows it). */
+export interface PhotoVideoSettings {
+  /** A longer clip plays only its first `max_seconds` (`long: trim`), or is left out (`long: skip`). */
+  max_seconds: number
+  long: 'trim' | 'skip'
+  /** Whether a clip shorter than the interval loops until the interval is up. */
+  loop_short: boolean
+  /** The transcoded height of a landscape clip (width of a portrait one). */
+  max_height: number
 }
 
 /**
@@ -177,6 +222,14 @@ export type PhotosSettingsStatus =
       /** Bytes of rendered photos on disk, and the cap (`cache_max_mb`) they are kept under. */
       cache_bytes: number
       cache_max_bytes: number
+      /** `cache_bytes` split by the kind of item each file is of (a video's or an animation's poster counts with it). */
+      cache_by_kind: MediaCounts
+      /** The transcoding queue. */
+      transcoding: PhotoTranscodingStatus
+      /** Items that can't be played, each with its reason: at most `MAX_UNPLAYABLE_LISTED`, by feed then name. */
+      unplayable: PhotoUnplayableItem[]
+      /** How many unplayable items there are in all. */
+      unplayable_count: number
       /** In config order of preference: Immich, Google, then the folder. A source that is not built (Google) is not listed. */
       providers: PhotoProviderSettings[]
       /** Every feed a layout or a schedule rule can name in `photo_feed`: the sources set up, then `photos.feeds` in config order. */
@@ -380,6 +433,8 @@ export interface SetupStatus {
     done_seconds: number
     entities: { entity_id: string, displays: string[] | null }[]
   } | null
+  /** `photos.video`, filled in with its defaults; null when the config has no `photos` block. */
+  photo_video: PhotoVideoSettings | null
   /** `where` is the feed's host and path, without credentials or a query. */
   cameras: { id: string, name: string, kind: CameraKind, where: string | null }[]
   /** A trigger's `displays` is null for every display; `actions` are the commands it applies, with their defaults filled in. */

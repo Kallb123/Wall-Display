@@ -1,8 +1,9 @@
 name: Publish images
 
-# Builds the calendar-app and pi-agent images for amd64 and arm64 and pushes them to GHCR as
-# ghcr.io/<owner>/<repo>/calendar-app and ghcr.io/<owner>/<repo>/pi-agent (lowercased). The first is what
-# docker-compose.yml uses.
+# Builds the calendar-app, pi-agent and pi-agent-vision images for amd64 and arm64 and pushes them to GHCR as
+# ghcr.io/<owner>/<repo>/calendar-app, .../pi-agent and .../pi-agent-vision (lowercased). The first is what
+# docker-compose.yml uses, and the other two are pi/docker-compose.yml's. The two pi images are two targets of the
+# one pi-agent/Dockerfile (agent and vision), so the matrix names the folder and target of each.
 #
 #   push to main   :latest and :sha-<short sha>
 #   tag v1.2.3     :1.2.3, :1.2 and :sha-<short sha>
@@ -49,10 +50,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [calendar-app, pi-agent]
-        # platform is a key of its own, so each image builds on both; the includes then add each platform's runner.
+        image: [calendar-app, pi-agent, pi-agent-vision]
+        # platform is a key of its own, so each image builds on both; the includes then add each platform's runner,
+        # and each image's build context and target (none for calendar-app: its last stage is the one to build).
         platform: [linux/amd64, linux/arm64]
         include:
+          - image: calendar-app
+            context: calendar-app
+            target: ""
+          - image: pi-agent
+            context: pi-agent
+            target: agent
+          - image: pi-agent-vision
+            context: pi-agent
+            target: vision
           - platform: linux/amd64
             runner: ubuntu-latest
           - platform: linux/arm64
@@ -94,7 +105,8 @@ jobs:
         id: build
         uses: docker/build-push-action@v7
         with:
-          context: ${{ matrix.image }}
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
           platforms: ${{ matrix.platform }}
           build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ env.IMAGE }}
@@ -126,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [calendar-app, pi-agent]
+        image: [calendar-app, pi-agent, pi-agent-vision]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

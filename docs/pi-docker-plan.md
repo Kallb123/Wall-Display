@@ -80,12 +80,14 @@ TZ=Europe/London
 
 Two new images are published by `.github/workflows/publish.yml`, alongside `calendar-app`, with the same tags (`:latest`, `:sha-<short sha>`, and `:1.2.3` and `:1.2` on release tags). Each is built for **linux/arm64** (the Pi, on the native arm runner as the app is) and **linux/amd64** (for CI and for trying the agent with `--fake-hardware` on a laptop).
 
-| Image | Holds | Size (target) |
-|---|---|---|
-| `ghcr.io/kallb123/wall-display/pi-agent` | The agent on `python:3.11-slim-bookworm` (the Python the Pi and CI use), installed from a wheel built in a first stage. `cec-utils`, `wlopm` (or `wlr-randr` where the base has no `wlopm`) and `lgpio` from PyPI, with the C library its wheel needs. | under 150 MB |
-| `ghcr.io/kallb123/wall-display/pi-agent-vision` | The same, plus the `[vision]` extra (`opencv-python-headless`, `numpy`, `onnxruntime`). Its default command is `wallcal-vision`. | under 600 MB |
+Both are targets of the one `pi-agent/Dockerfile`: `agent`, and `vision`, which is built `FROM agent` so the entrypoint, users and labels are written once. CI and the publish workflow always name the target.
 
-Both run the agent as a fixed non-root user, `wallcal` (uid and gid **10001**), after a small entrypoint has set up its device groups (§4.1). Neither image holds a config, a secret or a model.
+| Image | Holds | Size (uncompressed, as `docker image inspect` gives it; CI's limit) |
+|---|---|---|
+| `ghcr.io/kallb123/wall-display/pi-agent` | The agent on `python:3.11-slim-bookworm` (the Python the Pi and CI use), installed from a wheel built in a first stage. `cec-utils`, `wlopm` (or `wlr-randr` where the base has no `wlopm`) and `lgpio` from PyPI, with the C library its wheel needs. | about 225 MB, of which the Python base is about 195 MB (CI fails over 260 MB) |
+| `ghcr.io/kallb123/wall-display/pi-agent-vision` | The same, plus the `[vision]` extra (`opencv-python-headless`, `numpy`, `onnxruntime`). Its default command is `wallcal-vision`. | about 685 MB (CI fails over 760 MB) |
+
+Both run as a fixed non-root user, `wallcal` (uid and gid **10001**), after a small entrypoint has set up its device groups (§4.1). Neither image holds a config, a secret or a model.
 
 ---
 
@@ -119,12 +121,12 @@ The systemd sandbox (`wallcal-vision.service`) maps onto Compose:
 |---|---|
 | `PrivateNetwork=yes`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX` | `network_mode: none` |
 | `DevicePolicy=closed`, `DeviceAllow=char-video4linux rw` | `device_cgroup_rules: ['c 81:* rw']` and `/dev` read-only |
-| Its own user, `SupplementaryGroups=video` | uid 10002, given the camera's group by the same entrypoint |
+| Its own user, `SupplementaryGroups=video` | uid and gid 10002, user `wallcal-camera`, given the camera's group by the same entrypoint (`WALLCAL_DEVICES=/dev/video*`, as the service has no config to ask) and always the video group, 44 as on Debian and Raspberry Pi OS, overridable with `WALLCAL_VIDEO_GID` in `.env` |
 | `CPUQuota=60%`, `MemoryMax=450M` | `cpus: 0.6`, `mem_limit: 450m` |
 | `Nice=10` | `cpu_shares: 256` (a quarter of the default weight) |
 | `ProtectSystem=strict`, `CapabilityBoundingSet=`, `NoNewPrivileges=yes` | `read_only: true`, `cap_drop: [ALL]` after the entrypoint, `no-new-privileges` |
 
-The agent and `vision` share a named volume mounted at `/run/wallcal-agent` in both, which holds the Unix socket. The socket's group is a shared gid (10003) that both users are given, so only those two can connect, as with the `wallcal-vision` group today. The model folder is `./models`, mounted read-only at `/models`. The default `person.model` path becomes `/models/person.onnx` when the agent runs in the image (`WALLCAL_MODELS_DIR` set by the image, and a path in the config still wins). Docker has no `Nice=`, so `cpus` is the hard cap that protects Chromium, as `CPUQuota` is today.
+The agent and `vision` share a named volume mounted at `/run/wallcal-agent` in both (read-only in `vision`; connecting to a socket works on it), which holds the Unix socket. The socket's group is a shared gid (10003) named `wallcal-vision`, the same name as the systemd install's group so the agent's lookup works unchanged in both, and `WALLCAL_EXTRA_GROUPS` gives it to both users (the agent needs it to hand the socket over), so only those two can connect, as with the `wallcal-vision` group today. The model folder is `./models`, mounted read-only at `/models` in `vision` and, so that `wallcal-agent doctor` can check the file the config names, in the agent too. `vision` has `HEALTHCHECK NONE`: the agent's check would read the agent's heartbeat from the shared volume and report it under the wrong name. The default `person.model` path becomes `/models/person.onnx` when the agent runs in the image (`WALLCAL_MODELS_DIR` set by the image, and a path in the config still wins). Docker has no `Nice=`, so `cpus` is the hard cap that protects Chromium, as `CPUQuota` is today.
 
 ### 4.3 Screen power: the `output` back end
 

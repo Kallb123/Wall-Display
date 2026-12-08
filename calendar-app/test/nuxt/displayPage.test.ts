@@ -688,6 +688,45 @@ describe('ambient motion', () => {
   })
 })
 
+describe('videos and animations', () => {
+  const VIDEO = `/photos/${'v'.repeat(64)}.mp4`
+  const CLIP = { id: 'local:v.mp4', url: `/photos/${'v'.padEnd(64, '0')}.webp`, width: 1280, height: 720, orientation: 'landscape', taken_at: null, provider: 'local', kind: 'video', video_url: VIDEO, duration_ms: 5000, loop: false }
+
+  it('lets the clip play only while the screen is on and not dimmed to nothing', async () => {
+    const created: HTMLVideoElement[] = []
+    const create = document.createElement.bind(document) as (tag: string, options?: ElementCreationOptions) => HTMLElement
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const element = create(tag, options)
+      if (tag === 'video') created.push(element as HTMLVideoElement)
+      return element
+    }) as typeof document.createElement)
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+    fetchMock.mockImplementation((url: string, options?: { query?: Record<string, string> }) => url === '/api/photos/next' ? { photo: CLIP, interval_seconds: 60 } : server(url, options))
+    const wall = await openWall({ state: state({ view: 'photo' }) })
+    await flushPromises()
+    created[0]!.dispatchEvent(new Event('canplaythrough'))
+    await flushPromises()
+    const playing = () => created[0]!.hasAttribute('src')
+
+    expect(playing()).toBe(true)
+
+    await wall.setState({ view: 'photo', screen: 'off' })
+    expect(playing()).toBe(false)
+
+    await wall.setState({ view: 'photo', screen: 'on' })
+    expect(playing()).toBe(true)
+
+    await wall.setState({ view: 'photo', brightness: 0 })
+    expect(playing()).toBe(false)
+
+    // Dimmed for the night, but not out: it plays.
+    await wall.setState({ view: 'photo', brightness: 20 })
+    expect(playing()).toBe(true)
+  })
+})
+
 describe('settings changed on the settings page', () => {
   const update = (changes: Record<string, unknown>) => ({
     type: 'settings.updated',

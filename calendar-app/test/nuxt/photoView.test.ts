@@ -139,7 +139,7 @@ describe('fetching photos', () => {
     answers = [gives(A)]
     const view = await open()
 
-    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'landscape', width: 2560, height: 1440 } }])
+    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'landscape', width: 2560, height: 1440 , media: 1 } }])
     expect(FakeImage.all.map(image => image.src)).toEqual([A.url])
     expect(view.srcs()).toEqual([A.url, null])
     expect(view.top()).toEqual([0])
@@ -206,7 +206,7 @@ describe('the stage\'s orientation', () => {
     answers = [gives(A)]
     await open({ stage: portrait })
 
-    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'portrait', width: 1440, height: 2560 } }])
+    expect(requests).toEqual([{ url: '/api/photos/next', query: { display: 'hallway', orientation: 'portrait', width: 1440, height: 2560, media: 1 } }])
   })
 
   it('asks again at once when the orientation changes, since the photo on show is the wrong shape', async () => {
@@ -216,8 +216,8 @@ describe('the stage\'s orientation', () => {
     await view.update({ stage: portrait })
 
     expect(requests.map(request => request.query)).toEqual([
-      { display: 'hallway', orientation: 'landscape', width: 2560, height: 1440 },
-      { display: 'hallway', orientation: 'portrait', width: 1440, height: 2560 },
+      { display: 'hallway', orientation: 'landscape', width: 2560, height: 1440 , media: 1 },
+      { display: 'hallway', orientation: 'portrait', width: 1440, height: 2560, media: 1 },
     ])
     expect(view.srcs()).toEqual([A.url, B.url])
     expect(view.top()).toEqual([1])
@@ -713,10 +713,10 @@ describe('as a pane of the week and photo view', () => {
   it('asks for the rendition the pane\'s shape wants', async () => {
     answers = [gives(A), gives(B)]
     const view = await open(pane())
-    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'landscape', width: 1440, height: 1000 }])
+    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'landscape', width: 1440, height: 1000 , media: 1 }])
 
     await view.update(pane({ stage: { width: 1100, height: 1440, orientation: 'portrait' } }))
-    expect(requests.map(request => request.query).at(-1)).toEqual({ display: 'hallway', orientation: 'portrait', width: 1100, height: 1440 })
+    expect(requests.map(request => request.query).at(-1)).toEqual({ display: 'hallway', orientation: 'portrait', width: 1100, height: 1440 , media: 1 })
   })
 
   it('has the compact pill, and leaves the next event to the week', async () => {
@@ -831,7 +831,7 @@ describe('the box the photo is drawn in', () => {
     answers = [gives(A)]
     await open({ stage: { width: 1920, height: 1080, orientation: 'landscape' } })
 
-    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'landscape', width: 1920, height: 1080 }])
+    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'landscape', width: 1920, height: 1080 , media: 1 }])
   })
 
   it('asks again when a new size turns the photo on show from not close to close', async () => {
@@ -843,8 +843,8 @@ describe('the box the photo is drawn in', () => {
     await view.update({ stage: { width: 1920, height: 1080, orientation: 'landscape' } })
 
     expect(requests.map(request => request.query)).toEqual([
-      { display: 'hallway', orientation: 'landscape', width: 2000, height: 1000 },
-      { display: 'hallway', orientation: 'landscape', width: 1920, height: 1080 },
+      { display: 'hallway', orientation: 'landscape', width: 2000, height: 1000 , media: 1 },
+      { display: 'hallway', orientation: 'landscape', width: 1920, height: 1080 , media: 1 },
     ])
   })
 
@@ -869,8 +869,8 @@ describe('the box the photo is drawn in', () => {
     await settle()
 
     expect(requests.map(request => request.query)).toEqual([
-      { display: 'hallway', orientation: 'landscape', width: 2000, height: 1000 },
-      { display: 'hallway', orientation: 'landscape', width: 1920, height: 1080 },
+      { display: 'hallway', orientation: 'landscape', width: 2000, height: 1000 , media: 1 },
+      { display: 'hallway', orientation: 'landscape', width: 1920, height: 1080 , media: 1 },
     ])
   })
 
@@ -878,14 +878,14 @@ describe('the box the photo is drawn in', () => {
     answers = [gives(A)]
     await open({ stage: { width: 0, height: 0, orientation: 'landscape' } })
 
-    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'landscape', width: 1, height: 1 }])
+    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'landscape', width: 1, height: 1, media: 1 }])
   })
 
   it('keeps a pane\'s size apart from the stage\'s', async () => {
     answers = [gives(A)]
     await open({ stage: pane })
 
-    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'portrait', width: 1000, height: 1440 }])
+    expect(requests.map(request => request.query)).toEqual([{ display: 'hallway', orientation: 'portrait', width: 1000, height: 1440 , media: 1 }])
   })
 })
 
@@ -1125,5 +1125,406 @@ describe('pills that join', () => {
 
     expect(pills(view)).toHaveLength(2)
     expect(bridges(view)).toHaveLength(0)
+  })
+})
+
+// Videos and animations (PR 4.7): the clip is a <video> made off screen and put in a `.clip` box over the poster's layer. happy-dom plays nothing, so `play`, `pause` and `load` are stand-ins that record what was asked of them.
+describe('videos and animations', () => {
+  const VIDEO_URL = `/photos/${'v'.repeat(64)}.mp4`
+  const clip = (name: string, changes: Partial<PhotoInfo> = {}) => photo(name, { kind: 'video', video_url: VIDEO_URL, duration_ms: 8000, loop: false, ...changes })
+
+  let videos: HTMLVideoElement[]
+  let plays: HTMLVideoElement[]
+  let pauses: HTMLVideoElement[]
+  let loads: HTMLVideoElement[]
+  const visibility = vi.fn<() => DocumentVisibilityState>()
+
+  beforeEach(() => {
+    videos = []
+    plays = []
+    pauses = []
+    loads = []
+    visibility.mockReturnValue('visible')
+    const create = document.createElement.bind(document) as (tag: string, options?: ElementCreationOptions) => HTMLElement
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const element = create(tag, options)
+      if (tag === 'video') videos.push(element as HTMLVideoElement)
+      return element
+    }) as typeof document.createElement)
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+      plays.push(this as HTMLVideoElement)
+      return Promise.resolve()
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+      pauses.push(this as HTMLVideoElement)
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+      loads.push(this as HTMLVideoElement)
+    })
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(visibility)
+  })
+
+  const ready = async (video: HTMLVideoElement | undefined) => {
+    video!.dispatchEvent(new Event('canplaythrough'))
+    await settle()
+  }
+  const clipBox = (view: Awaited<ReturnType<typeof open>>, index: 0 | 1) => view.wrapper.find(`[data-testid="photo-clip-${index}"]`)
+  const released = (video: HTMLVideoElement) => !video.hasAttribute('src') && loads.includes(video)
+  const reducedMotion = (reduce: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: reduce && query.includes('reduce'), media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+
+  it('asks for media', async () => {
+    answers = [gives(A)]
+    await open()
+
+    expect(requests[0]!.query).toMatchObject({ media: 1 })
+  })
+
+  it('shows a video once it can play through: the poster on its layer, the clip over it, playing at once as the first item', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open()
+
+    expect(view.srcs()).toEqual([null, null])
+    expect(videos).toHaveLength(1)
+    expect(plays).toEqual([])
+
+    await ready(videos[0])
+
+    const video = videos[0]!
+    expect(view.srcs()).toEqual([V.url, null])
+    expect(clipBox(view, 0).exists()).toBe(true)
+    expect(clipBox(view, 0).classes()).toContain('top')
+    expect(clipBox(view, 0).attributes('data-kind')).toBe('video')
+    expect(clipBox(view, 1).exists()).toBe(false)
+    expect(clipBox(view, 0).element.contains(video)).toBe(true)
+    expect(video.getAttribute('src')).toBe(VIDEO_URL)
+    expect(video.getAttribute('data-testid')).toBe('photo-video')
+    expect(video.muted).toBe(true)
+    expect(video.hasAttribute('muted')).toBe(true)
+    expect(video.hasAttribute('playsinline')).toBe(true)
+    expect(video.hasAttribute('disablepictureinpicture')).toBe(true)
+    expect(video.loop).toBe(false)
+    expect(plays).toEqual([video])
+  })
+
+  it('shows the poster anyway after ten seconds and starts the clip then', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open()
+
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(view.srcs()).toEqual([null, null])
+
+    await vi.advanceTimersByTimeAsync(1)
+    await settle()
+
+    expect(view.srcs()).toEqual([V.url, null])
+    expect(clipBox(view, 0).exists()).toBe(true)
+    expect(plays).toEqual([videos[0]])
+  })
+
+  it('shows the poster alone when the clip fails to load', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open()
+
+    videos[0]!.dispatchEvent(new Event('error'))
+    await settle()
+
+    expect(view.srcs()).toEqual([V.url, null])
+    expect(clipBox(view, 0).exists()).toBe(false)
+    expect(released(videos[0]!)).toBe(true)
+    expect(plays).toEqual([])
+  })
+
+  it('lets go of a clip that fails while it is on show, and keeps the poster', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open()
+    await ready(videos[0])
+
+    videos[0]!.dispatchEvent(new Event('error'))
+    await settle()
+
+    expect(released(videos[0]!)).toBe(true)
+    expect(view.srcs()).toEqual([V.url, null])
+  })
+
+  it('an animation loops', async () => {
+    const V = clip('v', { kind: 'animation', loop: true, duration_ms: null })
+    answers = [gives(V)]
+    const view = await open()
+    await ready(videos[0])
+
+    expect(videos[0]!.loop).toBe(true)
+    expect(clipBox(view, 0).attributes('data-kind')).toBe('animation')
+  })
+
+  it('treats an answer with no kind as a photo, and a photo as one too', async () => {
+    answers = [gives(A), gives(photo('p', { kind: 'photo', video_url: null }))]
+    const view = await open()
+    await view.update({ photoNext: 1 })
+
+    expect(videos).toEqual([])
+    expect(clipBox(view, 0).exists()).toBe(false)
+    expect(clipBox(view, 1).exists()).toBe(false)
+  })
+
+  it('starts the clip of a video after a photo only when the fade ends', async () => {
+    const V = clip('v')
+    answers = [gives(A), gives(V)]
+    const view = await open()
+    await view.update({ photoNext: 1 })
+    await ready(videos[0])
+
+    expect(view.top()).toEqual([1])
+    expect(clipBox(view, 1).classes()).toContain('top')
+    expect(plays).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(plays).toEqual([])
+
+    await fade()
+    expect(plays).toEqual([videos[0]])
+  })
+
+  it('stops the outgoing clip as the fade starts and lets go of it, and its box, when the fade ends', async () => {
+    const V = clip('v')
+    answers = [gives(V), gives(A)]
+    const view = await open()
+    await ready(videos[0])
+    const first = videos[0]!
+
+    await view.update({ photoNext: 1 })
+
+    expect(view.top()).toEqual([1])
+    expect(pauses).toContain(first)
+    expect(first.hasAttribute('src')).toBe(true)
+    expect(clipBox(view, 0).exists()).toBe(true)
+    expect(clipBox(view, 0).classes()).toContain('under')
+
+    await fade()
+
+    expect(released(first)).toBe(true)
+    expect(clipBox(view, 0).exists()).toBe(false)
+    expect(view.srcs()).toEqual([null, A.url])
+  })
+
+  it('has one clip playing at a time through a video to video change', async () => {
+    const V = clip('v')
+    const W = clip('w', { video_url: `/photos/${'w'.repeat(64)}.mp4` })
+    answers = [gives(V), gives(W)]
+    const view = await open()
+    await ready(videos[0])
+    await view.update({ photoNext: 1 })
+    await ready(videos[1])
+
+    expect(plays).toEqual([videos[0]])
+
+    await fade()
+
+    expect(released(videos[0]!)).toBe(true)
+    expect(plays).toEqual([videos[0], videos[1]])
+    expect(clipBox(view, 1).element.contains(videos[1]!)).toBe(true)
+  })
+
+  it('never drifts a layer that holds a clip, and still drifts a photo', async () => {
+    const V = clip('v')
+    answers = [gives(V), gives(A)]
+    const view = await open({ motion: true })
+    await ready(videos[0])
+
+    expect(view.layer(0).classes().some(name => name.startsWith('drift'))).toBe(false)
+
+    await view.update({ photoNext: 1 })
+    expect(view.layer(1).classes().some(name => name.startsWith('drift'))).toBe(true)
+    expect(view.layer(0).classes().some(name => name.startsWith('drift'))).toBe(false)
+  })
+
+  it('does not start a drift when motion comes on over a clip', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open({ motion: false })
+    await ready(videos[0])
+
+    await view.update({ motion: true })
+
+    expect(view.layer(0).classes().some(name => name.startsWith('drift'))).toBe(false)
+  })
+
+  it('lets go of the clip while media may not play, and plays it again from the start when it may', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open({ mediaPlays: true })
+    await ready(videos[0])
+    const video = videos[0]!
+    plays.length = 0
+
+    await view.update({ mediaPlays: false })
+
+    expect(released(video)).toBe(true)
+    expect(clipBox(view, 0).exists()).toBe(true)
+    expect(view.srcs()).toEqual([V.url, null])
+
+    await view.update({ mediaPlays: true })
+
+    expect(video.getAttribute('src')).toBe(VIDEO_URL)
+    expect(plays).toEqual([video])
+  })
+
+  it('makes a clip without a file while playback is suspended, and gives it its file when it comes back', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open({ mediaPlays: false })
+
+    expect(view.srcs()).toEqual([V.url, null])
+    expect(videos[0]!.hasAttribute('src')).toBe(false)
+    expect(plays).toEqual([])
+
+    await view.update({ mediaPlays: true })
+
+    expect(videos[0]!.getAttribute('src')).toBe(VIDEO_URL)
+    expect(plays).toEqual([videos[0]])
+  })
+
+  it('lets go of the clip when the page is hidden and plays it again when it is visible', async () => {
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open()
+    await ready(videos[0])
+    const video = videos[0]!
+    plays.length = 0
+
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(released(video)).toBe(true)
+
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(video.getAttribute('src')).toBe(VIDEO_URL)
+    expect(plays).toEqual([video])
+    expect(clipBox(view, 0).exists()).toBe(true)
+  })
+
+  it('leaves a clip beneath a fade let go of when playback comes back, and plays the one on top when its fade ends', async () => {
+    const V = clip('v')
+    const W = clip('w', { video_url: `/photos/${'w'.repeat(64)}.mp4` })
+    answers = [gives(V), gives(W)]
+    const view = await open({ mediaPlays: true })
+    await ready(videos[0])
+    await view.update({ photoNext: 1 })
+    await ready(videos[1])
+
+    await view.update({ mediaPlays: false })
+    await view.update({ mediaPlays: true })
+
+    // Mid fade: the old clip stays let go of, and the new one waits for the end of the fade.
+    expect(videos[0]!.hasAttribute('src')).toBe(false)
+    expect(plays).toEqual([videos[0]])
+
+    await fade()
+
+    expect(plays).toEqual([videos[0], videos[1]])
+    expect(videos[1]!.getAttribute('src')).toBe(W.video_url)
+  })
+
+  it('shows only the poster, and makes no video, with reduced motion', async () => {
+    reducedMotion(true)
+    const V = clip('v')
+    answers = [gives(V)]
+    const view = await open()
+
+    expect(videos).toEqual([])
+    expect(view.srcs()).toEqual([V.url, null])
+    expect(clipBox(view, 0).exists()).toBe(false)
+  })
+
+  it('releases a clip that is superseded while it is prepared, and never shows it', async () => {
+    const V = clip('v')
+    answers = [gives(V), gives(A)]
+    const view = await open()
+    const first = videos[0]!
+
+    await view.update({ photoNext: 1 })
+
+    expect(released(first)).toBe(true)
+    expect(view.srcs()).toEqual([A.url, null])
+    expect(clipBox(view, 0).exists()).toBe(false)
+    first.dispatchEvent(new Event('canplaythrough'))
+    await settle()
+    expect(plays).toEqual([])
+    expect(clipBox(view, 0).exists()).toBe(false)
+  })
+
+  it('plays the same video again when it is handed out again after it ended', async () => {
+    const V = clip('v')
+    answers = [gives(V), gives(V), gives(V)]
+    const view = await open()
+    await ready(videos[0])
+    const video = videos[0]!
+    plays.length = 0
+
+    // Still playing: nothing to do.
+    await view.update({ photoNext: 1 })
+    expect(plays).toEqual([])
+
+    Object.defineProperty(video, 'ended', { value: true, configurable: true })
+    video.currentTime = 5
+    await view.update({ photoNext: 2 })
+
+    expect(video.currentTime).toBe(0)
+    expect(plays).toEqual([video])
+    expect(videos).toHaveLength(1)
+  })
+
+  it('lets go of every clip, and one being prepared, when it goes', async () => {
+    const V = clip('v')
+    const W = clip('w', { video_url: `/photos/${'w'.repeat(64)}.mp4` })
+    answers = [gives(V), gives(W)]
+    const view = await open()
+    await ready(videos[0])
+    await view.update({ photoNext: 1 })
+
+    view.wrapper.unmount()
+    await settle()
+
+    expect(released(videos[0]!)).toBe(true)
+    expect(released(videos[1]!)).toBe(true)
+  })
+
+  describe('where the clip lies', () => {
+    const style = (view: Awaited<ReturnType<typeof open>>) => clipBox(view, 0).attributes('style') ?? ''
+
+    it('fits a portrait clip whole in the landscape frame', async () => {
+      answers = [gives(clip('v', { width: 720, height: 1280, orientation: 'portrait' }))]
+      const view = await open()
+      await ready(videos[0])
+
+      expect(style(view)).toContain('--clip-width: 31.6406%')
+      expect(style(view)).toContain('--clip-height: 100%')
+      expect(style(view)).toContain('--clip-left: 34.1797%')
+      expect(style(view)).toContain('--clip-top: 0%')
+    })
+
+    it('fills the layer for a clip of the frame\'s own shape', async () => {
+      answers = [gives(clip('v', { width: 1920, height: 1080 }))]
+      const view = await open()
+      await ready(videos[0])
+
+      expect(style(view)).toContain('--clip-width: 100%')
+      expect(style(view)).toContain('--clip-height: 100%')
+    })
+
+    it('is placed against the box and its bleed', async () => {
+      answers = [gives(clip('v', { width: 1000, height: 1000 }))]
+      const view = await open({ pane: true, stage: { width: 1000, height: 1000, orientation: 'landscape' }, bleed: { top: 0, right: 0, bottom: 0, left: 100 } })
+      await ready(videos[0])
+
+      // The layer is 1100 wide; a square clip in a square box covers it, so it is 110% high and as wide as the layer.
+      expect(style(view)).toContain('--clip-width: 100%')
+      expect(style(view)).toContain('--clip-height: 110%')
+    })
   })
 })

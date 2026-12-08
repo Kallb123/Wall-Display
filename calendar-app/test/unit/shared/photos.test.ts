@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boxQuery, coversBox, photoInfoSchema, photoResponseSchema, photoUrl } from '../../../shared/photos'
+import { boxQuery, coversBox, fillsComposite, photoInfoSchema, photoResponseSchema, photoUrl } from '../../../shared/photos'
 
 const photo = {
   id: 'local:holiday/a.jpg',
@@ -96,5 +96,25 @@ describe('boxQuery', () => {
   it('reads whole numbers, the first if repeated', () => {
     expect(boxQuery('1920', '1080')).toEqual({ width: 1920, height: 1080 })
     expect(boxQuery(['800', '1'], ['600'])).toEqual({ width: 800, height: 600 })
+  })
+})
+
+describe('fillsComposite', () => {
+  it.each([
+    ['a 16:9 photo', 1920, 1080, 'landscape', true],
+    ['a 3:2 photo, 1.185 times as wide for its height', 6000, 4000, 'landscape', false],
+    ['a photo 9% wider than 16:9', 1.09 * 1920, 1080, 'landscape', true],
+    ['a photo 11% wider than 16:9', 1.11 * 1920, 1080, 'landscape', false],
+    ['a photo 9% narrower than 16:9', 0.91 * 1920, 1080, 'landscape', true],
+    ['a 4:3 photo', 4032, 3024, 'landscape', false],
+    ['a 9:16 photo on the portrait stage', 1080, 1920, 'portrait', true],
+    ['a 16:9 photo on the portrait stage', 1920, 1080, 'portrait', false],
+  ] as const)('%s', (_name, width, height, rendition, fills) => {
+    expect(fillsComposite(width, height, rendition)).toBe(fills)
+  })
+
+  it('is for the landscape stage when none is named', () => {
+    expect(fillsComposite(1920, 1080)).toBe(true)
+    expect(fillsComposite(1080, 1920)).toBe(false)
   })
 })

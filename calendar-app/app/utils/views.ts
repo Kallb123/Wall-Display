@@ -133,6 +133,8 @@ export interface ViewProps {
   overlayShowing?: boolean
   /** The photo frame only: whether its slow pan and zoom runs now (the display's `motion`, and the screen is on and not dimmed). Still when left out. */
   motion?: boolean
+  /** The photo frame only: whether a video or an animation may play now: the screen is on and not dimmed to 0. Plays when left out. */
+  mediaPlays?: boolean
   /** The night view only: what it says under the clock. `none` when left out. */
   nightText?: NightText
   /** The night view only: the next alarm the server knows of, or null for none. Not heard yet is the same as none. */

@@ -555,6 +555,52 @@ test.describe('the cameras', () => {
   })
 })
 
+// The screen card when the monitor has switched to something else (a cast, one of
+// its own apps): it says so, with Show the wall beside it.
+test.describe('the monitor on something else', () => {
+  test('looks right, naming the app', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'other', monitor_app: 'Netflix' })
+
+    await expect(page.getByTestId('monitor-state')).toHaveText('The monitor is showing Netflix')
+    await expect(page.getByTestId('screen-card')).toHaveScreenshot('monitor-other.png')
+  })
+
+  test('looks right without an app, in the dark', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await openRemote(page, { view: 'agenda', monitor_input: 'other' })
+
+    await expect(page.getByTestId('monitor-state')).toHaveText('The monitor is showing something else')
+    await expect(page.getByTestId('screen-card')).toHaveScreenshot('monitor-other-dark.png')
+  })
+
+  test('says nothing while the wall is up, and Show the wall is still in More', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'wall' })
+
+    await expect(page.getByTestId('monitor')).toHaveCount(0)
+    await expect(page.getByTestId('show-wall')).toHaveText('Show the wall')
+  })
+
+  test('Show the wall sends the command from the card and from More', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'other' })
+    const commands = await recordCommands(page)
+
+    await page.getByTestId('monitor-show-wall').click()
+    await expect.poll(() => commands).toEqual([{ type: 'show_wall' }])
+
+    await page.getByTestId('show-wall').click()
+    await expect.poll(() => commands).toEqual([{ type: 'show_wall' }, { type: 'show_wall' }])
+  })
+
+  test('has tap targets of at least 44 pixels', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'other' })
+
+    for (const testid of ['monitor-show-wall', 'show-wall']) {
+      const box = (await page.getByTestId(testid).boundingBox())!
+      expect(box.height, testid).toBeGreaterThanOrEqual(44)
+    }
+  })
+})
+
 async function recordCommands(page: Page) {
   const sent: unknown[] = []
   let state = displayStateSchema.parse({})

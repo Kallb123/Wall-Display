@@ -231,6 +231,7 @@ displays:
 #   next_month, prev_month, this_month   change the month shown
 #   next_week, prev_week, this_week      change the week shown
 #   refresh        sync the calendars now
+#   show_wall      switch the monitor back to the Pi's input, after a cast or one of its own apps
 #   ha             the app does nothing; a Home Assistant automation decides
 #   none           nothing at all
 button:

@@ -5,6 +5,11 @@ output, `wlopm` or `wlr-randr`) or `black` (leave the panel alone). This probe t
 the person at the screen what they saw, and recommends the best one. It also reads and writes the monitor's
 brightness over DDC/CI, to say whether the backlog's DDC/CI backlight item is possible.
 
+For casting it also asks two questions of the CEC bus (docs/casting-plan.md section 1.5): does CEC Active Source bring
+the wall back after the monitor switched to one of its own apps or a cast, and does the monitor say on the bus that it
+switched away. The first says whether the agent's `screen.cec.take_input` is worth having, the second whether the agent
+can publish `pi/screen/input`.
+
 Anything that changes the screen is put back in a `finally`, so Ctrl-C does not leave the monitor off.
 """
 
@@ -24,6 +29,8 @@ from .runner import CommandMissing, CommandTimeout, Result
 GROUPS = ("cec", "output", "ddc")
 
 CEC_TIMEOUT = 20
+# How much longer than the watch itself a `timeout ... cec-client -m` may take before it is given up on.
+CEC_WATCH_GRACE = 10
 DDC_TIMEOUT = 20
 WAYLAND_TIMEOUT = 10
 
@@ -38,6 +45,7 @@ BRIGHTNESS_TOLERANCE = 1
 
 INSTALL_HINTS = {
     "cec-client": "cec-utils",
+    "timeout": "coreutils",
     "ddcutil": "ddcutil",
     "wlr-randr": "wlr-randr",
     "wlopm": "wlopm",
@@ -66,6 +74,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--cec-port", metavar="PATH", help="CEC adapter to use, such as /dev/cec1 (default: cec-client's first)"
+    )
+    parser.add_argument(
+        "--watch-seconds",
+        type=float,
+        default=30,
+        metavar="N",
+        help="how long to watch the CEC bus while you switch the monitor to one of its apps or a cast (default: 30)",
     )
     parser.add_argument("--output", metavar="NAME", help="Wayland output to switch (default: the first enabled one)")
     parser.add_argument("--wayland-display", metavar="PATH", help="Wayland socket to use (default: look for it)")
@@ -146,6 +161,75 @@ def parse_cec_power(text: str) -> str | None:
     return _CEC_POWER.get(match.group(1).lower()) if match else None
 
 
+# What the monitor can say on the bus when it switches away from the Pi's input, by CEC opcode.
+CEC_SWITCH_OPCODES = {
+    0x82: "Active Source",
+    0x80: "Routing Change",
+    0x86: "Set Stream Path",
+    0x9D: "Inactive Source",
+}
+
+# One traffic line of `cec-client -m`: `TRAFFIC: [ 1234]\t>> 0f:82:10:00`. `>>` is a frame received from the bus and
+# `<<` one the adapter sent. The frame is the header byte (initiator in the high four bits, destination in the low
+# four), the opcode, and its parameters. Spacing and case are not relied on.
+_CEC_TRAFFIC = re.compile(
+    r"(?P<direction>>>|<<)\s*(?P<frame>[0-9a-f]{2}(?:\s*:\s*[0-9a-f]{2})*)\s*$",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class CecFrame:
+    received: bool
+    initiator: int
+    destination: int
+    opcode: int | None
+    params: tuple[int, ...]
+
+    @property
+    def name(self) -> str:
+        return CEC_SWITCH_OPCODES.get(self.opcode, f"opcode 0x{self.opcode:02X}") if self.opcode is not None else "poll"
+
+
+def parse_cec_traffic(text: str) -> list[CecFrame]:
+    """Reads the frames out of `cec-client -m`'s output, in order. Lines that are not traffic are left out."""
+    frames: list[CecFrame] = []
+    for line in text.splitlines():
+        match = _CEC_TRAFFIC.search(line.strip())
+        if match is None:
+            continue
+        data = [int(part, 16) for part in re.split(r"\s*:\s*", match.group("frame"))]
+        frames.append(
+            CecFrame(
+                received=match.group("direction") == ">>",
+                initiator=data[0] >> 4,
+                destination=data[0] & 0x0F,
+                opcode=data[1] if len(data) > 1 else None,
+                params=tuple(data[2:]),
+            )
+        )
+    return frames
+
+
+def monitor_announcements(frames: list[CecFrame], device: int) -> list[CecFrame]:
+    """The frames the monitor (logical address `device`) sent that say the input changed: Active Source, Routing
+    Change, Set Stream Path or Inactive Source. Only frames received from the bus count, not the adapter's own."""
+    return [
+        frame for frame in frames if frame.received and frame.initiator == device and frame.opcode in CEC_SWITCH_OPCODES
+    ]
+
+
+def describe_announcements(frames: list[CecFrame]) -> str:
+    """`Active Source (0x82) from the monitor, Inactive Source (0x9D) from the monitor`, each kind once."""
+    seen: list[str] = []
+    for frame in frames:
+        assert frame.opcode is not None
+        label = f"{CEC_SWITCH_OPCODES[frame.opcode]} (0x{frame.opcode:02X})"
+        if label not in seen:
+            seen.append(label)
+    return ", ".join(seen)
+
+
 @dataclass
 class DdcDisplay:
     valid: bool
@@ -197,6 +281,9 @@ def parse_brightness(text: str) -> tuple[int, int] | None:
     """The (current, maximum) from `ddcutil getvcp 10`."""
     match = re.search(r"current value\s*=\s*(\d+),\s*max value\s*=\s*(\d+)", text)
     return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+CASTING_CHECKS = ("CEC switch-back from apps and casts", "CEC monitor announces switching away")
 
 
 class ScreenProbe:
@@ -257,7 +344,14 @@ class ScreenProbe:
         return parse_cec_power(self._cec(f"pow {self.args.cec_device}").stdout)
 
     def run_cec(self) -> None:
-        names = ["CEC monitor", "CEC power report", "CEC standby", "CEC wake", "CEC power follows"]
+        names = [
+            "CEC monitor",
+            "CEC power report",
+            "CEC standby",
+            "CEC wake",
+            "CEC power follows",
+            *CASTING_CHECKS,
+        ]
         try:
             listing = self._run(["cec-client", "-l"], CEC_TIMEOUT)
         except ToolError as error:
@@ -276,6 +370,7 @@ class ScreenProbe:
             return
         self._cec_power_report()
         self._cec_off_and_on()
+        self._cec_casting()
 
     def _cec_monitor(self) -> CecDevice | None:
         address = self.args.cec_device
@@ -379,6 +474,93 @@ class ScreenProbe:
                 "CEC power follows",
                 Status.FAIL,
                 f"reported {while_off or 'unknown'} while off and {after_wake or 'unknown'} after waking",
+            )
+
+    def _cec_watch(self) -> list[CecFrame]:
+        """Watches the bus for `--watch-seconds` with `cec-client -m`, which never stops by itself, so `timeout` ends
+        it (exit status 124, which is not a failure here). Returns every frame seen."""
+        seconds = self.args.watch_seconds
+        port = [self.args.cec_port] if self.args.cec_port else []
+        argv = ["timeout", f"{seconds:g}", "cec-client", "-m", "-d", "8", *port]
+        result = self._run(argv, seconds + CEC_WATCH_GRACE)
+        frames = parse_cec_traffic(result.stdout)
+        if result.returncode not in (0, 124) and not frames:
+            raise ToolError(f"cec-client failed: {result.first_error_line()}")
+        return frames
+
+    def _cec_casting(self) -> None:
+        """Casting-plan section 1.5: does Active Source bring the wall back after the monitor switched to one of its
+        own apps or a cast, and did the monitor say so on the bus when it switched?"""
+        switch_back, announces = CASTING_CHECKS
+        if not self.ctx.prompter.interactive:
+            self._skip(list(CASTING_CHECKS), NEEDS_PERSON)
+            return
+        wanted = self.ctx.prompter.yes_no(
+            "Check what happens when the monitor switches to one of its own apps or to a cast? "
+            "You need its remote, or a phone to cast from. [y/n]"
+        )
+        if not wanted:
+            self._skip(list(CASTING_CHECKS), "no answer was given" if wanted is None else "skipped at your request")
+            return
+        address = self.args.cec_device
+        seconds = self.args.watch_seconds
+        try:
+            self.ctx.say(
+                f"Watching the CEC bus for {seconds:g} s. Now open one of the monitor's own apps (YouTube, say) "
+                "or cast to it (Google Cast, AirPlay), and leave it showing."
+            )
+            frames = self._cec_watch()
+            away = self.ctx.prompter.yes_no("Is the monitor showing the app or the cast, not the Pi's picture? [y/n]")
+            if not away:
+                reason = "no answer was given" if away is None else "the monitor did not leave the Pi's picture"
+                self._skip(list(CASTING_CHECKS), reason)
+                return
+            announced = monitor_announcements(frames, address)
+            if announced:
+                self.section.add(announces, Status.PASS, f"seen from the monitor: {describe_announcements(announced)}")
+            else:
+                self.section.add(
+                    announces,
+                    Status.INFO,
+                    f"not seen: the monitor said nothing on the bus ({len(frames)} frames in {seconds:g} s)",
+                )
+            self.ctx.say("Sending Active Source, to make the Pi the active source again.")
+            self._cec("as")
+            self.ctx.sleep(CEC_SETTLE)
+            back = self.ctx.prompter.yes_no("Has the picture come back to the Pi's? [y/n]")
+        except ToolError as error:
+            for name in CASTING_CHECKS:
+                if self._status(name) is None:
+                    self.section.add(name, Status.FAIL, str(error))
+            return
+        if back is None:
+            self.section.add(switch_back, Status.SKIP, "no answer was given")
+        elif back:
+            self.section.add(switch_back, Status.PASS, "Active Source brought the Pi's picture back")
+        else:
+            self.section.add(switch_back, Status.FAIL, "the monitor stayed on the app or the cast after Active Source")
+        self._casting_notes()
+
+    def _casting_notes(self) -> None:
+        """What the two answers mean for the Pi agent."""
+        if self._passed("CEC switch-back from apps and casts"):
+            self.section.notes.append(
+                "Active Source brings the wall back from the monitor's own apps and casts: the agent's "
+                "screen.cec.take_input (on by default) is useful, and so is Show the wall."
+            )
+        elif self._status("CEC switch-back from apps and casts") is Status.FAIL:
+            self.section.notes.append(
+                "Active Source does not bring the wall back on this monitor: set screen.cec.take_input to false, "
+                "and Show the wall has no CEC route here."
+            )
+        if self._passed("CEC monitor announces switching away"):
+            self.section.notes.append(
+                "The monitor announces on the CEC bus that it switched away, so the agent can publish pi/screen/input."
+            )
+        elif self._status("CEC monitor announces switching away") is Status.INFO:
+            self.section.notes.append(
+                "The monitor did not announce switching away on the CEC bus, so the agent can't publish "
+                "pi/screen/input and the app reports the input as unknown."
             )
 
     # HDMI output.

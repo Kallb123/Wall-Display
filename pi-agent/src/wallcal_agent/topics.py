@@ -25,6 +25,9 @@ UPTIME = "pi/uptime"
 # The request to turn the panel on or off (the agent subscribes to it) and what the panel is actually doing.
 SCREEN_SET = "pi/screen/set"
 SCREEN_STATE = "pi/screen/state"
+# The third thing pi/screen/set can say, beside "on" and "off": switch the monitor to the Pi's input and change nothing
+# else (Home Assistant's "Show the wall"). Upper case, exactly, as the contract has it.
+SCREEN_WALL = "WALL"
 # The camera switch: the request to turn the camera on or off (from Home Assistant, and later the app; the agent
 # subscribes to it) and the switch's own state. The state is the switch, the saved choice, not whether the camera is
 # open at this moment: during the camera's `off_hours` the switch stays ON and the input's detail says `off`.
@@ -132,6 +135,12 @@ def parse_screen_payload(text: str) -> bool | None:
     if text == "off":
         return False
     return None
+
+
+def is_screen_wall_payload(text: str) -> bool:
+    """Whether a pi/screen/set payload is the request to show the wall: exactly "WALL". It is not an on or off, so
+    `parse_screen_payload` gives None for it; the agent asks this first."""
+    return text == SCREEN_WALL
 
 
 def parse_camera_payload(text: str) -> bool | None:

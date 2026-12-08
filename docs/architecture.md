@@ -701,7 +701,9 @@ The app holds one state document per display (multiple displays are supported vi
   "schedule": null,
   "overlay": null,
   "preview": null,
-  "layout": null
+  "layout": null,
+  "monitor_input": null,
+  "monitor_app": null
 }
 ```
 
@@ -717,6 +719,8 @@ The app holds one state document per display (multiple displays are supported vi
 - A `layout` that is no longer in the library (deleted, or unknown) is set to `null` the next time the state settles, and if the view was `custom` it becomes `month`, so a deleted layout never leaves the wall blank. Editing a layout needs nothing: the display redraws from `layouts.updated` (§7.6). The same rule catches a `last_calendar_view` or a schedule's `return_view` of `custom` that comes back with a layout that has since gone.
 - `preview` is set while a special day preview runs (`{ "special_day": "christmas", "until": "…" }`, or `{ "scene": "birthday", "until": "…" }` for a scene) and clears itself when it ends (§6.5).
 - `set_presence_camera` (`{ "type": "set_presence_camera", "on": false }`) switches the Pi agent's camera, the one that senses presence, and is not to be confused with `set_camera`, which shows a camera feed on the wall. It changes nothing in the state: the control service announces it on the event bus (`presence_camera.set`) and the MQTT bridge sends `ON` or `OFF` on `…/pi/camera/set`, not retained (§7.3). With no MQTT connection for the display, `POST /api/displays/:id/commands` answers 409 ("MQTT isn't connected, so the camera can't be switched"), and a trigger's one is logged and dropped. What the Pi says back is read from `GET /api/displays/:id/presence` (`shared/presence.ts`): `{ "present": true|false|null, "camera": "on"|"off"|null, "detail": null | { "state", "mode", "reason", "failed", "inputs": [{ "id", "present", "healthy", "blind", "ghosts", … }], "age_seconds" } }`, from what the MQTT bridge has kept in memory of `pi/presence`, `pi/camera/state` and `pi/presence/detail` since the app started (a retained detail is ignored; every field is `null` until the Pi has said it, and with MQTT off). A 404 for a display that isn't in the config, never any secret, and open like every GET.
+- `show_wall` (`{ "type": "show_wall" }`) switches the monitor back to the Pi's input, after a cast to the monitor or one of its own apps ([casting-plan.md](casting-plan.md) §1.1). Like `set_presence_camera` it changes nothing in the state: the control service announces it on the event bus and the MQTT bridge sends `WALL` on `…/pi/screen/set`, not retained, so the retained `on` or `off` stays (§7.3, §8.3). A `set_camera` that puts a camera up sends it too, so the camera is seen. Turning the screen on needs nothing from the app: on the CEC route the agent takes the input itself after every `on`. With no MQTT connection for the display, `POST /api/displays/:id/commands` answers 409. It is also a button action (§7.4), a trigger action, and Home Assistant's Show the wall button.
+- `monitor_input` is what the monitor is showing: `wall` (the Pi's input), `other` (one of its own apps, a cast or another input) or `null` when nothing has said, and `monitor_app` the name of that app where the route reports one, or `null`. They come from `…/pi/screen/input`, which the agent publishes only where the monitor announces on the CEC bus that it switched (H.1), through an internal `monitor_input` command that HTTP, MQTT and triggers can't send. Nothing sets `monitor_app` until PR C.1a, which reads it from the monitor's entity in Home Assistant. The app doesn't switch back on its own: the remote says "The monitor is showing something else" with Show the wall beside it, and HA gets the "Showing the wall" binary sensor on `…/monitor_input/state`. A state stored before the fields existed gets `null`.
 - A display with no stored state starts from `initialDisplayState(display.initial_state)` (`server/control/commands.ts`): the defaults shown above, with the config's optional `initial_state` laid over them. Its keys are `view` (any view but `custom`), `photo_source` (one that is set up) and the two policy switches, `auto_presence` and `auto_brightness`; a starting `view` that is in `RETURN_VIEWS` is also the `last_calendar_view`. The config check refuses a photo view or a photo source with no `photos` block that sets it up. It is read once, when the display first settles with nothing stored. A stored state always wins, so changing `initial_state` later does nothing to a display that has run before. It is how a demo device with its own display starts, for example, with `auto_presence` off.
 - Per-display settings that rarely change, such as `theme` (`light` | `dark`), `style` (`soft` | `classic`), `styles` (a style for single views: `month`, `week`, `week_parts`, `agenda`, `days`, `stars`; `month_style` is the older name for `styles.month`), `month_return_minutes`, `week_hours`, `day_parts`, `weather_on_dates`, `show_locations` (on by default), `burn_in` (on by default), `motion` (`off` by default | `subtle`), `takeover_art` (`behind` by default | `over_in_portrait` | `over`) and `night_text` (`none` | `first_event` | `next_alarm`), are not in this state. They come from config, and the settings page's Displays tab can change them while the app runs, as preferences stored on top of the config (§7.6).
 
@@ -761,6 +765,8 @@ The base is `wallcal/<display_id>/`.
 | `…/overlay/state` | app → | the overlay's text, or empty when there is none, because it expired or was cleared (retained). The icon and the time left are not published. |
 | `…/photo/next` | → app | (any) |
 | `…/refresh` | → app | (any). Forces a calendar re-sync. |
+| `…/show_wall` | → app | (any). Show the wall: switches the monitor back to the Pi's input (§7.1). |
+| `…/monitor_input/state` | app → | `wall` \| `other` \| `unknown` (retained): whether the monitor is showing the wall, from the state's `monitor_input`. |
 | `…/last_sync/state` | app → | ISO 8601 instant (UTC) of the last successful calendar sync, such as `2026-10-28T12:00:00.000Z` (retained). Not published until a calendar has synced. |
 | `…/special_day/state` | app → | today's special day name, or empty (retained) |
 | `…/special_day/attributes` | app → | JSON `{ "person": "Theo" }`, the name of the person today's special day is linked to, or `{ "person": null }` when there is no special day or it is linked to nobody (retained). It is the Special day sensor's `json_attributes_topic`. |
@@ -773,7 +779,8 @@ The base is `wallcal/<display_id>/`.
 | `…/pi/illuminance` | pi → | lux, as a number with at most two decimal places, such as `12.5`. Published when the reading changes meaningfully, and otherwise at least every `report_seconds` (30 by default), so a subscriber is never more than that out of date. Not retained, because a stale reading is worse than none. |
 | `…/pi/cpu_temperature` | pi → | the Pi's CPU temperature in °C, to one decimal place, such as `48.3`. Published every minute (diagnostics interval); not published where it can't be read. |
 | `…/pi/uptime` | pi → | seconds since the Pi booted, a whole number. Published every diagnostics interval. |
-| `…/pi/screen/set` | app → pi | `on` \| `off` (retained): the display's `screen` state, published on every change and every connect. The agent then turns the panel on or off. |
+| `…/pi/screen/set` | app → pi | `on` \| `off` (retained): the display's `screen` state, published on every change and every connect. The agent then turns the panel on or off. Or `WALL`, not retained, for Show the wall: the agent sends CEC Active Source, and ignores a retained `WALL` (§8.3). |
+| `…/pi/screen/input` | pi → | `wall` \| `other` (retained): which input the monitor says on the CEC bus that it is showing. In the contract, and read by the app, but not yet published: only once H.1 finds the M80F announces switching away. |
 | `…/pi/camera/set` | app or HA → pi | `ON` \| `OFF` (not retained): the camera switch, from Home Assistant or the app (the remote's Camera switch, or the `set_presence_camera` command, which a trigger may send too). A retained or empty message is ignored. Off closes the camera device. The agent saves the choice in `/var/lib/wallcal-agent/state.json` and keeps it across restarts. Only with a camera input. |
 | `…/pi/camera/state` | pi → | `ON` \| `OFF` (retained): the switch itself, not the camera's `off_hours`. Published on every connect and every request. |
 | `…/pi/screen/state` | pi → | `on` \| `off` (retained): the actual panel state as far as the back end can tell (see §8.3) |
@@ -804,6 +811,8 @@ The app and the agent publish **MQTT discovery** configs, so HA creates two devi
 | Message | `text` (sets the overlay banner, and empties when the banner expires or is cleared) |
 | Next photo | `button` |
 | Refresh calendars | `button` |
+| Show the wall | `button` (switches the monitor back to the Pi's input) |
+| Showing the wall | `binary_sensor` (unknown until the monitor reports its input) |
 | Last sync | `sensor` (timestamp) |
 | Special day | `sensor` (today's special day name, or empty; a `person` attribute with the linked person's name, or null) |
 
@@ -839,7 +848,7 @@ button:
   long: ha               # ignored by the app; HA automation decides
 ```
 
-A gesture is one of `next_view`, `toggle_photo`, `next_photo`, `toggle_screen`, `next_month`, `prev_month`, `this_month`, `next_week`, `prev_week`, `this_week`, `refresh`, `ha` and `none`. `buttonCommand(action, state)` in `server/control/button.ts` turns each into the command the control service applies (`next_photo` is `photo_next`, `toggle_screen` is `set_screen` to the opposite of the screen now, `ha` and `none` are no command at all), so the button handling only has to look the gesture up and apply what comes back.
+A gesture is one of `next_view`, `toggle_photo`, `next_photo`, `toggle_screen`, `next_month`, `prev_month`, `this_month`, `next_week`, `prev_week`, `this_week`, `refresh`, `show_wall`, `ha` and `none`. `buttonCommand(action, state)` in `server/control/button.ts` turns each into the command the control service applies (`next_photo` is `photo_next`, `toggle_screen` is `set_screen` to the opposite of the screen now, `ha` and `none` are no command at all), so the button handling only has to look the gesture up and apply what comes back.
 
 The app subscribes to `…/pi/button`, looks the gesture up in `button:` and applies what `buttonCommand(...)` returns through `applyCommand()`, so it works with HA down as long as the broker is up. A retained press is ignored, so one is never replayed on a reconnect.
 
@@ -1087,7 +1096,7 @@ The pi agent has all three as back ends, chosen with `screen.backend` in its con
 
 The display page goes black whenever `screen` is `off`, whatever the back end. That *is* the `black` back end, and with `cec` or `output` it covers a monitor that ignores the request or a Pi whose agent is down. `black` is the default until the hardware findings (H.1) show which of the other two the M80F supports.
 
-- **`cec`** runs `cec-client -s -d 1` with `on 0` or `standby 0` (logical address 0, the display, by default). It needs `cec-utils`, the agent user in the `video` group for `/dev/cec*`, and Anynet+ (HDMI-CEC) turned on in the monitor's settings.
+- **`cec`** runs `cec-client -s -d 1` with `on 0` or `standby 0` (logical address 0, the display, by default). It needs `cec-utils`, the agent user in the `video` group for `/dev/cec*`, and Anynet+ (HDMI-CEC) turned on in the monitor's settings. After `on` it also sends `as`, CEC **Active Source**, which tells the monitor to show the Pi, so a monitor that switched to one of its own apps or a cast comes back to the wall whenever the screen comes on (`screen.cec.take_input`, on by default). `WALL` on `…/pi/screen/set` (Show the wall) sends Active Source alone, with no power change. It is skipped while the panel is meant to be off, because Active Source wakes some monitors, and the next `on` takes the input anyway; with the `black` and `output` back ends it does nothing.
 - **`output`** runs `wlopm --on|--off HDMI-A-1` (the default, which keeps the output's mode, so Chromium isn't resized) or `wlr-randr --output HDMI-A-1 --on|--off` against the kiosk's compositor. The agent runs as its own user, so the kiosk launcher grants that user access to the Wayland socket with an ACL.
 
 Real backlight control would need **DDC/CI** (`ddcutil`). Support on Samsung smart monitors is uncertain. If it works, `brightness` can drive the actual backlight. If not, it falls back to the CSS overlay.

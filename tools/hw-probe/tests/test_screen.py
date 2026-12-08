@@ -244,7 +244,7 @@ def test_options() -> None:
 
 def test_cec_happy_path(ctx: Context, runner: FakeRunner, prompter: ScriptedPrompter, clock: FakeClock) -> None:
     cec_happy(runner)
-    prompter.__init__(yes_no=[True], enter=[4.2])
+    prompter.__init__(yes_no=[True, False], enter=[4.2])
     section = run_probe(ctx, "--only", "cec")
     assert statuses(section) == {
         "CEC adapter": Status.PASS,
@@ -253,6 +253,8 @@ def test_cec_happy_path(ctx: Context, runner: FakeRunner, prompter: ScriptedProm
         "CEC standby": Status.PASS,
         "CEC wake": Status.PASS,
         "CEC power follows": Status.PASS,
+        "CEC switch-back from apps and casts": Status.SKIP,
+        "CEC monitor announces switching away": Status.SKIP,
         "Recommended back end": Status.INFO,
     }
     assert check(section, "CEC adapter").detail == "/dev/cec0"
@@ -264,7 +266,7 @@ def test_cec_happy_path(ctx: Context, runner: FakeRunner, prompter: ScriptedProm
     assert section.fact_value("CEC name") == "M80F"
     assert cec_calls(runner) == ["scan\n", "pow 0\n", "standby 0\n", "pow 0\n", "on 0\n", "as\n", "pow 0\n"]
     assert clock.sleeps == [5]
-    assert prompter.questions == ["Did the monitor go to standby? [y/n]"]
+    assert prompter.questions[0] == "Did the monitor go to standby? [y/n]"
     assert prompter.waits == [("Press Enter when the picture is back (waiting up to 60 s)", 60)]
     assert check(section, "Recommended back end").detail.startswith("cec:")
     assert {call.timeout for call in runner.calls} == {20}
@@ -298,7 +300,15 @@ def test_cec_with_no_adapter(ctx: Context, runner: FakeRunner) -> None:
     assert "no CEC adapter found" in check(section, "CEC adapter").detail
     assert "video group" in check(section, "CEC adapter").detail
     skipped = [item.name for item in section.checks if item.status is Status.SKIP]
-    assert skipped == ["CEC monitor", "CEC power report", "CEC standby", "CEC wake", "CEC power follows"]
+    assert skipped == [
+        "CEC monitor",
+        "CEC power report",
+        "CEC standby",
+        "CEC wake",
+        "CEC power follows",
+        "CEC switch-back from apps and casts",
+        "CEC monitor announces switching away",
+    ]
 
 
 def test_cec_timeout_is_a_failure(ctx: Context, runner: FakeRunner) -> None:
@@ -325,7 +335,7 @@ def test_cec_monitor_not_answering(ctx: Context, runner: FakeRunner) -> None:
 
 def test_cec_power_unknown(ctx: Context, runner: FakeRunner, prompter: ScriptedPrompter) -> None:
     cec_happy(runner, (POW_UNKNOWN,))
-    prompter.__init__(yes_no=[True], enter=[2.0])
+    prompter.__init__(yes_no=[True, False], enter=[2.0])
     section = run_probe(ctx, "--only", "cec")
     assert check(section, "CEC power report").status is Status.FAIL
     assert check(section, "CEC power report").detail == "does not report its power state (answered 'unknown')"
@@ -336,7 +346,7 @@ def test_cec_power_unknown(ctx: Context, runner: FakeRunner, prompter: ScriptedP
 
 def test_cec_standby_answered_no(ctx: Context, runner: FakeRunner, prompter: ScriptedPrompter) -> None:
     cec_happy(runner, (POW_ON, POW_ON, POW_ON))
-    prompter.__init__(yes_no=[False], enter=[1.0])
+    prompter.__init__(yes_no=[False, False], enter=[1.0])
     section = run_probe(ctx, "--only", "cec")
     assert check(section, "CEC standby").status is Status.FAIL
     assert "reported: on" in check(section, "CEC standby").detail
@@ -347,7 +357,7 @@ def test_cec_standby_answered_no(ctx: Context, runner: FakeRunner, prompter: Scr
 
 def test_cec_wake_timeout(ctx: Context, runner: FakeRunner, prompter: ScriptedPrompter) -> None:
     cec_happy(runner)
-    prompter.__init__(yes_no=[True], enter=[None])
+    prompter.__init__(yes_no=[True, False], enter=[None])
     section = run_probe(ctx, "--only", "cec", "--wake-timeout", "30")
     assert check(section, "CEC wake").status is Status.FAIL
     assert check(section, "CEC wake").detail == "no picture within 30 s"
@@ -359,7 +369,7 @@ def test_cec_non_interactive_skips_what_needs_a_person(ctx: Context, runner: Fak
     cec_happy(runner)
     ctx.prompter = ScriptedPrompter(interactive=False)
     section = run_probe(ctx, "--only", "cec")
-    for name in ("CEC standby", "CEC wake", "CEC power follows"):
+    for name in ("CEC standby", "CEC wake", "CEC power follows", *screen.CASTING_CHECKS):
         assert check(section, name).status is Status.SKIP
         assert check(section, name).detail == "needs someone watching the screen"
     assert cec_calls(runner) == ["scan\n", "pow 0\n"]  # nothing was switched
@@ -389,11 +399,179 @@ def test_cec_standby_failure_is_not_followed_by_a_blind_wake(ctx: Context, runne
     runner.on(CEC, CEC_SCAN, stdin="scan\n")
     runner.on(CEC, POW_ON, stdin="pow 0\n")
     runner.on(CEC, CommandTimeout("cec-client", 20), stdin="standby 0\n")
-    ctx.prompter = ScriptedPrompter()
+    ctx.prompter = ScriptedPrompter(yes_no=[False])
     section = run_probe(ctx, "--only", "cec")
     assert check(section, "CEC standby").status is Status.FAIL
     assert check(section, "CEC wake").status is Status.SKIP
     assert "on 0\n" not in cec_calls(runner)
+
+
+# Casting: the CEC bus while the monitor is switched away from the Pi.
+
+WATCH = ("timeout", "30", "cec-client", "-m", "-d", "8")
+
+# What `cec-client -m -d 8` prints when the monitor switches to one of its own apps: it announces itself as the active
+# source (0x82, here with its physical address 0.0.0.0), and tells the Pi's address to go inactive.
+TRAFFIC_ACTIVE_SOURCE = """\
+TRAFFIC: [           12345]\t>> 0f:82:00:00
+TRAFFIC: [           12400]\t<< 1f:8b:00:00
+"""
+TRAFFIC_QUIET = "TRAFFIC: [             100]\t>> 0f:87:00:00:f0\n"
+
+
+def cec_casting(runner: FakeRunner, traffic: str, returncode: int = 124) -> None:
+    cec_happy(runner)
+    runner.on(WATCH, result(traffic, returncode=returncode))
+
+
+def run_casting(ctx: Context, *answers: bool | None, standby: bool = True) -> Section:
+    ctx.prompter = ScriptedPrompter(yes_no=[standby, *answers], enter=[2.0])
+    return run_probe(ctx, "--only", "cec")
+
+
+def test_casting_switch_back_and_announcement(ctx: Context, runner: FakeRunner) -> None:
+    cec_casting(runner, TRAFFIC_ACTIVE_SOURCE)
+    section = run_casting(ctx, True, True, True)
+    assert check(section, "CEC switch-back from apps and casts").status is Status.PASS
+    announces = check(section, "CEC monitor announces switching away")
+    assert announces.status is Status.PASS
+    assert announces.detail == "seen from the monitor: Active Source (0x82)"
+    assert cec_calls(runner).count("as\n") == 2  # the wake's, then the one that is being tested
+    assert [call.timeout for call in runner.calls if call.argv == WATCH] == [40]
+    assert any("take_input" in note for note in section.notes)
+    assert any("pi/screen/input" in note and "can publish" in note for note in section.notes)
+
+
+def test_casting_the_monitor_says_nothing(ctx: Context, runner: FakeRunner) -> None:
+    cec_casting(runner, TRAFFIC_QUIET)
+    section = run_casting(ctx, True, True, True)
+    announces = check(section, "CEC monitor announces switching away")
+    assert announces.status is Status.INFO
+    assert announces.detail.startswith("not seen")
+    assert check(section, "CEC switch-back from apps and casts").status is Status.PASS
+    assert not section.failed
+    assert any("can't publish pi/screen/input" in note for note in section.notes)
+
+
+def test_casting_active_source_does_not_bring_the_wall_back(ctx: Context, runner: FakeRunner) -> None:
+    cec_casting(runner, TRAFFIC_ACTIVE_SOURCE)
+    section = run_casting(ctx, True, True, False)
+    assert check(section, "CEC switch-back from apps and casts").status is Status.FAIL
+    assert any("take_input to false" in note for note in section.notes)
+
+
+def test_casting_can_be_declined(ctx: Context, runner: FakeRunner) -> None:
+    cec_happy(runner)
+    section = run_casting(ctx, False)
+    for name in screen.CASTING_CHECKS:
+        assert check(section, name).status is Status.SKIP
+        assert check(section, name).detail == "skipped at your request"
+    assert WATCH not in runner.argvs()
+
+
+def test_casting_when_the_monitor_never_left_the_wall(ctx: Context, runner: FakeRunner) -> None:
+    cec_casting(runner, TRAFFIC_ACTIVE_SOURCE)
+    section = run_casting(ctx, True, False)
+    for name in screen.CASTING_CHECKS:
+        assert check(section, name).status is Status.SKIP
+        assert check(section, name).detail == "the monitor did not leave the Pi's picture"
+    assert cec_calls(runner).count("as\n") == 1  # only the wake's own, none from the casting step
+
+
+def test_casting_watch_failure_is_reported(ctx: Context, runner: FakeRunner) -> None:
+    cec_happy(runner)
+    runner.on(WATCH, result("", "no adapter found", returncode=1))
+    section = run_casting(ctx, True)
+    for name in screen.CASTING_CHECKS:
+        assert check(section, name).status is Status.FAIL
+        assert check(section, name).detail == "cec-client failed: no adapter found"
+
+
+def test_casting_without_timeout_installed(ctx: Context, runner: FakeRunner) -> None:
+    cec_happy(runner)
+    runner.on(WATCH, CommandMissing("timeout"))
+    section = run_casting(ctx, True)
+    assert (
+        check(section, "CEC switch-back from apps and casts").detail
+        == "timeout is not installed (sudo apt install coreutils)"
+    )
+
+
+def test_casting_watch_seconds_and_port_options(ctx: Context, runner: FakeRunner) -> None:
+    port_cec = (*CEC, "/dev/cec1")
+    runner.on(["cec-client", "-l"], CEC_LIST)
+    runner.on(port_cec, CEC_SCAN, stdin="scan\n")
+    runner.on(port_cec, POW_ON, stdin="pow 0\n")
+    for command in ("standby 0\n", "on 0\n", "as\n"):
+        runner.on(port_cec, "", stdin=command)
+    runner.on(("timeout", "5", "cec-client", "-m", "-d", "8", "/dev/cec1"), TRAFFIC_ACTIVE_SOURCE)
+    section = run_casting_with(ctx, "--watch-seconds", "5", "--cec-port", "/dev/cec1")
+    assert check(section, "CEC monitor announces switching away").status is Status.PASS
+
+
+def run_casting_with(ctx: Context, *argv: str) -> Section:
+    ctx.prompter = ScriptedPrompter(yes_no=[True, True, True, True], enter=[2.0])
+    return run_probe(ctx, "--only", "cec", *argv)
+
+
+# Parsing the bus traffic.
+
+
+@pytest.mark.parametrize(
+    ("line", "initiator", "destination", "opcode", "params"),
+    [
+        ("TRAFFIC: [           12345]\t>> 0f:82:10:00", 0, 15, 0x82, (0x10, 0x00)),
+        ("TRAFFIC: [ 1234]\t>> 0F:80:00:00:10:00", 0, 15, 0x80, (0x00, 0x00, 0x10, 0x00)),
+        ("  traffic: [1]  >>  0f : 86 : 10 : 00  ", 0, 15, 0x86, (0x10, 0x00)),
+        (">> 0f:9d:10:00\r", 0, 15, 0x9D, (0x10, 0x00)),
+        ("TRAFFIC: [ 5]\t>> 4f:82:20:00", 4, 15, 0x82, (0x20, 0x00)),
+        ("TRAFFIC: [ 5]\t>> 01:90:00", 0, 1, 0x90, (0x00,)),
+    ],
+)
+def test_parse_cec_traffic_received(
+    line: str, initiator: int, destination: int, opcode: int, params: tuple[int, ...]
+) -> None:
+    (frame,) = screen.parse_cec_traffic(line)
+    assert (frame.received, frame.initiator, frame.destination, frame.opcode, frame.params) == (
+        True,
+        initiator,
+        destination,
+        opcode,
+        params,
+    )
+
+
+def test_parse_cec_traffic_sent_polls_and_noise() -> None:
+    text = (
+        "opening a connection to the CEC adapter...\n"
+        "DEBUG:   [ 100]\t something else >> not a frame\n"
+        "TRAFFIC: [ 200]\t<< 1f:82:10:00\n"
+        "TRAFFIC: [ 300]\t>> 00\n"
+        "TRAFFIC: [ 400]\t>> 0f:9d\n"
+    )
+    frames = screen.parse_cec_traffic(text)
+    assert [(f.received, f.initiator, f.opcode) for f in frames] == [(False, 1, 0x82), (True, 0, None), (True, 0, 0x9D)]
+    assert frames[1].name == "poll"
+    assert frames[2].name == "Inactive Source"
+
+
+def test_monitor_announcements_keep_only_the_monitors_switches() -> None:
+    frames = screen.parse_cec_traffic(
+        "\n".join(
+            [
+                "TRAFFIC: [1]\t>> 0f:82:00:00",  # the monitor: Active Source
+                "TRAFFIC: [2]\t<< 1f:82:10:00",  # the Pi's own
+                "TRAFFIC: [3]\t>> 4f:82:20:00",  # another device
+                "TRAFFIC: [4]\t>> 0f:87:00:00:f0",  # the monitor, but not a switch
+                "TRAFFIC: [5]\t>> 0f:9d:10:00",  # the monitor: Inactive Source
+                "TRAFFIC: [6]\t>> 0f:82:00:00",
+            ]
+        )
+    )
+    announced = screen.monitor_announcements(frames, 0)
+    assert [f.opcode for f in announced] == [0x82, 0x9D, 0x82]
+    assert screen.describe_announcements(announced) == "Active Source (0x82), Inactive Source (0x9D)"
+    assert screen.monitor_announcements(frames, 4) == [frames[2]]
 
 
 # HDMI output.
@@ -796,7 +974,7 @@ def test_all_parts_run_in_order_and_recommend_cec(ctx: Context, runner: FakeRunn
     cec_happy(runner)
     output_happy(runner)
     ddc_happy(runner)
-    prompter.__init__(yes_no=[True, True, True, True], enter=[4.2, 3.0])
+    prompter.__init__(yes_no=[True, False, True, True, True], enter=[4.2, 3.0])
     section = run_probe(ctx)
     names = [item.name for item in section.checks]
     assert names == [
@@ -806,6 +984,8 @@ def test_all_parts_run_in_order_and_recommend_cec(ctx: Context, runner: FakeRunn
         "CEC standby",
         "CEC wake",
         "CEC power follows",
+        "CEC switch-back from apps and casts",
+        "CEC monitor announces switching away",
         "Wayland session",
         "HDMI outputs",
         "Output off",
@@ -825,7 +1005,7 @@ def test_recommends_output_when_cec_does_not_work(ctx: Context, runner: FakeRunn
     cec_happy(runner, (POW_ON, POW_ON, POW_ON))
     output_happy(runner)
     # CEC standby: no, then the output steps: gone, sleeps; the CEC wake and output wake presses come in order.
-    prompter.__init__(yes_no=[False, True, True], enter=[1.0, 2.0])
+    prompter.__init__(yes_no=[False, False, True, True], enter=[1.0, 2.0])
     section = run_probe(ctx, "--skip", "ddc")
     assert check(section, "CEC standby").status is Status.FAIL
     assert check(section, "Recommended back end").detail.startswith("output:")

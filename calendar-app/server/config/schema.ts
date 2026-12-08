@@ -403,6 +403,7 @@ export const BUTTON_ACTIONS = [
   'prev_week',
   'this_week',
   'refresh',
+  'show_wall',
   'ha', // the app ignores the gesture; Home Assistant decides
   'none',
 ] as const

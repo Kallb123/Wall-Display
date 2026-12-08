@@ -44,7 +44,7 @@ export interface DisplayControl {
   getState: (displayId: string) => DisplayState
   /** Whether the display has a built-in schedule with this id. False for an unknown display. */
   hasSchedule: (displayId: string, scheduleId: string) => boolean
-  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` the display has no schedule for, `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`. */
+  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` the display has no schedule for, `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`, and a `show_wall` the same as `wall.show` (also for a `set_camera` that puts a camera up). */
   applyCommand: (displayId: string, command: ControlCommand) => DisplayState
   /** The display's current `week_start`, as the settings page last set it. Throws `UnknownDisplayError`. */
   weekStartOf: (displayId: string) => 'monday' | 'sunday'
@@ -190,6 +190,10 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       if (command.type === 'photo_next') bus.emit('photo.next', { displayId })
       // The switch belongs to the Pi agent: the state is unchanged, and the MQTT bridge sends it on.
       if (command.type === 'set_presence_camera') bus.emit('presence_camera.set', { displayId, on: command.on })
+      // The monitor's input is the Pi agent's to switch: the state is unchanged, and the MQTT bridge sends it on.
+      // A camera going up asks for it too, so the camera shows even when the monitor was on one of its own apps.
+      // Nothing is sent for the screen coming on: on the CEC route the agent takes the input itself after every `on` (its `screen.cec.take_input`), so the app has nothing to add. The Home Assistant route (PR C.1a) will do its own.
+      if (command.type === 'show_wall' || (command.type === 'set_camera' && command.camera !== null)) bus.emit('wall.show', { displayId })
       if (command.type === 'refresh') {
         refresh().catch((error: unknown) => {
           log.error(`[control] ${displayId}: refreshing the calendars failed: ${error instanceof Error ? error.message : String(error)}`)

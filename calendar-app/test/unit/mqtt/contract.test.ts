@@ -10,6 +10,8 @@ import {
   BUTTON_GESTURES,
   COMMAND_TOPICS,
   LAST_SYNC_TOPIC,
+  MONITOR_INPUT_TOPIC,
+  monitorInputPayload,
   lastSyncPayload,
   LAYOUT_SET_TOPIC,
   LAYOUT_STATE_TOPIC,
@@ -24,6 +26,7 @@ import {
   parsePresenceDetailPayload,
   parsePresencePayload,
   parseSchedulePayload,
+  parseScreenInputPayload,
   parseScheduleTopic,
   PI_BUTTON_TOPIC,
   PI_CAMERA_SET_TOPIC,
@@ -32,7 +35,9 @@ import {
   cameraSetPayload,
   PI_ILLUMINANCE_TOPIC,
   PI_PRESENCE_TOPIC,
+  PI_SCREEN_INPUT_TOPIC,
   PI_SCREEN_TOPIC,
+  PI_SCREEN_WALL_PAYLOAD,
   piScreenPayload,
   SCHEDULE_SET_TEMPLATE,
   SCHEDULE_STATE_TEMPLATE,
@@ -130,7 +135,7 @@ describe('the contract file', () => {
 
   it('gives invalid examples to every topic that has a closed set of payloads', () => {
     // special_day/state is a free name, and photo/next and refresh take anything.
-    const open = ['special_day/state', 'photo/next', 'refresh']
+    const open = ['special_day/state', 'photo/next', 'refresh', 'show_wall']
 
     for (const [name, topic] of entries) {
       if (!open.includes(name)) expect(topic.invalid_examples.length, name).toBeGreaterThan(0)
@@ -150,8 +155,8 @@ describe('the topics', () => {
     expect(namesWhere(topic => topic.direction === 'to_app')).toEqual(sorted([...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TEMPLATE]))
   })
 
-  it('has the app\'s state, layout, availability, last sync and special day topics (and its attributes) going out of the app, and only those', () => {
-    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
+  it('has the app\'s state, layout, availability, last sync, monitor input and special day topics (and its attributes) going out of the app, and only those', () => {
+    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
 
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
@@ -174,7 +179,7 @@ describe('the topics', () => {
   })
 
   it('retains state, layout, availability, last sync and special day, and does not retain commands', () => {
-    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
+    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
     for (const name of [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TEMPLATE]) expect(contract.topics[name]!.retained, name).toBe(false)
   })
 })
@@ -226,6 +231,7 @@ describe('command payloads', () => {
     ],
     'photo/next': ['', 'anything'],
     'refresh': ['', 'anything'],
+    'show_wall': ['', 'anything'],
   }
 
   it.each(Object.keys(extra))('%s: the app and the contract agree on every other payload', (name) => {
@@ -478,6 +484,38 @@ describe('the pi agent\'s screen request', () => {
 
     expect(payload).toBe(screen)
     expect(contractAccepts(PI_SCREEN_TOPIC, payload)).toBe(true)
+  })
+})
+
+describe('the monitor\'s input', () => {
+  const report = contract.topics[MONITOR_INPUT_TOPIC]!
+  const reported = contract.topics[PI_SCREEN_INPUT_TOPIC]!
+
+  it('is reported by the app, and by the pi agent, both retained', () => {
+    expect(report.direction).toBe('from_app')
+    expect(report.retained).toBe(true)
+    expect(reported.direction).toBe('from_pi')
+    expect(reported.retained).toBe(true)
+  })
+
+  it.each([
+    ['wall', 'wall'],
+    ['other', 'other'],
+    [null, 'unknown'],
+  ] as const)('monitor_input/state says %s as %s, which passes the topic\'s schema', (monitorInput, payload) => {
+    expect(monitorInputPayload({ monitor_input: monitorInput })).toBe(payload)
+    expect(contractAccepts(MONITOR_INPUT_TOPIC, payload)).toBe(true)
+  })
+
+  it('reads every pi/screen/input example and no invalid example', () => {
+    for (const payload of reported.examples) expect(parseScreenInputPayload(payload), `example ${JSON.stringify(payload)}`).not.toBeNull()
+    for (const payload of reported.invalid_examples) expect(parseScreenInputPayload(payload), `invalid example ${JSON.stringify(payload)}`).toBeNull()
+  })
+
+  it('has WALL on pi/screen/set alongside on and off, and not retained when it is sent', () => {
+    expect(contractAccepts(PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD)).toBe(true)
+    expect(contractAccepts(PI_SCREEN_TOPIC, 'wall')).toBe(false)
+    expect(PI_SCREEN_WALL_PAYLOAD).toBe('WALL')
   })
 })
 

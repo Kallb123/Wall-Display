@@ -41,3 +41,35 @@ For each, on each Pi and release: does it work in the container as it does under
 
 - [ ] `lgpio` from PyPI (what the image uses) against `python3-lgpio` from Raspberry Pi OS: do the button and the OUT pin behave the same on a Pi 4 and a Pi 5? If the PyPI build falls short, the image adds the Raspberry Pi apt repository instead.
 - [ ] Docker's memory overhead: the Pi's free memory with the agent in Docker and under systemd, and Chromium's frame times, against the numbers from the kiosk probes (H.1).
+
+## H.1: the monitor (`hw-probe screen`)
+
+[`hw-probe screen`](../tools/hw-probe/README.md#screen-probe) runs on a Pi with the Samsung M80F connected, and its report is the source for the first table. The CEC rows for casting ([casting plan](casting-plan.md) section 1.5) answer two questions: does the Pi's CEC Active Source bring the wall back after the monitor switched to one of its own apps or a cast, and does the monitor say on the CEC bus that it switched away. The first decides whether the agent's `screen.cec.take_input` (on by default) is useful. The second decides whether the agent can publish `pi/screen/input`, which the contract has but the agent does not send yet.
+
+| | M80F |
+|---|---|
+| Does `cec` standby and wake work (`CEC standby`, `CEC wake`)? | not yet measured |
+| Does the power state the monitor reports follow what it did (`CEC power follows`)? | not yet measured |
+| Does Active Source bring the wall back from the monitor's own apps (`CEC switch-back from apps and casts`)? | not yet measured |
+| Does Active Source bring the wall back from a Google Cast (YouTube, Chrome, Google Photos)? | not yet measured |
+| Does Active Source bring the wall back from an AirPlay cast? | not yet measured |
+| Does the monitor announce that it switched away from the Pi (`CEC monitor announces switching away`): which opcode (Active Source 0x82, Routing Change 0x80, Set Stream Path 0x86 or Inactive Source 0x9D), or not seen? | not yet measured |
+| Does the `output` back end put the monitor into standby, and how long does the picture take to come back? | not yet measured |
+| Does DDC/CI brightness work? | not yet measured |
+
+The probe asks about one app or cast at a time, so run it once for each of the three switch-back rows and note the answer here.
+
+### Home Assistant, by hand
+
+`hw-probe` has no Home Assistant, so these are checked by hand, with the M80F on the network. They choose the README's recommended setup and the defaults of C.1a.
+
+- [ ] The built-in Samsung Smart TV integration finds the M80F.
+- [ ] It switches the M80F to HDMI from YouTube.
+- [ ] It turns the M80F off.
+- [ ] Its `source` changes when someone else switches the input (with the remote, or by opening an app).
+- [ ] The M80F appears in SmartThings.
+- [ ] The SmartThings integration reports the input.
+- [ ] The SmartThings integration turns the M80F on from standby.
+- [ ] The M80F's network menu has Wake-on-LAN (or "Power on with mobile").
+- [ ] Wake-on-LAN (or "Power on with mobile") turns the M80F on from standby over Ethernet.
+- [ ] Wake-on-LAN (or "Power on with mobile") turns the M80F on from standby over Wi-Fi.

@@ -68,7 +68,9 @@ Sit where you can see the monitor. The probe sends a command, then asks what hap
 
 It has three parts:
 
-- **CEC**: finds the CEC adapter (`cec-client -l`) and scans the bus for the monitor. It asks for its power state, sends `standby`, then `on` and `as` (which makes the Pi the active source so the monitor switches back to its input). It also checks whether the power state the monitor reports follows what it really did.
+- **CEC**: finds the CEC adapter (`cec-client -l`) and scans the bus for the monitor. It asks for its power state, sends `standby`, then `on` and `as` (which makes the Pi the active source so the monitor switches back to its input). It also checks whether the power state the monitor reports follows what it really did. Then it offers the casting checks (you can answer `n` to skip them), which answer two questions for the Pi agent. You need the monitor's remote, or a phone to cast from.
+  - It watches the CEC bus for `--watch-seconds` (`cec-client -m`, stopped by `timeout`) while you switch the monitor to one of its own apps, or cast to it (YouTube, Google Cast, AirPlay), and leave it showing. It records whether the monitor announced the switch: Active Source (0x82), Routing Change (0x80), Set Stream Path (0x86) or Inactive Source (0x9D), sent from the monitor's address. If it did, the Pi agent can publish `pi/screen/input`. If it said nothing (`not seen`), it can't.
+  - Then it sends `as` and asks whether the Pi's picture came back. If it did, the agent's `screen.cec.take_input` is useful: after every `on`, and for Show the wall, the monitor comes back to the wall. If not, set `screen.cec.take_input: false`.
 - **HDMI output**: switches the Pi's HDMI output off in the compositor (`wlopm`, or `wlr-randr`). It waits `--off-seconds` and asks whether the monitor went into standby by itself rather than just showing "no signal". Then it switches the output back on and times the picture's return. This part needs a Wayland compositor running as your user. On a kiosk Pi, SSH in as the kiosk user while the kiosk is up.
 - **DDC/CI**: finds the monitor with `ddcutil detect`, reads the brightness (VCP code 0x10), moves it by 30, reads it back, asks whether the picture changed, then restores it.
 
@@ -83,6 +85,7 @@ Without a person at the screen (`--no-prompt`, or input that isn't a terminal) t
 | `--wayland-display PATH` | The compositor's socket, such as `/run/user/1000/wayland-0`. Default: `$WAYLAND_DISPLAY`, then the first socket in `/run/user/<your uid>`. |
 | `--off-seconds N` | How long the output stays off before the standby question. Default 15. |
 | `--wake-timeout N` | How long to wait for the picture to come back. Default 60. |
+| `--watch-seconds N` | How long to watch the CEC bus while you switch the monitor to an app or a cast. Default 30. |
 
 The last line, `Recommended back end`, is the Pi agent's `screen.backend` to use (see [pi-agent/README.md](../../pi-agent/README.md)):
 

@@ -45,9 +45,10 @@ The app sends it by whichever route the display has: through Home Assistant if t
 
 With the `cec` screen back end (if H.1 finds the M80F supports CEC):
 
-- `screen.cec_take_input` (on by default with `cec`) sends CEC **Active Source** after `on`.
+- `screen.cec.take_input` (on by default with `cec`) sends CEC **Active Source** after `on`.
 - The `WALL` payload on `pi/screen/set` sends only Active Source, without the power change.
-- **Knowing the wall is hidden.** When a CEC TV switches to one of its own apps, it should announce that on the bus (`Active Source` from the TV itself, or `Routing Change`). H.1 checks whether the M80F does. If it does, the agent publishes `pi/screen/input` (`wall` or `other`, retained).
+- **Knowing the wall is hidden.** When a CEC TV switches to one of its own apps, it should announce that on the bus (`Active Source` from the TV itself, or `Routing Change`). H.1 checks whether the M80F does. If it does, the agent publishes `pi/screen/input` (`wall` or `other`, retained). The topic is in the contract and the app reads it since C.1, but the agent only publishes it once H.1 has found that the M80F does.
+- While the panel is meant to be off, `WALL` is skipped, because Active Source wakes some monitors; the next `on` takes the input anyway. With the `black` and `output` back ends it does nothing.
 
 ### 1.3 The Home Assistant route (C.1a)
 
@@ -324,7 +325,7 @@ Open questions:
 
 | PR | Title | Size | Contents |
 |---|---|---|---|
-| C.1 | Show the wall, and the CEC route | S | The `show_wall` command, sent with every screen on, with W.1's shares and with `set_camera`, by the display's route. **Show the wall** in HA, on the remote and as a button action. The agent's `screen.cec_take_input` (Active Source after `on`) and the `WALL` payload, in the contract. If H.1 finds the M80F announces switching away: `pi/screen/input`. The `monitor_input` state, the "Showing the wall" HA sensor and the remote's line. H.1 gains the CEC checks and the manual Home Assistant list (§1.5). The README's casting section. |
+| C.1 | Show the wall, and the CEC route | S | The `show_wall` command, sent with every screen on, with W.1's shares and with `set_camera`, by the display's route. **Show the wall** in HA, on the remote and as a button action. The agent's `screen.cec.take_input` (Active Source after `on`) and the `WALL` payload, in the contract. If H.1 finds the M80F announces switching away: `pi/screen/input`. The `monitor_input` state, the "Showing the wall" HA sensor and the remote's line. H.1 gains the CEC checks and the manual Home Assistant list (§1.5). The README's casting section. |
 | C.1a | The monitor through Home Assistant | M | The display's `monitor` block (`entity_id`, `wall_source`, `power`, `track_input`) and its settings. Show the wall by `media_player.select_source`; screen power by `turn_on` and `turn_off`, reading the state first and selecting the Pi's input once on; watching the entity's `source` and `app_name` for `monitor_input`. `doctor` and the settings page warn when both `cec` and `monitor.power` are on. Vitest against a fake Home Assistant (the timers' and weather's test pattern), e2e for the settings routes. The README's setup for each of the three integrations, as H.1 found them. |
 | H.6 | AirPlay probe | S | On a Pi 4 and a Pi 5 running the kiosk: Debian's `uxplay` installed natively and from the C.3 image, mirroring from an iPhone and an iPad at 1080p and 1440p, the YouTube app with `-hls`, Photos, Music and Safari. Records latency, dropped frames, CPU and memory with Chromium behind, the window's app id and whether `labwc` puts it on top, audio through PipeWire to the M80F's speakers, and the decoder's device minors. The findings go in `docs/hardware-findings.md` and choose C.3's defaults and whether the fallback (§4) is needed. |
 | C.2 | Sound and the cast window in the kiosk | S | `setup.sh --audio [--audio-device NAME]`: PipeWire, `pipewire-pulse` and WirePlumber for the kiosk user, HDMI as the default output, the volume cap, and capture devices turned off. The `labwc` window rule for UxPlay. The launcher's ACL generalised to `WALLCAL_KIOSK_SHARE_UIDS`, with each uid getting only its sockets. `kiosk/test` covers the options, the ACLs and the rule. |
@@ -345,5 +346,5 @@ Open questions:
 - [architecture.md](architecture.md): §8.3 (CEC Active Source, Show the wall and the Home Assistant route), §7.1 (`show_wall` and `monitor_input`), §7.3 (`pi/screen/input`), §7.4 (the Showing the wall sensor), and with the AirPlay PRs §2 (the receivers on the Pi), §7.3 (the `pi/cast/*` topics), §7.7 (the cast policy) and §8.1.
 - [home-assistant.md](home-assistant.md): adding the M80F with each Samsung integration, the `monitor` block, Show the wall and the Showing the wall sensor, and, with the AirPlay PRs, the casting entities and an example automation.
 - [kiosk/README.md](../kiosk/README.md): `--audio`, the window rule and the uid list.
-- [pi-agent/README.md](../pi-agent/README.md): the `cast` volume, the topics and `cec_take_input`.
+- [pi-agent/README.md](../pi-agent/README.md): the `cast` volume, the topics and `screen.cec.take_input`.
 - The root [README.md](../README.md): "Casting to the wall": cast to the M80F, Show the wall, and, if the AirPlay profiles are built, which receiver to pick and the firewall ports.

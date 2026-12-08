@@ -18,8 +18,10 @@ import { OVERLAY_DURATIONS, OVERLAY_ICON_CHOICES } from '~/utils/overlay'
 
 // `$fetch` is an auto-import that is fixed when the page is loaded, so it is
 // replaced the way Nuxt means imports to be.
-const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }))
+const { fetchMock, navigateMock } = vi.hoisted(() => ({ fetchMock: vi.fn(), navigateMock: vi.fn() }))
 mockNuxtImport('$fetch', () => fetchMock)
+// Switching display is a full page load, which a test only needs to see asked for.
+mockNuxtImport('navigateTo', () => navigateMock)
 
 const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] }
 const NOW = new Date('2026-10-28T09:41:00Z')
@@ -60,6 +62,8 @@ let lockedOut = false
 let photoSources: PhotoSource[] = []
 // The cameras in the pretend server's config.
 let cameras: DisplaySettings['cameras'] = []
+// The other displays the pretend server has besides the hallway.
+let otherDisplays: { id: string, name: string }[] = []
 const CAMERAS = { 'front-door': 'Front door', 'garden': 'Garden' } as Record<string, string>
 // The photo history the pretend server answers with, newest first, and how often it was asked.
 let history: PhotoHistoryEntry[] = []
@@ -105,7 +109,7 @@ interface Options { method?: string, body?: unknown, headers?: Record<string, st
 /** The server: it answers each request as the real routes do (architecture §7.5). */
 async function server(url: string, options: Options = {}) {
   const sentPin = options.headers?.[PIN_HEADER] ?? null
-  if (url === '/api/displays') return [{ ...settings, photo_sources: photoSources, cameras }]
+  if (url === '/api/displays') return [{ ...settings, photo_sources: photoSources, cameras }, ...otherDisplays.map(other => ({ ...settings, ...other }))]
   if (url === '/api/remote') return { pin_required: pin !== null }
   if (url === '/api/remote/pin') {
     pinChecks.push(sentPin)
@@ -163,6 +167,8 @@ describe('the remote page', () => {
     lockedOut = false
     photoSources = []
     cameras = []
+    otherDisplays = []
+    navigateMock.mockReset()
     history = []
     historyReads = 0
     starChart = NO_STARS
@@ -181,6 +187,61 @@ describe('the remote page', () => {
     expect(wrapper.find('[data-testid="display-name"]').text()).toBe('Hallway')
     expect(wrapper.find('[data-testid="connection-pill"]').text()).toBe('Connected')
     expect(FakeSocket.all.at(-1)!.url).toContain('/_ws?display=hallway&role=remote')
+  })
+
+  describe('the display switcher', () => {
+    it('is only a heading with one display', async () => {
+      const { wrapper } = await mountRemote()
+
+      expect(wrapper.find('[data-testid="display-switcher"]').exists()).toBe(false)
+      expect(wrapper.find('h1[data-testid="display-name"]').text()).toBe('Hallway')
+    })
+
+    it('is a button on the name with two or three displays, and lists them with this one marked', async () => {
+      otherDisplays = [{ id: 'kitchen', name: 'Kitchen' }, { id: 'porch', name: 'Porch' }]
+      const { wrapper } = await mountRemote()
+
+      const button = wrapper.find('[data-testid="display-switcher"]')
+      expect(button.attributes('aria-label')).toBe('Switch display')
+      expect(button.find('[data-testid="display-name"]').text()).toBe('Hallway')
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+
+      await button.trigger('click')
+
+      const choices = wrapper.findAll('[data-testid^="display-choice-"]')
+      expect(choices.map(choice => choice.text())).toEqual(['Hallway', 'Kitchen', 'Porch'])
+      expect(choices.map(choice => choice.attributes('aria-current'))).toEqual(['true', undefined, undefined])
+    })
+
+    it('goes to the display that is picked', async () => {
+      otherDisplays = [{ id: 'kitchen', name: 'Kitchen' }]
+      const { wrapper } = await mountRemote()
+
+      await wrapper.find('[data-testid="display-switcher"]').trigger('click')
+      await wrapper.find('[data-testid="display-choice-kitchen"]').trigger('click')
+
+      expect(navigateMock).toHaveBeenCalledWith('/remote?id=kitchen', { external: true })
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+    })
+
+    it('only closes for the display it is already on, and for Escape and the close button', async () => {
+      otherDisplays = [{ id: 'kitchen', name: 'Kitchen' }]
+      const { wrapper } = await mountRemote()
+      const open = async () => wrapper.find('[data-testid="display-switcher"]').trigger('click')
+
+      await open()
+      await wrapper.find('[data-testid="display-choice-hallway"]').trigger('click')
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+
+      await open()
+      await wrapper.find('[role="dialog"]').trigger('keydown', { key: 'Escape' })
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+
+      await open()
+      await wrapper.find('[data-testid="display-close"]').trigger('click')
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+      expect(navigateMock).not.toHaveBeenCalled()
+    })
   })
 
   it('says Reconnecting until the socket opens, and Connecting before it has a state', async () => {

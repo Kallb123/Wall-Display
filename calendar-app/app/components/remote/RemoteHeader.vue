@@ -1,19 +1,57 @@
 <script setup lang="ts">
 // The top of the remote: the display's name and how well the page is connected to it.
 
-defineProps<{
+import { ChevronDown } from 'lucide-vue-next'
+
+const props = defineProps<{
   name: string
   connection: 'connected' | 'reconnecting' | 'offline'
+  /** Every display the server has, and the one this remote is for. With more than one, the name is a switcher. */
+  displays?: { id: string, name: string }[]
+  currentId?: string | null
 }>()
+
+const emit = defineEmits<{
+  switch: [id: string]
+}>()
+
+const switchable = computed(() => (props.displays?.length ?? 0) > 1 && !!props.currentId)
+const choosing = ref(false)
+const trigger = useTemplateRef<HTMLButtonElement>('trigger')
+
+function close() {
+  choosing.value = false
+  void nextTick(() => trigger.value?.focus())
+}
+
+function pick(id: string) {
+  choosing.value = false
+  emit('switch', id)
+}
 
 const CONNECTION_LABELS = { connected: 'Connected', reconnecting: 'Reconnecting', offline: 'Offline' } as const
 </script>
 
 <template>
   <header class="header">
-    <h1 class="name" data-testid="display-name">
+    <h1 v-if="!switchable" class="name" data-testid="display-name">
       {{ name }}
     </h1>
+    <h1 v-else class="name">
+      <button
+        ref="trigger"
+        type="button"
+        class="switcher"
+        aria-label="Switch display"
+        aria-haspopup="dialog"
+        data-testid="display-switcher"
+        @click="choosing = true"
+      >
+        <span data-testid="display-name">{{ name }}</span>
+        <AppIcon class="chevron" :icon="ChevronDown" :size="28" />
+      </button>
+    </h1>
+    <RemoteDisplaySheet v-if="choosing && displays && currentId" :displays="displays" :current-id="currentId" @pick="pick" @close="close" />
     <p class="pill" :data-state="connection" data-testid="connection-pill">
       <span class="dot" />
       {{ CONNECTION_LABELS[connection] }}
@@ -40,6 +78,22 @@ const CONNECTION_LABELS = { connected: 'Connected', reconnecting: 'Reconnecting'
   font-size: 40px;
   font-weight: 400;
   line-height: 1.05;
+}
+
+.switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.chevron {
+  flex: none;
+  color: var(--muted);
 }
 
 .pill {

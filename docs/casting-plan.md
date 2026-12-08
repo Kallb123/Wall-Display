@@ -6,7 +6,7 @@ Can you cast to the wall from a phone, like a TV, and can the Pi behind it be th
 
 | You want to… | From | Use | Plan |
 |---|---|---|---|
-| Cast a YouTube video, or photos and videos from Google Photos or Immich | Android (and the same apps on an iPhone) | **The M80F's own Google Cast.** The monitor is a Google Cast target already: Samsung added Cast to its Tizen sets in 2026, and it appears in Immich's cast menu. | §1. **PR C.1** brings the wall back afterwards. |
+| Cast a YouTube video, or photos and videos from Google Photos or Immich | Android (and the same apps on an iPhone) | **The M80F's own Google Cast.** The monitor is a Google Cast target already: Samsung added Cast to its Tizen sets in 2026, and it appears in Immich's cast menu. | §1. **PRs C.1 and C.1a** bring the wall back afterwards, over HDMI-CEC or through Home Assistant. |
 | Put a photo from your phone on the wall itself, with the wall's clock and the calendar coming back by itself | Any phone | **Share to the wall**: the phone's share sheet, or the remote's Share a photo button | [share-to-wall-plan.md](share-to-wall-plan.md), PRs W.1 to W.3 |
 | Mirror an iPhone's screen, or AirPlay video and music | iPhone, iPad, Mac | **The M80F's own AirPlay 2**, or optionally **AirPlay receivers on the Pi**, which keep the cast inside the wall | §1, and §3 to §8 (PRs C.2 to C.6, optional) |
 
@@ -17,22 +17,78 @@ Can the Pi itself be a target?
 | **Google Cast** | **No** | Senders only cast to a receiver holding a certificate Google issues to the hardware maker. No open-source receiver has one (§2). The M80F has one, which is why it is the Cast target. |
 | **AirPlay** | **Yes**, in Docker | [UxPlay](https://github.com/FDH2/UxPlay) for the screen, and optionally [Shairport Sync](https://github.com/mikebrady/shairport-sync) as an AirPlay 2 speaker, as two profiles of the Pi's Compose project ([pi-docker-plan.md](pi-docker-plan.md)). Android phones don't speak AirPlay (only a few third-party apps send files to it), so this is for iPhones, and optional, since the M80F does AirPlay 2 too. |
 
-This plan adds the **Casting track** (PR C.1, then the optional PRs C.2 to C.6) and one probe (H.6) to the [implementation plan](implementation-plan.md#casting-track).
+This plan adds the **Casting track** (PRs C.1 and C.1a, then the optional PRs C.2 to C.6) and one probe (H.6) to the [implementation plan](implementation-plan.md#casting-track).
 
 ---
 
-## 1. The M80F is the cast target; the wall takes the screen back (PR C.1)
+## 1. The M80F is the cast target; the wall takes the screen back (PRs C.1 and C.1a)
 
 The M80F is a Samsung smart monitor running Tizen. It is a **Google Cast** target (Samsung's 2026 update, which already shows the monitor in Immich's cast menu), an **AirPlay 2** target, and a Smart View and Tap View target for Samsung phones. A cast to any of these plays in the monitor's own apps, at its native 4K and with protected content such as films, and costs the Pi nothing. So for YouTube, Google Photos and Immich, it is the right target, and there is nothing to build on the receiving side.
 
-The catch is that the monitor **switches away from the Pi's HDMI input** to do it, and nothing switches it back. The wall stays hidden until someone finds the monitor's remote. PR C.1 fixes that over HDMI-CEC, with the `cec` screen back end (if H.1 finds the M80F supports CEC):
+The catch is that the monitor **switches away from the Pi's HDMI input** to do it, and nothing switches it back. The wall stays hidden until someone finds the monitor's remote. There are two ways for the wall to take the screen back, and the plan builds both, because neither is certain to work with the M80F until it has been tried:
 
-- **Taking the input with the screen.** A new agent setting, `screen.cec_take_input` (on by default with `cec`), sends CEC **Active Source** after `on`, so whenever the wall turns the screen on, it also switches the monitor to the Pi. That ends most casts by itself: when the room empties, auto presence turns the screen off, and the next time someone comes in, the wall comes back on the Pi's input.
-- **Show the wall.** A new payload on `pi/screen/set`, `WALL`, sends only Active Source, without changing the power. The app turns it into a **Show the wall** command: a button in Home Assistant and on the remote, and an action the Pi's button can be given (a long press, say).
-- **Knowing the wall is hidden.** When a CEC TV switches to one of its own apps, it should announce that on the bus (`Active Source` from the TV itself, or `Routing Change`). H.1 checks whether the M80F does. If it does, the agent publishes `pi/screen/input` (`wall` or `other`, retained), HA gets a "Showing the wall" binary sensor, and the remote shows a "The monitor is showing something else" line with Show the wall beside it. The app doesn't switch back by itself while someone is watching. It only switches back when the screen comes on again, as above, or when an automation asks.
-- **Sharing a photo** (W.1) or a camera (`set_camera`) also sends `WALL`, so a share shows even if the monitor was on one of its own apps.
+| Route | How | Needs | Built in |
+|---|---|---|---|
+| **HDMI-CEC from the Pi** | The agent sends CEC Active Source over the HDMI cable | Anynet+ on in the monitor, and the M80F answering CEC (H.1) | C.1 |
+| **Home Assistant** | The app calls the monitor's `media_player` entity in HA: `select_source`, `turn_on`, `turn_off` | One of the Samsung integrations in HA (§1.3), and the `homeassistant` block the app already has | C.1a |
 
-Without CEC the Pi can't switch the monitor's input, and the README says to use the monitor's remote. Either way, the README's casting section says how to cast to the monitor, and to give it a name that isn't confused with the wall's own AirPlay receiver, if that is set up.
+### 1.1 Show the wall (C.1)
+
+A new command, `show_wall`, switches the monitor to the Pi without changing anything else. It is a **Show the wall** button in Home Assistant and on the remote, and an action the Pi's button can be given (a long press, say). It also goes out:
+
+- **with every screen on.** Whenever the wall turns the screen on, it also takes the input. That ends most casts by itself: when the room empties, auto presence turns the screen off, and the next time someone comes in, the wall comes back on the Pi's input;
+- **with a share** (W.1) or a camera (`set_camera`), so they show even if the monitor was on one of its own apps.
+
+The app sends it by whichever route the display has: through Home Assistant if the display has a `monitor` block (§1.3), otherwise to the agent as `WALL` on `pi/screen/set`.
+
+### 1.2 The CEC route (C.1)
+
+With the `cec` screen back end (if H.1 finds the M80F supports CEC):
+
+- `screen.cec_take_input` (on by default with `cec`) sends CEC **Active Source** after `on`.
+- The `WALL` payload on `pi/screen/set` sends only Active Source, without the power change.
+- **Knowing the wall is hidden.** When a CEC TV switches to one of its own apps, it should announce that on the bus (`Active Source` from the TV itself, or `Routing Change`). H.1 checks whether the M80F does. If it does, the agent publishes `pi/screen/input` (`wall` or `other`, retained).
+
+### 1.3 The Home Assistant route (C.1a)
+
+The M80F can be added to Home Assistant as a `media_player`. Which integration matters, because they don't all do the same things. As far as can be told without the monitor in hand (nobody reports trying an M80F, and an M8 owner on the HA forum uses the built-in one):
+
+| Integration | Switch to the Pi | Off | On | Reports the input someone else chose | Notes |
+|---|---|---|---|---|---|
+| **Samsung Smart TV** (built in, local) | "HDMI" (its sources are only TV and HDMI) | Yes | Only by Wake-on-LAN | Probably not: the source shown is the last one HA chose | Enough if the Pi is on the monitor's only HDMI port. HA is retiring its implicit Wake-on-LAN, so turning on needs an automation on its `samsungtv.turn_on` trigger that sends the packet. |
+| **SmartThings** (built in, through Samsung's cloud) | By name (`HDMI1`) | Yes | Yes, through the cloud | Yes | Needs the monitor in the SmartThings app. Works when the monitor is on Wi-Fi, which can defeat Wake-on-LAN. |
+| **SamsungTV Smart** (community, from HACS) | Any remote key (`KEY_HDMI`), or SmartThings' `ST_HDMI1` | Yes | Wake-on-LAN, SmartThings, or Samsung's local IP control | Yes, with SmartThings | Also launches apps. Several maintained forks. |
+
+The display's config gains an optional `monitor` block:
+
+```yaml
+displays:
+  - id: kitchen
+    name: Kitchen
+    monitor:
+      entity_id: media_player.kitchen_monitor  # the M80F in Home Assistant
+      wall_source: HDMI       # the source that is the Pi, as the entity names it (HDMI, HDMI1, ...)
+      power: true             # turn the monitor on and off with the wall's screen state
+```
+
+- **Show the wall** calls `media_player.select_source` with `wall_source`.
+- **Power** (`power: true`): when the display's `screen` goes `on`, the app calls `media_player.turn_on`, waits for the entity to be `on` (up to 20 seconds), then selects `wall_source`. When it goes `off`, it calls `media_player.turn_off`. It reads the entity's state first and only calls `turn_on` on a monitor that is off, and `turn_off` on one that is on, because some Samsung sets toggle power with one key and would otherwise be turned the wrong way. This is a screen route alongside the agent's `black`, `cec` and `output` back ends, for a monitor that doesn't answer CEC: the agent then stays on `black`, so the two don't fight, and `doctor` warns if both `cec` and `monitor.power` are on. The display page still goes black on `off`, as it does with every back end.
+- **Knowing the wall is hidden.** The app watches the entity (through the Home Assistant WebSocket the timers already use, or by reading it every 30 seconds without one). While it is `on` and its `source` isn't `wall_source`, the monitor is showing something else, and its `app_name` (where the integration gives one) says what. This only counts when the integration reports the real source. With the built-in Samsung Smart TV integration, which shows the last source HA chose, `monitor.track_input: false` turns it off, and H.1's notes say which integrations to trust.
+- The service calls go through the app's existing `homeassistant` block and its token, and failures are logged with the entity id and never the token. Nothing new is secret, so the settings routes and their secrets checks are unchanged apart from listing the new fields.
+
+### 1.4 What the wall does with "hidden"
+
+From either route, the display state gains `monitor_input`: `wall`, `other` or `null` (unknown), with the app's name when there is one. Home Assistant gets a "Showing the wall" binary sensor, and the remote shows "The monitor is showing YouTube" (or "something else") with Show the wall beside it. The app doesn't switch back on its own while someone may be watching. It only does so when the screen comes on again (§1.1), or when someone or an automation asks. Whether it should also switch back after presence has seen nobody for a while is an open question (§9).
+
+### 1.5 Checking the M80F (H.1)
+
+`hw-probe screen` gains the CEC checks: whether Active Source switches the M80F back from Google Cast, AirPlay and its own apps, and what it says on the bus when it switches away. The Home Assistant checks can't be part of `hw-probe`, which has no Home Assistant, so they are a short manual list in H.1's report:
+
+1. Does the built-in Samsung Smart TV integration find the M80F, switch it to HDMI from YouTube, and turn it off? Does its `source` change when someone else switches input?
+2. Does the M80F appear in SmartThings, and does that integration report the input and turn it on from standby?
+3. Does the M80F's network menu have Wake-on-LAN (or "Power on with mobile"), and does it work on Ethernet and on Wi-Fi?
+
+The answers choose the README's recommended setup and the defaults of C.1a. Without CEC or Home Assistant, the README says to use the monitor's remote. Either way, the README's casting section says how to cast to the monitor, and to give it a name that isn't confused with the wall's own AirPlay receiver, if that is set up.
 
 ---
 
@@ -248,6 +304,8 @@ Each of these goes through the same command handler as every other input, and is
 | UxPlay and Shairport Sync parse untrusted network input in C | Unprivileged (UxPlay), no capabilities beyond the listed ones, read-only roots, only the sockets they need, and the access setting. Pinned releases, updated with the images. |
 | Two receivers confuse people | The speaker is off by default and named differently. The README explains which to pick. |
 | The M80F's own AirPlay has a confusingly similar name | The README says to rename one or the other (the M80F's in its settings). |
+| CEC doesn't work with the M80F | The Home Assistant route (C.1a) switches the input and the power without it. H.1 checks both before the README recommends one. |
+| The Home Assistant route depends on an integration that may not report the input, or a cloud | The built-in integration is local but may only know the last source HA chose, so input tracking can be turned off. SmartThings reports the input but goes through Samsung's cloud. The README says which to pick for what, from H.1. A Home Assistant that is down means no switching that way, and the wall still works. |
 | A Pi without PipeWire (an existing kiosk, set up before `--audio`) | `doctor` checks for the socket and says to run `setup.sh --audio`. UxPlay still mirrors without sound. |
 | Protected video (Apple TV app) and Netflix don't play | They can't on any open-source receiver. The README points to the M80F's own AirPlay for those, and C.1 brings the wall back afterwards. |
 
@@ -264,7 +322,8 @@ Open questions:
 
 | PR | Title | Size | Contents |
 |---|---|---|---|
-| C.1 | Take the screen back over CEC | S | `screen.cec_take_input` (Active Source after `on`) and the `WALL` payload in the agent and the contract. **Show the wall** as an app command, in HA, on the remote, and as a button action. If H.1 finds the M80F announces switching to its own apps: `pi/screen/input`, the HA binary sensor and the remote's line. W.1's shares and `set_camera` send `WALL`. H.1 gains the Active Source checks (switching back from the M80F's Google Cast, AirPlay and apps, and what the M80F says on the bus when it switches away). The README's casting section. Needs PR 3.2's `cec` back end and CEC working with the M80F. |
+| C.1 | Show the wall, and the CEC route | S | The `show_wall` command, sent with every screen on, with W.1's shares and with `set_camera`, by the display's route. **Show the wall** in HA, on the remote and as a button action. The agent's `screen.cec_take_input` (Active Source after `on`) and the `WALL` payload, in the contract. If H.1 finds the M80F announces switching away: `pi/screen/input`. The `monitor_input` state, the "Showing the wall" HA sensor and the remote's line. H.1 gains the CEC checks and the manual Home Assistant list (§1.5). The README's casting section. |
+| C.1a | The monitor through Home Assistant | M | The display's `monitor` block (`entity_id`, `wall_source`, `power`, `track_input`) and its settings. Show the wall by `media_player.select_source`; screen power by `turn_on` and `turn_off`, reading the state first and selecting the Pi's input once on; watching the entity's `source` and `app_name` for `monitor_input`. `doctor` and the settings page warn when both `cec` and `monitor.power` are on. Vitest against a fake Home Assistant (the timers' and weather's test pattern), e2e for the settings routes. The README's setup for each of the three integrations, as H.1 found them. |
 | H.6 | AirPlay probe | S | On a Pi 4 and a Pi 5 running the kiosk: Debian's `uxplay` installed natively and from the C.3 image, mirroring from an iPhone and an iPad at 1080p and 1440p, the YouTube app with `-hls`, Photos, Music and Safari. Records latency, dropped frames, CPU and memory with Chromium behind, the window's app id and whether `labwc` puts it on top, audio through PipeWire to the M80F's speakers, and the decoder's device minors. The findings go in `docs/hardware-findings.md` and choose C.3's defaults and whether the fallback (§4) is needed. |
 | C.2 | Sound and the cast window in the kiosk | S | `setup.sh --audio [--audio-device NAME]`: PipeWire, `pipewire-pulse` and WirePlumber for the kiosk user, HDMI as the default output, the volume cap, and capture devices turned off. The `labwc` window rule for UxPlay. The launcher's ACL generalised to `WALLCAL_KIOSK_SHARE_UIDS`, with each uid getting only its sockets. `kiosk/test` covers the options, the ACLs and the rule. |
 | C.3 | AirPlay screen receiver | M | The `pi-uxplay` image (UxPlay from a pinned tag on `debian:trixie-slim`, the entrypoint, the supervisor), published for arm64 and amd64. The `airplay` service and profile in `pi/docker-compose.yml` and its `.env.example` lines. The access settings with the registry volume. `doctor` checks: the sockets, the decoder, the ports. The `pi-images` CI job builds it, runs it with no video or sound (`-vs 0 -as 0`), and checks that it advertises over mDNS and listens on its fixed ports. Checked on a Pi 4 and a Pi 5. |
@@ -272,17 +331,17 @@ Open questions:
 | C.5 | The wall reacts to casting | M | `policies.cast` in the config and its HA switch. `server/control/cast.ts`: wake, hold, quiet hours and the presence wait at the end (and `WALL`, once C.1 is in). The display's covered state (paused crossfades and videos). The Now playing card and the pairing code overlay, in Soft and Classic, landscape and portrait, with visual tests. The remote's Casting chip. The Home Assistant docs. |
 | C.6 | AirPlay 2 speaker | S | The `airplay-speaker` service and profile with the pinned `mikebrady/shairport-sync` image, the config generated from `.env`, `ENABLE_AVAHI=0` and the D-Bus socket, the capabilities, and the metadata pipe. The agent's parser for Shairport Sync's metadata format, with recorded fixtures. `doctor` checks for ports 319 and 320 and for Avahi. Checked on a Pi with a HomePod in the same group. |
 
-**Order.** C.1 first and on its own: it needs only PR 3.2's `cec` back end and H.1, and it is what makes the M80F's own casting usable. The AirPlay PRs are optional and come after, if wanted: H.6 first, because it chooses C.3's defaults and whether the fallback is needed, with C.2 alongside it. C.3 needs D.2 (the Pi's Compose stack and the entrypoint pattern). Then C.4, then C.5. C.6 needs C.4. The README sections come with each PR. D.5's "Docker first" rewrite of the READMEs includes the casting profiles if they are in by then.
+**Order.** C.1 first and on its own: it needs only PR 3.2's `cec` back end and H.1, and it is what makes the M80F's own casting usable. C.1a after it, and it doesn't need CEC to work, so if H.1 finds the M80F ignores CEC, C.1 still brings the command and the state and C.1a does the switching. The AirPlay PRs are optional and come after, if wanted: H.6 first, because it chooses C.3's defaults and whether the fallback is needed, with C.2 alongside it. C.3 needs D.2 (the Pi's Compose stack and the entrypoint pattern). Then C.4, then C.5. C.6 needs C.4. The README sections come with each PR. D.5's "Docker first" rewrite of the READMEs includes the casting profiles if they are in by then.
 
-**Exit criteria.** C.1: after casting from YouTube, Google Photos or Immich on an Android phone to the M80F, Show the wall (from HA, the remote or the button) brings the wall back, and so does the screen coming back on with presence after it went off. The AirPlay PRs, if built: on a Pi set up as in [pi-docker-plan.md](pi-docker-plan.md), adding `airplay` to `COMPOSE_PROFILES` and running `setup.sh --audio` once: an iPhone finds **Kitchen wall**, pairs with the code shown on the wall, and mirrors with sound and no visible stutter. The screen wakes for it and presence leaves it on until the mirror ends. Music shows the Now playing card, and HA shows the casting state and the cover. Adding `airplay-speaker` puts the wall in the Home app as a speaker that plays in sync with a HomePod. No receiver can open the presence camera or a microphone.
+**Exit criteria.** C.1 and C.1a: after casting from YouTube, Google Photos or Immich on an Android phone to the M80F, Show the wall (from HA, the remote or the button) brings the wall back, by CEC or through Home Assistant, and so does the screen coming back on with presence after it went off. With `monitor.power`, the monitor itself goes into standby when the wall's screen goes off and comes back on the Pi's input. Where the integration reports the input, the remote says what the monitor is showing. The AirPlay PRs, if built: on a Pi set up as in [pi-docker-plan.md](pi-docker-plan.md), adding `airplay` to `COMPOSE_PROFILES` and running `setup.sh --audio` once: an iPhone finds **Kitchen wall**, pairs with the code shown on the wall, and mirrors with sound and no visible stutter. The screen wakes for it and presence leaves it on until the mirror ends. Music shows the Now playing card, and HA shows the casting state and the cover. Adding `airplay-speaker` puts the wall in the Home app as a speaker that plays in sync with a HomePod. No receiver can open the presence camera or a microphone.
 
 ---
 
 ## 11. Docs to update as the PRs land
 
 - [pi-docker-plan.md](pi-docker-plan.md): the two profiles in §1, §2's `.env` and §4.3's ACL (done in this plan's PR, so the two plans agree).
-- [architecture.md](architecture.md): §8.3 (CEC Active Source and Show the wall) and §7.3 (`pi/screen/input`), and with the AirPlay PRs §2 (the receivers on the Pi), §7.3 (the `pi/cast/*` topics), §7.7 (the cast policy) and §8.1.
-- [home-assistant.md](home-assistant.md): the casting entities and an example automation.
+- [architecture.md](architecture.md): §8.3 (CEC Active Source, Show the wall and the Home Assistant route), §7.1 (`show_wall` and `monitor_input`), §7.3 (`pi/screen/input`), §7.4 (the Showing the wall sensor), and with the AirPlay PRs §2 (the receivers on the Pi), §7.3 (the `pi/cast/*` topics), §7.7 (the cast policy) and §8.1.
+- [home-assistant.md](home-assistant.md): adding the M80F with each Samsung integration, the `monitor` block, Show the wall and the Showing the wall sensor, and, with the AirPlay PRs, the casting entities and an example automation.
 - [kiosk/README.md](../kiosk/README.md): `--audio`, the window rule and the uid list.
 - [pi-agent/README.md](../pi-agent/README.md): the `cast` volume, the topics and `cec_take_input`.
 - The root [README.md](../README.md): "Casting to the wall": cast to the M80F, Show the wall, and, if the AirPlay profiles are built, which receiver to pick and the firewall ports.

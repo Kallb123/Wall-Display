@@ -58,7 +58,7 @@ shared: {
 } | null
 ```
 
-- **The monitor's input.** With PR C.1 in, a share also sends Show the wall over CEC, so it shows even if the M80F was on one of its own apps or a cast ([casting-plan.md](casting-plan.md) §1).
+- **The monitor's input.** With PR C.1 in, a share also sends Show the wall (over CEC, or through Home Assistant with C.1a), so it shows even if the M80F was on one of its own apps or a cast ([casting-plan.md](casting-plan.md) §1).
 - **The view.** On `photo` the wall stays where it is. On any other view, `restore_view` remembers it and the view becomes `photo`. A `week_photo` or a custom layout with a photo pane also goes to `photo`, because a shared photo is for looking at, not for a pane beside the week.
 - **The screen.** With `wake` (the default), a screen that is off comes on, even in quiet hours, because someone just asked for it. Auto presence's off wait is held off while the share lasts, and so is auto brightness's `screen_off` night action, as for a camera.
 - **The photo.** The control service emits `photo.next` for the display, and `GET /api/photos/next` answers with `shared.photos[index]` instead of moving the playlist on. It is rendered for the stage's shape like any photo (the composite or the `cover` rendition, `server/photos/render.ts`), with the caption as the photo's `credit`, so the photo view draws it where it draws an Unsplash credit. It goes into the photo history with the feed `shared`.

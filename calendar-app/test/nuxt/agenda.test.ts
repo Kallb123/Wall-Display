@@ -115,6 +115,18 @@ describe('AgendaView special days', () => {
     expect(today.element.children[1]).toBe(greetings[0]!.element)
   })
 
+  it('carries the linked person\'s badge on the greeting, and none when unlinked', async () => {
+    const person = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+    const linked = await mountSuspended(AgendaView, { props: props({ specialDays: { tiles: [], takeover: { ...takeover, person } } }) })
+    const badge = linked.find('[data-testid="greeting"] [data-testid="special-person"]')
+    expect(badge.text()).toBe('T')
+    expect(badge.attributes('data-person')).toBe('theo')
+    expect(badge.attributes('style')).toContain('background: #4A7FC1')
+
+    const plain = await mountSuspended(AgendaView, { props: props({ specialDays: { tiles: [], takeover } }) })
+    expect(plain.find('[data-testid="special-person"]').exists()).toBe(false)
+  })
+
   it('draws no greeting for a takeover without one', async () => {
     const wrapper = await mountSuspended(AgendaView, { props: props({ specialDays: { tiles: [], takeover: { ...takeover, greeting: null } } }) })
 

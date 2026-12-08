@@ -114,6 +114,8 @@ const compactTiles = computed(() => tileWidth.value < COMPACT_TILE_WIDTH)
 const showsCellWeather = computed(() => showsWeatherOnDates(props, 'month') && tileWidth.value >= MIN_TILE_WIDTH)
 
 /** The takeover's greeting when it has no panel to go in, to be drawn in the header row. */
+/** The person the takeover's day is linked to, if any. */
+const takeoverPerson = computed(() => props.specialDays.takeover?.person ?? null)
 const headerGreeting = computed(() => options.value.show_sidebar ? null : props.specialDays.takeover?.greeting ?? null)
 
 /** Each week's lane spans for wrapping titles, or nulls when the option is off. */
@@ -152,7 +154,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
     <!-- Without the sidebar there is no column for the title or a takeover's greeting, so they share a row above the grid. -->
     <header v-if="!options.show_sidebar && (options.show_title || headerGreeting)" class="head">
       <MonthTitle v-if="options.show_title" :month="month" />
-      <MonthGreeting v-if="headerGreeting" class="head-greeting" :greeting="headerGreeting" />
+      <MonthGreeting v-if="headerGreeting" class="head-greeting" :greeting="headerGreeting" :person="takeoverPerson" />
     </header>
 
     <div v-if="options.show_sidebar" class="side">
@@ -161,6 +163,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
       <MonthBand
         v-if="portrait"
         :greeting="specialDays.takeover?.greeting ?? null"
+        :person="takeoverPerson"
         :takeover="!!specialDays.takeover"
         :day-number="dayNumber"
         :weekday="weekday"
@@ -174,6 +177,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
       <MonthPanel
         v-else
         :greeting="specialDays.takeover?.greeting ?? null"
+        :person="takeoverPerson"
         :takeover="!!specialDays.takeover"
         :day-number="dayNumber"
         :weekday="weekday"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpecialPerson from './SpecialPerson.vue'
 import { agendaDays } from '~/utils/agenda'
 import { agendaCard, agendaCardHeight, agendaClassicMaxRows, agendaDateWeather, agendaGreetingLines } from '~/utils/agendaClassic'
 import { formatTime } from '~/utils/format'
@@ -37,6 +38,8 @@ useWrapFit(root, () => options.value.wrap_titles)
 
 const portrait = computed(() => props.stage.orientation === 'portrait')
 const time = computed(() => formatTime(props.now, props.timezone))
+/** The person the takeover's day is linked to, if any. */
+const person = computed(() => props.specialDays.takeover?.person ?? null)
 const greeting = computed(() => props.specialDays.takeover?.greeting ?? null)
 const card = computed(() => agendaCard(props.weather, props.now, props.timezone))
 
@@ -64,6 +67,7 @@ const locations = computed(() => showsLocations(props))
 
       <p v-if="greeting" class="greeting" data-testid="greeting">
         {{ greeting }}
+        <SpecialPerson v-if="person" :person="person" variant='dot' size="0.28em" inline />
       </p>
 
       <AgendaClassicCard v-if="card" :card="card" />

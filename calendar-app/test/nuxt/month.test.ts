@@ -197,6 +197,63 @@ describe('MonthSoftView', () => {
       expect(wrapper.find('[data-testid="tile-art"]').exists()).toBe(false)
     })
 
+    describe('linked to a person', () => {
+      const theo = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+      const linked: TileDecoration = { ...birthday, id: 'theo-birthday', name: 'Theo\'s birthday', person: theo }
+
+      it('tints the tile with the person\'s colour instead of the palette accent, at 26%', async () => {
+        const specialDays = { tiles: [{ date: '2026-10-31', days: [linked] }], takeover: null }
+        const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays }) })
+
+        expect(tile(wrapper, '2026-10-31').attributes('data-special')).toBe('theo-birthday')
+        expect(ringsOn(wrapper, 4, 6)).toEqual(['color-mix(in oklab, #4A7FC1 26%, var(--tile))'])
+      })
+
+      it('draws the person\'s initial badge in their colour beside the art', async () => {
+        const specialDays = { tiles: [{ date: '2026-10-31', days: [linked] }], takeover: null }
+        const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays }) })
+
+        const badges = wrapper.findAll('[data-testid="special-person"]')
+        expect(badges).toHaveLength(1)
+        expect(badges[0]!.text()).toBe('T')
+        expect(badges[0]!.attributes('data-person')).toBe('theo')
+        expect(badges[0]!.attributes('data-variant')).toBe('badge')
+        expect(badges[0]!.attributes('style')).toContain('background: #4A7FC1')
+        const corner = wrapper.find('.tile-art')
+        expect(corner.find('[data-testid="special-person"]').exists()).toBe(true)
+        expect(corner.find('[data-testid="tile-art"]').exists()).toBe(true)
+      })
+
+      it('draws the badge alone when the day has no art, and lists each person once', async () => {
+        const specialDays = { tiles: [{ date: '2026-10-31', days: [{ ...linked, tile_art: null }, { ...pumpkin, person: theo, tile_art: null }] }], takeover: null }
+        const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays }) })
+
+        expect(wrapper.find('[data-testid="tile-art"]').exists()).toBe(false)
+        expect(wrapper.findAll('[data-testid="special-person"]')).toHaveLength(1)
+      })
+
+      it('draws no badge for an unlinked day', async () => {
+        const specialDays = { tiles: [{ date: '2026-10-31', days: [birthday] }], takeover: null }
+        const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays }) })
+
+        expect(wrapper.find('[data-testid="special-person"]').exists()).toBe(false)
+      })
+
+      it('carries the badge on the takeover\'s greeting', async () => {
+        const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays: { tiles: [], takeover: { ...takeover, greeting: 'Happy birthday Theo', person: theo } } }) })
+
+        const greeting = wrapper.find('[data-testid="greeting"]')
+        expect(greeting.text()).toContain('Happy birthday Theo')
+        expect(greeting.find('[data-testid="special-person"]').text()).toBe('T')
+      })
+
+      it('carries no badge on an unlinked takeover\'s greeting', async () => {
+        const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays: { tiles: [], takeover } }) })
+
+        expect(wrapper.find('[data-testid="greeting"] [data-testid="special-person"]').exists()).toBe(false)
+      })
+    })
+
     it('puts the greeting at the top of the panel and lets the panel shrink to its content', async () => {
       const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays: { tiles: [], takeover } }) })
 

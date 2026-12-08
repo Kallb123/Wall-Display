@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Preview } from '../../../shared/display'
 import type { SpecialDaysResolution, Takeover } from '../../../shared/special-days'
-import { activePreview, greetingSize, isEvening, previewKey, previewQuery, takeoverArt, takeoverArtOver, takeoverInForce, tileArt } from '../../../app/utils/specialDays'
+import { activePreview, decorationAccent, decorationPeople, greetingSize, isEvening, previewKey, previewQuery, takeoverArt, takeoverArtOver, takeoverInForce, tileArt } from '../../../app/utils/specialDays'
+import { paletteAccent } from '../../../app/utils/themes'
 import { CALENDAR_VIEWS, isCalendarView } from '../../../app/utils/views'
 
 const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null }
@@ -174,5 +175,22 @@ describe('greetingSize', () => {
     expect(greetingSize('Happy 7th birthday, Isla!')).toBe(56)
     expect(greetingSize('Happy 7th birthday to our favourite Isla!')).toBe(46)
     expect(greetingSize('x'.repeat(80))).toBe(38)
+  })
+})
+
+describe('decorationAccent and decorationPeople', () => {
+  const theo = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+  const isla = { id: 'isla', name: 'Isla', initial: 'I', colour: '#C14A7F' }
+
+  it('tints with the linked person\'s colour, or else the palette\'s accent', () => {
+    expect(decorationAccent({ palette: 'warm', person: theo })).toBe('#4A7FC1')
+    expect(decorationAccent({ palette: 'warm', person: null })).toBe(paletteAccent('warm'))
+    // A cached answer from before people existed has no person at all.
+    expect(decorationAccent({ palette: 'night' })).toBe(paletteAccent('night'))
+  })
+
+  it('lists the linked people once each, in the days\' order', () => {
+    expect(decorationPeople([{ palette: 'warm', person: isla }, { palette: 'warm', person: null }, { palette: 'night', person: theo }, { palette: 'night', person: isla }])).toEqual([isla, theo])
+    expect(decorationPeople([{ palette: 'warm', person: null }])).toEqual([])
   })
 })

@@ -2,11 +2,11 @@ import type { Component } from 'vue'
 import { eventFill } from './eventFill'
 import { fitPanelDay } from './monthPanel'
 import type { FittedPanelDay } from './monthPanel'
-import { tileArt } from './specialDays'
-import { paletteAccent, personFill, tileTint } from './themes'
+import { decorationAccent, decorationPeople, tileArt } from './specialDays'
+import { personFill, tileTint } from './themes'
 import { formatHighLow, weatherIcon } from './weather'
 import type { DayCell } from '../../shared/month-layout'
-import type { SpecialDaysResolution } from '../../shared/special-days'
+import type { SpecialDayPerson, SpecialDaysResolution } from '../../shared/special-days'
 import { forecastOn, formatTemperature, weatherOn } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
 
@@ -32,11 +32,12 @@ export function tileWidthOn(stageWidth: number, portrait: boolean, showSidebar: 
   return (grid - 6 * TILE_GAP) / 7
 }
 
-/** What a decorated date has: the first day's id and accent (they set the tint) and every day's art, side by side. */
+/** What a decorated date has: the first day's id and accent (they set the tint; a linked day's is its person's colour), every day's art, side by side, and the people its days are linked to. */
 export interface Decoration {
   id: string
   accent: string
   art: string[]
+  people: SpecialDayPerson[]
 }
 
 export type Decorations = Map<string, Decoration>
@@ -44,7 +45,7 @@ export type Decorations = Map<string, Decoration>
 export function decorationsOf(tiles: SpecialDaysResolution['tiles']): Decorations {
   return new Map(tiles.flatMap(({ date, days }) => {
     const first = days[0]
-    return first ? [[date, { id: first.id, accent: paletteAccent(first.palette), art: tileArt(days) }] as const] : []
+    return first ? [[date, { id: first.id, accent: decorationAccent(first), art: tileArt(days), people: decorationPeople(days) }] as const] : []
   }))
 }
 
@@ -66,7 +67,7 @@ export interface CellWeather {
   text: string | null
 }
 
-/** The mark in a day's date row: the icon and the high (the high is left out when the tiles are compact); null for a day that is over or has no forecast, or where the art of a special day holds that end of the row. */
+/** The mark in a day's date row: the icon and the high (the high is left out when the tiles are compact); null for a day that is over or has no forecast, or where the art (or the person's badge) of a special day holds that end of the row. */
 export function cellWeatherOf(date: string, weather: WeatherSnapshot | null, today: string, options: { shown: boolean, compact: boolean, hasArt: boolean }): CellWeather | null {
   if (!options.shown || options.hasArt) return null
   const day = forecastOn(weather, date, today)

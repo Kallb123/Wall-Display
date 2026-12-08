@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COMPACT_TILE_WIDTH, MIN_TILE_WIDTH, monthBarStyle, monthLaneRow, monthNameOf, monthTimedStyle, tileWidthOn } from '../../../app/utils/monthSoft'
+import { COMPACT_TILE_WIDTH, decorationsOf, MIN_TILE_WIDTH, monthBarStyle, monthLaneRow, monthNameOf, monthTimedStyle, tileWidthOn } from '../../../app/utils/monthSoft'
 
 describe('tileWidthOn', () => {
   it('takes the side column off the landscape grid only when the sidebar is shown', () => {
@@ -37,6 +37,24 @@ describe('monthTimedStyle', () => {
   it('is bare on the tile, ringed in its colour, without "colour whole events"', () => {
     const style = monthTimedStyle({ people: [], column: 4, lane: 0 }, 'red', false)
     expect(style).toEqual({ gridColumn: 5, gridRow: 2, '--ring': 'red' })
+  })
+})
+
+describe('decorationsOf', () => {
+  const theo = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+  const day = (id: string, person: typeof theo | null, tile_art: string | null = null) => ({ id, name: id, palette: 'warm' as const, tile_art, person })
+
+  it('tints a linked first day with its person\'s colour, and records the people once each', () => {
+    const map = decorationsOf([{ date: '2026-10-31', days: [day('a', theo, 'cake.webp'), day('b', theo)] }])
+
+    expect(map.get('2026-10-31')).toMatchObject({ id: 'a', accent: '#4A7FC1', art: ['cake.webp'], people: [theo] })
+  })
+
+  it('keeps the palette accent and no people for an unlinked day', () => {
+    const entry = decorationsOf([{ date: '2026-10-31', days: [day('a', null)] }]).get('2026-10-31')!
+
+    expect(entry.accent).toBe('var(--accent)')
+    expect(entry.people).toEqual([])
   })
 })
 

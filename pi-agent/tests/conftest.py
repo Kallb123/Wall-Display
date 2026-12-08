@@ -35,6 +35,12 @@ def state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_models_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Docker images set WALLCAL_MODELS_DIR, which moves the default person model. Not for any test."""
+    monkeypatch.delenv("WALLCAL_MODELS_DIR", raising=False)
+
+
 @pytest.fixture(scope="session")
 def contract() -> dict[str, Any]:
     """contracts/mqtt.json, the wire contract both the app and the agent are tested against."""

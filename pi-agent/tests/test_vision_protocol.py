@@ -29,6 +29,7 @@ from wallcal_agent.vision.protocol import (
     decode_presence,
     decode_report,
     decode_settings,
+    default_model_path,
     encode_enabled,
     encode_presence,
     encode_report,
@@ -245,6 +246,22 @@ def test_decode_from_agent_refuses_anything_else():
 
 
 # --- The person settings ---
+
+
+def test_the_default_model_path_follows_the_models_folder():
+    assert default_model_path({}) == DEFAULT_MODEL_PATH
+    assert default_model_path({"WALLCAL_MODELS_DIR": "/models"}) == "/models/person.onnx"
+    assert default_model_path({"WALLCAL_MODELS_DIR": "/models/"}) == "/models/person.onnx"
+    assert default_model_path({"WALLCAL_MODELS_DIR": ""}) == DEFAULT_MODEL_PATH
+    assert default_model_path({"WALLCAL_MODELS_DIR": "  "}) == DEFAULT_MODEL_PATH
+    assert default_model_path({"WALLCAL_MODELS_DIR": "models"}) == DEFAULT_MODEL_PATH
+
+
+def test_the_default_model_path_reads_the_environment_when_not_given_one(monkeypatch):
+    assert default_model_path() == DEFAULT_MODEL_PATH
+    monkeypatch.setenv("WALLCAL_MODELS_DIR", "/models")
+    assert default_model_path() == "/models/person.onnx"
+    assert CameraPerson().model == "/models/person.onnx"
 
 
 def test_the_person_defaults_are_the_plans():

@@ -32,7 +32,6 @@ from .vision.protocol import (
     ACTIVE_INTERVAL_RANGE,
     DARK_LUMA_RANGE,
     DARK_LUX_RANGE,
-    DEFAULT_MODEL_PATH,
     FPS_RANGE,
     LEARN_RATE_RANGE,
     LIGHT_JUMP_RANGE,
@@ -55,6 +54,7 @@ from .vision.protocol import (
     Polygon,
     ProtocolError,
     check_settings,
+    default_model_path,
 )
 
 DEFAULT_CONFIG_PATH = Path("/etc/wallcal-agent/config.yaml")
@@ -871,7 +871,7 @@ def _parse_camera_person(data: Any, path: str) -> CameraPerson:
         or "\n" in model
         or len(model) > MAX_MODEL_PATH_LENGTH
     ):
-        raise ConfigError(f"{path}.model: must be the absolute path of a model file, such as {DEFAULT_MODEL_PATH}")
+        raise ConfigError(f"{path}.model: must be the absolute path of a model file, such as {default_model_path()}")
     model_format = _text(section, "model_format", f"{path}.model_format")
     if model_format is None:
         model_format = defaults.model_format

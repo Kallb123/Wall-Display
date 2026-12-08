@@ -569,6 +569,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="wallcal-vision",
         description="The Wall Display's camera service: watches a webcam for motion and people and tells the agent "
         "over a Unix socket. The agent sends it the camera's settings. No frame is ever logged, written or sent.",
+        epilog="`wallcal-vision doctor` checks the camera, the model and the agent's socket: see "
+        "`wallcal-vision doctor --help`.",
     )
     parser.add_argument(
         "--socket",
@@ -582,7 +584,13 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the service until SIGTERM or SIGINT. Returns 0 after a clean stop, and 1 if OpenCV or numpy is missing."""
-    args = _parser().parse_args(sys.argv[1:] if argv is None else list(argv))
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if arguments[:1] == ["doctor"]:
+        # Imported here: the doctor pulls in the agent's config loader, which the service itself doesn't need.
+        from . import doctor
+
+        return doctor.main(arguments[1:])
+    args = _parser().parse_args(arguments)
     # No timestamp: systemd's journal adds its own.
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s"

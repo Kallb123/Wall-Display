@@ -1,0 +1,8 @@
+# An allow-list: the build needs only these, and anything else (tests, the venv, a .env) stays out of the context.
+*
+!pyproject.toml
+!README.md
+!src/
+!docker/
+**/__pycache__
+**/*.pyc

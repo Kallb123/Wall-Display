@@ -177,7 +177,7 @@ jobs:
       # The tests include the contract tests against contracts/mqtt.json, and the install script's.
       - run: pytest
       # shellcheck is preinstalled on the GitHub-hosted Ubuntu runners.
-      - run: shellcheck install.sh
+      - run: shellcheck install.sh docker/entrypoint.sh docker/test/*.sh
 
   hw-probe:
     runs-on: ubuntu-latest
@@ -204,3 +204,142 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # One test opens the benchmark page in headless Chrome, which the GitHub-hosted Ubuntu runners have.
       - run: pytest
+
+  # Builds the pi-agent image for amd64 and runs it against a real broker, with --fake-hardware. The device-group
+  # logic is tested by the entrypoint test, which makes fake device nodes inside a container. A real Pi's hardware is
+  # checked by hand (docs/pi-docker-plan.md section 9).
+  pi-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: wallcal/pi-agent:ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: pi-agent
+          push: false
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha,scope=pi-agent
+          cache-to: type=gha,scope=pi-agent,mode=max
+
+      - name: Test the entrypoint
+        run: pi-agent/docker/test/entrypoint.test.sh "$IMAGE"
+
+      # The repo's own Mosquitto config: anonymous, on port 1883.
+      - name: Start Mosquitto
+        run: |
+          docker network create wallcal-ci
+          docker run -d --name mosquitto --network wallcal-ci \
+            -v "$PWD/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2
+          for _ in $(seq 1 15); do
+            docker exec mosquitto mosquitto_pub -h localhost -t ci/ping -m ping && exit 0
+            sleep 1
+          done
+          echo "::error::Mosquitto did not start."
+          exit 1
+
+      # The file holds only a setting that no variable sets, so the agent has to read both the file and the
+      # environment (WALLCAL_DISPLAY_ID and WALLCAL_MQTT_HOST) to get going.
+      - name: Start the agent
+        run: |
+          mkdir -p "$RUNNER_TEMP/agent"
+          echo 'diagnostics_interval_seconds: 5' > "$RUNNER_TEMP/agent/agent.yaml"
+          # The agent runs as uid 10001, which has to be able to read it.
+          chmod 644 "$RUNNER_TEMP/agent/agent.yaml"
+          docker run -d --init --name agent --network wallcal-ci \
+            -v "$RUNNER_TEMP/agent/agent.yaml:/config/agent.yaml:ro" \
+            -e WALLCAL_DISPLAY_ID=ci \
+            -e WALLCAL_MQTT_HOST=mosquitto \
+            "$IMAGE" wallcal-agent --fake-hardware
+
+      - name: Check what the agent publishes
+        run: |
+          sub() { docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 "$@"; }
+          test "$(sub -t wallcal/ci/pi/availability)" = online
+          # Retained, so a late subscriber gets it: the first config under this Pi's node.
+          config=$(sub -t 'homeassistant/+/wallcal_pi_ci/+/config')
+          echo "$config" | head -c 300; echo
+          echo "$config" | grep -q '"unique_id"'
+          # Not retained, and the diagnostics interval is 5 seconds.
+          uptime=$(sub -W 15 -t wallcal/ci/pi/uptime)
+          echo "uptime: $uptime"
+          test -n "$uptime"
+
+      - name: Wait until the agent is healthy
+        run: |
+          for _ in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' agent)
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            [ "$(docker inspect --format '{{.State.Running}}' agent)" = true ] || break
+            sleep 2
+          done
+          echo "::error::The agent did not become healthy."
+          exit 1
+
+      - name: Check the agent's user and log
+        run: |
+          # With --init, pid 1 is tini, so look at the agent's own process. docker top shows the uid as the host sees
+          # it, which is the container's, as the daemon has no user namespace here.
+          uid=$(docker top agent -eo pid,uid,args | awk '$3 ~ /python/ && /wallcal-agent/ { print $2 }')
+          echo "the agent runs as uid: $uid"
+          test "$uid" = 10001
+          docker exec agent wallcal-agent health
+          docker logs agent 2>&1 | grep -F 'Settings from the environment: display_id, mqtt.host'
+
+      - name: Stop cleanly and go offline
+        run: |
+          docker stop agent
+          code=$(docker inspect --format '{{.State.ExitCode}}' agent)
+          echo "exit code: $code"
+          test "$code" = 0
+          # The agent publishes offline itself on a clean stop (and the broker would on a lost connection).
+          test "$(docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 -t wallcal/ci/pi/availability)" = offline
+
+      # A config the agent can't use must not crash-loop under restart: unless-stopped. It stays up, says so once,
+      # and is unhealthy.
+      - name: Start the agent with a bad config
+        run: |
+          mkdir -p "$RUNNER_TEMP/bad"
+          echo 'display_id: Not_OK' > "$RUNNER_TEMP/bad/agent.yaml"
+          chmod 644 "$RUNNER_TEMP/bad/agent.yaml"
+          docker run -d --init --name bad --network wallcal-ci \
+            -v "$RUNNER_TEMP/bad/agent.yaml:/config/agent.yaml:ro" \
+            -e WALLCAL_MQTT_HOST=mosquitto \
+            "$IMAGE" wallcal-agent --fake-hardware
+          sleep 40
+
+      - name: Check it stays up, unhealthy, with one error
+        run: |
+          test "$(docker inspect --format '{{.State.Running}}' bad)" = true
+          if out=$(docker exec bad wallcal-agent health); then
+            echo "::error::The health check passed with a bad config: $out"
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -qi config
+          for _ in $(seq 1 40); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' bad)
+            echo "health: $status"
+            [ "$status" = unhealthy ] && break
+            sleep 4
+          done
+          test "$status" = unhealthy
+          docker logs bad 2>&1
+          test "$(docker logs bad 2>&1 | grep -c '^ERROR')" = 1
+
+      - name: Show the logs
+        if: failure()
+        run: |
+          for name in agent bad mosquitto; do
+            echo "::group::$name"
+            docker logs "$name" 2>&1 || true
+            echo "::endgroup::"
+          done

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { isSingleEmoji } from '../../shared/emoji'
-import { CAMERA_KINDS, commandSchema, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
+import { CAMERA_KINDS, commandSchema, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO_SOURCES, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
 import type { CameraKind } from '../../shared/display'
 import { photoFeedIdSchema } from '../../shared/photos'
 import { STYLES } from '../../shared/styles'
@@ -345,6 +345,20 @@ export const displayFields = {
   show_locations: z.boolean(),
 }
 
+/**
+ * What a display starts with the first time it runs, before it has any stored
+ * state (PR 5.5). Every key is optional: what is left out keeps the usual
+ * default. Once the display has state this is not read again.
+ */
+const initialState = z.strictObject({
+  view: z.enum(VIEWS.filter(view => view !== 'custom') as Exclude<(typeof VIEWS)[number], 'custom'>[], {
+    error: `must be one of ${VIEWS.filter(view => view !== 'custom').join(', ')} (custom is not allowed: a custom layout is kept in the database and may not exist yet)`,
+  }).optional(),
+  photo_source: z.enum(PHOTO_SOURCES, { error: `must be one of ${PHOTO_SOURCES.join(', ')}` }).optional(),
+  auto_presence: z.boolean({ error: 'must be true or false' }).optional(),
+  auto_brightness: z.boolean({ error: 'must be true or false' }).optional(),
+})
+
 const display = z.strictObject({
   id: slug,
   name: text,
@@ -366,6 +380,8 @@ const display = z.strictObject({
   show_locations: displayFields.show_locations.default(true),
   /** Built-in schedules (PR 5.4): rules that change the view at set times. Each can be turned off from Home Assistant. */
   schedules: z.array(schedule).default([]),
+  /** Where the display starts when it has no stored state yet (PR 5.5): its view, photo source and the two policy switches. */
+  initial_state: initialState.optional(),
 }).superRefine((value, ctx) => {
   if (value.month_style !== undefined && value.styles.month !== undefined) {
     ctx.addIssue({ code: 'custom', message: 'set styles.month or month_style, not both: month_style is the older name for styles.month', path: ['month_style'] })
@@ -772,7 +788,7 @@ type RawConfig = {
   people: { id: string, name: string, aliases: string[] }[]
   groups: { id: string, name: string, aliases: string[], people: string[] }[]
   calendars: { id: string, person: string, rules: { people: string[] }[], source: { type: string } }[]
-  displays: { id: string, night_text: string, schedules: { id: string, rules: { view: string, layout?: string | undefined, photo_feed?: string | undefined }[] }[] }[]
+  displays: { id: string, night_text: string, initial_state?: { view?: string | undefined, photo_source?: string | undefined } | undefined, schedules: { id: string, rules: { view: string, layout?: string | undefined, photo_feed?: string | undefined }[] }[] }[]
   homeassistant?: unknown
   photos?: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: { id: string }[] } | undefined
   weather?: unknown
@@ -897,6 +913,19 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
   config.displays.forEach((display, index) => {
     if (display.night_text === 'next_alarm' && !config.alarm) {
       issue(['displays', index, 'night_text'], 'is next_alarm, but there is no "alarm" block (it needs the entity_id of the Home Assistant entity that holds the next alarm)')
+    }
+    const initial = display.initial_state
+    if ((initial?.view === 'photo' || initial?.view === 'week_photo') && !config.photos) {
+      issue(['displays', index, 'initial_state', 'view'], `is ${initial.view}, but there is no "photos" block (there would be no photos to show)`)
+    }
+    if (initial?.photo_source !== undefined) {
+      // Google has no block, as it is not built, so it is never set up.
+      const setUp = (['immich', 'local', 'unsplash'] as const).filter(source => config.photos?.[source] !== undefined)
+      if (!(setUp as readonly string[]).includes(initial.photo_source)) {
+        issue(['displays', index, 'initial_state', 'photo_source'], setUp.length > 0
+          ? `"${initial.photo_source}" is not set up (must be one of ${setUp.join(', ')})`
+          : `"${initial.photo_source}" is not set up (there is no "photos" block with a source)`)
+      }
     }
     // Schedule ids name MQTT topics and Home Assistant switches, so they must be unique within the display.
     unique(display.schedules, ['displays', index, 'schedules'])

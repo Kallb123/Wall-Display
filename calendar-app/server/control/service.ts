@@ -3,8 +3,8 @@ import type { LayoutSummary } from '../../shared/layouts'
 import type { DisplayConfig } from '../config/schema'
 import type { Db } from '../db/client'
 import type { EventBus } from '../events/bus'
-import { defaultDisplayState, expireState, nextExpiry, reduceCommand } from './commands'
-import type { ControlCommand, ControlContext } from './commands'
+import { expireState, initialDisplayState, nextExpiry, reduceCommand } from './commands'
+import type { ControlCommand, ControlContext, InitialStateConfig } from './commands'
 import { photoFeedChanged } from './photoFeed'
 import { loadDisplayState, saveDisplayState } from './store'
 
@@ -20,7 +20,7 @@ import { loadDisplayState, saveDisplayState } from './store'
 export interface DisplayControlOptions {
   db: Db
   /** The displays in the config: the only ids that have state. `schedules` are the only ids `set_schedule` accepts (none if left out). */
-  displays: readonly (Pick<DisplayConfig, 'id' | 'month_return_minutes' | 'week_start'> & { schedules?: readonly { id: string }[] })[]
+  displays: readonly (Pick<DisplayConfig, 'id' | 'month_return_minutes' | 'week_start'> & { schedules?: readonly { id: string }[], initial_state?: InitialStateConfig | undefined })[]
   /** The display time zone, which decides what the current month is. */
   timeZone: string
   bus: EventBus
@@ -96,6 +96,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
   const monthReturnMinutes = new Map(options.displays.map(display => [display.id, display.month_return_minutes]))
   const weekStarts = new Map(options.displays.map(display => [display.id, display.week_start]))
   const scheduleIds = new Map(options.displays.map(display => [display.id, new Set((display.schedules ?? []).map(schedule => schedule.id))]))
+  const initialStates = new Map(options.displays.map(display => [display.id, display.initial_state]))
   let layouts: readonly LayoutSummary[] = options.layouts ?? []
   const cameras: readonly CameraSummary[] = options.cameras ?? []
   const states = new Map<string, DisplayState>()
@@ -127,7 +128,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
   function settle(displayId: string): DisplayState {
     let state = states.get(displayId)
     if (!state) {
-      state = loadDisplayState(db, displayId, log) ?? defaultDisplayState()
+      state = loadDisplayState(db, displayId, log) ?? initialDisplayState(initialStates.get(displayId))
       states.set(displayId, state)
     }
     const expired = expireState(state, contextFor(displayId))

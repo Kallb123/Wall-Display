@@ -29,14 +29,17 @@ flowchart LR
     HA["Home Assistant"]
 
     subgraph Pi["Raspberry Pi (behind the M80F)"]
-        KIOSK["Chromium kiosk<br/>/display"]
-        AGENT["pi-agent<br/>(Python service)"]
+        KIOSK["Chromium kiosk<br/>/display<br/>(native, not Docker)"]
+        AGENT["pi-agent<br/>(container)"]
+        VISION["wallcal-vision<br/>(container, profile camera)"]
+        SELF["calendar-app + Mosquitto<br/>(containers, profile server,<br/>only for a Pi that is its own server)"]
         BTN["Button"]
         MMW["mmWave sensor"]
         ALS["Ambient light sensor"]
         BTN --> AGENT
         MMW --> AGENT
         ALS --> AGENT
+        VISION -->|Unix socket| AGENT
     end
 
     PHONE["Phone<br/>/remote or HA app"]
@@ -58,15 +61,20 @@ flowchart LR
     APP -->|OAuth| GPHOTOS
     AGENT -->|HDMI-CEC / output off| MON["Samsung M80F"]
     KIOSK -->|HDMI| MON
+    KIOSK -.->|localhost:8080| SELF
+    AGENT -.->|mosquitto:1883| SELF
 ```
+
+The dotted lines are for a Pi that is its own server: the home server and its broker are then not needed, and `SELF` takes their place.
 
 | Component | Runs on | Responsibility |
 |---|---|---|
 | `calendar-app` | Home server, Docker | A single Nuxt app (Node). Calendar aggregation, photo pipeline, special days and their art, the authoritative display state, web UI (`/display`, `/remote`, `/settings`), MQTT and HA discovery |
 | MQTT broker | Home server or HA (Mosquitto add-on) | Message bus between app, Pi agent and HA |
-| Chromium kiosk | Pi | Renders `/display` fullscreen. Stateless. |
-| `pi-agent` | Pi, systemd service | Reads the button, presence and light sensors. Turns the screen on and off. Publishes to and subscribes from MQTT. |
-| `wallcal-vision` | Pi, systemd service (optional, `install.sh --vision`) | Watches a USB camera for movement, and, when given an ONNX model, counts the people in it, for the agent's camera presence input. Sandboxed with no network, and reaches the agent only over a Unix socket. Frames never leave its process, only counts do, and it opens the camera only while the agent says it may (the Camera switch and `off_hours`). |
+| `calendar-app` and Mosquitto (the same images) | Pi, Docker, profile `server` (optional) | For a household without a home server: the Pi runs the app and the broker itself, beside the agent. The kiosk then shows `http://localhost:8080/display?id=<id>`. |
+| Chromium kiosk | Pi, native (`kiosk/setup.sh`) | Renders `/display` fullscreen. Stateless. It is the one part that is not in a container, because it needs the console's auto-login, the GPU, DRM and a real Wayland session on the Pi's own screen. |
+| `pi-agent` | Pi, Docker (the `agent` service in `pi/`), or a systemd service | Reads the button, presence and light sensors. Turns the screen on and off. Publishes to and subscribes from MQTT. |
+| `wallcal-vision` | Pi, Docker (the `vision` service, profile `camera`), or a systemd service (`install.sh --vision`). Optional. | Watches a USB camera for movement, and, when given an ONNX model, counts the people in it, for the agent's camera presence input. Sandboxed with no network, and reaches the agent only over a Unix socket. Frames never leave its process, only counts do, and it opens the camera only while the agent says it may (the Camera switch and `off_hours`). |
 | Home Assistant | Existing | Dashboards, phone control, automations, and HA-native calendars |
 
 **Design rule:** the app on the server owns the state. The display, the phone, HA and the Pi agent send *commands* and receive *state*. None of them hold state of their own.
@@ -1065,7 +1073,7 @@ The policy is in `server/control/schedule.ts` and applies its changes through th
 
 - Raspberry Pi OS Lite (Bookworm or later) with a minimal Wayland compositor, auto-login, and Chromium in `--kiosk` mode pointed at `http://<server>:8080/display?id=hallway`. Setup and reflashing are in [`kiosk/README.md`](../kiosk/README.md).
 - Turn off the screen blanker and screensaver. The panel power is controlled by the agent.
-- `pi-agent` is a Python systemd service with `Restart=always`:
+- `pi-agent` is a Python service. It runs in Docker, from the `pi/` Compose project (`restart: unless-stopped`, see §9.1a), or as a systemd service with `Restart=always` for a Pi without Docker (`pi-agent/install.sh`). Either way it runs as its own non-root user, and in Docker only with the device groups its config needs. The kiosk stays a native install in both cases. It does:
   - `gpiozero` for the button (debounce; single, double and long press detection)
   - the mmWave sensor: the LD2410's OUT pin read as a plain GPIO input by default (debounced, so a change counts once it has held for `presence.hold_ms`), or its UART frames as an option (`presence.source: uart`)
   - I²C reader for the light sensor: a VEML7700 (which switches between two sensitivities by itself, so one reading works from a dark room to daylight) or a BH1750, read every `light.sample_ms` (1 s). It publishes when the reading changes meaningfully (by `light.change_percent`, 10 %, and by at least `light.change_lux`, 0.5 lx, so noise in the dark doesn't count) and at least every `light.report_seconds` (30 s)
@@ -1130,6 +1138,21 @@ The `Publish images` workflow builds the image for amd64 and arm64 and pushes it
 
 Back up `./data` as well as `./config`. Special days and their art are only stored there, so they can't be rebuilt from YAML or from a provider.
 
+### 9.1a Containers (the Pi)
+
+The Pi has its own Compose project in `pi/`, beside the home server's `docker-compose.yml` at the repo root. It is started from `pi/` with `docker compose up -d`, and its few settings are in `pi/.env` (display id, broker, sensors, screen back end, `COMPOSE_PROFILES`, `WALLCAL_TAG`). Anything else goes in `pi/config/agent.yaml`, the same format as the systemd install's config. The kiosk is not part of it: it stays a native install (`kiosk/setup.sh`).
+
+| Service | Image | Profile |
+|---|---|---|
+| `agent` | `ghcr.io/kallb123/wall-display/pi-agent` | always |
+| `vision` | `ghcr.io/kallb123/wall-display/pi-agent-vision` | `camera` |
+| `calendar-app` | `ghcr.io/kallb123/wall-display/calendar-app` | `server` |
+| `mosquitto` | `eclipse-mosquitto:2` | `server` |
+
+The two Pi images are built from `pi-agent/Dockerfile` (the targets `agent` and `vision`) for arm64 and amd64 by the same `Publish images` workflow, and tagged like the app's. The `server` profile is for a Pi that is its own server: it runs the same `calendar-app` and Mosquitto as the home server, from the repo root's `config/`, `data/` and `mosquitto/` folders, and the agent then defaults to the broker `mosquitto`. A Pi 5 with 4 GB or more and `data/` on a USB SSD is the advice for that.
+
+The agent's container sees the host's `/dev` read-only, with cgroup rules that allow only the kinds of device it uses, and runs as uid 10001 with the groups of the nodes its config names and no capabilities. The vision container has no network at all, a read-only root and uid 10002, and talks to the agent only through a Unix socket in a shared volume, which is the systemd unit's sandbox line for line. Every service keeps three 10 MB log files, so logs can't wear out the SD card. An update is `git pull && docker compose pull && docker compose up -d`. The details are in [`pi-agent/README.md`](../pi-agent/README.md#run-with-docker).
+
 ### 9.2 Tech stack
 
 - **App:** one Nuxt 4 project in TypeScript on Node 24 LTS, built with the Nitro `node-server` preset and run as a single process.
@@ -1169,7 +1192,8 @@ wall-display/
 │   ├── config.dev.yaml          # config for pnpm dev (fixture calendars, no secrets)
 │   ├── nuxt.config.ts
 │   └── Dockerfile
-├── pi-agent/                    # Python: agent, sensors/, screen/, systemd unit
+├── pi-agent/                    # Python: agent, sensors/, screen/, Dockerfile, systemd unit
+├── pi/                          # the Pi's Docker Compose project: agent, vision, and calendar-app + mosquitto for a Pi that is its own server
 ├── kiosk/                       # Pi OS kiosk setup script and Chromium flags
 ├── tools/hw-probe/              # standalone hardware test kit for the Pi + M80F (no app dependency)
 ├── contracts/mqtt.json          # MQTT topics + payload schemas (shared by app and agent tests)
@@ -1195,7 +1219,8 @@ wall-display/
 | Special day art missing or fails to load | The tile tint, palette and greeting still show. Only the picture is left out. |
 | No internet on the server | Fonts and icons are bundled, so the display looks the same. Only Google-hosted calendars and photos stop updating. |
 | Camera off, blind or failed | The camera input says nothing, never "nobody": the other inputs decide, and in `confirm` mode `unconfirmable` applies. Off is the switch (`…/pi/camera/set`) or the input's `off_hours`; the detail's `off` tells it from blind. Person detection failing (no model, a model that doesn't fit) is not one of these: the camera carries on with movement alone and the agent warns once. |
-| Pi reboots | Kiosk and agent auto-start. State comes back from retained MQTT messages and the server. |
+| Agent config is wrong | Under Docker the agent does not exit and restart in a loop, which would bury the error in the log. It logs the problem once, naming the key, stays up and `unhealthy` in `docker compose ps`, and reads the file again every 30 seconds, so fixing the file is enough. Under systemd it exits with status 2 and is restarted every 5 seconds until the file is good. |
+| Pi reboots | Kiosk and agent auto-start (Docker's `restart: unless-stopped`, or systemd). State comes back from retained MQTT messages and the server. |
 
 Tip: run Mosquitto on the home server rather than as an HA add-on if you want button and presence to keep working when HA is down.
 

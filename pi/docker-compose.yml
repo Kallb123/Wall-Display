@@ -1,4 +1,6 @@
 # The Pi's side of Wall Display as one Compose project. Run it from this folder: docker compose up -d
+# By default that is the agent. COMPOSE_PROFILES in .env adds more: camera (the webcam service) and server (the
+# calendar app and Mosquitto on this Pi, so it needs no other computer).
 # The settings most people need are in .env (copy .env.example). See "Run with Docker" in pi-agent/README.md.
 name: wallcal
 
@@ -29,6 +31,10 @@ services:
       WALLCAL_SENSORS: ${WALLCAL_SENSORS:-}
       WALLCAL_SCREEN_BACKEND: ${WALLCAL_SCREEN_BACKEND:-}
       WALLCAL_RECORD_PRESENCE: ${WALLCAL_RECORD_PRESENCE:-}
+      # So the agent knows the server profile is on, and uses the broker next door (mosquitto) when no host is set.
+      # Compose doesn't tell a container which profiles are on, and only the COMPOSE_PROFILES in .env is seen here: a
+      # --profile on the command line is not, and then the agent needs WALLCAL_MQTT_HOST.
+      WALLCAL_COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
       TZ: ${TZ:-Europe/London}
 
     # Locked down. The entrypoint starts as root with only SETUID and SETGID (what Compose's cap_drop leaves it),
@@ -147,6 +153,40 @@ services:
     # Webcams only: video4linux is major 81.
     device_cgroup_rules:
       - c 81:* rw
+
+  # The calendar app, for a Pi that is its own server. Only with the server profile (COMPOSE_PROFILES=server in .env).
+  # It is the same image and the same folders as the home server's docker-compose.yml at the repo root, so the
+  # "Running with Docker" steps in the root README apply: config/ and data/ are the repo root's, not this folder's.
+  # The kiosk shows it at http://localhost:8080/display?id=<id>, and phones use http://<this Pi>:8080/remote.
+  calendar-app:
+    image: ghcr.io/kallb123/wall-display/calendar-app:${WALLCAL_TAG:-latest}
+    profiles: [server]
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: ${TZ:-Europe/London}
+    volumes:
+      - ../config:/config:ro
+      # The app's data (uid 1000 must be able to write it). WALLCAL_DATA_DIR puts it on a USB SSD, which wears out far
+      # slower than an SD card.
+      - ${WALLCAL_DATA_DIR:-../data}:/data
+
+  # The broker, for the agent, the app and Home Assistant. Only with the server profile. Its config is the repo root's
+  # mosquitto/config, and its data (retained messages) goes in mosquitto/data. Port 1883 is open to the network, as
+  # Home Assistant and other displays need it, and anyone on it may connect unless you turn on the password in that
+  # config (see mosquitto/config/mosquitto.conf).
+  mosquitto:
+    image: eclipse-mosquitto:2
+    profiles: [server]
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "1883:1883"
+    volumes:
+      - ../mosquitto/config:/mosquitto/config:ro
+      - ../mosquitto/data:/mosquitto/data
 
 volumes:
   state:

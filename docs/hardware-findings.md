@@ -60,6 +60,27 @@ The camera runs in its own container with no network, a read-only root and devic
 | The same under systemd (H.4) | not yet measured | not yet measured |
 | Video group number | not yet measured | not yet measured |
 
+## D.4: a Pi that is its own server
+
+With `COMPOSE_PROFILES=server` in `pi/.env`, one Pi runs the kiosk, the calendar app, Mosquitto and the agent (`pi/docker-compose.yml`, `calendar-app` and `mosquitto`), for a household with no home server. These checks say whether a Pi 5 copes and what is left for Chromium. Nothing below is measured yet. Do them on a Pi 5 with 4 GB or more, with `data/` on a USB SSD, and the display showing a real week.
+
+- [ ] **Memory:** `free -m` and `docker stats` with everything running and the kiosk showing the display for an hour, then a day. Note the free memory, the swap in use and what each container takes. Compare with the same Pi running only the kiosk and the agent.
+- [ ] **CPU:** `docker stats` and `top` at rest and while a phone loads the remote, the app syncs its calendars and Home Assistant discovery runs. Note the temperature, and whether the Pi throttles (`vcgencmd get_throttled`).
+- [ ] **Chromium's frame times** with the app and Mosquitto running on the same Pi, against the numbers from the kiosk probes (H.1). The kiosk uses `http://localhost:8080/display?id=<id>`.
+- [ ] **The data on a USB SSD:** `WALLCAL_DATA_DIR=/mnt/ssd/wallcal-data` (owned by uid 1000) works and the app writes to it. Note how the app copes with the SSD unplugged and plugged in, and with the SD card for comparison.
+- [ ] **The remote from a phone:** `http://<pi>:8080/remote` works on the home Wi-Fi, and a change shows on the wall.
+- [ ] **Home Assistant:** its MQTT integration reaches the Pi's port 1883, and the Pi's entities (the screen, the camera switch, the sensors) appear and work.
+- [ ] **The agent finds the broker with no `WALLCAL_MQTT_HOST`:** its log says the broker came from the server profile, and `docker compose run --rm agent wallcal-agent doctor` says the same.
+- [ ] **A reboot:** power the Pi off and on. The containers come back by themselves, the agent reconnects to Mosquitto once it is up, and the kiosk shows the display again without anyone touching it. Note how long that takes, and whether the kiosk starts before the app is ready and what it shows then.
+
+| | Pi 5 (4 GB), kiosk + agent only | Pi 5 (4 GB), the whole server profile |
+|---|---|---|
+| Free memory, swap in use | not yet measured | not yet measured |
+| CPU at rest, temperature | not yet measured | not yet measured |
+| Chromium frame times (H.1) | not yet measured | not yet measured |
+| `calendar-app` memory (mean, peak) | not yet measured | not yet measured |
+| Time from power on to a full display | not yet measured | not yet measured |
+
 ## H.1: the monitor (`hw-probe screen`)
 
 [`hw-probe screen`](../tools/hw-probe/README.md#screen-probe) runs on a Pi with the Samsung M80F connected, and its report is the source for the first table. The CEC rows for casting ([casting plan](casting-plan.md) section 1.5) answer two questions: does the Pi's CEC Active Source bring the wall back after the monitor switched to one of its own apps or a cast, and does the monitor say on the CEC bus that it switched away. The first decides whether the agent's `screen.cec.take_input` (on by default) is useful. The second decides whether the agent can publish `pi/screen/input`, which the contract has but the agent does not send yet.

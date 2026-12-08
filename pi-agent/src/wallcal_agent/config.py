@@ -9,7 +9,7 @@ import copy
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -124,6 +124,8 @@ class MqttConfig:
     tls: bool = False
     discovery: bool = True
     discovery_prefix: str = "homeassistant"
+    # True when the host is the server profile's default and was not set by the file or the environment (for the log).
+    host_from_server_profile: bool = False
 
 
 @dataclass(frozen=True)
@@ -1491,6 +1493,12 @@ ENV_SETTINGS = {
     "WALLCAL_SCREEN_BACKEND": "screen.backend",
 }
 
+# The Compose profiles the Pi runs with (Compose passes COMPOSE_PROFILES in as this), a comma-separated list. With the
+# server profile the broker is Mosquitto in the same Compose project, whose service name is the host name.
+PROFILES_VARIABLE = "WALLCAL_COMPOSE_PROFILES"
+SERVER_PROFILE = "server"
+SERVER_PROFILE_BROKER = "mosquitto"
+
 _ENV_FLAGS = {"true": True, "1": True, "yes": True, "on": True, "false": False, "0": False, "no": False, "off": False}
 _SENSOR_NAMES = ("button", "presence", "light")
 
@@ -1508,6 +1516,27 @@ def env_keys(environ: Mapping[str, str]) -> list[str]:
     """The config keys the environment sets, in ENV_SETTINGS order. For the start-up log, so it has key names only and
     never a value."""
     return [key for name, key in ENV_SETTINGS.items() if _env_value(environ, name) is not None]
+
+
+def _profiles(environ: Mapping[str, str]) -> list[str]:
+    """The words of WALLCAL_COMPOSE_PROFILES, trimmed and in lower case."""
+    value = environ.get(PROFILES_VARIABLE) or ""
+    return [word.strip().lower() for word in value.split(",") if word.strip()]
+
+
+def _uses_server_broker(data: Any, environ: Mapping[str, str]) -> bool:
+    """True when the server profile is on and nothing else (the environment or the file) says where the broker is. A
+    file whose `mqtt` isn't a mapping is left for `parse_config` to report."""
+    if SERVER_PROFILE not in _profiles(environ) or _env_value(environ, "WALLCAL_MQTT_HOST") is not None:
+        return False
+    if data is None:
+        return True
+    if not isinstance(data, dict):
+        return False
+    section = data.get("mqtt")
+    if section is None:
+        return True
+    return isinstance(section, dict) and section.get("host") is None
 
 
 def _env_to_setting(name: str, value: str) -> Any:
@@ -1541,6 +1570,8 @@ def _apply_env(data: Any, environ: Mapping[str, str]) -> Any:
         for name, key in ENV_SETTINGS.items()
         if (value := _env_value(environ, name)) is not None
     ]
+    if _uses_server_broker(data, environ):
+        settings.append(("mqtt.host", SERVER_PROFILE_BROKER))
     if not settings:
         return data
     if data is None:
@@ -1579,8 +1610,9 @@ def load_config(path: Path | str, environ: Mapping[str, str] | None = None) -> C
     """Reads and checks the config file. Raises ConfigError, whose message leaves out the path and the file's text.
 
     With `environ`, the WALLCAL_* settings in it go on top of the file's data before the checks, so they face every
-    rule the file does, and a missing file is fine when the environment gives something to go on. Without it nothing
-    from the environment is read."""
+    rule the file does, and a missing file is fine when the environment gives something to go on. With the server
+    profile in WALLCAL_COMPOSE_PROFILES the broker defaults to Mosquitto, unless the environment or the file names one.
+    Without `environ` nothing from the environment is read."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -1604,6 +1636,9 @@ def load_config(path: Path | str, environ: Mapping[str, str] | None = None) -> C
     if environ is None:
         return parse_config(data)
     try:
-        return parse_config(_apply_env(data, environ))
+        config = parse_config(_apply_env(data, environ))
+        if _uses_server_broker(data, environ):
+            config = replace(config, mqtt=replace(config.mqtt, host_from_server_profile=True))
+        return config
     except ConfigError as error:
         raise ConfigError(_env_hint(str(error), environ)) from None

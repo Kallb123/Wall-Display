@@ -2,6 +2,8 @@
 
 This folder turns a Raspberry Pi running Raspberry Pi OS Lite into a wall display. The Pi only shows the `/display` page from the Wall Display server. It holds no secrets and no config beyond the display URL, so you can reflash it at any time.
 
+The kiosk is the one part of the Pi that stays a native install and doesn't run in Docker. It needs the console's auto-login, the GPU, DRM and a real Wayland session on the Pi's own screen, which a container would make fragile and gain nothing from. The Pi agent, which turns the panel on and off and reads the sensors, runs in Docker from the [`pi/`](../pi) folder (see "Run with Docker" in [`pi-agent/README.md`](../pi-agent/README.md#run-with-docker)).
+
 `setup.sh` installs a Wayland compositor (`labwc` by default), Chromium and a few small scripts. At boot:
 
 1. The Pi logs the kiosk user in on the console (`tty1`) without a password.
@@ -57,6 +59,14 @@ You need a Pi 4 or 5, a microSD card, an HDMI display and the Wall Display serve
    ```
 
 Use the server's name or IP address for `<server>` and the display's `id` from your config. The server must be reachable from the Pi.
+
+**A Pi that is its own server.** With the `server` profile (see "A Pi that is its own server" in [`pi-agent/README.md`](../pi-agent/README.md#a-pi-that-is-its-own-server)) the app runs on the Pi itself, so the URL is on `localhost`:
+
+```sh
+sudo ./wall-display/kiosk/setup.sh --url 'http://localhost:8080/display?id=hallway'
+```
+
+The launcher waits for the app to answer, as it does for any server, so it doesn't matter that Docker starts the app a little after the kiosk.
 
 ## Options
 
@@ -156,13 +166,13 @@ Remove the extra flag afterwards.
 
 The Pi agent turns the panel on and off (`pi-agent/README.md` lists its back ends). Its `output` back end runs `wlopm` (or `wlr-randr`) against this kiosk's Wayland compositor, but the agent runs as its own user, `wallcal-agent`, and the kiosk user's runtime directory (`/run/user/<uid>`) is private. So when the launcher starts it checks for a `wallcal-agent` user and, if there is one, uses `setfacl` to give it search access to the runtime directory and read/write access to the Wayland socket. It logs one line when it does (`journalctl -t wallcal-kiosk`). That is why `setup.sh` installs `acl`.
 
-The Pi agent's Docker set-up (the `pi/` folder) runs the agent as uid 10001, which has no account on the Pi, so the launcher gives that number the same access (`setfacl` takes a uid as it is). Set `WALLCAL_KIOSK_AGENT_UID` to use another uid, or to nothing to turn it off. It can go in the environment or in `kiosk.conf`; the same goes for `WALLCAL_KIOSK_AGENT_USER`. The user and the uid are granted separately, each with its own log line.
+The Pi agent's Docker set-up (the `pi/` folder) runs the agent as uid 10001, which has no account on the Pi, so the launcher gives that number the same access (`setfacl` takes a uid as it is). The container sees the host's `/run/user` read-only, so the kiosk user's folder shows up once it exists. Restart the kiosk once after updating it, so the launcher runs again and grants the access. Set `WALLCAL_KIOSK_AGENT_UID` to use another uid, or to nothing to turn it off. It can go in the environment or in `kiosk.conf`; the same goes for `WALLCAL_KIOSK_AGENT_USER`. The user and the uid are granted separately, each with its own log line.
 
 With no `wallcal-agent` user and the uid turned off there is nothing to do, and the launcher skips this without a message. A uid that isn't a whole number gets a warning and is skipped. If `setfacl` is missing or fails, the launcher logs a warning and carries on: the kiosk still runs, but the `output` back end can't reach the compositor. `setup.sh` doesn't install `wlopm`; the agent's installer does.
 
 ## Troubleshooting
 
-**Black screen.** The server is probably not reachable from the Pi. The launcher waits for it before starting Chromium and logs the failure, so check `journalctl -t wallcal-kiosk`. Try `curl -I 'http://<server>:8080/display'` from an SSH session. Once the page has loaded, the display shows an "Offline" badge if the connection drops later and keeps the last state it had.
+**Black screen.** The server is probably not reachable from the Pi. On a Pi that is its own server, run `docker compose ps` in `wall-display/pi` first: `calendar-app` should be `healthy`, and `docker compose logs calendar-app` says why if it isn't. The launcher waits for it before starting Chromium and logs the failure, so check `journalctl -t wallcal-kiosk`. Try `curl -I 'http://<server>:8080/display'` from an SSH session. Once the page has loaded, the display shows an "Offline" badge if the connection drops later and keeps the last state it had.
 
 **Wrong resolution.** Check `--mode`. Try `--mode auto` to use the monitor's preferred mode, or ask for a mode your monitor supports. The launcher sets the mode once, when it starts, and carries on if the monitor refuses it (the log says so).
 

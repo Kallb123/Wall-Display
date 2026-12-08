@@ -190,6 +190,20 @@ displays:
     #   photo_source: local
     #   auto_presence: false
     #   auto_brightness: false
+    # The monitor as a Home Assistant media_player (needs the homeassistant block above).
+    # Show the wall then switches its source, and the Pi agent is left out of it. entity_id
+    # is the monitor in Home Assistant, and wall_source is the source that is the Pi, as the
+    # entity names it (HDMI with the built-in Samsung Smart TV integration, HDMI1 with SmartThings).
+    # power: true turns the monitor on and off with the wall's screen, so leave the Pi agent
+    # on its black back end (cec and power both on would fight). track_input: true (default)
+    # reads the entity's source to know when the monitor shows something else; set it to
+    # false for the built-in Samsung Smart TV integration, which only shows the last source
+    # Home Assistant chose. Not editable on the settings page.
+    # monitor:
+    #   entity_id: media_player.hallway_monitor
+    #   wall_source: HDMI
+    #   power: false # default false
+    #   track_input: true # default true
     # Optional built-in schedules: rules that put a view on the wall for part of
     # the day. Each schedule has an id (letters, digits, - and _), an optional
     # name (default: the id) and rules. A rule is a view, from and to ("HH:MM",

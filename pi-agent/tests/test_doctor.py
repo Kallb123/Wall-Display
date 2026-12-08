@@ -49,6 +49,8 @@ class FakeMachine:
         self.modules: dict[str, str] = {}
         self.unix_connects = 0
         self.socket_gid = 0
+        self.route: str | None = None
+        self.route_calls: list[float] = []
 
     def stat(self, path: str) -> os.stat_result:
         if path in self.nodes:
@@ -89,6 +91,10 @@ class FakeMachine:
         if self.tcp_error is not None:
             raise self.tcp_error
 
+    def read_route(self, config: Config, timeout: float) -> str | None:
+        self.route_calls.append(timeout)
+        return self.route
+
     def probes(self, environ: dict[str, str] | None = None) -> Probes:
         return Probes(
             environ=environ or {},
@@ -110,6 +116,7 @@ class FakeMachine:
             group_id=self.group_ids.get,
             net_interfaces=lambda: self.interfaces,
             import_module=self.import_module,
+            read_route=self.read_route,
         )
 
 
@@ -323,6 +330,74 @@ def test_the_cec_backend_checks_cec_client_and_the_nodes(config: Config, machine
     assert one(missing_tool, "Screen tool").status == PROBLEM
     assert one(with_tool, "Screen tool").status == OK
     assert one(with_tool, "screen (HDMI CEC)").status == OK
+
+
+def cec_with_tool(config: Config, machine: FakeMachine) -> Config:
+    machine.nodes["/dev/cec0"] = (239, 0, 44)
+    machine.tools.add("cec-client")
+    return replace(config, screen=ScreenConfig(backend="cec"))
+
+
+def test_cec_with_home_assistant_switching_power_is_a_warning_with_a_hint(config: Config, machine: FakeMachine) -> None:
+    cec = cec_with_tool(config, machine)
+    machine.route = "homeassistant"
+
+    results = run_checks(cec, machine.probes())
+
+    warning = one(results, "Monitor power")
+    assert warning.status == doctor.INFO
+    assert warning.message.startswith("warning: ")
+    assert "screen.backend: black" in warning.hints[0]
+    assert "monitor.power: false" in warning.hints[0]
+    assert machine.route_calls == [doctor.ROUTE_WAIT_SECONDS]
+
+
+@pytest.mark.parametrize("route", [None, "agent", "", "HA"])
+def test_cec_with_the_agent_switching_power_or_no_word_is_quiet(
+    config: Config, machine: FakeMachine, route: str | None
+) -> None:
+    cec = cec_with_tool(config, machine)
+    machine.route = route
+
+    results = run_checks(cec, machine.probes())
+
+    assert all(item.label != "Monitor power" for item in results)
+    assert machine.route_calls == [doctor.ROUTE_WAIT_SECONDS]
+
+
+@pytest.mark.parametrize("backend", ["black", "output"])
+def test_the_route_is_not_read_without_the_cec_backend(config: Config, machine: FakeMachine, backend: str) -> None:
+    machine.route = "homeassistant"
+    machine.tools.add("wlopm")
+
+    run_checks(replace(config, screen=ScreenConfig(backend=backend)), machine.probes())
+
+    assert machine.route_calls == []
+
+
+def test_the_route_is_not_read_when_the_broker_cannot_be_reached(config: Config, machine: FakeMachine) -> None:
+    cec = cec_with_tool(config, machine)
+    machine.route = "homeassistant"
+    machine.tcp_error = ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+
+    results = run_checks(cec, machine.probes())
+
+    assert machine.route_calls == []
+    assert all(item.label != "Monitor power" for item in results)
+
+
+def test_a_route_that_cannot_be_read_does_not_break_the_report(config: Config, machine: FakeMachine) -> None:
+    cec = cec_with_tool(config, machine)
+
+    def broken(config: Config, timeout: float) -> str | None:
+        raise OSError("boom")
+
+    probes = replace(machine.probes(), read_route=broken)
+
+    results = run_checks(cec, probes)
+
+    assert one(results, "MQTT broker").status == OK
+    assert all(item.label != "Monitor power" for item in results)
 
 
 def camera_config(config: Config, person: CameraPerson | None = None, *, mqtt: bool = False) -> Config:

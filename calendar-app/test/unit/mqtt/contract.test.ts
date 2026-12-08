@@ -35,7 +35,11 @@ import {
   cameraSetPayload,
   PI_ILLUMINANCE_TOPIC,
   PI_PRESENCE_TOPIC,
+  PI_SCREEN_BACKEND_TOPIC,
   PI_SCREEN_INPUT_TOPIC,
+  PI_SCREEN_ROUTE_TOPIC,
+  parseScreenBackendPayload,
+  piScreenRoutePayload,
   PI_SCREEN_TOPIC,
   PI_SCREEN_WALL_PAYLOAD,
   piScreenPayload,
@@ -161,8 +165,9 @@ describe('the topics', () => {
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
 
-  it('has pi/camera/set and pi/screen/set as the topics to publish to the pi agent, the screen request retained and the camera switch not', () => {
-    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual(['pi/camera/set', PI_SCREEN_TOPIC])
+  it('has pi/camera/set, pi/screen/set and pi/screen/route as the topics to publish to the pi agent, the screen topics retained and the camera switch not', () => {
+    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual(['pi/camera/set', PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC])
+    expect(contract.topics[PI_SCREEN_ROUTE_TOPIC]!.retained).toBe(true)
     expect(contract.topics[PI_SCREEN_TOPIC]!.retained).toBe(true)
     expect(contract.topics['pi/camera/set']!.retained).toBe(false)
   })
@@ -516,6 +521,29 @@ describe('the monitor\'s input', () => {
     expect(contractAccepts(PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD)).toBe(true)
     expect(contractAccepts(PI_SCREEN_TOPIC, 'wall')).toBe(false)
     expect(PI_SCREEN_WALL_PAYLOAD).toBe('WALL')
+  })
+})
+
+describe('the screen route and back end', () => {
+  const backend = contract.topics[PI_SCREEN_BACKEND_TOPIC]!
+
+  it('has the back end from the pi agent, retained', () => {
+    expect(backend.direction).toBe('from_pi')
+    expect(backend.retained).toBe(true)
+  })
+
+  it('reads every pi/screen/backend example and no invalid example', () => {
+    for (const payload of backend.examples) expect(parseScreenBackendPayload(payload), `example ${JSON.stringify(payload)}`).not.toBeNull()
+    for (const payload of backend.invalid_examples) expect(parseScreenBackendPayload(payload), `invalid example ${JSON.stringify(payload)}`).toBeNull()
+  })
+
+  it.each([
+    [undefined, 'agent'],
+    [{ power: false }, 'agent'],
+    [{ power: true }, 'homeassistant'],
+  ] as const)('pi/screen/route for the monitor %j is %s, which passes the topic\'s schema', (monitor, payload) => {
+    expect(piScreenRoutePayload(monitor)).toBe(payload)
+    expect(contractAccepts(PI_SCREEN_ROUTE_TOPIC, payload)).toBe(true)
   })
 })
 

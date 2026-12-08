@@ -28,6 +28,15 @@ SCREEN_STATE = "pi/screen/state"
 # The third thing pi/screen/set can say, beside "on" and "off": switch the monitor to the Pi's input and change nothing
 # else (Home Assistant's "Show the wall"). Upper case, exactly, as the contract has it.
 SCREEN_WALL = "WALL"
+# Which screen back end the agent uses (`black`, `cec` or `output`), published on every connect so the app can warn when
+# `cec` and the app's own power route (`monitor.power`) would both switch the monitor's power.
+SCREEN_BACKEND = "pi/screen/backend"
+# Who switches the monitor's power, as the app says: `homeassistant` when its `monitor.power` is on, `agent` otherwise.
+# The agent only warns about it (with `cec`), and `doctor` reads it.
+SCREEN_ROUTE = "pi/screen/route"
+SCREEN_BACKENDS = ("black", "cec", "output")
+ROUTE_AGENT = "agent"
+ROUTE_HOME_ASSISTANT = "homeassistant"
 # The camera switch: the request to turn the camera on or off (from Home Assistant, and later the app; the agent
 # subscribes to it) and the switch's own state. The state is the switch, the saved choice, not whether the camera is
 # open at this moment: during the camera's `off_hours` the switch stays ON and the input's detail says `off`.
@@ -79,12 +88,14 @@ OFFLINE = "offline"
 # a stale one, which is worse than none, so it is not retained. The agent publishes it again every few seconds anyway.
 # The same goes for the presence detail and distance. One input's own state is a state like PRESENCE, so it is retained.
 # The camera switch's state is a state like the panel's: it only changes when someone asks, so it is retained.
+# The screen back end is a state like the panel's, and is published on every connect, so it is retained.
 # The people count is a measurement like the distance, so it is not retained.
 PUBLISHED: dict[str, bool] = {
     AVAILABILITY: True,
     CPU_TEMPERATURE: False,
     UPTIME: False,
     SCREEN_STATE: True,
+    SCREEN_BACKEND: True,
     CAMERA_STATE: True,
     BUTTON: False,
     PRESENCE: True,
@@ -96,8 +107,8 @@ PUBLISHED: dict[str, bool] = {
 }
 
 # Each topic the agent listens to. The contract's `to_pi` topics are exactly these. The agent only subscribes to
-# CAMERA_SET when a camera is configured.
-SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, CAMERA_SET)
+# CAMERA_SET when a camera is configured. SCREEN_ROUTE is the app's retained word on who switches the monitor's power.
+SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, SCREEN_ROUTE, CAMERA_SET)
 
 # Each topic from the app that the agent listens to. Unlike SUBSCRIBED (requests to the Pi), these are the app's own
 # state, read only by the offline fallback to tell whether the app is there.
@@ -141,6 +152,21 @@ def is_screen_wall_payload(text: str) -> bool:
     """Whether a pi/screen/set payload is the request to show the wall: exactly "WALL". It is not an on or off, so
     `parse_screen_payload` gives None for it; the agent asks this first."""
     return text == SCREEN_WALL
+
+
+def parse_route_payload(text: str) -> str | None:
+    """ "agent" or "homeassistant", and None for anything else. Exact: "HA" and "Agent" are not valid. An empty text
+    (a cleared retained message) is None too; the caller tells that from a bad one."""
+    if text in (ROUTE_AGENT, ROUTE_HOME_ASSISTANT):
+        return text
+    return None
+
+
+def screen_backend_payload(backend: str) -> str:
+    """The payload for the screen back end: "black", "cec" or "output", exactly. Anything else is a bug and raises."""
+    if backend not in SCREEN_BACKENDS:
+        raise ValueError(f"not a screen back end: {backend!r}")
+    return backend
 
 
 def parse_camera_payload(text: str) -> bool | None:

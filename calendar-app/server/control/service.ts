@@ -192,7 +192,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       if (command.type === 'set_presence_camera') bus.emit('presence_camera.set', { displayId, on: command.on })
       // The monitor's input is the Pi agent's to switch: the state is unchanged, and the MQTT bridge sends it on.
       // A camera going up asks for it too, so the camera shows even when the monitor was on one of its own apps.
-      // Nothing is sent for the screen coming on: on the CEC route the agent takes the input itself after every `on` (its `screen.cec.take_input`), so the app has nothing to add. The Home Assistant route (PR C.1a) will do its own.
+      // Nothing is sent for the screen coming on: on the CEC route the agent takes the input itself after every `on` (its `screen.cec.take_input`), so the app has nothing to add. A display with a `monitor` block has the Home Assistant route (PR C.1a) instead: the monitor plugin turns it on and off, and switches it to the wall, on `state.updated` and `wall.show`.
       if (command.type === 'show_wall' || (command.type === 'set_camera' && command.camera !== null)) bus.emit('wall.show', { displayId })
       if (command.type === 'refresh') {
         refresh().catch((error: unknown) => {

@@ -946,3 +946,18 @@ def test_a_camera_input_in_the_detail_has_off_and_the_schema_takes_it(contract: 
     inputs = json.loads(payload)["inputs"]
     assert inputs["camera"]["off"] is True
     assert "off" not in inputs["pin"]
+
+
+def test_the_screen_backend_and_route_topics_are_described(contract: dict[str, Any]) -> None:
+    backend = contract["topics"][topics.SCREEN_BACKEND]
+    route = contract["topics"][topics.SCREEN_ROUTE]
+
+    assert (backend["direction"], backend["retained"]) == ("from_pi", True)
+    assert (route["direction"], route["retained"]) == ("to_pi", True)
+    assert backend["payload"]["schema"]["enum"] == list(topics.SCREEN_BACKENDS)
+    for payload in backend["examples"]:
+        assert topics.screen_backend_payload(payload) == payload
+    for payload in route["examples"]:
+        assert topics.parse_route_payload(payload) == payload
+    for payload in route["invalid_examples"]:
+        assert topics.parse_route_payload(payload) is None, payload

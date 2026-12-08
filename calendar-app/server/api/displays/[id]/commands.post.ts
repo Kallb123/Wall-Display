@@ -37,8 +37,8 @@ export default defineEventHandler(async (event): Promise<DisplayState> => {
     throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'MQTT isn\'t connected, so the camera can\'t be switched' })
   }
 
-  // Switching the monitor to the wall is the Pi agent's too.
-  if (command.type === 'show_wall' && !getMqttBridge()?.isConnected(id)) {
+  // Switching the monitor to the wall is the Pi agent's too, unless the display's monitor is switched through Home Assistant, which needs no broker.
+  if (command.type === 'show_wall' && !useConfig().displays.find(display => display.id === id)?.monitor && !getMqttBridge()?.isConnected(id)) {
     throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'MQTT isn\'t connected, so the monitor can\'t be switched to the wall' })
   }
 

@@ -76,7 +76,7 @@ export async function fetchHaStateBody(
 }
 
 /** `<url><path>`, whether or not the base has a trailing slash or a path of its own. */
-function endpoint(base: string, path: string, fail: (kind: 'fetch' | 'parse', message: string) => SourceError): string {
+export function endpoint(base: string, path: string, fail: (kind: 'fetch' | 'parse', message: string) => SourceError): string {
   let url: URL
   try {
     url = new URL(base)

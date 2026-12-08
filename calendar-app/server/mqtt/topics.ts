@@ -69,6 +69,16 @@ export const PI_SCREEN_TOPIC = 'pi/screen/set'
 /** Which input the monitor is showing, as the Pi agent says it: `wall` or `other`. It is under `pi/` like the others, and a state, so retained: the app takes a retained message, and an empty one (the retained value cleared) means the input is not known. The agent only publishes it where the monitor announces switching away, so it may never come. */
 export const PI_SCREEN_INPUT_TOPIC = 'pi/screen/input'
 
+/** Which back end the Pi agent switches the panel with: `black`, `cec` or `output`. The agent says it on every connect, so it is a retained state, and an empty message (the retained value cleared) means it is not known. The settings page warns when it is `cec` and the display's `monitor.power` is on. */
+export const PI_SCREEN_BACKEND_TOPIC = 'pi/screen/backend'
+
+/** The back ends the agent can report on `pi/screen/backend`. */
+export const SCREEN_BACKENDS = ['black', 'cec', 'output'] as const
+export type ScreenBackend = typeof SCREEN_BACKENDS[number]
+
+/** Who switches the monitor's power, as the app tells the Pi agent: `homeassistant` when the display's `monitor.power` is on, `agent` otherwise. The app publishes it, retained, on every connect. The agent only uses it to warn that `cec` and Home Assistant would both switch the power. */
+export const PI_SCREEN_ROUTE_TOPIC = 'pi/screen/route'
+
 /** What `pi/screen/set` carries to switch the monitor to the Pi's input (Show the wall). Sent without retain, so the retained `on` or `off` stays on the broker. */
 export const PI_SCREEN_WALL_PAYLOAD = 'WALL'
 
@@ -241,6 +251,11 @@ export function screenInputPayloadReason(payload: string): string {
   return `${PI_SCREEN_INPUT_TOPIC}: must be wall or other (got ${quote(payload)})`
 }
 
+/** The warning reason for a `pi/screen/backend` payload that is not `black`, `cec` or `output`: names the topic and quotes at most 60 characters of the payload, like the button's. */
+export function screenBackendPayloadReason(payload: string): string {
+  return `${PI_SCREEN_BACKEND_TOPIC}: must be black, cec or output (got ${quote(payload)})`
+}
+
 /** Turns a command topic's payload into a Command, validated with commandSchema. `reason` is safe to log: it names the topic and the fault, and quotes at most 60 characters of the payload. */
 export function parseCommandPayload(suffix: CommandTopic, payload: string): ParsedMessage {
   const candidate = candidateFor(suffix, payload)
@@ -310,6 +325,11 @@ export function parseScreenInputPayload(payload: string): MonitorInput | null {
   return (MONITOR_INPUTS as readonly string[]).includes(payload) ? payload as MonitorInput : null
 }
 
+/** The back end a `pi/screen/backend` payload names, or null for anything else. An exact match, like the contract. */
+export function parseScreenBackendPayload(payload: string): ScreenBackend | null {
+  return (SCREEN_BACKENDS as readonly string[]).includes(payload) ? payload as ScreenBackend : null
+}
+
 /** A `pi/illuminance` payload as the contract allows it: a plain decimal number, with no sign, no exponent, no leading zeros and no comma. */
 const LUX = /^(0|[1-9]\d*)(\.\d+)?$/
 
@@ -366,6 +386,11 @@ export function specialDayAttributesPayload(person: string | null): string {
 /** What `pi/screen/set` carries: `state.screen` as it is, `on` or `off`. */
 export function piScreenPayload(state: DisplayState): string {
   return state.screen
+}
+
+/** What `pi/screen/route` carries: `homeassistant` when the display's monitor has `power` on, `agent` otherwise. */
+export function piScreenRoutePayload(monitor: { power: boolean } | undefined): string {
+  return monitor?.power ? 'homeassistant' : 'agent'
 }
 
 /** What `monitor_input/state` carries: `state.monitor_input` as it is, `wall` or `other`, or `unknown` when nothing has said. */

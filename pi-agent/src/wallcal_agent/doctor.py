@@ -16,15 +16,23 @@ import shutil
 import socket
 import stat
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import paho.mqtt.client as mqtt
+from paho.mqtt.client import CallbackAPIVersion
+
+from . import topics
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, env_keys, load_config
 from .devices import config_device_uses
 from .vision.protocol import MODEL_FILE_NAME, SOCKET_GROUP
 
 CONNECT_TIMEOUT_SECONDS = 3.0
+# How long to wait for the retained pi/screen/route. The broker sends it straight after the subscribe, so a quiet
+# topic costs this much, once.
+ROUTE_WAIT_SECONDS = 3.0
 DOCKERENV_PATH = "/.dockerenv"
 CMDLINE_PATH = "/proc/cmdline"
 # A serial console on the port the sensor uses: the kernel's console=, or a login shell started by the same.
@@ -35,6 +43,8 @@ CONSOLE_PORT = re.compile(r"^(serial[01]|ttyAMA\d+|ttyS\d+)$")
 OK = "ok"
 PROBLEM = "problem"
 INFO = "info"
+# A warning is an info line whose message starts with this: not a problem (the exit code stays 0), but not quiet.
+WARNING_PREFIX = "warning: "
 
 RUN_AS_USER = "sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent doctor"
 RUN_IN_DOCKER = "docker compose run --rm agent wallcal-agent doctor"
@@ -105,6 +115,53 @@ def _connect_unix(path: str) -> None:
         sock.connect(path)
 
 
+def _read_route(config: Config, timeout: float) -> str | None:
+    """The retained pi/screen/route text, or None when the broker has none or can't be spoken to within `timeout`.
+
+    Logs in as the config says (user name, password, TLS) but under its own client id, so the running agent isn't
+    kicked off the broker. It only subscribes: it publishes nothing and sets no will.
+    """
+    mqtt_config = config.mqtt
+    client = mqtt.Client(
+        callback_api_version=CallbackAPIVersion.VERSION2,
+        client_id=f"{mqtt_config.client_id}-doctor",
+        clean_session=True,
+    )
+    topic = topics.topic_for(config.display_id, topics.SCREEN_ROUTE)
+    heard: list[str] = []
+    done = threading.Event()
+
+    def on_connect(
+        client: mqtt.Client, userdata: object, flags: object, reason_code: object, properties: object
+    ) -> None:
+        if getattr(reason_code, "is_failure", False):
+            done.set()
+        else:
+            client.subscribe(topic, qos=1)
+
+    def on_message(client: mqtt.Client, userdata: object, message: mqtt.MQTTMessage) -> None:
+        if message.retain and message.topic == topic:
+            heard.append(message.payload.decode("utf-8", errors="replace"))
+            done.set()
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+    if mqtt_config.username is not None:
+        client.username_pw_set(mqtt_config.username, mqtt_config.password)
+    if mqtt_config.tls:
+        client.tls_set()
+    try:
+        client.connect_async(mqtt_config.host, mqtt_config.port, keepalive=10)
+        client.loop_start()
+        done.wait(timeout)
+    except OSError:
+        return None
+    finally:
+        client.loop_stop()
+        client.disconnect()
+    return heard[0] if heard else None
+
+
 @dataclass
 class Probes:
     """Everything doctor asks of the machine, so that a test can answer for a Pi it isn't on."""
@@ -129,6 +186,9 @@ class Probes:
     group_id: Callable[[str], int | None] = _group_id
     net_interfaces: Callable[[], list[str]] = _net_interfaces
     import_module: Callable[[str], str] = _import_module
+    # Added for the monitor's power route: the retained pi/screen/route text (None if there is none), waiting up to the
+    # given seconds for it.
+    read_route: Callable[[Config, float], str | None] = _read_route
 
 
 def _kind(path: str) -> str:
@@ -284,6 +344,33 @@ def check_mqtt(config: Config, probes: Probes) -> Result:
     return Result(OK, "MQTT broker", f"{where} accepts connections")
 
 
+def check_screen_route(config: Config, probes: Probes) -> Result | None:
+    """Warns when the app says Home Assistant switches the monitor's power and the `cec` back end does too.
+
+    None when the back end isn't `cec` (nothing to fight over), or when the app says `agent` or hasn't said. It is a
+    warning and not a problem: the agent runs, and both ways of switching the power are still there to be turned off.
+    """
+    if config.screen.backend != "cec":
+        return None
+    label = "Monitor power"
+    try:
+        text = probes.read_route(config, ROUTE_WAIT_SECONDS)
+    except Exception:
+        # The broker was reachable a moment ago, so a failure here is not worth a line of its own.
+        return None
+    if text != topics.ROUTE_HOME_ASSISTANT:
+        return None
+    return Result(
+        INFO,
+        label,
+        f"{WARNING_PREFIX}the app switches the monitor's power through Home Assistant, and so does screen.backend: cec",
+        (
+            "Turn one off, or the two fight over the monitor. Set screen.backend: black here, "
+            "or monitor.power: false for this display in the app's config.",
+        ),
+    )
+
+
 def check_serial_console(uart_paths: Sequence[str], probes: Probes) -> Result | None:
     """A serial console still on the port the sensor uses garbles both. None if no sensor uses such a port."""
     ports = [
@@ -427,7 +514,8 @@ def check_model(path: str, enabled: bool, probes: Probes) -> Result:
 
 def run_checks(config: Config, probes: Probes) -> list[Result]:
     """Every check the config turns on, in a steady order."""
-    results = [check_mqtt(config, probes)]
+    broker = check_mqtt(config, probes)
+    results = [broker]
     others = 0
     uses = config_device_uses(config, probes.glob)
     for label, path in uses:
@@ -445,6 +533,11 @@ def run_checks(config: Config, probes: Probes) -> list[Result]:
             results.append(
                 Result(PROBLEM, "Screen tool", "cec-client is not on the PATH", ("Install the cec-utils package.",))
             )
+        # Only with a broker to ask.
+        if broker.status == OK:
+            route = check_screen_route(config, probes)
+            if route is not None:
+                results.append(route)
         others += 1
     elif config.screen.backend == "output":
         results.extend(check_wayland(config, probes))

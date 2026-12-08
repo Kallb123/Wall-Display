@@ -9,11 +9,12 @@ import {
   bytesLabel,
   cachePercent,
   fullDateTime,
-  photoCount,
+  mediaCountsLabel,
   pollLabel,
   providerChip,
   providerDetail,
   relativeTime,
+  transcodingLabel,
 } from '~/utils/settings'
 
 // The Photos tab (architecture §7.6): where the photo frame's pictures come
@@ -57,6 +58,17 @@ const SOURCE_ICONS: Record<PhotoSource, typeof Cloud> = { immich: Cloud, google:
 
 const configured = computed(() => photos.value?.configured ? photos.value : null)
 const percent = computed(() => configured.value ? cachePercent(configured.value.cache_bytes, configured.value.cache_max_bytes) : 0)
+
+/** The cache by kind, in the order the page reads them. */
+const cacheParts = computed(() => {
+  const bytes = configured.value?.cache_by_kind
+  return [
+    { key: 'photo', label: 'Photos', bytes: bytes?.photo ?? 0 },
+    { key: 'animation', label: 'Animations', bytes: bytes?.animation ?? 0 },
+    { key: 'video', label: 'Videos', bytes: bytes?.video ?? 0 },
+  ]
+})
+const moreUnplayable = computed(() => configured.value ? Math.max(0, configured.value.unplayable_count - configured.value.unplayable.length) : 0)
 
 function lastListing(success: string | null): string {
   return success ? relativeTime(success, now.value) : 'Never'
@@ -125,6 +137,14 @@ function lastListingTitle(success: string | null): string | undefined {
         <p class="hint">
           The photos are kept rendered, ready to show. When the cache is full, the ones shown longest ago are deleted first.
         </p>
+        <dl class="facts" data-testid="cache-by-kind">
+          <div v-for="part in cacheParts" :key="part.label" class="fact">
+            <dt>{{ part.label }}</dt>
+            <dd :data-testid="`cache-${part.key}`">
+              {{ bytesLabel(part.bytes) }}
+            </dd>
+          </div>
+        </dl>
         <dl class="facts">
           <div class="fact">
             <dt>Photo changes</dt>
@@ -145,6 +165,46 @@ function lastListingTitle(success: string | null): string | undefined {
             </dd>
           </div>
         </dl>
+      </SettingsCard>
+
+      <SettingsCard data-testid="media-card">
+        <header class="head">
+          <h2 class="name">
+            Videos and animations
+          </h2>
+        </header>
+        <p class="hint">
+          Each clip is made once, in the background, one at a time. Until it is ready the photo frame shows the still.
+        </p>
+        <SettingsNotice v-if="!configured.transcoding.available" data-testid="no-ffmpeg">
+          ffmpeg isn't installed, so videos are left out and animations show as stills.
+        </SettingsNotice>
+        <dl class="facts">
+          <div class="fact">
+            <dt>Clip queue</dt>
+            <dd data-testid="transcoding">
+              {{ transcodingLabel(configured.transcoding) }}
+            </dd>
+          </div>
+        </dl>
+        <section aria-labelledby="unplayable-title">
+          <h3 id="unplayable-title" class="subhead">
+            Left out
+          </h3>
+          <ul v-if="configured.unplayable.length > 0" class="items" data-testid="unplayable">
+            <li v-for="item in configured.unplayable" :key="item.id" class="item" data-testid="unplayable-item">
+              <span class="item-name">{{ item.name }}</span>
+              <span class="item-sub">{{ item.feed_name }} · {{ item.kind === 'video' ? 'Video' : 'Animation' }}</span>
+              <span class="item-sub">{{ item.reason }}</span>
+            </li>
+          </ul>
+          <p v-else class="hint" data-testid="no-unplayable">
+            Nothing to report: every video and animation can be played.
+          </p>
+          <p v-if="moreUnplayable > 0" class="hint" data-testid="unplayable-more">
+            and {{ moreUnplayable.toLocaleString('en-GB') }} more
+          </p>
+        </section>
       </SettingsCard>
 
       <PhotoPoolsSection />
@@ -171,7 +231,7 @@ function lastListingTitle(success: string | null): string | undefined {
           <div class="fact">
             <dt>In the pool</dt>
             <dd data-testid="provider-photos">
-              {{ photoCount(provider.photos) }}
+              {{ mediaCountsLabel(provider.kinds) }}
             </dd>
           </div>
           <div class="fact">
@@ -338,6 +398,43 @@ function lastListingTitle(success: string | null): string | undefined {
   color: var(--muted);
   font-size: 15px;
   font-weight: 500;
+}
+
+.subhead {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 18px;
+  border-radius: 20px;
+  background: var(--bg);
+}
+
+.item-name {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.item-sub {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .facts {

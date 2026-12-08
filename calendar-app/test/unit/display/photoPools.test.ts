@@ -60,6 +60,44 @@ describe('the draft', () => {
   })
 })
 
+describe('an Immich album\'s switches', () => {
+  const config = { videos: true, live_photos: 'motion' as const, animations: false }
+  const pool = (source: object): PhotoPool => ({ id: 'p', name: 'P', sources: [{ kind: 'immich_album', album_id: 'abc', ...source }] as PhotoPool['sources'], created_at: '', updated_at: '' })
+
+  it('starts a new album from the config\'s settings, else the defaults', () => {
+    expect(newSource('immich_album', '', config)).toMatchObject({ videos: true, livePhotos: 'motion', animations: false })
+    expect(newSource('immich_album')).toMatchObject({ videos: false, livePhotos: 'still', animations: true })
+  })
+
+  it('shows a saved album\'s own value, else the config\'s', () => {
+    expect(poolDraftOf(pool({ videos: false }), config).sources[0]).toMatchObject({ videos: false, livePhotos: 'motion', animations: false })
+    expect(poolDraftOf(pool({}), config).sources[0]).toMatchObject({ videos: true, livePhotos: 'motion', animations: false })
+  })
+
+  it('writes only what differs from the config, so an album left alone follows it', () => {
+    expect(inputOfDraft(poolDraftOf(pool({}), config), config).sources).toEqual([{ kind: 'immich_album', album_id: 'abc' }])
+    const changed = poolDraftOf(pool({}), config)
+    Object.assign(changed.sources[0]!, { videos: false, animations: true })
+    expect(inputOfDraft(changed, config).sources).toEqual([{ kind: 'immich_album', album_id: 'abc', videos: false, animations: true }])
+  })
+
+  it('compares against the defaults without a config, and passes the server\'s schema', () => {
+    const draft = poolDraftOf(pool({}))
+    expect(inputOfDraft(draft).sources).toEqual([{ kind: 'immich_album', album_id: 'abc' }])
+    Object.assign(draft.sources[0]!, { videos: true, livePhotos: 'motion' })
+    expect(inputOfDraft(draft).sources).toEqual([{ kind: 'immich_album', album_id: 'abc', videos: true, live_photos: 'motion' }])
+    expect(poolErrors(draft)).toEqual({})
+  })
+
+  it('counts a changed switch as a change', () => {
+    const a = poolDraftOf(pool({}))
+    const b = poolDraftOf(pool({}))
+    expect(sameDraft(a, b)).toBe(true)
+    Object.assign(b.sources[0]!, { animations: false })
+    expect(sameDraft(a, b)).toBe(false)
+  })
+})
+
 describe('poolErrors', () => {
   it('is empty for a pool that can be saved', () => {
     expect(poolErrors({ name: 'Mix', sources: [{ ...newSource('feed'), text: 'local' }] })).toEqual({})
@@ -103,7 +141,7 @@ describe('availableKinds', () => {
 })
 
 describe('sourceStatusLine', () => {
-  const status = { photos: 42, cached: 10, last_success_at: '2026-11-14T09:00:00Z', last_error: null, problem: null }
+  const status = { photos: 42, kinds: { photo: 42, animation: 0, video: 0 }, cached: 10, last_success_at: '2026-11-14T09:00:00Z', last_error: null, problem: null }
 
   it('says what is wrong before anything else', () => {
     expect(sourceStatusLine({ ...status, problem: 'the config has no Unsplash block', last_error: 'x' }).text).toBe('Can\'t run: the config has no Unsplash block')
@@ -112,7 +150,8 @@ describe('sourceStatusLine', () => {
   it('gives the last error, then the photo count, then that it is not listed', () => {
     expect(sourceStatusLine({ ...status, last_error: 'Unsplash said no (HTTP 403)' })).toMatchObject({ text: 'Unsplash said no (HTTP 403)', chip: { tone: 'bad', label: 'Out of reach' } })
     expect(sourceStatusLine(status)).toMatchObject({ text: '42 photos', chip: { tone: 'ok' } })
-    expect(sourceStatusLine({ ...status, photos: 1 }).text).toBe('1 photo')
+    expect(sourceStatusLine({ ...status, photos: 1, kinds: { photo: 1, animation: 0, video: 0 } }).text).toBe('1 photo')
+    expect(sourceStatusLine({ ...status, kinds: { photo: 30, animation: 2, video: 10 } }).text).toBe('30 photos, 2 animations, 10 videos')
     expect(sourceStatusLine({ ...status, last_success_at: null, photos: 0 })).toMatchObject({ text: 'Not listed yet', chip: { tone: 'warn' } })
     expect(sourceStatusLine(undefined).text).toBe('Not listed yet')
   })

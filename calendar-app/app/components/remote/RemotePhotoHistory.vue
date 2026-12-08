@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ChevronDown, Image as ImageIcon } from 'lucide-vue-next'
+import { ChevronDown, Image as ImageIcon, Play, Repeat } from 'lucide-vue-next'
 import { photoHistoryResponseSchema } from '../../../shared/photoHistory'
 import type { PhotoHistoryEntry } from '../../../shared/photoHistory'
-import { detailRows, historySubtitle, historyTitle, onDisplayLabel } from '~/utils/photoHistory'
+import { detailRows, historySubtitle, historyTitle, mediaMark, onDisplayLabel } from '~/utils/photoHistory'
 
 // The "Photo history" section: the photos the wall has shown lately, newest
 // first, each with the time it was on show, a thumbnail while the server still
@@ -45,7 +45,7 @@ let reading = 0
 async function load() {
   const mine = ++reading
   try {
-    const answer = await $fetch<unknown>(`/api/displays/${encodeURIComponent(props.displayId)}/photo-history`, { query: { limit: FETCH_LIMIT } })
+    const answer = await $fetch<unknown>(`/api/displays/${encodeURIComponent(props.displayId)}/photo-history`, { query: { limit: FETCH_LIMIT, media: 1 } })
     const parsed = photoHistoryResponseSchema.safeParse(answer)
     // An answer that has been overtaken by a later read is stale.
     if (mine !== reading) return
@@ -138,6 +138,11 @@ function pictureFailed(id: number) {
                 @error="pictureFailed(entry.id)"
               >
               <AppIcon v-else :icon="ImageIcon" :size="26" />
+              <span v-if="mediaMark(entry)" class="mark" :data-kind="mediaMark(entry)!.kind" data-testid="photo-history-mark">
+                <AppIcon :icon="mediaMark(entry)!.kind === 'video' ? Play : Repeat" :size="12" />
+                <template v-if="mediaMark(entry)!.length">{{ mediaMark(entry)!.length }}</template>
+                <span v-else class="sr-only">{{ mediaMark(entry)!.kind === 'video' ? 'Video' : 'Animation' }}</span>
+              </span>
             </span>
             <span class="text">
               <span class="title">{{ historyTitle(entry) }}</span>
@@ -216,6 +221,7 @@ function pictureFailed(id: number) {
 }
 
 .thumb {
+  position: relative;
   display: grid;
   place-items: center;
   width: 64px;
@@ -231,6 +237,33 @@ function pictureFailed(id: number) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* A clip's mark: a play or loop symbol and, for a video, its length, in a pill in the thumbnail's corner. */
+.mark {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .text {

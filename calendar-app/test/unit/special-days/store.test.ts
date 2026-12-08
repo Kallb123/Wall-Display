@@ -12,7 +12,7 @@ const NOW = new Date('2026-10-28T12:00:00Z')
 const LATER = new Date('2026-10-29T08:30:00Z')
 
 function input(overrides: Partial<SpecialDayInput> = {}): SpecialDayInput {
-  return { name: 'Christmas', month: 12, day: 25, year: null, repeat: 'yearly', scene_id: null, who: null, since_year: null, lead: 'month', lead_days: null, takeover: true, greeting: 'Merry Christmas', palette: 'warm', ...overrides }
+  return { name: 'Christmas', month: 12, day: 25, year: null, repeat: 'yearly', scene_id: null, who: null, person_id: null, since_year: null, lead: 'month', lead_days: null, takeover: true, greeting: 'Merry Christmas', palette: 'warm', ...overrides }
 }
 
 /** A scene to point days at. */
@@ -47,6 +47,7 @@ describe('createSpecialDay and getSpecialDay', () => {
       repeat: 'yearly',
       scene_id: null,
       who: null,
+      person_id: null,
       since_year: null,
       lead: 'month',
       lead_days: null,
@@ -121,6 +122,24 @@ describe('createSpecialDay and getSpecialDay', () => {
     const { db } = migratedMemoryDb()
 
     expect(getSpecialDay(db, 'nothing')).toBeUndefined()
+  })
+})
+
+describe('person_id', () => {
+  it('is stored on create, replaced on update, and null by default', () => {
+    const { db } = migratedMemoryDb()
+
+    expect(createSpecialDay(db, input({ person_id: 'isla' }), NOW).person_id).toBe('isla')
+    expect(getSpecialDay(db, 'christmas')!.person_id).toBe('isla')
+    expect(updateSpecialDay(db, 'christmas', input({ person_id: 'theo' }), LATER)!.person_id).toBe('theo')
+    expect(updateSpecialDay(db, 'christmas', input({ person_id: null }), LATER)!.person_id).toBeNull()
+  })
+
+  it('is kept by a copy', () => {
+    const { db } = migratedMemoryDb()
+    createSpecialDay(db, input({ person_id: 'isla' }), NOW)
+
+    expect(duplicateSpecialDay(db, 'christmas', LATER)!.person_id).toBe('isla')
   })
 })
 

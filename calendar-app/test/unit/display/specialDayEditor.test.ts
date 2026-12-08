@@ -63,6 +63,7 @@ const day = (changes: Partial<SpecialDay> = {}): SpecialDay => ({
   repeat: 'yearly',
   scene_id: null,
   who: null,
+  person_id: null,
   since_year: null,
   lead: null,
   lead_days: null,
@@ -236,7 +237,7 @@ describe('validateDay', () => {
   })
 
   it('refuses a placeholder that is not one, and allows each that is', () => {
-    expect(validateDay({ ...valid(), greeting: 'Hello {name}' })).toEqual({ greeting: 'Greeting has an unknown placeholder {name}; use {who}, {years} or {nth}' })
+    expect(validateDay({ ...valid(), greeting: 'Hello {name}' })).toEqual({ greeting: 'Greeting has an unknown placeholder {name}; use {who}, {initial}, {years} or {nth}' })
     expect(validateDay({ ...valid(), greeting: '{who} is {years}, the {nth}' })).toEqual({})
     expect(validateDay({ ...valid(), greeting: 'x'.repeat(81) })).toEqual({ greeting: 'Greeting must be at most 80 characters' })
   })
@@ -249,7 +250,7 @@ describe('validateDay', () => {
     expect(validateDay({ ...valid(), name: '', since_year: '1850', greeting: '{oops}' })).toEqual({
       name: 'Name must not be empty',
       since_year: 'Since must be from 1900 to 2100',
-      greeting: 'Greeting has an unknown placeholder {oops}; use {who}, {years} or {nth}',
+      greeting: 'Greeting has an unknown placeholder {oops}; use {who}, {initial}, {years} or {nth}',
     })
   })
 
@@ -271,7 +272,7 @@ describe('validateScene', () => {
     expect(validateScene({ ...valid(), name: ' ' })).toEqual({ name: 'Name must not be empty' })
     expect(validateScene({ ...valid(), lead: 'days' })).toEqual({ lead_days: 'Days before is required' })
     expect(validateScene({ ...valid(), lead: 'days', lead_days: 'x' })).toEqual({ lead_days: 'Days before must be a whole number' })
-    expect(validateScene({ ...valid(), greeting: 'Hi {friend}' })).toEqual({ greeting: 'Greeting has an unknown placeholder {friend}; use {who}, {years} or {nth}' })
+    expect(validateScene({ ...valid(), greeting: 'Hi {friend}' })).toEqual({ greeting: 'Greeting has an unknown placeholder {friend}; use {who}, {initial}, {years} or {nth}' })
     expect(validateScene({ ...valid(), greeting: 'Hi {who}' })).toEqual({})
   })
 })

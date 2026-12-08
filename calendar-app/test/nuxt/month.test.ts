@@ -126,9 +126,9 @@ describe('MonthSoftView', () => {
   })
 
   describe('special days', () => {
-    const pumpkin: TileDecoration = { id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg' }
-    const birthday: TileDecoration = { id: 'isla', name: 'Isla\'s birthday', palette: 'warm', tile_art: 'cake.webp' }
-    const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null }
+    const pumpkin: TileDecoration = { id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg', person: null }
+    const birthday: TileDecoration = { id: 'isla', name: 'Isla\'s birthday', palette: 'warm', tile_art: 'cake.webp', person: null }
+    const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null }
 
     const tile = (wrapper: Awaited<ReturnType<typeof mountSuspended>>, date: string) => wrapper.find(`[data-testid="day-tile"][data-date="${date}"]`)
 
@@ -271,7 +271,7 @@ describe('MonthSoftView', () => {
   })
 
   describe('weather in the day cells', () => {
-    const pumpkin: TileDecoration = { id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg' }
+    const pumpkin: TileDecoration = { id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg', person: null }
     type Wrapper = Awaited<ReturnType<typeof mountSuspended>>
     const cells = (wrapper: Wrapper): DOMWrapper<Element>[] => wrapper.findAll('[data-testid="cell-weather"]')
     const dates = (wrapper: Wrapper) => cells(wrapper).map(cell => cell.attributes('data-date'))
@@ -423,7 +423,7 @@ describe('MonthSoftView', () => {
     })
 
     it('puts the greeting in the band during a takeover', async () => {
-      const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null }
+      const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null }
       const wrapper = await mountSuspended(MonthSoftView, { props: portrait({ specialDays: { tiles: [], takeover } }) })
 
       const band = wrapper.find('[data-testid="today-band"]')
@@ -449,7 +449,7 @@ describe('MonthSoftView', () => {
     })
   })
   describe('pane options', () => {
-    const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null }
+    const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null }
     const portraitStage = { width: 1440, height: 2560, orientation: 'portrait' } as const
     /** useWrapFit runs in an animation frame after mounting. */
     const afterFit = () => new Promise(resolve => setTimeout(resolve, 50))

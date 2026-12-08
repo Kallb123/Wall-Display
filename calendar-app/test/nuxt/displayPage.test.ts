@@ -58,13 +58,13 @@ class FakeImage {
 // Halloween 2026, a Saturday, at 10:00 in London (the clocks went back on the 25th).
 const NOW = new Date('2026-10-31T10:00:00Z')
 
-const halloween: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: 'bat-tall.png' }
+const halloween: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: 'bat-tall.png', person: null }
 const resolution = (changes: Partial<SpecialDaysResolution> = {}): SpecialDaysResolution => ({
   today: '2026-10-31',
   from: '2026-09-28',
   to: '2026-12-13',
-  tiles: [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg' }] }],
-  current: { id: 'halloween', name: 'Halloween' },
+  tiles: [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg', person: null }] }],
+  current: { id: 'halloween', name: 'Halloween', person: null },
   takeover: halloween,
   tomorrow_art: [],
   ...changes,
@@ -74,9 +74,9 @@ const christmas = resolution({
   today: '2026-12-25',
   from: '2026-11-16',
   to: '2027-01-10',
-  tiles: [{ date: '2026-12-25', days: [{ id: 'christmas', name: 'Christmas', palette: 'frost', tile_art: 'tree.svg' }] }],
-  current: { id: 'christmas', name: 'Christmas' },
-  takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'snow.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null },
+  tiles: [{ date: '2026-12-25', days: [{ id: 'christmas', name: 'Christmas', palette: 'frost', tile_art: 'tree.svg', person: null }] }],
+  current: { id: 'christmas', name: 'Christmas', person: null },
+  takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'snow.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
 })
 
 const state = (changes: Partial<DisplayState> = {}): DisplayState => displayStateSchema.parse({ view: 'month', ...changes })

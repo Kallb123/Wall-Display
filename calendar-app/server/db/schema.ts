@@ -240,6 +240,8 @@ export const specialDays = sqliteTable('special_days', {
   sceneId: text('scene_id').references(() => specialDayScenes.id, { onDelete: 'restrict' }),
   /** Who the day is about, for `{who}` in the greeting. */
   who: text('who'),
+  /** The configured person the day is linked to (PR S.5): their colour tints the tile and their name fills `{who}` when `who` is blank. Not a foreign key: people live in the config, and one who leaves it leaves the day unlinked, not broken. */
+  personId: text('person_id'),
   /** The year it first happened, for `{years}` and `{nth}`. Only for a day that repeats. */
   sinceYear: integer('since_year'),
   /** The look fields are null when the day leaves them to its scene (or the default). */

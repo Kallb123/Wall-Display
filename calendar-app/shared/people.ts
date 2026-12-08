@@ -128,6 +128,18 @@ interface NamePrefix {
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 const termKey = (term: string) => term.trim().replace(/\s+/g, ' ').toLowerCase()
 
+/**
+ * The person whose name, or one of whose aliases, is the whole of `text`
+ * (ignoring case and spacing, by the same rules as detection), or null. For
+ * "Link to Isla?" on the special days page (PR S.5): a day's `who` of "Isla"
+ * suggests the person Isla. Never partial: "Isla's party" is no one.
+ */
+export function personNamed<P extends DetectionPerson>(text: string | null | undefined, people: readonly P[]): P | null {
+  const key = termKey(text ?? '')
+  if (key === '') return null
+  return people.find(person => [person.name, ...person.aliases].some(term => termKey(term) === key)) ?? null
+}
+
 // A delimiter after the name list, with optional spaces: "Theo: ...", "Theo - ...".
 const DELIMITER = /^\s*[:\-–—|]\s*/
 // What may follow the names of a "for" clause: the end of the text, or punctuation. Anything else

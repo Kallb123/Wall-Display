@@ -84,6 +84,7 @@ describe('special days', async () => {
       repeat: 'yearly',
       scene_id: null,
       who: null,
+      person_id: null,
       since_year: null,
       lead: 'month',
       lead_days: null,
@@ -186,10 +187,10 @@ describe('special days', async () => {
 
     expect(created.id).toBe('today-only')
     expect(resolved).toMatchObject({
-      current: { id: 'today-only', name: 'Today only' },
+      current: { id: 'today-only', name: 'Today only', person: null },
       takeover: { id: 'today-only', name: 'Today only', greeting: 'Hello', palette: 'night', full_art: null },
     })
-    expect(resolved!.tiles).toContainEqual({ date: resolved!.today, days: [{ id: 'today-only', name: 'Today only', palette: 'night', tile_art: null }] })
+    expect(resolved!.tiles).toContainEqual({ date: resolved!.today, days: [{ id: 'today-only', name: 'Today only', palette: 'night', tile_art: null, person: null }] })
 
     expect((await remove('today-only')).status).toBe(204)
     const after = (await $fetch<SpecialDaysResponse>('/api/special-days/resolved')).special_days
@@ -214,6 +215,40 @@ describe('special days', async () => {
     await remove('pushed')
   })
 
+  describe('linked to a person', () => {
+    const isla = { id: 'isla', name: 'Isla', initial: 'I', colour: '#D27FA0' }
+    const birthday = { name: 'Isla\'s birthday', month: 3, day: 14, repeat: 'yearly', since_year: 2019, lead: 'week', takeover: true, greeting: 'Happy {nth} birthday, {who}! ({initial})', palette: 'sage', person_id: 'isla' }
+
+    it('stores person_id, returns it, and lets the greeting use {who} and {initial} without a who', async () => {
+      const created = await create(birthday)
+
+      expect(created).toMatchObject({ id: 'isla-s-birthday', who: null, person_id: 'isla' })
+      expect(await $fetch<SpecialDay>('/api/special-days/isla-s-birthday')).toMatchObject({ person_id: 'isla' })
+      expect(await update('isla-s-birthday', { ...birthday, person_id: null, who: 'Isla', greeting: 'Hi {who}' })).toMatchObject({ person_id: null, who: 'Isla' })
+      await remove('isla-s-birthday')
+    })
+
+    it('refuses a person who is not in the config, and a greeting that needs a person the day lacks', async () => {
+      await expect(create({ ...birthday, person_id: 'nobody' })).rejects.toMatchObject(reason(400, 'person_id is not a configured person: "nobody"'))
+      await expect(create({ ...birthday, person_id: 3 })).rejects.toMatchObject(reason(400, 'person_id must'))
+      await expect(create({ ...birthday, person_id: null, who: 'Isla' })).rejects.toMatchObject(reason(400, '{initial} needs a person'))
+    })
+
+    it('keeps the link on a copy, and carries the person in a preview', async () => {
+      await create(birthday)
+
+      const copy = await $fetch<SpecialDay>('/api/special-days/isla-s-birthday/duplicate', { method: 'POST', headers: right })
+      const { special_days } = await $fetch<SpecialDaysResponse>('/api/special-days/preview?special_day=isla-s-birthday')
+
+      expect(copy.person_id).toBe('isla')
+      expect(special_days?.current).toEqual({ id: 'isla-s-birthday', name: 'Isla\'s birthday', person: isla })
+      expect(special_days?.takeover).toMatchObject({ person: isla, greeting: expect.stringMatching(/^Happy \d+(st|nd|rd|th) birthday, Isla! \(I\)$/) })
+      expect(special_days?.tiles.flatMap(({ days }) => days).find(({ id }) => id === 'isla-s-birthday')?.person).toEqual(isla)
+      await remove(copy.id)
+      await remove('isla-s-birthday')
+    })
+  })
+
   describe('previewing on the wall', () => {
     // A one-off day in 2030, so the date it is shown on does not depend on when the test runs.
     const halloween = { name: 'Halloween', month: 10, day: 31, year: 2030, repeat: 'once', lead: 'day', takeover: true, greeting: 'Boo!', palette: 'night' }
@@ -231,8 +266,8 @@ describe('special days', async () => {
         today: '2030-10-31',
         from: '2030-09-17',
         to: '2030-11-14',
-        tiles: [{ date: '2030-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: null }] }],
-        current: { id: 'halloween', name: 'Halloween' },
+        tiles: [{ date: '2030-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: null, person: null }] }],
+        current: { id: 'halloween', name: 'Halloween', person: null },
         takeover: { id: 'halloween', date: '2030-10-31', greeting: 'Boo!', palette: 'night' },
         tomorrow_art: [],
       })
@@ -248,7 +283,7 @@ describe('special days', async () => {
 
       expect(special_days).toMatchObject({
         today: todayIn(new Date(), 'Europe/London'),
-        current: { id: 'scene:birthday', name: 'Birthday' },
+        current: { id: 'scene:birthday', name: 'Birthday', person: null },
         takeover: { id: 'scene:birthday', greeting: 'Happy {nth} birthday, {who}!', palette: 'sage' },
       })
     })
@@ -258,7 +293,7 @@ describe('special days', async () => {
 
       const { special_days } = await preview('?scene=birthday')
 
-      expect(special_days?.current).toEqual({ id: 'isla', name: 'Isla' })
+      expect(special_days?.current).toEqual({ id: 'isla', name: 'Isla', person: null })
       expect(special_days?.takeover?.greeting).toMatch(/^Happy \d+(st|nd|rd|th) birthday, Isla!$/)
       await remove('isla')
     })

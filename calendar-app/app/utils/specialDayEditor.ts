@@ -144,6 +144,8 @@ export function dayBody(draft: DayDraft): Record<string, unknown> {
     repeat: draft.repeat,
     scene_id: draft.scene_id,
     who: textOrNull(draft.who),
+    // The draft has no person yet (PR S.5, the Person picker, adds it), so saving from this form unlinks the day.
+    person_id: null,
     since_year: draft.repeat === 'yearly' ? typedNumber(draft.since_year) : null,
     lead: draft.lead,
     lead_days: draft.lead === 'days' ? typedNumber(draft.lead_days) : null,

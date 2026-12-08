@@ -6,6 +6,7 @@ import {
   fillGreeting,
   GREETING_PLACEHOLDERS,
   greetingPlaceholders,
+  linkedPerson,
   LOOK_FIELDS,
   ordinal,
   resolutionRange,
@@ -16,12 +17,13 @@ import {
   SPECIAL_DAY_REPEATS,
   specialDayArtUrl,
   specialDayInputSchema,
+  specialDaysResolutionSchema,
   specialDaySceneInputSchema,
   specialDaySceneSchema,
   specialDaySchema,
   unfillablePlaceholders,
 } from '../../../shared/special-days'
-import type { ResolveOptions, SpecialDay, SpecialDayScene } from '../../../shared/special-days'
+import type { ResolveOptions, SpecialDay, SpecialDayPerson, SpecialDayScene } from '../../../shared/special-days'
 
 function day(overrides: Partial<SpecialDay> & { id: string }): SpecialDay {
   return {
@@ -32,6 +34,7 @@ function day(overrides: Partial<SpecialDay> & { id: string }): SpecialDay {
     repeat: 'yearly',
     scene_id: null,
     who: null,
+    person_id: null,
     since_year: null,
     lead: 'day',
     lead_days: null,
@@ -269,7 +272,7 @@ describe('tiles', () => {
     const days = [day({ id: 'halloween', name: 'Halloween', month: 10, day: 31, palette: 'night', tile_art: 'pumpkin.svg', full_art: 'full.png', greeting: 'Boo' })]
     const { tiles } = resolveWithoutScenes(days, { from: '2026-10-01', to: '2026-10-31', today: '2026-10-31' })
 
-    expect(tiles).toEqual([{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg' }] }])
+    expect(tiles).toEqual([{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg', person: null }] }])
   })
 
   it('has no tiles for no special days, and echoes the range and today', () => {
@@ -364,7 +367,7 @@ describe('today\'s special day', () => {
     const days = [day({ id: 'christmas', name: 'Christmas', takeover: false })]
     const resolution = resolveWithoutScenes(days, { from: '2026-12-01', to: '2026-12-31', today: '2026-12-25' })
 
-    expect(resolution.current).toEqual({ id: 'christmas', name: 'Christmas' })
+    expect(resolution.current).toEqual({ id: 'christmas', name: 'Christmas', person: null })
     expect(resolution.takeover).toBeNull()
   })
 
@@ -403,7 +406,7 @@ describe('today\'s special day', () => {
     const days = [day({ id: 'christmas', name: 'Christmas', takeover: true, greeting: 'Merry Christmas', palette: 'frost', full_art: 'tree.png' })]
     const { takeover } = resolveWithoutScenes(days, { from: '2026-12-01', to: '2026-12-31', today: '2026-12-25' })
 
-    expect(takeover).toEqual({ id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'tree.png', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null })
+    expect(takeover).toEqual({ id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'tree.png', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null })
   })
 
   it('lets the current day differ from the takeover when the first by precedence does not take over', () => {
@@ -413,7 +416,7 @@ describe('today\'s special day', () => {
     ]
     const resolution = resolveWithoutScenes(days, { from: '2026-12-01', to: '2026-12-31', today: '2026-12-25' })
 
-    expect(resolution.current).toEqual({ id: 'once', name: 'Party' })
+    expect(resolution.current).toEqual({ id: 'once', name: 'Party', person: null })
     expect(resolution.takeover?.id).toBe('christmas')
   })
 
@@ -477,7 +480,7 @@ describe('the input schema', () => {
   }
 
   it('accepts a yearly day and fills in what is left out as null', () => {
-    expect(specialDayInputSchema.parse(valid)).toEqual({ ...valid, year: null, lead_days: null, greeting: null, scene_id: null, who: null, since_year: null })
+    expect(specialDayInputSchema.parse(valid)).toEqual({ ...valid, year: null, lead_days: null, greeting: null, scene_id: null, who: null, person_id: null, since_year: null })
   })
 
   it('accepts a days lead with its count, from 1 to 365', () => {
@@ -496,7 +499,7 @@ describe('the input schema', () => {
   it('accepts a one-off day with a year and a greeting', () => {
     const input = { ...valid, name: 'Moving day', month: 3, day: 14, year: 2027, repeat: 'once', greeting: 'New home!' }
 
-    expect(specialDayInputSchema.parse(input)).toEqual({ ...input, lead_days: null, scene_id: null, who: null, since_year: null })
+    expect(specialDayInputSchema.parse(input)).toEqual({ ...input, lead_days: null, scene_id: null, who: null, person_id: null, since_year: null })
   })
 
   it('accepts a null year on a yearly day', () => {
@@ -665,6 +668,7 @@ describe('the input schema with scenes', () => {
       year: null,
       scene_id: 'birthday',
       who: 'Isla',
+      person_id: null,
       since_year: 2019,
       lead: null,
       lead_days: null,
@@ -707,7 +711,7 @@ describe('the input schema with scenes', () => {
   it('still takes a body written for S.1, with the whole look and no scene', () => {
     const s1 = { name: 'Christmas', month: 12, day: 25, year: null, repeat: 'yearly', lead: 'days', lead_days: 10, takeover: true, greeting: 'Merry Christmas', palette: 'frost' }
 
-    expect(specialDayInputSchema.parse(s1)).toEqual({ ...s1, scene_id: null, who: null, since_year: null })
+    expect(specialDayInputSchema.parse(s1)).toEqual({ ...s1, scene_id: null, who: null, person_id: null, since_year: null })
   })
 
   describe('greeting placeholders', () => {
@@ -727,7 +731,7 @@ describe('the input schema with scenes', () => {
     })
 
     it('rejects an unknown placeholder on a day and on a scene, naming it', () => {
-      const message = 'greeting has an unknown placeholder {foo}; use {who}, {years} or {nth}'
+      const message = 'greeting has an unknown placeholder {foo}; use {who}, {initial}, {years} or {nth}'
 
       expect(failure({ ...valid, greeting: 'Hi {foo}' })).toBe(message)
       expect(sceneFailure({ ...sceneValid, greeting: 'Hi {foo}' })).toBe(message)
@@ -934,7 +938,7 @@ describe('effectiveLook', () => {
   it('uses the defaults for a day whose scene is missing from the list', () => {
     const { days } = resolveSpecialDays([sceneDay({ id: 'isla', scene_id: 'gone', month: 3, day: 14 })], [], { from: '2026-03-01', to: '2026-03-31', today: '2026-03-14' }).tiles[0]!
 
-    expect(days).toEqual([{ id: 'isla', name: 'isla', palette: 'warm', tile_art: null }])
+    expect(days).toEqual([{ id: 'isla', name: 'isla', palette: 'warm', tile_art: null, person: null }])
   })
 
   it('uses the defaults only for the fields neither the day nor the scene sets', () => {
@@ -960,8 +964,8 @@ describe('effectiveLook', () => {
 })
 
 describe('greeting placeholders', () => {
-  it('are who, years and nth', () => {
-    expect(GREETING_PLACEHOLDERS).toEqual(['who', 'years', 'nth'])
+  it('are who, initial, years and nth', () => {
+    expect(GREETING_PLACEHOLDERS).toEqual(['who', 'years', 'nth', 'initial'])
   })
 
   it('are listed once each, in the order they appear', () => {
@@ -1072,8 +1076,8 @@ describe('resolving with scenes', () => {
     const isla = sceneDay({ id: 'isla', month: 3, day: 14, who: 'Isla', since_year: 2019 })
     const { tiles, takeover } = resolve([isla], [birthday], '2026-03-14')
 
-    expect(tiles).toEqual([{ date: '2026-03-14', days: [{ id: 'isla', name: 'isla', palette: 'sage', tile_art: 'cake.svg' }] }])
-    expect(takeover).toEqual({ id: 'isla', name: 'isla', date: '2026-03-14', greeting: 'Happy 7th birthday, Isla!', palette: 'sage', full_art: 'party.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null })
+    expect(tiles).toEqual([{ date: '2026-03-14', days: [{ id: 'isla', name: 'isla', palette: 'sage', tile_art: 'cake.svg', person: null }] }])
+    expect(takeover).toEqual({ id: 'isla', name: 'isla', date: '2026-03-14', greeting: 'Happy 7th birthday, Isla!', palette: 'sage', full_art: 'party.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null })
   })
 
   it('runs the date rules on the effective lead, not the stored one', () => {
@@ -1109,8 +1113,8 @@ describe('resolving with scenes', () => {
     const { tiles } = resolve(days, [birthday], '2026-03-20')
 
     expect(tiles).toEqual([
-      { date: '2026-03-14', days: [{ id: 'isla', name: 'Isla\'s birthday', palette: 'sage', tile_art: 'cake.svg' }] },
-      { date: '2026-03-20', days: [{ id: 'theo', name: 'Theo\'s birthday', palette: 'sage', tile_art: 'cake.svg' }] },
+      { date: '2026-03-14', days: [{ id: 'isla', name: 'Isla\'s birthday', palette: 'sage', tile_art: 'cake.svg', person: null }] },
+      { date: '2026-03-20', days: [{ id: 'theo', name: 'Theo\'s birthday', palette: 'sage', tile_art: 'cake.svg', person: null }] },
     ])
   })
 
@@ -1387,9 +1391,9 @@ describe('resolvePreview', () => {
         // The month grid of October: the 1st less 14 days to the 31st plus 14 days.
         from: '2026-09-17',
         to: '2026-11-14',
-        tiles: [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg' }] }],
-        current: { id: 'halloween', name: 'Halloween' },
-        takeover: { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Boo!', palette: 'night', full_art: 'full.png', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null },
+        tiles: [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg', person: null }] }],
+        current: { id: 'halloween', name: 'Halloween', person: null },
+        takeover: { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Boo!', palette: 'night', full_art: 'full.png', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
         tomorrow_art: [],
       })
     })
@@ -1455,7 +1459,7 @@ describe('resolvePreview', () => {
       const resolution = preview([quiet], { special_day: 'quiet' })
 
       expect(resolution?.takeover).toBeNull()
-      expect(resolution?.current).toEqual({ id: 'quiet', name: 'quiet' })
+      expect(resolution?.current).toEqual({ id: 'quiet', name: 'quiet', person: null })
       expect(resolution?.tiles).toHaveLength(1)
     })
 
@@ -1483,7 +1487,7 @@ describe('resolvePreview', () => {
 
       const resolution = preview(days, { special_day: 'halloween' }, '2026-03-02')
 
-      expect(resolution?.current).toEqual({ id: 'halloween', name: 'Halloween' })
+      expect(resolution?.current).toEqual({ id: 'halloween', name: 'Halloween', person: null })
       expect(resolution?.takeover).toMatchObject({ id: 'halloween', greeting: 'Boo!', full_art: 'full.png' })
       // The ordinary answer for that date is the other day's.
       expect(resolveSpecialDays(days, [], { from: '2026-10-01', to: '2026-10-31', today: '2026-10-31' }).takeover?.id).toBe('stronger')
@@ -1523,9 +1527,9 @@ describe('resolvePreview', () => {
         today: '2026-03-02',
         from: '2026-02-15',
         to: '2026-04-14',
-        tiles: [{ date: '2026-03-02', days: [{ id: 'scene:birthday', name: 'Birthday', palette: 'sage', tile_art: 'cake.svg' }] }],
-        current: { id: 'scene:birthday', name: 'Birthday' },
-        takeover: { id: 'scene:birthday', name: 'Birthday', date: '2026-03-02', greeting: 'Happy {nth} birthday, {who}!', palette: 'sage', full_art: 'party.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null },
+        tiles: [{ date: '2026-03-02', days: [{ id: 'scene:birthday', name: 'Birthday', palette: 'sage', tile_art: 'cake.svg', person: null }] }],
+        current: { id: 'scene:birthday', name: 'Birthday', person: null },
+        takeover: { id: 'scene:birthday', name: 'Birthday', date: '2026-03-02', greeting: 'Happy {nth} birthday, {who}!', palette: 'sage', full_art: 'party.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
         tomorrow_art: [],
       })
     })
@@ -1535,7 +1539,7 @@ describe('resolvePreview', () => {
       const resolution = preview([], { scene: 'quiet' }, '2026-03-02', [quiet])
 
       expect(resolution?.takeover).toBeNull()
-      expect(resolution?.current).toEqual({ id: 'scene:quiet', name: 'Quiet' })
+      expect(resolution?.current).toEqual({ id: 'scene:quiet', name: 'Quiet', person: null })
       expect(resolution?.tiles).toHaveLength(1)
     })
 
@@ -1562,5 +1566,139 @@ describe('resolvePreview', () => {
 
     expect(JSON.stringify(days)).toBe(before)
     expect(days).toHaveLength(1)
+  })
+})
+
+describe('days linked to a person', () => {
+  const isla: SpecialDayPerson = { id: 'isla', name: 'Isla', initial: 'I', colour: '#C2549A' }
+  const theo: SpecialDayPerson = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+  const people = [isla, theo]
+  const range = { from: '2026-03-01', to: '2026-03-31', today: '2026-03-14' }
+  const birthday = (overrides: Partial<SpecialDay> = {}) => day({ id: 'bday', month: 3, day: 14, person_id: 'isla', takeover: true, greeting: 'Happy {nth} birthday, {who}! ({initial})', since_year: 2019, ...overrides })
+
+  it('finds the linked person, or none for nobody or an id that is not there', () => {
+    expect(linkedPerson({ person_id: 'theo' }, people)).toBe(theo)
+    expect(linkedPerson({ person_id: null }, people)).toBeNull()
+    expect(linkedPerson({ person_id: 'gone' }, people)).toBeNull()
+  })
+
+  it('carries the person on the tile, on the current day and on the takeover', () => {
+    const resolution = resolveSpecialDays([birthday()], [], { ...range, people })
+
+    expect(resolution.tiles[0]!.days[0]!.person).toEqual(isla)
+    expect(resolution.current).toEqual({ id: 'bday', name: 'bday', person: isla })
+    expect(resolution.takeover!.person).toEqual(isla)
+  })
+
+  it('leaves the palette alone, since the colour is the person\'s to give', () => {
+    const [linked] = resolveSpecialDays([birthday({ palette: 'night' })], [], { ...range, people }).tiles[0]!.days
+
+    expect(linked!.palette).toBe('night')
+  })
+
+  it('fills {who} from the person when the day has no who, and {initial} always from the person', () => {
+    const { takeover } = resolveSpecialDays([birthday()], [], { ...range, people })
+
+    expect(takeover!.greeting).toBe('Happy 7th birthday, Isla! (I)')
+  })
+
+  it('lets the day\'s own who win over the person\'s name', () => {
+    const { takeover } = resolveSpecialDays([birthday({ who: 'Izzy' })], [], { ...range, people })
+
+    expect(takeover!.greeting).toBe('Happy 7th birthday, Izzy! (I)')
+  })
+
+  it('draws a day linked to someone who left the config as unlinked', () => {
+    const resolution = resolveSpecialDays([birthday({ person_id: 'gone', who: 'Isla' })], [], { ...range, people })
+
+    expect(resolution.tiles[0]!.days[0]!.person).toBeNull()
+    expect(resolution.current!.person).toBeNull()
+    expect(resolution.takeover).toMatchObject({ person: null, greeting: 'Happy 7th birthday, Isla! ({initial})' })
+    expect(resolveSpecialDays([birthday()], [], range).takeover!.person).toBeNull()
+  })
+
+  it('follows a rename and a new colour at once', () => {
+    const renamed = [{ ...isla, name: 'Isabel', colour: '#112233' }]
+    const { takeover, tiles } = resolveSpecialDays([birthday()], [], { ...range, people: renamed })
+
+    expect(takeover!.greeting).toContain('Isabel')
+    expect(tiles[0]!.days[0]!.person!.colour).toBe('#112233')
+  })
+
+  it('carries the person into a preview, and none for a scene with no day', () => {
+    const preview = resolvePreview([birthday()], [], { special_day: 'bday' }, '2026-03-01', people)!
+
+    expect(preview.current).toEqual({ id: 'bday', name: 'bday', person: isla })
+    expect(preview.takeover!.person).toEqual(isla)
+    expect(preview.tiles.flatMap(({ days }) => days)[0]!.person).toEqual(isla)
+    expect(resolvePreview([birthday()], [], { special_day: 'bday' }, '2026-03-01')!.takeover!.person).toBeNull()
+    expect(resolvePreview([], [scene({ id: 'party' })], { scene: 'party' }, '2026-03-01', people)!.current!.person).toBeNull()
+  })
+
+  describe('greeting placeholders with a person', () => {
+    const facts = { who: null, since_year: null, person: { name: 'Isla', initial: 'I' } }
+
+    it('fills {who} and {initial}', () => {
+      expect(fillGreeting('{who} ({initial})', facts, 2026)).toBe('Isla (I)')
+      expect(fillGreeting('{who} ({initial})', { ...facts, who: 'Izzy' }, 2026)).toBe('Izzy (I)')
+    })
+
+    it('leaves them as typed without a person', () => {
+      expect(fillGreeting('{who} ({initial})', { who: null, since_year: null }, 2026)).toBe('{who} ({initial})')
+      expect(fillGreeting('{who} ({initial})', { who: 'Izzy', since_year: null, person: null }, 2026)).toBe('Izzy ({initial})')
+    })
+
+    it('counts a person as filling {who}, and needs one for {initial}', () => {
+      const look = { greeting: '{who} {initial}' }
+
+      expect(unfillablePlaceholders({ who: null, since_year: null }, look)).toEqual(['who', 'initial'])
+      expect(unfillablePlaceholders({ who: 'Izzy', since_year: null }, look)).toEqual(['initial'])
+      expect(unfillablePlaceholders(facts, look)).toEqual([])
+    })
+
+    it('is one of the known placeholders', () => {
+      expect(GREETING_PLACEHOLDERS).toContain('initial')
+      expect(greetingPlaceholders('Hi {initial}')).toEqual(['initial'])
+    })
+  })
+
+  describe('the input schema', () => {
+    const body = { name: 'Isla\'s birthday', month: 3, day: 14, repeat: 'yearly' }
+
+    it('defaults person_id to null, and reads a blank one as null', () => {
+      expect(specialDayInputSchema.parse(body).person_id).toBeNull()
+      expect(specialDayInputSchema.parse({ ...body, person_id: '  ' }).person_id).toBeNull()
+      expect(specialDayInputSchema.parse({ ...body, person_id: null }).person_id).toBeNull()
+    })
+
+    it('keeps an id, trimmed, and refuses a non-string', () => {
+      expect(specialDayInputSchema.parse({ ...body, person_id: ' isla ' }).person_id).toBe('isla')
+      expect(specialDayInputSchema.safeParse({ ...body, person_id: 3 }).success).toBe(false)
+    })
+  })
+
+  describe('the resolution schema', () => {
+    it('gives an answer cached before PR S.5 no person', () => {
+      const old = {
+        today: '2026-03-14',
+        from: '2026-03-01',
+        to: '2026-03-31',
+        tiles: [{ date: '2026-03-14', days: [{ id: 'a', name: 'A', palette: 'warm', tile_art: null }] }],
+        current: { id: 'a', name: 'A' },
+        takeover: { id: 'a', name: 'A', date: '2026-03-14', greeting: null, palette: 'warm', full_art: null, extra_art: null },
+      }
+
+      const parsed = specialDaysResolutionSchema.parse(old)
+
+      expect(parsed.tiles[0]!.days[0]!.person).toBeNull()
+      expect(parsed.current!.person).toBeNull()
+      expect(parsed.takeover!.person).toBeNull()
+    })
+
+    it('round-trips a resolution with people', () => {
+      const resolution = resolveSpecialDays([birthday()], [], { ...range, people })
+
+      expect(specialDaysResolutionSchema.parse(JSON.parse(JSON.stringify(resolution)))).toEqual(resolution)
+    })
   })
 })

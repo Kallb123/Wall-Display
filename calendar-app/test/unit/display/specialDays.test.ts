@@ -4,9 +4,9 @@ import type { SpecialDaysResolution, Takeover } from '../../../shared/special-da
 import { activePreview, greetingSize, isEvening, previewKey, previewQuery, takeoverArt, takeoverArtOver, takeoverInForce, tileArt } from '../../../app/utils/specialDays'
 import { CALENDAR_VIEWS, isCalendarView } from '../../../app/utils/views'
 
-const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null }
+const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null }
 const resolution = (changes: Partial<SpecialDaysResolution> = {}): SpecialDaysResolution => ({
-  today: '2026-10-31', from: '2026-09-17', to: '2026-11-14', tiles: [], current: { id: 'halloween', name: 'Halloween' }, takeover, tomorrow_art: [], ...changes,
+  today: '2026-10-31', from: '2026-09-17', to: '2026-11-14', tiles: [], current: { id: 'halloween', name: 'Halloween', person: null }, takeover, tomorrow_art: [], ...changes,
 })
 
 describe('takeoverArt', () => {

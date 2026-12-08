@@ -50,6 +50,7 @@ const day = (fields: Pick<SpecialDay, 'id' | 'name' | 'month' | 'day' | 'scene_i
   year: null,
   repeat: 'yearly',
   who: null,
+  person_id: null,
   since_year: null,
   lead: null,
   lead_days: null,

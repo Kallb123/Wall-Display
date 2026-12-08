@@ -41,6 +41,7 @@ const day = (changes: Partial<SpecialDay> & Pick<SpecialDay, 'id' | 'name' | 'mo
   repeat: 'yearly',
   scene_id: null,
   who: null,
+  person_id: null,
   since_year: null,
   lead: null,
   lead_days: null,
@@ -603,7 +604,7 @@ describe('the day form and its checks', () => {
 
     await save(wrapper)
 
-    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {name}; use {who}, {years} or {nth}')
+    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {name}; use {who}, {initial}, {years} or {nth}')
     expect(writes()).toEqual([])
   })
 
@@ -646,6 +647,7 @@ describe('saving a day', () => {
       repeat: 'yearly',
       scene_id: 'birthday',
       who: 'Isla',
+      person_id: null,
       since_year: 2020,
       lead: null,
       lead_days: null,
@@ -678,6 +680,7 @@ describe('saving a day', () => {
       repeat: 'yearly',
       scene_id: null,
       who: 'Everyone',
+      person_id: null,
       since_year: null,
       lead: null,
       lead_days: null,
@@ -1231,7 +1234,7 @@ describe('the scene form', () => {
     await click(wrapper, 'takeover')
     await type(wrapper, 'scene-greeting', 'Boo {ghost}')
     await save(wrapper)
-    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {ghost}; use {who}, {years} or {nth}')
+    expect(text(wrapper, 'field-error-greeting')).toBe('Greeting has an unknown placeholder {ghost}; use {who}, {initial}, {years} or {nth}')
 
     expect(writes()).toEqual([])
   })

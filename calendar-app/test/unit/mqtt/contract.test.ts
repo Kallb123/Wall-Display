@@ -38,7 +38,9 @@ import {
   SCHEDULE_STATE_TEMPLATE,
   schedulePayloads,
   scheduleTopic,
+  SPECIAL_DAY_ATTRIBUTES_TOPIC,
   SPECIAL_DAY_TOPIC,
+  specialDayAttributesPayload,
   specialDayPayload,
   STATE_TOPICS,
   statePayloads,
@@ -148,8 +150,8 @@ describe('the topics', () => {
     expect(namesWhere(topic => topic.direction === 'to_app')).toEqual(sorted([...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TEMPLATE]))
   })
 
-  it('has the app\'s state, layout, availability, last sync and special day topics going out of the app, and only those', () => {
-    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, SPECIAL_DAY_TOPIC]
+  it('has the app\'s state, layout, availability, last sync and special day topics (and its attributes) going out of the app, and only those', () => {
+    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
 
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
@@ -172,7 +174,7 @@ describe('the topics', () => {
   })
 
   it('retains state, layout, availability, last sync and special day, and does not retain commands', () => {
-    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, SPECIAL_DAY_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
+    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
     for (const name of [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TEMPLATE]) expect(contract.topics[name]!.retained, name).toBe(false)
   })
 })
@@ -506,5 +508,14 @@ describe('special day', () => {
   it('is empty when there is no special day', () => {
     expect(specialDayPayload(null)).toBe('')
     expect(contractAccepts(SPECIAL_DAY_TOPIC, specialDayPayload(null))).toBe(true)
+  })
+
+  it.each(['Theo', 'Zoë', null])('attributes with person %j pass the attributes topic\'s schema', (person) => {
+    expect(contractAccepts(SPECIAL_DAY_ATTRIBUTES_TOPIC, specialDayAttributesPayload(person))).toBe(true)
+  })
+
+  it('writes the person as JSON', () => {
+    expect(specialDayAttributesPayload('Theo')).toBe('{"person":"Theo"}')
+    expect(specialDayAttributesPayload(null)).toBe('{"person":null}')
   })
 })

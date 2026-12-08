@@ -159,7 +159,7 @@ describe('DayGridView', () => {
   })
 
   it('tints and decorates a special day\'s tile', async () => {
-    const day = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: 'pumpkin.png' } as never
+    const day = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: 'pumpkin.png', person: null } as never
     const wrapper = await open({ specialDays: { tiles: [{ date: '2026-10-31', days: [day] }], takeover: null } })
 
     expect(tile(wrapper, '2026-10-31').attributes('data-special')).toBe('pumpkin')

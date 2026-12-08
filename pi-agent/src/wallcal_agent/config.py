@@ -141,6 +141,9 @@ class CecConfig:
 
     # CEC logical address, 0 to 15. 0 is the TV, which is what a wall panel is.
     device: int = 0
+    # After turning the monitor on, also make the Pi the active source (CEC Active Source), so a monitor that had
+    # switched to one of its own apps or a cast comes back to the wall. Off for a monitor that mishandles it.
+    take_input: bool = True
 
 
 @dataclass(frozen=True)
@@ -511,11 +514,11 @@ def _parse_cec(data: Any) -> CecConfig:
     if data is None:
         return CecConfig()
     section = _mapping(data, "screen.cec")
-    _check_keys(section, "screen.cec", ("device",))
+    _check_keys(section, "screen.cec", ("device", "take_input"))
     device = _whole_number(section, "device", "screen.cec.device", 0, "must be a CEC logical address, 0 to 15")
     if not 0 <= device <= 15:
         raise ConfigError("screen.cec.device: must be a CEC logical address, 0 to 15")
-    return CecConfig(device=device)
+    return CecConfig(device=device, take_input=_flag(section, "take_input", "screen.cec.take_input", True))
 
 
 def _parse_output(data: Any) -> OutputConfig:

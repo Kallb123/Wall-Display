@@ -1,4 +1,5 @@
 import { count, desc, eq, sql } from 'drizzle-orm'
+import type { MediaKind } from '../../shared/photos'
 import type { Db } from '../db/client'
 import { sharedPhotos } from '../db/schema'
 import type { PhotoOrientation, SharedPhotoRow } from '../db/schema'
@@ -12,6 +13,10 @@ export interface SharedPhotoInput {
   width: number
   height: number
   orientation: PhotoOrientation
+  /** A still picture, an animated one or a video. Default: a photo. */
+  kind?: MediaKind
+  /** A video's length in milliseconds; null (the default) for the others. */
+  durationMs?: number | null
   takenAt: Date | null
   /** The caption, or null for none. */
   caption: string | null
@@ -31,6 +36,8 @@ export function upsertShared(db: Db, input: SharedPhotoInput): void {
     width: input.width,
     height: input.height,
     orientation: input.orientation,
+    kind: input.kind ?? 'photo',
+    durationMs: input.durationMs ?? null,
     takenAt: input.takenAt,
     caption: input.caption,
     sharedAt: input.now,

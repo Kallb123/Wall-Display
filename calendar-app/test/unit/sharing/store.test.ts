@@ -39,6 +39,14 @@ describe('the shared photos table', () => {
     expect(listShared(db)).toHaveLength(2)
   })
 
+  it('keeps the kind and length of a video, and a photo by default', () => {
+    const { db } = migratedMemoryDb()
+    add(db, 'a')
+    add(db, 'b', { kind: 'video', durationMs: 4500 })
+    expect(getShared(db, id('a'))).toMatchObject({ kind: 'photo', durationMs: null })
+    expect(getShared(db, id('b'))).toMatchObject({ kind: 'video', durationMs: 4500 })
+  })
+
   it('deletes a photo and totals what is stored', () => {
     const { db } = migratedMemoryDb()
     expect(sharedTotals(db)).toEqual({ count: 0, bytes: 0 })

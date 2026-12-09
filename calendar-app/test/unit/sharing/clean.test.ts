@@ -52,18 +52,58 @@ describe('cleanSharedPhoto', () => {
     expect((await sharp(cleaned.data).metadata()).format).toBe('webp')
   })
 
-  it('keeps only the first frame of an animation', async () => {
+  it('keeps an animated GIF moving as an animated WebP with every frame, its delays and its loop, and no metadata', async () => {
     const gif = await animatedGif()
     expect((await sharp(gif, { animated: true }).metadata()).pages).toBe(2)
 
     const cleaned = await cleanSharedPhoto(gif)
 
+    expect(cleaned).toMatchObject({ kind: 'animation', width: 20, height: 10, orientation: 'landscape', takenAt: null })
+    expect(cleaned.id).toBe(createHash('sha256').update(cleaned.data).digest('hex'))
     const metadata = await sharp(cleaned.data, { animated: true }).metadata()
-    expect(metadata.pages ?? 1).toBe(1)
-    const { data } = await sharp(cleaned.data).raw().toBuffer({ resolveWithObject: true })
-    // Red, not blue.
-    expect(data[0]).toBeGreaterThan(200)
-    expect(data[2]).toBeLessThan(60)
+    expect([metadata.format, metadata.pages, metadata.pageHeight, metadata.width]).toEqual(['webp', 2, 10, 20])
+    expect(metadata.delay).toEqual([100, 100])
+    expect(metadata.loop).toBe(0)
+    expect(metadata.exif).toBeUndefined()
+    // The first frame is red and the second blue.
+    const frame = async (page: number) => (await sharp(cleaned.data, { animated: true, page, pages: 1 }).raw().toBuffer())
+    expect((await frame(0))[0]).toBeGreaterThan(200)
+    expect((await frame(1))[2]).toBeGreaterThan(200)
+  })
+
+  it('keeps an animated WebP moving, and scales it inside 1920 pixels without enlarging', async () => {
+    const frames = Buffer.concat([Buffer.alloc(3000 * 1000 * 3, 10), Buffer.alloc(3000 * 1000 * 3, 200)])
+    const webp = await sharp(frames, { raw: { width: 3000, height: 2000, channels: 3, pageHeight: 1000 } }).webp({ delay: [80, 120], loop: 3 }).toBuffer()
+
+    const cleaned = await cleanSharedPhoto(webp)
+
+    expect(cleaned.kind).toBe('animation')
+    expect([cleaned.width, cleaned.height]).toEqual([1920, 640])
+    const metadata = await sharp(cleaned.data, { animated: true }).metadata()
+    expect([metadata.pages, metadata.pageHeight]).toEqual([2, 640])
+    expect(metadata.delay).toEqual([80, 120])
+    const small = await cleanSharedPhoto(await animatedGif())
+    expect(small.width).toBe(20)
+  })
+
+  it('keeps a GIF of one frame as a photo', async () => {
+    const still = await picture('gif', 30, 20)
+    const cleaned = await cleanSharedPhoto(still)
+    expect(cleaned).toMatchObject({ kind: 'photo', width: 30, height: 20 })
+    expect((await sharp(cleaned.data, { animated: true }).metadata()).pages ?? 1).toBe(1)
+  })
+
+  it('falls back to the first frame for an animation of more than 1800 frames', async () => {
+    const count = 1801
+    const frames = Buffer.concat(Array.from({ length: count }, (_, i) => Buffer.alloc(2 * 2 * 3, i % 2 === 0 ? 250 : 5)))
+    const gif = await sharp(frames, { raw: { width: 2, height: 2 * count, channels: 3, pageHeight: 2 } }).gif({ delay: Array(count).fill(20) }).toBuffer()
+    expect((await sharp(gif, { animated: true }).metadata()).pages).toBe(count)
+
+    const cleaned = await cleanSharedPhoto(gif)
+
+    expect(cleaned.kind).toBe('photo')
+    expect((await sharp(cleaned.data, { animated: true }).metadata()).pages ?? 1).toBe(1)
+    expect([cleaned.width, cleaned.height]).toEqual([2, 2])
   })
 
   it('scales a large picture down so its long side is 4096 pixels, and never enlarges a small one', async () => {
@@ -81,8 +121,8 @@ describe('cleanSharedPhoto', () => {
     expect((await refusal(Buffer.from('<svg width="4" height="4"/>'))).message).toBe("SVG pictures can't be shared")
   })
 
-  it('refuses a video, whatever its container', async () => {
-    const message = "That's a video. Videos can't be shared yet"
+  it('refuses a video handed to it by mistake, whatever its container', async () => {
+    const message = "That's a video, not a picture"
     expect(await refusal(ftyp('isom', 'iso2', 'mp41'))).toMatchObject({ statusCode: 415, message })
     expect(await refusal(ftyp('qt  '))).toMatchObject({ statusCode: 415, message })
     expect(await refusal(Buffer.from([0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01]))).toMatchObject({ statusCode: 415, message })

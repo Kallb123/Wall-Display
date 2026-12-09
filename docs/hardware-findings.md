@@ -90,22 +90,22 @@ With `COMPOSE_PROFILES=server` in `pi/.env`, one Pi runs the kiosk, the calendar
 | Does `cec` standby and wake work (`CEC standby`, `CEC wake`)? | **Yes.** It went into standby, and the picture was back 5.3 s after the wake. |
 | Does the power state the monitor reports follow what it did (`CEC power follows`)? | **Yes.** It reported standby while off and on after waking. |
 | Does Active Source bring the wall back from the monitor's own apps (`CEC switch-back from apps and casts`)? | **Yes.** Active Source brought the Pi's picture back. The report doesn't record which app or cast was on screen. |
-| Does Active Source bring the wall back from a Google Cast (YouTube, Chrome, Google Photos)? | not yet measured |
-| Does Active Source bring the wall back from an AirPlay cast? | not yet measured |
+| Does Active Source bring the wall back from a Google Cast (YouTube, Chrome, Google Photos)? | **Yes.** Checked by hand with the `cec` back end: Active Source brought the Pi's picture back from a Google Cast. |
+| Does Active Source bring the wall back from an AirPlay cast? | not yet measured. Expected to work the same, since it does from the monitor's apps and from Google Cast. |
 | Does the monitor announce that it switched away from the Pi (`CEC monitor announces switching away`): which opcode (Active Source 0x82, Routing Change 0x80, Set Stream Path 0x86 or Inactive Source 0x9D), or not seen? | **Yes.** Active Source (0x82), Routing Change (0x80) and Set Stream Path (0x86) were all seen from the monitor. |
-| Does the `output` back end put the monitor into standby, and how long does the picture take to come back? | not yet measured: the run had no Wayland session. Run `hw-probe screen` again as the kiosk user with the kiosk up. |
+| Does the `output` back end put the monitor into standby, and how long does the picture take to come back? | not measured, and not needed for the M80F: the probe recommends `cec`, which works. `output` is the fallback for a monitor without CEC. The run had no Wayland session, so it skipped these steps. |
 | Does DDC/CI brightness work? | **No.** Nothing answers at I²C address 0x37. If the monitor's menu has a DDC/CI or PC mode setting, turn it on and run the probe again. |
 
 Measured with `hw-probe screen` on a Raspberry Pi 5 (2 GB) with Debian 13 (Trixie), on 2026-12-09. The monitor answered on CEC as vendor Samsung, name `TV`.
 
 What this means:
 
-- **Screen back end: `cec`.** The probe recommends it, since standby and wake both work. `output` is still to be measured.
-- **Show the wall and `screen.cec.take_input` are useful**, since Active Source brings the wall back from the monitor's own apps.
+- **Screen back end: `cec`.** The probe recommends it, since standby and wake both work.
+- **Show the wall and `screen.cec.take_input` are useful**, since Active Source brings the wall back from the monitor's own apps and from a Google Cast.
 - **The agent can publish `pi/screen/input`**, since the monitor announces that it switched away. The contract and the app have the topic, but the agent doesn't publish it yet.
 - **No DDC/CI backlight.** `brightness` stays the page's dimming overlay (architecture §8.3).
 
-The probe asks about one app or cast at a time, so run it once for each of the three switch-back rows and note the answer here.
+The probe asks about one app or cast at a time. The apps and Google Cast rows are answered; for AirPlay, cast from an iPhone, run the probe (or Show the wall) and note the answer here.
 
 ### Rendering (`hw-probe render`)
 
@@ -123,18 +123,57 @@ The probe asks about one app or cast at a time, so run it once for each of the t
 
 The runs went one after another, 2160p last. The CPU went from 49.6 to 59.0 °C, and `vcgencmd get_throttled` was `0x0`, so the Pi never slowed down to cool off. The gap at 2160p comes from the resolution, not from heat.
 
+#### Rotated to portrait
+
+The same command again at 23:15, with the probe now giving `labwc` the kiosk's rotation (`WALLCAL_ROTATE=270`, from `/etc/wallcal-kiosk/kiosk.conf`). The page drew the display's portrait stage, 1440×2560, with the month in one column. The CPU went from 48.5 to 57.3 °C, and `throttled` was `0x0`.
+
+| Pi 5, rotated 270 | 1080p (60.000 Hz) | 1440p (59.951 Hz) | 2160p (60.000 Hz) |
+|---|---|---|---|
+| Screen the page saw | 1080×1920 | 1440×2560 | 2160×3840 |
+| Month grid: refreshes dropped | 0.0% | 0.0% | 0.0% |
+| Month grid: worst frame | 16.8 ms | 16.8 ms | 17.4 ms |
+| Photo frame between fades: mean fps | 59.9 | **49.3** (17.9% of refreshes dropped) | **21.9** (63.5% dropped) |
+| Crossfades: refreshes dropped | 0.1% | **22.5%** | **65.1%** |
+| Crossfades: p95 and worst frame | 17.3 and 34.0 ms | 33.4 and 33.5 ms | 50.6 and 82.7 ms |
+| Lowest `MemAvailable` (whole Pi) | 1027 MiB | 1075 MiB | 691 MiB |
+| Result | pass | **fail** | **fail** |
+
+Against the unrotated runs, the page draws the same number of pixels at each resolution; only the rotation differs. Rotated, 1440p goes from smooth (0.1% of crossfade refreshes dropped) to a fifth dropped, and 2160p from a third to two thirds. The likely reason is that the Pi's display hardware can't rotate by 90 or 270 degrees, so `labwc` has to draw every frame again, turned, before it goes to the screen. 1080p has room for that; 1440p doesn't.
+
 What this means:
 
-- **On a Pi 5, keep the kiosk at 2560x1440** (`setup.sh --mode`, the default). At 1440p the photo crossfades are as smooth as at 1080p. At 2160p they drop a third of their frames, and the Pi has 200 MiB less free memory.
-- The month grid is smooth at every resolution. Only the full-screen photos moving at 2160p are too much.
+- **Unrotated, a Pi 5 is smooth at 2560x1440** (`setup.sh --mode`, the default). At 1440p the photo crossfades are as smooth as at 1080p. At 2160p they drop a third of their frames, and the Pi has 200 MiB less free memory.
+- **Rotated to portrait, only 1080p is smooth.** For this wall, which hangs portrait, run the kiosk at `setup.sh --mode 1920x1080` (with `--rotate 270`), or find a cheaper way to rotate: for example leaving the output unrotated and turning the page in CSS, which the probe would have to learn to measure.
+- The month grid is smooth at every resolution and rotation. Only the full-screen photos moving are too much.
 
 Not covered by these numbers:
 
-- The screen wasn't rotated, though this kiosk is. Rotation can add work for the GPU.
-- Chromium's own memory wasn't measured. The probe didn't find Chromium's processes under the `labwc` it started, so it reported 0 MiB.
-- The Pi 4 hasn't been measured, and nor has video (`hw-probe render --video`, H.5).
+- Chromium's own memory wasn't measured in either run: the probe didn't find Chromium's processes under the `labwc` it started, so it reported 0 MiB. The probe now looks for Chromium's profile in its whole command line, and says what it saw if it still finds nothing.
+- The Pi 4 hasn't been measured.
 
-The probe has since been fixed on the first two: a compositor it starts now gets the kiosk's mode and rotation (portrait gets the display's 1440×2560 stage), and it finds Chromium by its profile wherever the compositor started it. A run again with the same command would fill both gaps.
+### Video playback (`hw-probe render --video`, H.5)
+
+`hw-probe render --video`, run from the console with the kiosk switched off, on the same Pi 5 at 23:17, at the kiosk's mode and rotation: 2560x1440 at 59.951 Hz, rotated 270, so the page drew the portrait stage. Each clip is a 12-second moving test pattern at 30 fps (356 frames), silent H.264 High in an MP4, filling the stage (`object-fit: cover`). It played alone, then fading in over a photo under the overlay pill and back out. The CPU went from 52.9 to 59.0 °C, and `throttled` was `0x0`.
+
+| Pi 5, rotated 270 at 1440p | Bitrate | Alone: video frames dropped | Alone: page refreshes dropped | Crossfade: video frames dropped | Crossfade: page refreshes dropped | System CPU |
+|---|---|---|---|---|---|---|
+| H.264 720p | 3.2 Mbps | 0 (0.0%) | 5.0% | 0 (0.0%) | **22.9%** | 14% |
+| H.264 1080p | 7.0 Mbps | 0 (0.0%) | 0.0% | 0 (0.0%) | **32.4%** | 23% |
+| H.264 1440p | 11.6 Mbps | 3 (0.8%) | 0.7% | 2 (0.6%) | **48.6%** | 37% |
+| H.264 2160p | 27.1 Mbps | **150 (42.1%)** | **41.5%** | **151 (42.4%)** | **68.7%** | 73% |
+| H.264 1080p with the slow drift | 7.0 Mbps | 4 (1.1%) | **32.8%** | | | 27% |
+
+- **No hardware decoding:** Chromium reported none for H.264, as expected (the Pi 5 has no H.264 decoder), so it decodes in software. It still plays 1080p alone without dropping a frame, at about a quarter of the CPU.
+- **No HEVC:** this Chromium can't play HEVC at all, though the Pi 5 has an HEVC decoder, so all four HEVC clips were skipped.
+- The lowest `MemAvailable` was 594 MiB. Chromium's own CPU and memory weren't measured, as above (the table's "Chromium 0%" was that same bug).
+- The probe's own verdict was "no H.264 clip kept up", because it fails a clip whose crossfade drops more than 2% of refreshes. That is the rotated 1440p screen, not the video: the photo crossfades alone dropped 22.5% at this mode.
+
+What this means:
+
+- **`photos.video.max_height: 1080` holds for a Pi 5**, H.264 only. 1080p plays alone without a dropped frame, and 1440p drops under 1%. 2160p is out.
+- **Keep the slow drift off videos** (photo-video-plan §4): with it, even 1080p drops video frames.
+- **Crossfades to and from a video aren't smooth at the rotated 1440p mode**, at any height, as the photo crossfades aren't. Run it again at the mode the wall should use: `hw-probe render --video --compositor labwc --mode 1080p`.
+- The probe scales each clip to cover the portrait stage, which enlarges a landscape clip far more than the app does (it shows a landscape clip whole on a portrait display, photo-video-plan §3.3), so these numbers are on the hard side.
 
 ### Home Assistant, by hand
 

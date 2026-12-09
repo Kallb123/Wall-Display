@@ -17,6 +17,7 @@ Chromium, memory sampling, and the pure step from results to checks and tables.
 
 import argparse
 import contextlib
+import dataclasses
 import json
 import mimetypes
 import os
@@ -60,6 +61,12 @@ PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 CHROMIUM_NAMES = ("chromium", "chromium-browse", "chrome")
 KIOSK_LAUNCHER = "wallcal-kiosk"
 PROC_ROOT = "/proc"
+# How much of a stray Chromium's command line the report quotes when the probe's own wasn't found.
+MISSING_COMMAND_CHARS = 300
+NO_CHROMIUM = "no Chromium process was running"
+# The kiosk's invisible cursor theme (kiosk/setup.sh), which its session selects with XCURSOR_THEME.
+BLANK_CURSOR_THEME = "wallcal-blank"
+BLANK_CURSOR_DIR = f"/usr/share/icons/{BLANK_CURSOR_THEME}"
 STATIC_ROOT = Path(__file__).with_name("render")
 
 CONTENT_TYPES = {
@@ -597,6 +604,7 @@ class MemoryTracker:
     peak: MemorySample | None = None
     last: MemorySample | None = None
     min_available_kb: int | None = None
+    missing: str = ""  # what was running when a sample found none of the probe's Chromium, for the report
 
     def add(self, sample: MemorySample, available_kb: int | None = None) -> None:
         self.last = sample
@@ -657,6 +665,8 @@ def chromium_processes(
 
     With `profile`, also the processes started with `--user-data-dir=<profile>` and their descendants: a
     compositor such as labwc starts its command detached, so Chromium is no descendant of the compositor's pid.
+    Chromium rewrites its processes' titles, which can join the arguments into one string, so the flag is looked
+    for in the whole command line, not as an argument of its own.
     """
     processes = list_processes(proc_root)
     children: dict[int, list[int]] = defaultdict(list)
@@ -666,8 +676,8 @@ def chromium_processes(
     found: list[tuple[int, list[str]]] = []
     queue = [root_pid]
     if profile:
-        marker = f"--user-data-dir={profile}"
-        queue += [pid for pid in processes if pid != root_pid and marker in _cmdline(proc_root, pid)]
+        marker = re.compile(rf"(?:^|\s)--user-data-dir={re.escape(profile)}(?:\s|$)")
+        queue += [pid for pid in processes if pid != root_pid and marker.search(" ".join(_cmdline(proc_root, pid)))]
     seen = set()
     while queue:
         pid = queue.pop()
@@ -705,12 +715,25 @@ def _process_ticks(proc_root: str, pid: int) -> int | None:
         return None
 
 
-def chromium_cpu_ticks(root_pid: int, browser: str, proc_root: str = PROC_ROOT, profile: str | None = None) -> int:
-    """CPU ticks used so far by Chromium's processes (see `chromium_processes`)."""
-    total = 0
-    for pid, _argv in chromium_processes(root_pid, browser, proc_root, profile):
-        total += _process_ticks(proc_root, pid) or 0
-    return total
+def chromium_cpu_ticks(
+    root_pid: int, browser: str, proc_root: str = PROC_ROOT, profile: str | None = None
+) -> int | None:
+    """CPU ticks used so far by Chromium's processes (see `chromium_processes`), or None when none were found."""
+    found = chromium_processes(root_pid, browser, proc_root, profile)
+    if not found:
+        return None
+    return sum(_process_ticks(proc_root, pid) or 0 for pid, _argv in found)
+
+
+def describe_chromium(proc_root: str = PROC_ROOT) -> str:
+    """For the report when a sample found none of the probe's Chromium: the Chromium processes there were, if any."""
+    seen = sorted(pid for pid, (_ppid, comm) in list_processes(proc_root).items() if comm.startswith("chrom"))
+    if not seen:
+        return NO_CHROMIUM
+    command = " ".join(_cmdline(proc_root, seen[0]))
+    if len(command) > MISSING_COMMAND_CHARS:
+        command = command[:MISSING_COMMAND_CHARS] + "…"
+    return f"{len(seen)} Chromium processes were running, the first (pid {seen[0]}) as: {command}"
 
 
 def mem_available_kb(proc_root: str = PROC_ROOT) -> int | None:
@@ -788,6 +811,9 @@ class PhaseMeter:
         if self.pid is None:
             return
         memory = sample_memory(self.pid, self.browser, self.proc_root, self.profile)
+        # Keep the first sighting of a Chromium that wasn't the probe's: that says most about why.
+        if not memory.processes and self.tracker.missing in ("", NO_CHROMIUM):
+            self.tracker.missing = describe_chromium(self.proc_root)
         available = mem_available_kb(self.proc_root)
         self.tracker.add(memory, available)
         for phase in self._open.values():
@@ -828,7 +854,7 @@ class PhaseMeter:
                     seconds,
                     system.cpu_busy(opened.stat, self._stat()),
                     chromium,
-                    peak.total_kb if peak else None,
+                    peak.total_kb if peak and peak.processes else None,
                 )
 
 
@@ -984,6 +1010,10 @@ def _memory_parts(memory: MemoryTracker | None, section: Section) -> None:
     if memory is None or memory.peak is None:
         return
     peak = memory.peak
+    if not peak.processes:
+        seen = f" ({memory.missing})" if memory.missing else ""
+        section.add("Memory", Status.INFO, f"not measured: the probe found none of its Chromium's processes{seen}")
+        return
     section.add(
         "Memory", Status.INFO, f"peak {_mib(peak.total_kb)} MiB across {len(peak.processes)} Chromium processes"
     )
@@ -1195,6 +1225,9 @@ def _prepare_launch(args: argparse.Namespace, ctx: Context, section: Section, ex
         else:
             section.add("Compositor", Status.FAIL, f"{args.compositor} is not installed")
         return None
+    if plan.kind != "existing" and os.path.isdir(BLANK_CURSOR_DIR):
+        # As the kiosk's session does, so no pointer is drawn over the benchmark.
+        plan = dataclasses.replace(plan, env={**plan.env, "XCURSOR_THEME": BLANK_CURSOR_THEME})
     section.add("Compositor", Status.INFO, plan.description)
     if plan.kind != "existing" and (launchers := kiosk_launchers()):
         # Left over from the kiosk's last session (logout doesn't stop it): it keeps restarting Chromium, which
@@ -1628,7 +1661,7 @@ def _comparison_table(runs: list[ResolutionRun]) -> Table:
                 cells[4] = f"{frame.get('p95', 0):.1f}"
                 cells[5] = f"{frame.get('max', 0):.1f}"
             memory = run.page.memory if run.page is not None else None
-            if memory is not None and memory.peak is not None:
+            if memory is not None and memory.peak is not None and memory.peak.processes:
                 cells[6] = _mib(memory.peak.total_kb)
             if memory is not None and memory.min_available_kb is not None:
                 cells[7] = _mib(memory.min_available_kb)

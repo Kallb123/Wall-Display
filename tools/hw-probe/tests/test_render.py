@@ -352,6 +352,32 @@ def test_sample_memory_finds_a_detached_chromium_by_its_profile(proc_root: Path)
     assert {(p.pid, p.kind) for p in found.processes} == {(301, "browser"), (302, "renderer")}
     (proc_root / "301" / "stat").write_text("301 (chromium) S 1 301 301 0 -1 0 0 0 0 0 70 30 0 0\n")
     assert render.chromium_cpu_ticks(300, "chromium", str(proc_root), profile="/tmp/p1") == 100
+    assert render.chromium_cpu_ticks(300, "chromium", str(proc_root)) is None  # none found: not 0% of a core
+
+
+def test_a_chromium_whose_title_joins_its_arguments_is_found_by_its_profile(proc_root: Path):
+    """Chromium rewrites its title, so /proc's cmdline can be one string with the arguments inside it."""
+    write_proc(proc_root, 300, "labwc", 1, ["labwc"], 5000)
+    title = "/usr/lib/chromium/chromium --kiosk --user-data-dir=/tmp/p1 http://x/"
+    write_proc(proc_root, 301, "chromium", 1, [title], 1)
+    write_proc(proc_root, 302, "chromium", 1, ["/usr/lib/chromium/chromium --user-data-dir=/tmp/p10"], 2)
+    found = render.sample_memory(300, "/usr/bin/chromium", str(proc_root), profile="/tmp/p1")
+    assert [p.pid for p in found.processes] == [301]
+
+
+def test_the_report_says_why_chromiums_memory_is_missing(proc_root: Path):
+    meter = render.PhaseMeter(pid=999, browser="chromium", proc_root=str(proc_root), profile="/tmp/gone")
+    meter.sample()
+    assert meter.tracker.missing.startswith(
+        "5 Chromium processes were running, the first (pid 101) as: /usr/bin/chromium --kiosk"
+    )
+    section = Section("Render probe")
+    render.memory_notes({}, meter.tracker, section)
+    assert check(section, "Memory").detail.startswith(
+        "not measured: the probe found none of its Chromium's processes (5 Chromium processes were running"
+    )
+    assert not section.tables
+    assert render.describe_chromium(str(proc_root / "missing")) == "no Chromium process was running"
 
 
 def test_sample_memory_empty_for_unknown_root(proc_root: Path):
@@ -711,3 +737,30 @@ def test_a_running_kiosk_is_fine_in_its_own_compositor(
     section = render.run(fast_args("--browser", browser, "--flags", str(flags)), ctx)
     assert "Kiosk launcher" not in [c.name for c in section.checks]
     assert check(section, "Page ran").status is Status.PASS
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_a_started_compositor_hides_the_cursor_as_the_kiosk_does(
+    installed: bool, ctx: Context, runner, isolated, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    theme = tmp_path / "wallcal-blank"
+    if installed:
+        theme.mkdir()
+    monkeypatch.setattr(render, "BLANK_CURSOR_DIR", str(theme))
+    runner.on(["/usr/bin/chromium", "--version"], "Chromium 130.0\n")
+    flags = tmp_path / "flags.conf"
+    flags.write_text("--kiosk\n")
+    ctx.which = lambda name: f"/usr/bin/{name}" if name in ("chromium", "labwc") else None
+    seen: list[dict[str, str]] = []
+
+    class Stop(Exception):
+        pass
+
+    def capture(args, ctx, launch, *rest, **kwargs):
+        seen.append(launch.plan.env)
+        raise Stop
+
+    monkeypatch.setattr(render, "run_page", capture)
+    with pytest.raises(Stop):
+        render.run(fast_args("--flags", str(flags), "--compositor", "labwc"), ctx)
+    assert seen == [{"XCURSOR_THEME": "wallcal-blank"} if installed else {}]

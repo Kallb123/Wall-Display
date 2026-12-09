@@ -277,6 +277,7 @@ describe('useDisplaySocket settings', () => {
     show_locations: true,
     photo_sources: ['local'],
     cameras: [],
+    share: { enabled: true, hold_minutes: 5 },
   }
 
   beforeEach(() => {

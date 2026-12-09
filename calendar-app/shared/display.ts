@@ -505,6 +505,14 @@ export const displaySettingsSchema = z.object({
    * credentials. Empty with none. The same for every display.
    */
   cameras: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })),
+  /**
+   * Sharing from a phone (PR W.2): whether it is on (`share.enabled`, which
+   * also decides if the remote's manifest takes shares) and the hold the share
+   * sheet starts with (`share.hold_minutes`). The same for every display. Only
+   * the remote reads it, and it loads settings fresh, but the wall's cache is
+   * not parsed against this schema, so an entry from before it existed stays valid.
+   */
+  share: z.object({ enabled: z.boolean(), hold_minutes: z.number().int().min(MIN_SHARE_MINUTES).max(MAX_SHARE_MINUTES) }),
 })
 
 export type DisplaySettings = z.output<typeof displaySettingsSchema>

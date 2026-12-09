@@ -66,6 +66,10 @@ const commands = useRemoteCommands(displayId, (next) => {
 const send = commands.send
 
 onMounted(() => {
+  // Catches a photo shared to the installed remote (PR W.2). Never in dev, where a worker would serve stale modules.
+  if (!import.meta.dev && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/remote-sw.js', { scope: '/remote' }).catch(() => {})
+  }
   void loadSettings()
   void commands.load()
   void loadLayouts()

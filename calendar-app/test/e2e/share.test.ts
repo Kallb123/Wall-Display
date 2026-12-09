@@ -330,6 +330,30 @@ describe('sharing photos, with a PIN', async () => {
     }
   })
 
+  it('offers the remote as a share target for the display it was installed for, and says sharing and the hold in the settings', async () => {
+    const manifest = await $fetch<Record<string, unknown>>('/remote.webmanifest?id=hallway')
+    expect(manifest.share_target).toEqual({
+      action: '/remote/share?id=hallway',
+      method: 'POST',
+      enctype: 'multipart/form-data',
+      params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*'] }] },
+    })
+    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.share).toEqual({ enabled: true, hold_minutes: 5 })
+  })
+
+  it('answers a share posted to the remote with a 303 back to it, with no PIN, reading nothing', async () => {
+    const before = stored()
+    const form = new FormData()
+    form.append('file', new Blob([await jpeg({ r: 1, g: 2, b: 3 })], { type: 'image/jpeg' }), 'a.jpg')
+    const fallback = await fetch('/remote/share?id=hallway', { method: 'POST', body: form, redirect: 'manual' })
+    expect(fallback.status).toBe(303)
+    expect(fallback.headers.get('location')).toBe('/remote?id=hallway&share=unavailable')
+    const noId = await fetch('/remote/share', { method: 'POST', redirect: 'manual' })
+    expect(noId.status).toBe(303)
+    expect(noId.headers.get('location')).toBe('/remote?share=unavailable')
+    expect(stored()).toEqual(before)
+  })
+
   it('includes no PIN or path in the list', async () => {
     const text = JSON.stringify(await shared())
     for (const secret of ['2468', server.dir, 'file:']) expect(text).not.toContain(secret)
@@ -367,6 +391,11 @@ describe('sharing photos, turned off', async () => {
     expect(await message(response)).toBe('Sharing is turned off')
     expect(await $fetch<SharedPhotosStatus>('/api/shared')).toEqual({ enabled: false, hold_minutes: 12, keep_days: 90, max_mb: 2000, bytes: 0, count: 0, photos: [] })
     expect(existsSync(server.sharedDir)).toBe(false)
+  })
+
+  it('is not a share target with sharing off, and says so in the settings', async () => {
+    expect(await $fetch('/remote.webmanifest?id=hallway')).not.toHaveProperty('share_target')
+    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.share).toEqual({ enabled: false, hold_minutes: 12 })
   })
 
   it('still checks the display first, and keeps the other photo sources as they were', async () => {

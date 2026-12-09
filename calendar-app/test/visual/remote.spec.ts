@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { displayStateSchema } from '../../shared/display'
@@ -357,6 +359,117 @@ test.describe('the photo frame', () => {
       expect(box.height, testid).toBeGreaterThanOrEqual(44)
       expect(box.width, testid).toBeGreaterThanOrEqual(44)
     }
+  })
+})
+
+// Sharing from the phone (PR W.2): the Share a photo button in the Photos from card, the sheet it opens
+// with the photos it was given, and the Shared source that is offered once the server lists it.
+const PHOTOS = join(import.meta.dirname, '../fixtures/photos')
+const SHARED_PHOTOS = [join(PHOTOS, 'sunset-landscape.jpg'), join(PHOTOS, 'tall-portrait.jpg'), join(PHOTOS, 'sunset-landscape.jpg')]
+
+/** Answers /api/displays with `shared` among each display's photo sources, as the server does once something has been shared. */
+async function withSharedSource(page: Page) {
+  await page.route(url => url.pathname === '/api/displays', async (route) => {
+    const response = await route.fetch()
+    const displays = await response.json() as { photo_sources: string[] }[]
+    await route.fulfill({ response, json: displays.map(display => ({ ...display, photo_sources: [...display.photo_sources, 'shared'] })) })
+  })
+}
+
+/** Picks the fixture photos with the Share a photo button's input, and waits for the thumbnails to be drawn. */
+async function openShareSheet(page: Page) {
+  await page.getByTestId('share-photo-input').setInputFiles(SHARED_PHOTOS)
+  await expect(page.getByTestId('share-thumb')).toHaveCount(3)
+  await expect(page.getByTestId('share-send')).toBeFocused()
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('[data-testid="share-thumb"] img')].every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true)
+}
+
+test.describe('sharing', () => {
+  test('puts the Share a photo button below Next photo in the Photos from card', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+
+    await expect(page.getByTestId('photos-from').getByTestId('share-photo')).toHaveText('Share a photo')
+    await expect(page.getByTestId('photos-from')).toHaveScreenshot('share-button.png')
+  })
+
+  test('shows the Shared source, as a second row of segments, once the server lists it', async ({ page }) => {
+    await withSharedSource(page)
+    await openRemote(page, { view: 'photo', photo_source: 'shared', brightness: 80 })
+    await expect(page.getByTestId('photo-source-shared')).toHaveAttribute('aria-pressed', 'true')
+    await fontsReady(page)
+
+    await expect(page.getByTestId('photos-from')).toHaveScreenshot('shared-source.png')
+  })
+
+  test('fits five sources on a phone 360 pixels wide', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 })
+    await withSharedSource(page)
+    await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+    await expect(page.getByTestId('photo-source-shared')).toBeVisible()
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+    for (const source of ['immich', 'google', 'local', 'unsplash', 'shared']) {
+      const segment = page.getByTestId(`photo-source-${source}`)
+      const overflow = await segment.evaluate(element => element.scrollWidth - element.clientWidth)
+      expect(overflow, source).toBeLessThanOrEqual(0)
+      const box = (await segment.boundingBox())!
+      expect(box.height, source).toBeGreaterThanOrEqual(44)
+      expect(box.x + box.width, source).toBeLessThanOrEqual(360)
+    }
+    await expect(page.getByTestId('photos-from')).toHaveScreenshot('shared-source-narrow.png')
+  })
+
+  test('opens the sheet with the photos picked, on the phone\'s width', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+    await openShareSheet(page)
+
+    await expect(page.getByTestId('share-count')).toHaveText('3 photos')
+    await expect(page).toHaveScreenshot('share-sheet.png')
+  })
+
+  test('says what is wrong with a file and holds the button back', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local' })
+    await page.getByTestId('share-photo-input').setInputFiles([
+      { name: 'sunset-landscape.jpg', mimeType: 'image/jpeg', buffer: readFileSync(SHARED_PHOTOS[0]!) },
+      { name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.from('not really a video') },
+    ])
+
+    await expect(page.getByTestId('share-problems')).toHaveText('That\'s a video. Videos can\'t be shared yet')
+    await expect(page.getByTestId('share-send')).toBeDisabled()
+    await expect(page).toHaveScreenshot('share-sheet-problem.png')
+
+    await page.getByTestId('share-remove').nth(1).click()
+    await expect(page.getByTestId('share-problems')).toHaveCount(0)
+    await expect(page.getByTestId('share-send')).toBeEnabled()
+  })
+
+  test('has tap targets of at least 44 pixels', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local' })
+    const photoBox = (await page.getByTestId('share-photo').boundingBox())!
+    expect(photoBox.height).toBeGreaterThanOrEqual(44)
+    await openShareSheet(page)
+
+    for (const testid of ['share-send', 'share-cancel', 'share-hold-5', 'share-hold-15', 'share-hold-60', 'share-hold-until-changed', 'share-caption']) {
+      const box = (await page.getByTestId(testid).boundingBox())!
+      expect(box.height, testid).toBeGreaterThanOrEqual(44)
+      expect(box.width, testid).toBeGreaterThanOrEqual(44)
+    }
+    for (const remove of await page.getByTestId('share-remove').all()) {
+      const box = (await remove.boundingBox())!
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      expect(box.width).toBeGreaterThanOrEqual(44)
+    }
+  })
+
+  test.describe('dark', () => {
+    test.use({ colorScheme: 'dark' })
+
+    test('opens the sheet with the photos picked', async ({ page }) => {
+      await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+      await openShareSheet(page)
+
+      await expect(page).toHaveScreenshot('share-sheet-dark.png')
+    })
   })
 })
 

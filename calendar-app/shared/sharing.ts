@@ -1,7 +1,15 @@
 // What `GET /api/shared` answers (PR W.1): the photos shared to the wall from a phone, and
-// the settings that decide how long they are kept. Types only, so
-// the settings page and the server use one shape. Snake_case, as on the wire.
+// the settings that decide how long they are kept, and the limits of one upload.
+// Types and constants only, so the settings page, the remote's share sheet and the
+// server use one shape and one set of numbers. Snake_case, as on the wire.
 // Nothing here says who shared a photo: the server doesn't record that.
+
+/** The most photos in one upload, a file's size and an upload's size, in bytes. The server enforces them while reading, and the share sheet checks them first so it can say so before anything is sent. */
+export const SHARE_LIMITS = {
+  files: 20,
+  fileBytes: 25 * 1024 * 1024,
+  totalBytes: 100 * 1024 * 1024,
+} as const
 
 /** One shared photo in the list, newest first. */
 export interface SharedPhotoSummary {

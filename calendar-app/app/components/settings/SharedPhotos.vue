@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Trash2 } from 'lucide-vue-next'
+import { Play, Repeat, Trash2 } from 'lucide-vue-next'
 import type { SharedPhotoSummary, SharedPhotosStatus } from '../../../shared/sharing'
 import type { ChipStatus } from '~/utils/settings'
+import { clipLength } from '~/utils/photoHistory'
 import { requestFailure } from '~/utils/remote'
 import { SERVER_UNREACHABLE, fullDateTime, sharedSummary } from '~/utils/settings'
 import { writeFailure } from '~/utils/specialDayEditor'
@@ -75,7 +76,16 @@ async function remove() {
 
     <ul v-else class="grid" data-testid="shared-list">
       <li v-for="photo in status.photos" :key="photo.id" class="tile" :data-photo="photo.id" data-testid="shared-photo">
-        <img class="picture" :src="photo.url" :alt="photo.caption ?? 'A shared photo'" :width="photo.width" :height="photo.height" loading="lazy">
+        <!-- A video or an animation gets the photo history's mark; a photo has none, so it looks as it always did. -->
+        <div v-if="photo.kind !== 'photo'" class="clip">
+          <img class="picture" :src="photo.url" :alt="photo.caption ?? (photo.kind === 'video' ? 'A shared video' : 'A shared photo')" :width="photo.width" :height="photo.height" loading="lazy">
+          <span class="mark" :data-kind="photo.kind" data-testid="shared-mark">
+            <AppIcon :icon="photo.kind === 'video' ? Play : Repeat" :size="12" />
+            <template v-if="photo.kind === 'video' && photo.duration_ms !== null">{{ clipLength(photo.duration_ms) }}</template>
+            <span v-else class="sr-only">{{ photo.kind === 'video' ? 'Video' : 'Animation' }}</span>
+          </span>
+        </div>
+        <img v-else class="picture" :src="photo.url" :alt="photo.caption ?? 'A shared photo'" :width="photo.width" :height="photo.height" loading="lazy">
         <p v-if="photo.caption" class="caption" data-testid="shared-caption">
           {{ photo.caption }}
         </p>
@@ -176,6 +186,38 @@ async function remove() {
   border-radius: 18px;
   background: var(--bg);
   object-fit: cover;
+}
+
+/* A clip's poster with its mark in the corner, as on the remote's photo history. */
+.clip {
+  position: relative;
+  width: 100%;
+}
+
+.mark {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .caption {

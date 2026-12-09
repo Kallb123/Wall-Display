@@ -109,7 +109,7 @@ async function nextPhoto() {
         <input
           ref="picker"
           type="file"
-          accept="image/*"
+          accept="image/*,video/*"
           multiple
           hidden
           tabindex="-1"

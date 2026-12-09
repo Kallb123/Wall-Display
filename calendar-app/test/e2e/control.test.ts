@@ -154,7 +154,7 @@ describe('display state, commands and the WebSocket', async () => {
         action: '/remote/share?id=hallway',
         method: 'POST',
         enctype: 'multipart/form-data',
-        params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*'] }] },
+        params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*', 'video/*'] }] },
       },
     })
   })

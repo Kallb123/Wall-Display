@@ -26,6 +26,8 @@ const photo = (changes: Partial<SharedPhotoSummary> = {}): SharedPhotoSummary =>
   shared_at: '2026-10-28T09:30:00.000Z',
   display_id: 'hallway',
   on_show: false,
+  kind: 'photo',
+  duration_ms: null,
   ...changes,
 })
 
@@ -36,6 +38,7 @@ const shared = (changes: Partial<SharedPhotosStatus> = {}): SharedPhotosStatus =
   max_mb: 2000,
   bytes: 48 * MB,
   count: 2,
+  max_video_seconds: 120,
   photos: [photo({ on_show: true }), photo({ id: ID_B, url: `/shared/${ID_B}.webp`, caption: null, shared_at: '2026-10-27T18:00:00.000Z' })],
   ...changes,
 })
@@ -127,6 +130,25 @@ describe('the Shared list', () => {
     expect(tiles[0]!.find('[data-testid="shared-when"]').text()).toMatch(/^Shared \w{3} 28 Oct 2026, \d\d:\d\d$/)
     expect(tiles[1]!.find('[data-testid="shared-caption"]').exists()).toBe(false)
     expect(tiles[1]!.find('img').attributes('src')).toBe(`/shared/${ID_B}.webp`)
+  })
+
+  it('gives a video its poster with a play mark and its length, an animation a loop mark, and a photo no mark', async () => {
+    const VIDEO = 'c'.repeat(64)
+    const GIF = 'd'.repeat(64)
+    response = shared({ count: 3, photos: [
+      photo({ id: VIDEO, url: `/shared/${VIDEO}.jpg`, kind: 'video', duration_ms: 83_400 }),
+      photo({ id: GIF, url: `/shared/${GIF}.webp`, kind: 'animation' }),
+      photo({ id: ID_B }),
+    ] })
+    const wrapper = await mountSection()
+
+    const tiles = wrapper.findAll('[data-testid="shared-photo"]')
+    expect(tiles[0]!.find('img').attributes('src')).toBe(`/shared/${VIDEO}.jpg`)
+    expect(tiles[0]!.find('[data-testid="shared-mark"]').attributes('data-kind')).toBe('video')
+    expect(tiles[0]!.find('[data-testid="shared-mark"]').text()).toBe('1:23')
+    expect(tiles[1]!.find('[data-testid="shared-mark"]').attributes('data-kind')).toBe('animation')
+    expect(tiles[1]!.find('[data-testid="shared-mark"]').text()).toBe('Animation')
+    expect(tiles[2]!.find('[data-testid="shared-mark"]').exists()).toBe(false)
   })
 
   it('marks the photo that is on the wall now, and only that one', async () => {

@@ -55,6 +55,12 @@ describe('kept shares', () => {
       expect(await files[0]!.text()).toBe('one')
     })
 
+    it('keeps a video as it keeps a picture: nothing is filtered by type', async () => {
+      await keep(fake.storage, KEY, [{ name: 'clip.mp4', type: 'video/mp4', body: 'film' }, { name: 'a.jpg', type: 'image/jpeg', body: 'x' }])
+      const files = (await readKeptShare(KEY))!
+      expect(files.map(file => [file.name, file.type])).toEqual([['clip.mp4', 'video/mp4'], ['a.jpg', 'image/jpeg']])
+    })
+
     it('is null for a key that is not a key, one with nothing kept, and a share with a file missing', async () => {
       await keep(fake.storage, KEY, [{ name: 'a.jpg', type: 'image/jpeg', body: 'x' }])
       expect(await readKeptShare('none')).toBeNull()

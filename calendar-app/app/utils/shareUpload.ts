@@ -10,11 +10,12 @@ const MB = 1024 * 1024
 
 /** What the sheet says for each thing it refuses, in the plain words the plan gives them. */
 export const SHARE_PROBLEMS = {
-  video: 'That\'s a video. Videos can\'t be shared yet',
-  notPicture: 'That file isn\'t a picture',
+  notMedia: 'That file isn\'t a picture or a video',
   tooBig: `That photo is too big. The most is ${SHARE_LIMITS.fileBytes / MB} MB`,
+  videoTooBig: `That video is too big. The most is ${SHARE_LIMITS.videoBytes / MB} MB`,
   tooMany: `Too many photos. The most is ${SHARE_LIMITS.files} at once`,
   tooMuch: `That's too much at once. The most is ${SHARE_LIMITS.totalBytes / MB} MB`,
+  tooMuchWithVideo: `That's too much at once. The most is ${SHARE_LIMITS.videoTotalBytes / MB} MB`,
 } as const
 
 /** The caption's longest length, so the sheet's input and the server agree. */
@@ -22,12 +23,18 @@ export const SHARE_CAPTION_MAX = MAX_SHARE_CAPTION
 
 // A phone that gives a file no type (some file managers) still has its name to go on.
 const PICTURE_EXTENSION = /\.(?:jpe?g|png|webp|avif|gif|heic|heif|tiff?|bmp)$/i
+const VIDEO_EXTENSION = /\.(?:mp4|m4v|mov|webm|3gp|mkv)$/i
+
+/** Whether a file is a video: by its type, or by its name when the phone gave it no type. */
+export function isVideoFile(file: File): boolean {
+  return file.type === '' ? VIDEO_EXTENSION.test(file.name) : file.type.startsWith('video/')
+}
 
 /** What is wrong with one file, or null if it can go. */
 export function shareFileProblem(file: File): string | null {
-  if (file.type.startsWith('video/')) return SHARE_PROBLEMS.video
+  if (isVideoFile(file)) return file.size > SHARE_LIMITS.videoBytes ? SHARE_PROBLEMS.videoTooBig : null
   const picture = file.type === '' ? PICTURE_EXTENSION.test(file.name) : file.type.startsWith('image/')
-  if (!picture) return SHARE_PROBLEMS.notPicture
+  if (!picture) return SHARE_PROBLEMS.notMedia
   if (file.size > SHARE_LIMITS.fileBytes) return SHARE_PROBLEMS.tooBig
   return null
 }
@@ -40,7 +47,11 @@ export function shareProblems(files: readonly File[]): string[] {
     if (problem) problems.add(problem)
   }
   if (files.length > SHARE_LIMITS.files) problems.add(SHARE_PROBLEMS.tooMany)
-  if (files.reduce((total, file) => total + file.size, 0) > SHARE_LIMITS.totalBytes) problems.add(SHARE_PROBLEMS.tooMuch)
+  // The pictures have their own total, and an upload with a video in it has a larger one for everything together.
+  const pictureBytes = files.filter(file => !isVideoFile(file)).reduce((total, file) => total + file.size, 0)
+  const allBytes = files.reduce((total, file) => total + file.size, 0)
+  if (pictureBytes > SHARE_LIMITS.totalBytes) problems.add(SHARE_PROBLEMS.tooMuch)
+  if (files.some(isVideoFile) && allBytes > SHARE_LIMITS.videoTotalBytes) problems.add(SHARE_PROBLEMS.tooMuchWithVideo)
   return [...problems]
 }
 
@@ -64,7 +75,7 @@ export function holdChoices(defaultMinutes: number): { minutes: number | null, l
 export interface ShareUploadOptions {
   /** The PIN header, if there is a PIN. */
   headers: Record<string, string>
-  /** The share's pictures, in order. */
+  /** The share's pictures and videos, in order. */
   files: readonly File[]
   /** The caption, already trimmed; left out when empty. */
   caption: string

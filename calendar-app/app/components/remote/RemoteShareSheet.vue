@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { X } from 'lucide-vue-next'
+import { Play, X } from 'lucide-vue-next'
 import { UNREACHABLE } from '~/composables/useRemoteCommands'
 import type { useRemoteCommands } from '~/composables/useRemoteCommands'
 import { requestFailure } from '~/utils/remote'
-import { holdChoices, SHARE_CAPTION_MAX, shareFileProblem, shareProblems, uploadShare } from '~/utils/shareUpload'
+import { holdChoices, isVideoFile, SHARE_CAPTION_MAX, shareFileProblem, shareProblems, uploadShare } from '~/utils/shareUpload'
 
-// The share sheet (PR W.2, docs/share-to-wall-plan.md §1): the photos a phone
+// The share sheet (PR W.2, docs/share-to-wall-plan.md §1): the photos and videos a phone
 // shared to the remote, or picked with "Share a photo", with a caption and how
 // long to hold them, ready to go to the wall. Nothing is sent until "Show on the
 // wall"; the upload goes through the PIN guard, so a protected remote asks for the
@@ -43,9 +43,16 @@ let nextId = 0
 const items = ref<Item[]>(props.files.map(file => ({ id: nextId++, file, url: URL.createObjectURL(file) })))
 const chosen = computed(() => items.value.map(item => item.file))
 const problems = computed(() => shareProblems(chosen.value))
-const count = computed(() => `${items.value.length} ${items.value.length === 1 ? 'photo' : 'photos'}`)
+const videoCount = computed(() => chosen.value.filter(isVideoFile).length)
+const photoCount = computed(() => items.value.length - videoCount.value)
+/** "3 photos", "1 video", or "2 photos and 1 video". */
+const count = computed(() => {
+  const photos = photoCount.value === 0 ? [] : [`${photoCount.value} ${photoCount.value === 1 ? 'photo' : 'photos'}`]
+  const videos = videoCount.value === 0 ? [] : [`${videoCount.value} ${videoCount.value === 1 ? 'video' : 'videos'}`]
+  return [...photos, ...videos].join(' and ')
+})
 
-/** A thumbnail the browser can't draw (a HEIC, say) becomes a plain tile with the file's name. */
+/** A thumbnail the browser can't draw (a HEIC, or a video it can't decode, say) becomes a plain tile with the file's name. */
 function undrawable(item: Item) {
   if (item.url) URL.revokeObjectURL(item.url)
   item.url = null
@@ -72,7 +79,8 @@ const busy = computed(() => stage.value !== 'idle')
 
 const status = computed(() => {
   if (stage.value === 'sending') return `Sending… ${percent.value}%`
-  if (stage.value === 'working') return 'Putting it on the wall…'
+  // A video is transcoded while the request is open, so it is what the wait is for.
+  if (stage.value === 'working') return videoCount.value === 0 ? 'Putting it on the wall…' : videoCount.value === 1 ? 'Getting the video ready…' : 'Getting the videos ready…'
   if (stage.value === 'done') return 'On the wall'
   return ''
 })
@@ -156,8 +164,14 @@ onBeforeUnmount(() => {
       </p>
       <ul class="thumbs">
         <li v-for="item in items" :key="item.id" class="thumb" :class="{ refused: shareFileProblem(item.file) !== null }" data-testid="share-thumb">
-          <img v-if="item.url" :src="item.url" alt="" @error="undrawable(item)">
+          <!-- A video's first frame, drawn by the phone from the file itself; `#t=0.1` asks for a frame past a black first one. -->
+          <video v-if="item.url && isVideoFile(item.file)" :src="`${item.url}#t=0.1`" muted playsinline preload="metadata" aria-hidden="true" @error="undrawable(item)" />
+          <img v-else-if="item.url" :src="item.url" alt="" @error="undrawable(item)">
           <span v-else class="plain">{{ item.file.name }}</span>
+          <span v-if="item.url && isVideoFile(item.file)" class="mark" data-testid="share-thumb-mark">
+            <AppIcon :icon="Play" :size="12" />
+            <span class="sr-only">Video</span>
+          </span>
           <button
             type="button"
             class="remove"
@@ -279,11 +293,34 @@ onBeforeUnmount(() => {
   border-color: var(--accent-ink);
 }
 
-.thumb img {
+.thumb img,
+.thumb video {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* A video's mark, as on the photo history's thumbnails: a play symbol in a pill in the corner. */
+.mark {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .plain {

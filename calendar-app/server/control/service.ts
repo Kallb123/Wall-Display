@@ -36,6 +36,8 @@ export interface DisplayControlOptions {
   shareHoldMinutes?: () => number
   /** Whether a shared photo is stored, asked for each id of a `show_shared`. Default: yes. The sharing store starts after this service, so it is looked up when the command arrives. */
   sharedPhotoExists?: (id: string) => boolean
+  /** The length in ms of a shared video, asked for each id of a `show_shared` so its turn in the share is long enough; null for a still. Default: always null. */
+  sharedDurationMs?: (id: string) => number | null
   /** Forces a sync of every calendar. Called, not awaited, for `refresh`; a rejection is logged. */
   refresh: () => Promise<unknown>
   /** For tests. Default: the real time. */
@@ -107,7 +109,7 @@ export class UnknownSharedPhotoError extends Error {
 export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
 export function createDisplayControl(options: DisplayControlOptions): DisplayControl {
-  const { db, timeZone, bus, photosConfigured = () => true, photoIntervalSeconds = () => 60, shareHoldMinutes = () => 5, sharedPhotoExists = () => true, refresh, now = () => new Date(), log = console } = options
+  const { db, timeZone, bus, photosConfigured = () => true, photoIntervalSeconds = () => 60, shareHoldMinutes = () => 5, sharedPhotoExists = () => true, sharedDurationMs = () => null, refresh, now = () => new Date(), log = console } = options
   const monthReturnMinutes = new Map(options.displays.map(display => [display.id, display.month_return_minutes]))
   const weekStarts = new Map(options.displays.map(display => [display.id, display.week_start]))
   const scheduleIds = new Map(options.displays.map(display => [display.id, new Set((display.schedules ?? []).map(schedule => schedule.id))]))
@@ -119,7 +121,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
   let stopped = false
 
   function contextFor(displayId: string): ControlContext {
-    return { now: now(), timeZone, monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras, photoIntervalSeconds: photoIntervalSeconds(), shareHoldMinutes: shareHoldMinutes() }
+    return { now: now(), timeZone, monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras, photoIntervalSeconds: photoIntervalSeconds(), shareHoldMinutes: shareHoldMinutes(), sharedDurationMs }
   }
 
   function assertKnown(displayId: string): void {

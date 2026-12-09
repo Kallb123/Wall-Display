@@ -12,7 +12,10 @@ import type { LayoutSummary } from '../../../shared/layouts'
 const INTERVAL = 60
 const SECOND = 1000
 
-function setup(views: Record<string, View> = { hallway: 'month', kitchen: 'month' }, intervalSeconds = INTERVAL, beforeTick?: (displayId: string) => void) {
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+type BeforeTick = (displayId: string) => boolean | void
+
+function setup(views: Record<string, View> = { hallway: 'month', kitchen: 'month' }, intervalSeconds = INTERVAL, beforeTick?: BeforeTick) {
   const bus = createEventBus()
   const emitted: string[] = []
   bus.on('photo.next', ({ displayId }) => emitted.push(displayId))
@@ -461,6 +464,41 @@ describe('beforeTick', () => {
 
     vi.advanceTimersByTime(INTERVAL * SECOND)
     expect(beforeTick).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the wall as it is when it returns false: no photo.next, and a whole interval before the next tick', () => {
+    const beforeTick = vi.fn<BeforeTick>(() => false)
+    const { bus, setView, emitted, rotation } = setup({ hallway: 'month' }, INTERVAL, beforeTick)
+    const nexts = vi.fn()
+    bus.on('photo.next', nexts)
+    setView('hallway', 'photo')
+
+    vi.advanceTimersByTime(INTERVAL * SECOND)
+    expect(beforeTick).toHaveBeenCalledTimes(1)
+    expect(emitted).toEqual([])
+    expect(rotation.isRunning('hallway')).toBe(true)
+
+    vi.advanceTimersByTime(INTERVAL * SECOND - 1)
+    expect(beforeTick).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    expect(beforeTick).toHaveBeenCalledTimes(2)
+    // Once it says so, the next tick goes out as usual.
+    beforeTick.mockReturnValue(undefined)
+    vi.advanceTimersByTime(INTERVAL * SECOND)
+    expect(emitted).toEqual(['hallway'])
+    expect(nexts).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not arm the timer again for a display that left the photo view while it said false', () => {
+    const views: Record<string, View> = { hallway: 'photo' }
+    const { rotation } = setup(views, INTERVAL, () => {
+      views.hallway = 'month'
+      return false
+    })
+
+    vi.advanceTimersByTime(INTERVAL * SECOND)
+
+    expect(rotation.isRunning('hallway')).toBe(false)
   })
 
   it('is not called for a photo.next from anywhere else', () => {

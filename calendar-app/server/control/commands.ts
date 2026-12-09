@@ -56,6 +56,8 @@ export interface ControlContext {
   photoIntervalSeconds?: number
   /** `share.hold_minutes`: how long a `show_shared` that names no time holds the wall. Default: 5. */
   shareHoldMinutes?: number
+  /** The length in ms of a shared video, or null for a shared still (or one that isn't there): a video is played to its end in its turn. Default: null for every id. */
+  sharedDurationMs?: (id: string) => number | null
 }
 
 const MINUTE_MS = 60_000
@@ -343,7 +345,7 @@ function closeCamera(state: DisplayState): DisplayState {
 /**
  * `show_shared`. The photos go up on the photo frame for the given minutes (the
  * config's hold when the command names none; null holds until someone changes
- * the wall), stretched so every photo gets the photo interval. A view other than
+ * the wall), stretched so every item gets its turn (the photo interval, or a video's length when that is longer). A view other than
  * the photo frame (the week and photo view, a custom layout, night, any calendar
  * view) is remembered and put back at the end. With `wake` a screen that is off
  * comes on, even in quiet hours, and goes off again at the end. A share that
@@ -351,7 +353,13 @@ function closeCamera(state: DisplayState): DisplayState {
  */
 function showShared(state: DisplayState, command: Extract<Command, { type: 'show_shared' }>, ctx: ControlContext): DisplayState {
   const minutes = command.minutes === undefined ? (ctx.shareHoldMinutes ?? DEFAULT_SHARE_MINUTES) : command.minutes
-  const seconds = Math.max((minutes ?? 0) * 60, command.photos.length * (ctx.photoIntervalSeconds ?? DEFAULT_PHOTO_INTERVAL_SECONDS))
+  // Each item has its turn: the photo interval, or for a video its length (and a second to spare) when that is longer.
+  const interval = ctx.photoIntervalSeconds ?? DEFAULT_PHOTO_INTERVAL_SECONDS
+  const turns = command.photos.reduce((sum, id) => {
+    const duration = ctx.sharedDurationMs?.(id) ?? null
+    return sum + (duration === null ? interval : Math.max(interval, Math.ceil(duration / 1000) + 1))
+  }, 0)
+  const seconds = Math.max((minutes ?? 0) * 60, turns)
   const wakes = command.wake && state.screen === 'off'
   const previous = state.shared
   return {

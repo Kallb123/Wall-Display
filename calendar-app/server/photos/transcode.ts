@@ -490,9 +490,13 @@ export interface TranscodeQueue {
    * Adds a job, unless one with this key is waiting or running (then it is
    * left as it is, and false is returned). A higher `priority` goes first;
    * equal priorities run in the order added. The job gets a signal that
-   * `stop()` aborts. A job that throws is passed to `onError`, never out.
+   * `stop()` aborts. A job that throws is passed to `onError`, never out. `done`
+   * is called once the job has ended and its key is free again (not when `stop()`
+   * drops it unrun), so whoever waited for it can queue it again at once.
    */
-  enqueue: (key: string, job: (signal: AbortSignal) => Promise<void>, priority?: number) => boolean
+  enqueue: (key: string, job: (signal: AbortSignal) => Promise<void>, priority?: number, done?: () => void) => boolean
+  /** Moves a waiting job up to `priority`, if that is higher than its own, after the others of that priority. Nothing for a job that is running or not there. */
+  raise: (key: string, priority: number) => void
   /** Whether a job with this key is waiting or running. */
   has: (key: string) => boolean
   /** How many jobs are waiting (not counting the one running). */
@@ -507,7 +511,7 @@ export interface TranscodeQueue {
 
 /** One transcode at a time: on a Pi two at once would be slower than one after the other, and starve the display. */
 export function createTranscodeQueue(options: { onError?: (key: string, error: unknown) => void } = {}): TranscodeQueue {
-  interface Waiting { key: string, job: (signal: AbortSignal) => Promise<void>, priority: number }
+  interface Waiting { key: string, job: (signal: AbortSignal) => Promise<void>, priority: number, done?: () => void }
   const waiting: Waiting[] = []
   let running: string | null = null
   let controller: AbortController | null = null
@@ -538,19 +542,29 @@ export function createTranscodeQueue(options: { onError?: (key: string, error: u
     }
     running = null
     controller = null
+    item.done?.()
     if (stopped) waiting.length = 0
     await next()
   }
 
   return {
-    enqueue(key, job, priority = 0) {
+    enqueue(key, job, priority = 0, done) {
       if (stopped || running === key || waiting.some(item => item.key === key)) return false
       // After the last job of at least this priority, so equal ones stay in the order added.
       let at = waiting.length
       while (at > 0 && waiting[at - 1]!.priority < priority) at--
-      waiting.splice(at, 0, { key, job, priority })
+      waiting.splice(at, 0, { key, job, priority, ...(done ? { done } : {}) })
       void next()
       return true
+    },
+    raise(key, priority) {
+      const index = waiting.findIndex(item => item.key === key)
+      const item = waiting[index]
+      if (!item || item.priority >= priority) return
+      waiting.splice(index, 1)
+      let at = waiting.length
+      while (at > 0 && waiting[at - 1]!.priority < priority) at--
+      waiting.splice(at, 0, { ...item, priority })
     },
     has: key => running === key || waiting.some(item => item.key === key),
     size: () => waiting.length,

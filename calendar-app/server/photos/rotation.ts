@@ -13,7 +13,8 @@ import type { EventBus } from '../events/bus'
 // skip is never followed straight away by a scheduled change. Moving between
 // photo views keeps the timer running, and leaving them all stops it. A change to
 // the custom layouts is looked at again, as a photo pane may have been added to
-// the layout on the wall, or taken out of it. A video longer than the interval holds its display's timer
+// the layout on the wall, or taken out of it. Just before a tick a share may say the wall is to keep what it shows
+// (`beforeTick` returning false), and then nothing is emitted. A video longer than the interval holds its display's timer
 // (`hold`) so it plays to its end. The interval can be changed while it runs
 // (`setIntervalSeconds`, from the settings page). Everything it touches comes in through the options, so a
 // test uses fake timers and a bus of its own.
@@ -29,9 +30,11 @@ export interface PhotoRotationOptions {
   /** Seconds between photos (`photos.interval_seconds`). */
   intervalSeconds: number
   /**
-   * Called for a display just before its timer emits `photo.next`, so a share can move on to its next photo first (`control.advanceShared`): the wall then asks for the photo and gets the new one. Only the timer calls it, so a `photo.next` from anywhere else (a skip, a share starting) does not advance anything. A throw is logged and the `photo.next` still goes out.
+   * Called for a display just before its timer emits `photo.next`, so a share can move on to its next photo first (`control.advanceShared`): the wall then asks for the photo and gets the new one. Only the timer calls it, so a `photo.next` from anywhere else (a skip, a share starting) does not advance anything. It may return `false` to say the wall is to keep what it shows: that tick then emits no `photo.next` (a share resting on a video that has had its one play, which the wall asking again would start over) and the display's timer is armed again for a whole interval. A throw is logged and the `photo.next` still goes out.
    */
-  beforeTick?: (displayId: string) => void
+  // `void` is meant: most callers have nothing to say.
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  beforeTick?: (displayId: string) => boolean | void
   /** For tests. Default: the console. */
   log?: Pick<Console, 'warn' | 'error'>
 }
@@ -69,10 +72,16 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
     if (stopped) return
     timers.set(displayId, setTimeout(() => {
       timers.delete(displayId)
+      let keep = false
       try {
-        beforeTick?.(displayId)
+        keep = beforeTick?.(displayId) === false
       } catch (error) {
         log.error(`[photos] ${displayId}: could not move the shared photos on: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      // The wall keeps what it has: nothing is emitted, so nothing else arms the next wait.
+      if (keep) {
+        if (inPhotoView(displayId)) arm(displayId)
+        return
       }
       // The bus handler below arms the next wait, as it does for every `photo.next`; this is for the case where it does not get to.
       bus.emit('photo.next', { displayId })

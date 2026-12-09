@@ -1082,3 +1082,42 @@ describe('custom layouts', () => {
     })
   })
 })
+
+describe('show_shared', () => {
+  const A = 'a'.repeat(64)
+  const B = 'b'.repeat(64)
+  const C = 'c'.repeat(64)
+  const show = (photos: string[], minutes: number | null | undefined, extra: Partial<ControlContext>): DisplayState => reduceCommand(state(), { type: 'show_shared', photos, ...(minutes === undefined ? {} : { minutes }), wake: true }, { ...ctx(), ...extra })
+  const untilSeconds = (shown: DisplayState) => (new Date(shown.shared!.until!).getTime() - NOW.getTime()) / 1000
+
+  it('holds a still for the photo interval and stretches the hold to the sum of the turns', () => {
+    const shown = show([A, B, C], 1, { photoIntervalSeconds: 30 })
+
+    // Three stills at 30 seconds is longer than the minute asked for.
+    expect(untilSeconds(shown)).toBe(90)
+  })
+
+  it('gives a video a turn as long as it plays, rounded up to the second, with a second to spare', () => {
+    const lengths: Record<string, number> = { [B]: 100_200 }
+    const shown = show([A, B], 0, { photoIntervalSeconds: 30, sharedDurationMs: id => lengths[id] ?? null })
+
+    // 30 for the still, and 101 + 1 for the video.
+    expect(untilSeconds(shown)).toBe(30 + 102)
+  })
+
+  it('gives a video that is shorter than the interval a whole interval', () => {
+    const shown = show([A, B], 0, { photoIntervalSeconds: 30, sharedDurationMs: id => id === B ? 5000 : null })
+
+    expect(untilSeconds(shown)).toBe(60)
+  })
+
+  it('keeps the asked-for time when it is longer than the turns, and holds with no end for null minutes', () => {
+    const durations = { sharedDurationMs: () => 10_000 }
+    expect(untilSeconds(show([A], 10, { photoIntervalSeconds: 30, ...durations }))).toBe(600)
+    expect(show([A], null, { photoIntervalSeconds: 30, ...durations }).shared!.until).toBeNull()
+  })
+
+  it('treats every photo as a still when the context knows no lengths', () => {
+    expect(untilSeconds(show([A, B], 0, { photoIntervalSeconds: 30 }))).toBe(60)
+  })
+})

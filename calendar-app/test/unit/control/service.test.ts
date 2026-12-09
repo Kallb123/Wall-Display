@@ -896,7 +896,7 @@ describe('shared photos', () => {
   const B = 'b'.repeat(64)
   const C = 'c'.repeat(64)
 
-  function withSharing(options: { exists?: (id: string) => boolean, interval?: number, hold?: number, handle?: ReturnType<typeof migratedMemoryDb> } = {}) {
+  function withSharing(options: { exists?: (id: string) => boolean, durations?: (id: string) => number | null, interval?: number, hold?: number, handle?: ReturnType<typeof migratedMemoryDb> } = {}) {
     const { handle, bus, stateUpdates, photoNext } = setup(options.handle)
     const wallShow = vi.fn()
     bus.on('wall.show', wallShow)
@@ -909,6 +909,7 @@ describe('shared photos', () => {
       photoIntervalSeconds: () => options.interval ?? 60,
       shareHoldMinutes: () => options.hold ?? 5,
       ...(options.exists ? { sharedPhotoExists: options.exists } : {}),
+      ...(options.durations ? { sharedDurationMs: options.durations } : {}),
     })
     controls.push(control)
     return { control, handle, bus, stateUpdates, photoNext, wallShow }
@@ -938,6 +939,17 @@ describe('shared photos', () => {
     const shown = control.applyCommand('hallway', { type: 'show_shared', photos: [A, B, C, A], wake: true })
 
     expect(shown.shared!.until).toBe(new Date(START.getTime() + 40 * MINUTE).toISOString())
+  })
+
+  it('asks for the length of a shared video when the command arrives, and stretches the hold by it', () => {
+    const asked: string[] = []
+    const { control } = withSharing({ hold: 1, interval: 60, durations: (id) => { asked.push(id); return id === B ? 3 * MINUTE : null } })
+
+    const shown = control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })
+
+    expect(asked).toEqual([A, B])
+    // A still has the one minute interval, the video its three minutes and a second (rounded up to the second).
+    expect(shown.shared!.until).toBe(new Date(START.getTime() + (60 + 181) * 1000).toISOString())
   })
 
   it('holds until someone changes the wall with minutes null, with no timer', () => {

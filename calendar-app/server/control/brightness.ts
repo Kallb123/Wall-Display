@@ -122,7 +122,7 @@ interface Watch {
   /** Whether the room is dark. Null until there is a reading, and always while the config has no `night_below_lux`. */
   dark: boolean | null
   /** The settings this policy last saw, to tell a change by someone else from its own and the policy coming on from any other change. Undefined until one is read. */
-  seen: Pick<DisplayState, 'auto_brightness' | 'screen' | 'view'> | undefined
+  seen: (Pick<DisplayState, 'auto_brightness' | 'screen' | 'view'> & { shared: Pick<NonNullable<DisplayState['shared']>, 'restore_view'> | null }) | undefined
   /** The view to go back to when the room is light again: set while the policy has put the night view up over another. Null otherwise, and when someone else put the night view up, which is not the policy's to take down. */
   returnView: View | null
   /** Whether the policy turned the screen off for the dark, and so turns it on again for the light. */
@@ -145,7 +145,7 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
   }
 
   function remember(watch: Watch, state: DisplayState): void {
-    watch.seen = { auto_brightness: state.auto_brightness, screen: state.screen, view: state.view }
+    watch.seen = { auto_brightness: state.auto_brightness, screen: state.screen, view: state.view, shared: state.shared && { restore_view: state.shared.restore_view } }
   }
 
   /** Applies a command and logs a failure, which does not stop what the caller goes on to do. `what` finishes "could not ...". Returns whether it was applied. */
@@ -167,8 +167,21 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
     if (brightness !== null) apply(displayId, { type: 'set_brightness', brightness }, 'set the brightness')
   }
 
+  /**
+   * Whether a share that has just gone ended by itself, with the screen still on: the wall went back to the view it had
+   * before, or stayed on the photo frame it was already on. A screen that is off (the share turned it off again, or
+   * someone did) needs no night action.
+   */
+  function endedByItself(before: NonNullable<Watch['seen']>, state: DisplayState): boolean {
+    if (state.screen !== 'on') return false
+    const restore = before.shared!.restore_view
+    return restore === null ? state.view === 'photo' : before.view === 'photo' && state.view === restore
+  }
+
   /** The room has just got dark, with the policy on: puts the night view up or turns the screen off, as the config says. */
   function gotDark(displayId: string, watch: Watch, state: DisplayState): void {
+    // Photos shared to the wall hold the night action off. It is taken when the share ends, if the room is still dark (see `onState`).
+    if (state.shared !== null) return
     const lux = formatLux(watch.smoothed!.value)
     if (config.night_action === 'night_view') {
       // Someone else's night view is theirs to take down.
@@ -213,6 +226,13 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
     // Whatever the policy did stays as it is when it is switched off, and when the view or the screen is changed away from it.
     if (!state.auto_brightness || state.view !== 'night') watch.returnView = null
     if (!state.auto_brightness || state.screen === 'on') watch.turnedOff = false
+
+    // A share has just ended by itself (its time was up, or it was ended) with the room still dark: the night action it held off is taken now, as if it had just got dark.
+    // A share ended by someone choosing a view or the screen is not: they are there and chose, so the policy leaves it, as it does any choice made in the dark.
+    if (before?.shared && state.shared === null && endedByItself(before, state) && state.auto_brightness && watch.dark === true && watch.smoothed !== null) {
+      gotDark(displayId, watch, state)
+      return
+    }
 
     // Switched on: catches up with the room as it is now, rather than waiting for the next reading.
     if (before === undefined || before.auto_brightness || !state.auto_brightness || watch.smoothed === null) return

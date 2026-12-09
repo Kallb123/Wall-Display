@@ -426,3 +426,14 @@ photos:
     #   local: { path: ./photos/garden }
     # - id: clips
     #   local: { path: ./photos/clips, videos: true } # videos and animations follow the local block when a feed leaves them out
+
+# Share to the wall: put a photo from a phone on a display now (the remote's
+# share sheet, or POST /api/displays/<id>/share). Leave the block out for the
+# defaults below; it needs no photos block. Shared photos are kept on the server
+# as a photo feed of their own, "shared", which a display, layout, schedule or
+# pool can use, and which the settings page's Photos tab lists with a delete button.
+# share:
+#   enabled: true # false turns the share route and the Shared feed off
+#   hold_minutes: 5 # 1 to 1440; how long a share holds the wall when the upload doesn't say
+#   keep_days: 90 # 0 keeps shared photos for ever; a photo a display is showing is never deleted
+#   max_mb: 2000 # the most the shared photos may take up; the oldest go first

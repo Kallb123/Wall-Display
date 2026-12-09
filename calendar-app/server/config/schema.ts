@@ -717,6 +717,19 @@ const photoVideo = z.strictObject({
   max_height: z.number().int().min(240).max(2160).refine(value => value % 2 === 0, 'must be an even number').default(1080),
 })
 
+// `share` (PR W.1, docs/share-to-wall-plan.md §2.5): photos shared to a wall
+// from a phone. On by default, and needs no `photos` block.
+const share = z.strictObject({
+  /** Turns the share route (and the Shared feed) off when false. */
+  enabled: z.boolean().default(true),
+  /** How long a share holds the wall when the upload doesn't say, in minutes. */
+  hold_minutes: z.number().int('must be a whole number').min(1, 'must be from 1 to 1440').max(1440, 'must be from 1 to 1440').default(5),
+  /** Days shared photos are kept. 0 keeps them for ever. */
+  keep_days: z.number().int('must be a whole number').min(0, 'must be 0 or more').default(90),
+  /** The most the shared photos may take up, in MB. The oldest are deleted first. */
+  max_mb: z.number().int('must be a whole number').min(1, 'must be at least 1').default(2000),
+})
+
 // `local.path` is a folder: absolute, or relative to the config file's folder
 // like a `file:` URL for an ICS source. A folder that doesn't exist is not a
 // config error (a mount may come up later); the photo service logs it.
@@ -829,6 +842,7 @@ export function createConfigSchema(baseDir: string) {
     alarm: alarm.optional(),
     timers: timers.optional(),
     photos: photos(baseDir).optional(),
+    share: share.prefault({}),
     cameras: z.array(camera).default([]),
     triggers: z.array(trigger).default([]),
   }).superRefine(crossChecks)
@@ -841,6 +855,7 @@ type RawConfig = {
   displays: { id: string, monitor?: unknown, night_text: string, initial_state?: { view?: string | undefined, photo_source?: string | undefined } | undefined, schedules: { id: string, rules: { view: string, layout?: string | undefined, photo_feed?: string | undefined }[] }[] }[]
   homeassistant?: unknown
   photos?: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: { id: string }[] } | undefined
+  share: { enabled: boolean }
   weather?: unknown
   alarm?: unknown
   timers?: { entities: { entity_id: string, displays?: string[] | undefined }[] } | undefined
@@ -975,8 +990,10 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
     }
     if (initial?.photo_source !== undefined) {
       // Google has no block, as it is not built, so it is never set up.
-      const setUp = (['immich', 'local', 'unsplash'] as const).filter(source => config.photos?.[source] !== undefined)
-      if (!(setUp as readonly string[]).includes(initial.photo_source)) {
+      const setUp: string[] = (['immich', 'local', 'unsplash'] as const).filter(source => config.photos?.[source] !== undefined)
+      // The Shared feed is a source of its own while sharing is on, with no photos block needed.
+      if (config.share.enabled) setUp.push('shared')
+      if (!setUp.includes(initial.photo_source)) {
         issue(['displays', index, 'initial_state', 'photo_source'], setUp.length > 0
           ? `"${initial.photo_source}" is not set up (must be one of ${setUp.join(', ')})`
           : `"${initial.photo_source}" is not set up (there is no "photos" block with a source)`)
@@ -995,11 +1012,11 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
         }
         // A window can only show a feed that is set up (a source's own block, or an entry of photos.feeds).
         if (rule.photo_feed !== undefined) {
-          const feeds = config.photos ? photoFeedIdsOf(config.photos) : []
+          const feeds = photoFeedIdsOf(config.photos, config.share)
           if (!feeds.includes(rule.photo_feed)) {
             ruleIssue('photo_feed', feeds.length > 0
               ? `unknown photo feed "${rule.photo_feed}" (must be one of ${feeds.join(', ')})`
-              : `unknown photo feed "${rule.photo_feed}" (there is no "photos" block with a source or feeds)`)
+              : `unknown photo feed "${rule.photo_feed}" (there is no "photos" block with a source or feeds, and sharing is off)`)
           }
         }
       })
@@ -1026,6 +1043,7 @@ export type AlarmConfig = NonNullable<AppConfig['alarm']>
 export type TimersConfig = NonNullable<AppConfig['timers']>
 export type TimerEntityConfig = TimersConfig['entities'][number]
 export type MonitorConfig = NonNullable<DisplayConfig['monitor']>
+export type ShareConfig = AppConfig['share']
 export type PhotosConfig = NonNullable<AppConfig['photos']>
 export type PhotoVideoConfig = PhotosConfig['video']
 export type ImmichConfig = NonNullable<PhotosConfig['immich']>

@@ -267,7 +267,8 @@
             "immich",
             "google",
             "local",
-            "unsplash"
+            "unsplash",
+            "shared"
           ]
         }
       },
@@ -275,7 +276,8 @@
         "immich",
         "google",
         "local",
-        "unsplash"
+        "unsplash",
+        "shared"
       ],
       "invalid_examples": [
         "Immich",
@@ -295,7 +297,8 @@
             "immich",
             "google",
             "local",
-            "unsplash"
+            "unsplash",
+            "shared"
           ]
         }
       },

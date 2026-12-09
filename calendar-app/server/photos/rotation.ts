@@ -28,6 +28,10 @@ export interface PhotoRotationOptions {
   layouts?: () => readonly LayoutSummary[]
   /** Seconds between photos (`photos.interval_seconds`). */
   intervalSeconds: number
+  /**
+   * Called for a display just before its timer emits `photo.next`, so a share can move on to its next photo first (`control.advanceShared`): the wall then asks for the photo and gets the new one. Only the timer calls it, so a `photo.next` from anywhere else (a skip, a share starting) does not advance anything. A throw is logged and the `photo.next` still goes out.
+   */
+  beforeTick?: (displayId: string) => void
   /** For tests. Default: the console. */
   log?: Pick<Console, 'warn' | 'error'>
 }
@@ -48,7 +52,7 @@ export interface PhotoRotation {
 }
 
 export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation {
-  const { bus, getState, layouts = () => [], log = console } = options
+  const { bus, getState, layouts = () => [], beforeTick, log = console } = options
   let intervalSeconds = options.intervalSeconds
   const known = new Set(options.displayIds)
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -65,6 +69,11 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
     if (stopped) return
     timers.set(displayId, setTimeout(() => {
       timers.delete(displayId)
+      try {
+        beforeTick?.(displayId)
+      } catch (error) {
+        log.error(`[photos] ${displayId}: could not move the shared photos on: ${error instanceof Error ? error.message : String(error)}`)
+      }
       // The bus handler below arms the next wait, as it does for every `photo.next`; this is for the case where it does not get to.
       bus.emit('photo.next', { displayId })
       if (!stopped && !timers.has(displayId) && inPhotoView(displayId)) arm(displayId)

@@ -36,11 +36,20 @@ export const isSourceName = (id: string): boolean => (Object.keys(PHOTO_SOURCE_N
 
 /**
  * The ids a layout's or a rule's `photo_feed` may name: each top-level source
- * that is set up, then each of `photos.feeds`. Takes only the shape it needs, so
- * the config check can use it on a config that has not finished parsing.
+ * that is set up, then the Shared feed while sharing is on (`share.enabled`,
+ * which needs no `photos` block), then each of `photos.feeds`. Takes only the
+ * shapes it needs, so the config check can use it on a config that has not
+ * finished parsing. Without `share` the Shared feed is not counted.
  */
-export function photoFeedIdsOf(photos: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: readonly { id: string }[] }): string[] {
-  return [...SOURCE_BLOCKS.filter(source => photos[source] !== undefined), ...photos.feeds.map(feed => feed.id)]
+export function photoFeedIdsOf(
+  photos: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: readonly { id: string }[] } | undefined,
+  share?: { enabled: boolean } | undefined,
+): string[] {
+  return [
+    ...(photos ? SOURCE_BLOCKS.filter(source => photos[source] !== undefined) : []),
+    ...(share?.enabled ? ['shared'] : []),
+    ...(photos ? photos.feeds.map(feed => feed.id) : []),
+  ]
 }
 
 /**

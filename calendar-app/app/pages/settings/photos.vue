@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Cloud, FolderOpen, Images, RefreshCw, WifiOff } from 'lucide-vue-next'
+import { Cloud, FolderOpen, Images, RefreshCw, Share2, WifiOff } from 'lucide-vue-next'
 import type { PhotoSource } from '../../../shared/display'
 import type { PhotosSettingsStatus } from '../../../shared/settings'
 import PhotoPoolsSection from '~/components/photos/PhotoPoolsSection.vue'
@@ -54,7 +54,7 @@ async function refreshNow() {
   }
 }
 
-const SOURCE_ICONS: Record<PhotoSource, typeof Cloud> = { immich: Cloud, google: Cloud, local: FolderOpen, unsplash: Cloud }
+const SOURCE_ICONS: Record<PhotoSource, typeof Cloud> = { immich: Cloud, google: Cloud, local: FolderOpen, unsplash: Cloud, shared: Share2 }
 
 const configured = computed(() => photos.value?.configured ? photos.value : null)
 const percent = computed(() => configured.value ? cachePercent(configured.value.cache_bytes, configured.value.cache_max_bytes) : 0)

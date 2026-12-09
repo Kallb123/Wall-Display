@@ -34,6 +34,11 @@ export default defineNitroPlugin((nitroApp) => {
     cameras: config.cameras,
     // The photo service starts after this plugin, so it is looked up when the command arrives.
     photosConfigured: () => photoSourcesOf(usePhotos()?.configured() ?? []).length > 0,
+    // The photo service starts after this plugin, so the interval is read when a command arrives.
+    photoIntervalSeconds: () => settings.config().photos?.interval_seconds ?? 60,
+    shareHoldMinutes: () => settings.config().share.hold_minutes,
+    // TODO(W.1 part B): wire this to the sharing store (a `show_shared` naming a photo that isn't stored is refused). Until the store exists every id is accepted.
+    sharedPhotoExists: () => true,
     // The weather, alarm and timers services start after this plugin, so they are looked up when the command arrives.
     refresh: () => Promise.all([useSyncScheduler().refreshAll(), useWeather()?.refresh(), useAlarm()?.refresh(), useTimers()?.refresh()]),
   })

@@ -415,6 +415,12 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'toggle_photo': return 'Turn the photo frame on or off'
     case 'refresh': return 'Reload the wall'
     case 'show_wall': return 'Show the wall (switch the monitor back to the Pi)'
+    case 'show_shared': {
+      const count = command.photos.length
+      const hold = command.minutes === undefined ? '' : command.minutes === null ? ' until someone changes the wall' : ` for ${lengthLabel(command.minutes * 60)}`
+      return `Show ${count === 1 ? 'a shared photo' : `${count} shared photos`}${hold}`
+    }
+    case 'end_shared': return 'End the shared photos'
     case 'preview_special_day': return `Preview the special ${command.id !== undefined ? `day ${command.id}` : `scene ${command.scene}`} for ${lengthLabel(command.seconds)}`
   }
 }

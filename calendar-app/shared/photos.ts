@@ -58,6 +58,7 @@ export const PHOTO_SOURCE_NAMES: Record<PhotoSource, string> = {
   google: 'Google Photos',
   local: 'Local folder',
   unsplash: 'Unsplash',
+  shared: 'Shared',
 }
 
 export { MAX_PHOTO_FEED_ID, photoFeedIdSchema } from './display'

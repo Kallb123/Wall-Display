@@ -313,7 +313,8 @@
         "immich",
         "google",
         "local",
-        "unsplash"
+        "unsplash",
+        "shared"
       ],
       "entity_category": "config",
       "availability_topic": "wallcal/hallway/availability",

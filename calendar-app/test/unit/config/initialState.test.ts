@@ -68,7 +68,7 @@ describe('a display\'s initial_state', () => {
   it('refuses a photo source with no photos block', async () => {
     const message = await messageFor((c) => { c.displays[0].initial_state = { photo_source: 'immich' } })
 
-    expect(message).toContain('displays[0].initial_state.photo_source: "immich" is not set up (there is no "photos" block with a source)')
+    expect(message).toContain('displays[0].initial_state.photo_source: "immich" is not set up (must be one of shared)')
   })
 
   it('refuses a photo source that is not set up, listing the ones that are', async () => {
@@ -77,7 +77,7 @@ describe('a display\'s initial_state', () => {
       c.displays[0].initial_state = { photo_source: 'unsplash' }
     })
 
-    expect(message).toContain('displays[0].initial_state.photo_source: "unsplash" is not set up (must be one of immich)')
+    expect(message).toContain('displays[0].initial_state.photo_source: "unsplash" is not set up (must be one of immich, shared)')
   })
 
   it('refuses google, which is never set up', async () => {

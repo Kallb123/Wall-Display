@@ -129,6 +129,8 @@ export default defineNitroPlugin((nitroApp) => {
         // The layouts plugin (02) starts before this one.
         layouts: () => useLayouts().summaries(),
         intervalSeconds: photos.interval_seconds,
+        // While a display has a share the tick moves it on to its next photo before the wall asks for one.
+        beforeTick: displayId => control.advanceShared(displayId),
       })
     : undefined
   setPhotoRotation(rotation)

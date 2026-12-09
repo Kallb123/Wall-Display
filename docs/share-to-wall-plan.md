@@ -123,6 +123,8 @@ A share arrives as a navigation POST, which can't carry the PIN header. So it is
 
 The worker does nothing else: no offline caching for the remote, which needs the server to be useful.
 
+W.2 notes. The remote page gets to know whether sharing is on, and the sheet's default hold, from `DisplaySettings.share { enabled, hold_minutes }` in `GET /api/displays`. If a share's POST reaches the server because no worker caught it (an install from before W.2, or a worker that isn't running), `POST /remote/share` answers `303` to `/remote?id=<id>&share=unavailable` without reading the body, and the remote tells the person to open it once and share again. The worker's own failures redirect with `share=none` (no files) and `share=failed` (the form couldn't be read). The upload goes by `XMLHttpRequest`, not `fetch`, because `fetch` has no upload progress.
+
 ### 3.2 Requirements
 
 - **The remote must be installed** from Chrome (or another browser that supports share targets) on Android, which Chrome only allows from a **secure address**: HTTPS, as for installing the display (PR 5.8). The README has no HTTPS section yet, so W.2 adds a short one: a reverse proxy (Caddy, or the one already in front of Home Assistant) with a certificate for the server's hostname. That is the same address Google sign-in would need (architecture §5.3). An installed remote from before W.2 needs to be opened once to update its manifest, and on some Android versions installed again.

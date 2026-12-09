@@ -138,6 +138,26 @@ for dir in chromium chromium-browser; do
   assert_true "policy installed for $dir" cmp "$K/chromium-policy.json" "$pol"
   assert_true "policy for $dir is valid JSON" python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$pol"
 done
+cursors=$T/usr/share/icons/wallcal-blank/cursors
+assert_contains "cursor theme has an index.theme" "$T/usr/share/icons/wallcal-blank/index.theme" "Name=wallcal-blank"
+# Reads the Xcursor file the way libxcursor does and checks every pixel is transparent.
+assert_true "blank cursor is a valid, fully transparent Xcursor file" python3 -I -c '
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+magic, hsize, version, ntoc = struct.unpack_from("<4sIII", d, 0)
+assert (magic, hsize, version, ntoc) == (b"Xcur", 16, 0x10000, 1)
+typ, nominal, pos = struct.unpack_from("<III", d, 16)
+assert typ == 0xFFFD0002 and nominal == 24
+chsize, ctyp, csub, cver, w, h, xhot, yhot, delay = struct.unpack_from("<9I", d, pos)
+assert (chsize, ctyp, csub, cver, w, h) == (36, typ, nominal, 1, 24, 24)
+assert xhot < w and yhot < h
+pixels = d[pos + chsize:]
+assert len(pixels) == w * h * 4 and not any(pixels)
+' "$cursors/default"
+for name in default left_ptr pointer text wait; do
+  assert_true "cursor theme has '$name'" test -f "$cursors/$name"
+done
+assert_true "cursor names link to the one blank image" cmp "$cursors/default" "$cursors/left_ptr"
 dropin=$T/etc/systemd/system/getty@tty1.service.d/wallcal-autologin.conf
 assert_contains "drop-in has the auto-login user" "$dropin" "--autologin kiosk --noclear %I \$TERM"
 assert_true "drop-in clears ExecStart first" grep -qx 'ExecStart=' "$dropin"

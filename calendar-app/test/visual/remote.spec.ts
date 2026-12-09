@@ -431,10 +431,10 @@ test.describe('sharing', () => {
     await openRemote(page, { view: 'photo', photo_source: 'local' })
     await page.getByTestId('share-photo-input').setInputFiles([
       { name: 'sunset-landscape.jpg', mimeType: 'image/jpeg', buffer: readFileSync(SHARED_PHOTOS[0]!) },
-      { name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.from('not really a video') },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') },
     ])
 
-    await expect(page.getByTestId('share-problems')).toHaveText('That\'s a video. Videos can\'t be shared yet')
+    await expect(page.getByTestId('share-problems')).toHaveText('That file isn\'t a picture or a video')
     await expect(page.getByTestId('share-send')).toBeDisabled()
     await expect(page).toHaveScreenshot('share-sheet-problem.png')
 

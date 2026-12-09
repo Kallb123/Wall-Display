@@ -3,6 +3,7 @@ import { isSingleEmoji } from '../../shared/emoji'
 import { CAMERA_KINDS, commandSchema, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO_SOURCES, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
 import type { CameraKind } from '../../shared/display'
 import { photoFeedIdSchema } from '../../shared/photos'
+import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { STYLES } from '../../shared/styles'
 import { isSourceName, photoFeedIdsOf, resolveImmich } from '../photos/feeds'
 
@@ -728,6 +729,8 @@ const share = z.strictObject({
   keep_days: z.number().int('must be a whole number').min(0, 'must be 0 or more').default(90),
   /** The most the shared photos may take up, in MB. The oldest are deleted first. */
   max_mb: z.number().int('must be a whole number').min(1, 'must be at least 1').default(2000),
+  /** The longest video that may be shared, in seconds (PR W.3). A longer one is refused. */
+  max_video_seconds: z.number().int('must be a whole number').min(1, 'must be from 1 to 600').max(600, 'must be from 1 to 600').default(DEFAULT_SHARE_VIDEO_SECONDS),
 })
 
 // `local.path` is a folder: absolute, or relative to the config file's folder

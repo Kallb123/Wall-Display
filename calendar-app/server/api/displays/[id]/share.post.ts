@@ -1,15 +1,19 @@
 import { MAX_SHARE_CAPTION, MAX_SHARE_MINUTES, MIN_SHARE_MINUTES } from '../../../../shared/display'
 import { SHARE_LIMITS, ShareError } from '../../../sharing/errors'
-import type { ShareRequest } from '../../../sharing/service'
+import type { MediaKind } from '../../../../shared/photos'
 
-// Shares photos to a display (PR W.1, docs/share-to-wall-plan.md §2.1): a multipart
-// upload of one or more `file` parts and the optional fields `caption` (up to 120
-// characters) and `hold` (whole minutes, 1 to 1440, or `until_changed`; left out, the
-// config's `share.hold_minutes`). Every file is checked by what its bytes are and
-// rewritten as a WebP with no metadata; if any one is refused the whole request is, and
-// nothing is stored. The photos are then on the wall before the answer is sent:
-// `{ photos: [{ id, width, height }] }`. The remote PIN middleware covers it like every
-// other write. Nothing here logs a caption or says who shared.
+// Shares photos and videos to a display (PR W.1 and W.3, docs/share-to-wall-plan.md §2.1
+// and §4): a multipart upload of one or more `file` parts and the optional fields
+// `caption` (up to 120 characters) and `hold` (whole minutes, 1 to 1440, or
+// `until_changed`; left out, the config's `share.hold_minutes`). Every file is checked
+// by what its bytes are. A picture is rewritten as a WebP with no metadata (an animated
+// GIF or WebP stays animated); a video is made into a silent H.264 MP4 with a poster.
+// The route reads up to the video limits and `prepare` then checks each kind's own
+// limit, refuses whatever it can before any transcode starts, and makes the videos.
+// If any one file is refused the whole request is, and nothing is stored. The items are
+// then on the wall before the answer is sent, which is after the videos are ready:
+// `{ photos: [{ id, width, height, kind }] }`. The remote PIN middleware covers it like
+// every other write. Nothing here logs a caption or says who shared.
 const STATUS_MESSAGES = { 400: 'Bad Request', 404: 'Not Found', 413: 'Payload Too Large', 415: 'Unsupported Media Type' } as const
 
 /** The caption as stored: control characters taken out, trimmed; null when nothing is left. */
@@ -33,7 +37,7 @@ function holdOf(raw: string | undefined): number | null | undefined {
   return minutes
 }
 
-export default defineEventHandler(async (event): Promise<{ photos: { id: string, width: number, height: number }[] }> => {
+export default defineEventHandler(async (event): Promise<{ photos: { id: string, width: number, height: number, kind: MediaKind }[] }> => {
   const displayId = getRouterParam(event, 'id') ?? ''
   const control = useDisplayControl()
   if (!control.hasDisplay(displayId)) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown display "${displayId}"` })
@@ -41,8 +45,8 @@ export default defineEventHandler(async (event): Promise<{ photos: { id: string,
   if (!sharing) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: 'Sharing is turned off' })
 
   const upload = await readMultipartUpload(event, {
-    maxTotalBytes: SHARE_LIMITS.totalBytes,
-    maxFileBytes: SHARE_LIMITS.fileBytes,
+    maxTotalBytes: SHARE_LIMITS.videoTotalBytes,
+    maxFileBytes: SHARE_LIMITS.videoBytes,
     maxFiles: SHARE_LIMITS.files,
     tooManyFiles: `Too many photos, the most is ${SHARE_LIMITS.files} at once`,
   })
@@ -51,11 +55,12 @@ export default defineEventHandler(async (event): Promise<{ photos: { id: string,
     if (upload.files.length === 0) throw new ShareError(400, 'file is required')
     const caption = captionOf(upload.fields.caption)
     const minutes = holdOf(upload.fields.hold)
-    // Loaded here, so sharp is only read once something is shared. Any refusal refuses the whole request.
-    const { cleanSharedPhoto } = await import('../../../sharing/clean')
-    const photos: ShareRequest['photos'][number][] = []
-    for (const file of upload.files) photos.push(await cleanSharedPhoto(file))
-    return { photos: await sharing.share({ displayId, photos, caption, minutes }) }
+    const prepared = await sharing.prepare(upload.files)
+    try {
+      return { photos: await sharing.share({ displayId, items: prepared.items, caption, minutes }) }
+    } finally {
+      prepared.discard()
+    }
   } catch (error) {
     if (!(error instanceof ShareError)) throw error
     throw createError({ statusCode: error.statusCode, statusMessage: STATUS_MESSAGES[error.statusCode], message: error.message })

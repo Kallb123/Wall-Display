@@ -437,3 +437,4 @@ photos:
 #   hold_minutes: 5 # 1 to 1440; how long a share holds the wall when the upload doesn't say
 #   keep_days: 90 # 0 keeps shared photos for ever; a photo a display is showing is never deleted
 #   max_mb: 2000 # the most the shared photos may take up; the oldest go first
+#   max_video_seconds: 120 # 1 to 600; a longer video is refused (needs ffmpeg, which the image has)

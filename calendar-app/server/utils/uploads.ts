@@ -59,7 +59,8 @@ export async function readMultipartUpload(event: H3Event, limits: MultipartLimit
       }
       total += part.data.length
       if (total > maxTotalBytes) throw tooLarge()
-      files.push(Buffer.from(part.data))
+      // Not copied: a share can be 250 MB, and h3 gives each part its own buffer.
+      files.push(Buffer.isBuffer(part.data) ? part.data : Buffer.from(part.data))
     } else if (part.name !== undefined && part.filename === undefined) {
       fields[part.name] = part.data.toString('utf8')
     }

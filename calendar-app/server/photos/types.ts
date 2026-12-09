@@ -57,6 +57,14 @@ export interface PhotoProvider {
    * service writes what `fetch` gives. Throws a `PhotoProviderError` like `fetch`.
    */
   fetchFile?: (providerAssetId: string, dest: string) => Promise<void>
+  /**
+   * Writes a video that is already a clip the display can play (a silent H.264
+   * MP4 the size the service would make) to `dest`, so it is stored as it is
+   * and not transcoded again: the Shared feed's videos, made when they were
+   * uploaded (PR W.3). Optional, and only asked for a video. Throws a
+   * `PhotoProviderError` like `fetch`.
+   */
+  fetchClip?: (providerAssetId: string, dest: string) => Promise<void>
 }
 
 /**

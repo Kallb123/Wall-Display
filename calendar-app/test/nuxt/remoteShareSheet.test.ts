@@ -120,13 +120,23 @@ describe('the share sheet', () => {
       return wrapper
     }
 
-    it('refuses a video', async () => {
-      await refuses([picture('clip.mp4', 'video/mp4')], 'That\'s a video. Videos can\'t be shared yet')
+    it('takes a video, by type, and by name when the type is empty', async () => {
+      for (const file of [picture('clip.mp4', 'video/mp4'), picture('clip.MOV', ''), picture('clip.mkv', '')]) {
+        const wrapper = await open([file])
+        expect(wrapper.find('[data-testid="share-problems"]').exists()).toBe(false)
+        expect(send(wrapper).attributes('disabled')).toBeUndefined()
+      }
     })
 
-    it('refuses what is not a picture, by type, and by name when the type is empty', async () => {
-      await refuses([picture('notes.pdf', 'application/pdf')], 'That file isn\'t a picture')
-      await refuses([picture('notes.txt', '')], 'That file isn\'t a picture')
+    it('refuses a video over 200 MB, and says nothing at 200 MB', async () => {
+      await refuses([picture('big.mp4', 'video/mp4', 200 * MB + 1)], 'That video is too big. The most is 200 MB')
+      const wrapper = await open([picture('edge.mp4', 'video/mp4', 200 * MB)])
+      expect(wrapper.find('[data-testid="share-problems"]').exists()).toBe(false)
+    })
+
+    it('refuses what is not a picture or a video, by type, and by name when the type is empty', async () => {
+      await refuses([picture('notes.pdf', 'application/pdf')], 'That file isn\'t a picture or a video')
+      await refuses([picture('notes.txt', '')], 'That file isn\'t a picture or a video')
       const wrapper = await open([picture('IMG_1.HEIC', '')])
       expect(wrapper.find('[data-testid="share-problems"]').exists()).toBe(false)
     })
@@ -150,15 +160,21 @@ describe('the share sheet', () => {
       await refuses(Array.from({ length: 5 }, (_, index) => picture(`p${index}.jpg`, 'image/jpeg', 21 * MB)), 'That\'s too much at once. The most is 100 MB')
     })
 
-    it('says each problem once, and marks the files at fault', async () => {
-      const wrapper = await open([picture('a.mp4', 'video/mp4'), picture('b.mp4', 'video/mp4'), picture('c.pdf', 'application/pdf'), picture('d.jpg')])
+    it('refuses more than 250 MB in all with a video in it, though the pictures alone are within 100 MB', async () => {
+      await refuses([picture('a.mp4', 'video/mp4', 200 * MB), picture('b.jpg', 'image/jpeg', 20 * MB), picture('c.mp4', 'video/mp4', 31 * MB)], 'That\'s too much at once. The most is 250 MB')
+      const wrapper = await open([picture('a.mp4', 'video/mp4', 200 * MB), picture('b.jpg', 'image/jpeg', 20 * MB), picture('c.mp4', 'video/mp4', 30 * MB)])
+      expect(wrapper.find('[data-testid="share-problems"]').exists()).toBe(false)
+    })
 
-      expect(wrapper.findAll('[data-testid="share-problems"] li').map(item => item.text())).toEqual([SHARE_PROBLEMS.video, SHARE_PROBLEMS.notPicture])
+    it('says each problem once, and marks the files at fault', async () => {
+      const wrapper = await open([picture('a.mp4', 'video/mp4', 200 * MB + 1), picture('b.mp4', 'video/mp4', 200 * MB + 1), picture('c.pdf', 'application/pdf'), picture('d.jpg')])
+
+      expect(wrapper.findAll('[data-testid="share-problems"] li').map(item => item.text())).toEqual([SHARE_PROBLEMS.videoTooBig, SHARE_PROBLEMS.notMedia, SHARE_PROBLEMS.tooMuchWithVideo])
       expect(wrapper.findAll('[data-testid="share-thumb"]').map(thumb => thumb.classes('refused'))).toEqual([true, true, true, false])
     })
 
     it('shares the limits with the server', () => {
-      expect(SHARE_LIMITS).toEqual({ files: 20, fileBytes: 25 * MB, totalBytes: 100 * MB })
+      expect(SHARE_LIMITS).toMatchObject({ files: 20, fileBytes: 25 * MB, totalBytes: 100 * MB, videoBytes: 200 * MB, videoTotalBytes: 250 * MB })
     })
   })
 

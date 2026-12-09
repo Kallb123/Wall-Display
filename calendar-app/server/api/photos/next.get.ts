@@ -31,7 +31,8 @@ import { photoFeedPreferences } from '../../control/photoFeed'
 // on show, `shared.photos[index]`, and the playlist doesn't move; the caption is its
 // `credit`. The photo rotation's tick moves the share's index on before the display asks.
 // If that photo has gone (deleted a moment ago) the answer falls through to the normal feed.
-// A shared photo is a still, so `?media=1` changes nothing for it. With no `photos`
+// With `?media=1` a shared video or animation is answered as such, and a video holds the
+// display's timer for its length, as in the feed. Without it a shared item is its still. With no `photos`
 // block the photo service runs on the Shared feed alone, and an empty one answers `{ photo: null }`.
 export default defineEventHandler(async (event): Promise<PhotoResponse> => {
   const { display, orientation, width, height, media } = getQuery(event)
@@ -58,6 +59,7 @@ export default defineEventHandler(async (event): Promise<PhotoResponse> => {
     const sharedPhoto = await photos.showShared(display, `shared:${shown}`, rendition, box)
     if (sharedPhoto) {
       const { kind: _kind, video_url: _videoUrl, duration_ms: _duration, loop: _loop, ...stillOnly } = sharedPhoto
+      if (media === '1' && sharedPhoto.kind === 'video' && sharedPhoto.duration_ms) usePhotoRotation()?.hold(display, sharedPhoto.duration_ms + 1000)
       return { photo: media === '1' ? sharedPhoto : stillOnly, interval_seconds }
     }
   }

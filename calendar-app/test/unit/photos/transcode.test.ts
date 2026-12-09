@@ -3,7 +3,7 @@ import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import sharp from 'sharp'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   MediaError, coverSize, createTranscodeQueue, defaultTranscoder, extractPoster, ffmpegAvailable, isAnimated,
   parseProbe, probeMedia, transcodeAnimation, transcodeVideo,
@@ -235,6 +235,40 @@ describe('createTranscodeQueue', () => {
     first.open()
     await queue.idle()
     expect(order).toEqual(['high1', 'high2', 'low1', 'low2'])
+  })
+
+  it('raises a waiting job above lower ones, after the others of its new priority, and leaves a running or missing job alone', async () => {
+    const queue = createTranscodeQueue()
+    const order: string[] = []
+    const first = gate()
+    queue.enqueue('running', () => first.promise)
+    for (const key of ['a', 'b', 'c']) queue.enqueue(key, async () => { order.push(key) })
+    queue.enqueue('top', async () => { order.push('top') }, 5)
+
+    queue.raise('c', 5)
+    // Not higher than its own, so it stays where it is.
+    queue.raise('b', 0)
+    queue.raise('running', 9)
+    queue.raise('nothing', 9)
+    first.open()
+    await queue.idle()
+
+    expect(order).toEqual(['top', 'c', 'a', 'b'])
+  })
+
+  it('calls done once a job has ended and its key is free, but not for one dropped by stop', async () => {
+    const queue = createTranscodeQueue()
+    const freeWhenDone: boolean[] = []
+    const dropped = vi.fn()
+    const first = gate()
+    queue.enqueue('a', () => first.promise, 0, () => freeWhenDone.push(!queue.has('a')))
+    queue.enqueue('b', async () => {}, 0, dropped)
+    queue.stop()
+    first.open()
+    await queue.idle()
+
+    expect(freeWhenDone).toEqual([true])
+    expect(dropped).not.toHaveBeenCalled()
   })
 
   it('goes on after a job fails, and says so', async () => {

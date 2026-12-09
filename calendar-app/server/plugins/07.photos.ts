@@ -17,6 +17,7 @@ import type { PhotoProvider } from '../photos/types'
 import { SHARED_FEED_ID, createSharedProvider } from '../sharing/provider'
 import { createSharingService } from '../sharing/service'
 import { getSharing, setSharing } from '../sharing/state'
+import { getShared } from '../sharing/store'
 
 // Runs after the special days plugin (the 07 prefix). With a `photos` block in
 // the config it lists each provider's photos in the background, so a slow or
@@ -36,7 +37,9 @@ import { getSharing, setSharing } from '../sharing/state'
 // unless sharing is on (`share.enabled`, the default): the Shared feed (PR W.1) is a feed of its own that needs no block,
 // so the service then runs with only that feed and the defaults of the block. With it the sharing service is started too:
 // the photos people shared are tidied at boot and once a day (`share.keep_days`, `share.max_mb`), and a display whose share
-// names a photo that is no longer stored forgets it.
+// names a photo that is no longer stored forgets it. The videos people share (PR W.3) are transcoded at upload on the photo service's
+// queue, and the work folder they are made in is emptied at boot. The rotation's timer moves a share on, but a share that rests on a
+// video does not ask the wall for another `photo.next`, so the video plays once.
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** What an Unsplash feed asks for, for the log: never the key. */
@@ -134,6 +137,11 @@ export default defineNitroPlugin((nitroApp) => {
         // The control plugin (03) has started by now.
         control: useDisplayControl(),
         displayIds: () => displayIds,
+        // Shared videos are transcoded when they are uploaded, on the photo service's one queue.
+        transcoder: () => transcoder,
+        runTranscode: job => service.runTranscode(job),
+        prepareClip: id => service.prepareClip(id),
+        videoMaxHeight: () => photos.video.max_height,
         refreshFeed: async () => {
           const before = service.configured().includes('shared')
           await service.refreshFeed(SHARED_FEED_ID)
@@ -142,6 +150,12 @@ export default defineNitroPlugin((nitroApp) => {
       })
     : undefined
   setSharing(sharing)
+  // Whatever an upload left in the work folder when the server last stopped is dropped now, before anything is uploaded.
+  try {
+    sharing?.emptyWork()
+  } catch (error) {
+    console.warn(`[share] could not empty the work folder: ${error instanceof Error ? error.message : String(error)}`)
+  }
   // Before start(), so the first listing covers the pools' providers as well.
   const initial = buildPoolProviders(getPhotoPools()?.get() ?? [])
   void service.setPools(initial)
@@ -178,8 +192,16 @@ export default defineNitroPlugin((nitroApp) => {
         // The layouts plugin (02) starts before this one.
         layouts: () => useLayouts().summaries(),
         intervalSeconds: photos.interval_seconds,
-        // While a display has a share the tick moves it on to its next photo before the wall asks for one.
-        beforeTick: displayId => control.advanceShared(displayId),
+        // While a display has a share the tick moves it on to its next item before the wall asks for one. A share resting on its last
+        // item, a video, is left alone: that video plays once, and the wall asking again would start it over.
+        beforeTick: (displayId) => {
+          const before = control.getState(displayId).shared
+          control.advanceShared(displayId)
+          const after = control.getState(displayId).shared
+          if (!before || !after || after.index !== before.index) return true
+          const id = after.photos[after.index]
+          return id === undefined || getShared(useDb(), id)?.kind !== 'video'
+        },
       })
     : undefined
   setPhotoRotation(rotation)

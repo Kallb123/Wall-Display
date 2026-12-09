@@ -8,7 +8,7 @@ import { listShared, sharedTotals } from './store'
 
 export interface SharedStatusArgs {
   db: Db
-  config: Pick<ShareConfig, 'enabled' | 'hold_minutes' | 'keep_days' | 'max_mb'>
+  config: Pick<ShareConfig, 'enabled' | 'hold_minutes' | 'keep_days' | 'max_mb' | 'max_video_seconds'>
   /** The ids on a display's share now. */
   onShow: ReadonlySet<string>
 }
@@ -20,6 +20,7 @@ export function sharedPhotosStatus({ db, config, onShow }: SharedStatusArgs): Sh
     hold_minutes: config.hold_minutes,
     keep_days: config.keep_days,
     max_mb: config.max_mb,
+    max_video_seconds: config.max_video_seconds,
     bytes: totals.bytes,
     count: totals.count,
     photos: config.enabled
@@ -33,6 +34,8 @@ export function sharedPhotosStatus({ db, config, onShow }: SharedStatusArgs): Sh
           shared_at: row.sharedAt.toISOString(),
           display_id: row.displayId,
           on_show: onShow.has(row.id),
+          kind: row.kind,
+          duration_ms: row.durationMs,
         }))
       : [],
   }

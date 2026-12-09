@@ -1,9 +1,11 @@
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import sharp from 'sharp'
 import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, fetch, setup, url } from '@nuxt/test-utils/e2e'
@@ -12,6 +14,7 @@ import { PIN_HEADER } from '../../shared/remote'
 import { photoHistoryResponseSchema } from '../../shared/photoHistory'
 import { photoResponseSchema } from '../../shared/photos'
 import type { SharedPhotosStatus } from '../../shared/sharing'
+import { ffmpegAvailable } from '../../server/photos/transcode'
 import { builtApp } from '../helpers/builtApp'
 
 // Sharing photos to a wall (PR W.1): the upload route, the list, the delete, the file route and
@@ -20,6 +23,8 @@ import { builtApp } from '../helpers/builtApp'
 // with sharing turned off. The tests of one server build on each other. Pictures are made here with sharp.
 const appDir = fileURLToPath(new URL('../..', import.meta.url))
 const MB = 1024 * 1024
+const exec = promisify(execFile)
+const hasFfmpeg = await ffmpegAvailable()
 
 const jpeg = (colour: { r: number, g: number, b: number }, width = 320, height = 200) =>
   sharp({ create: { width, height, channels: 3, background: colour } }).jpeg().toBuffer()
@@ -64,7 +69,7 @@ describe('sharing photos, with a PIN', async () => {
 
   const right = { [PIN_HEADER]: '2468' }
   const wrong = { [PIN_HEADER]: '1357' }
-  const stored = () => existsSync(server.sharedDir) ? readdirSync(server.sharedDir).sort() : []
+  const stored = () => existsSync(server.sharedDir) ? readdirSync(server.sharedDir).filter(name => !name.startsWith('.')).sort() : []
   const shared = () => $fetch<SharedPhotosStatus>('/api/shared')
   const stateOf = (display = 'hallway') => $fetch<DisplayState>(`/api/displays/${display}/state`)
   const nextPhoto = async (display = 'hallway') => photoResponseSchema.parse(await $fetch(`/api/photos/next?display=${display}`))
@@ -84,7 +89,7 @@ describe('sharing photos, with a PIN', async () => {
   })
 
   it('starts with an empty list, the config\'s settings, and the Shared feed not offered yet', async () => {
-    expect(await shared()).toEqual({ enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000, bytes: 0, count: 0, photos: [] })
+    expect(await shared()).toEqual({ enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000, max_video_seconds: 120, bytes: 0, count: 0, photos: [] })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.photo_sources).toEqual(['local'])
   })
 
@@ -202,7 +207,7 @@ describe('sharing photos, with a PIN', async () => {
   it('says what is wrong with a file that is not a picture, whatever it is called', async () => {
     const cases: [string, Buffer, string][] = [
       ['an SVG', Buffer.from('<?xml version="1.0"?><svg width="1" height="1"/>'), "SVG pictures can't be shared"],
-      ['a video', Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(16)]), "That's a video. Videos can't be shared yet"],
+      ['a video that is not one', Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(16)]), hasFfmpeg ? "That file isn't a picture or a video" : "This wall can't take videos: ffmpeg isn't installed on its server"],
       ['text', Buffer.from('not a picture'), "That file isn't a picture"],
       ['a HEIC photo', Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(4), Buffer.from('mif1heic'), Buffer.alloc(32)]), "This HEIC photo can't be read here. Share it as a JPEG instead (Google Photos and Immich both offer that)"],
     ]
@@ -244,7 +249,7 @@ describe('sharing photos, with a PIN', async () => {
     expect(await message(response)).toBe('Unknown display "garage"')
   })
 
-  it('answers 413 for more than 20 files, and for a file over 25 MB', async () => {
+  it('answers 413 for more than 20 files, and for a picture over 25 MB', async () => {
     const before = stored()
     const many = await share(Array.from({ length: 21 }, () => Buffer.from('x')))
     expect(many.status).toBe(413)
@@ -252,11 +257,11 @@ describe('sharing photos, with a PIN', async () => {
 
     const big = await share([Buffer.alloc(25 * MB + 1, 1)])
     expect(big.status).toBe(413)
-    expect(await message(big)).toBe('The file is too large, the most is 25 MB')
+    expect(await message(big)).toBe('That picture is too large. The most is 25 MB')
     expect(stored()).toEqual(before)
   })
 
-  it('answers 411 with no Content-Length, and 413 for a length over 100 MB before the body is read', async () => {
+  it('answers 411 with no Content-Length, and 413 for a length over 250 MB before the body is read', async () => {
     const send = (headers: Record<string, string>) => new Promise<{ status: number, body: string }>((resolve, reject) => {
       const target = new URL(url('/api/displays/hallway/share'))
       const req = request({ host: target.hostname, port: target.port, path: target.pathname, method: 'POST', headers: { ...right, 'content-type': 'multipart/form-data; boundary=x', ...headers } }, (res) => {
@@ -270,16 +275,16 @@ describe('sharing photos, with a PIN', async () => {
         req.write('--x--\r\n')
         req.end()
       } else {
-        // Says it is 101 MB, and sends none of it: the answer comes from the header alone.
+        // Says it is 251 MB, and sends none of it: the answer comes from the header alone.
         req.flushHeaders()
         setTimeout(() => req.destroy(), 4000).unref()
       }
     })
 
     expect((await send({})).status).toBe(411)
-    const huge = await send({ 'content-length': String(101 * MB) })
+    const huge = await send({ 'content-length': String(251 * MB) })
     expect(huge.status).toBe(413)
-    expect(huge.body).toContain('The upload is too large, the most is 100 MB')
+    expect(huge.body).toContain('The upload is too large, the most is 250 MB')
   })
 
   it('refuses a DELETE with no PIN or a wrong one, a malformed id with 400 and an unknown one with 404', async () => {
@@ -336,7 +341,7 @@ describe('sharing photos, with a PIN', async () => {
       action: '/remote/share?id=hallway',
       method: 'POST',
       enctype: 'multipart/form-data',
-      params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*'] }] },
+      params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*', 'video/*'] }] },
     })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.share).toEqual({ enabled: true, hold_minutes: 5 })
   })
@@ -352,6 +357,23 @@ describe('sharing photos, with a PIN', async () => {
     expect(noId.status).toBe(303)
     expect(noId.headers.get('location')).toBe('/remote?share=unavailable')
     expect(stored()).toEqual(before)
+  })
+
+  it.skipIf(!hasFfmpeg)('shares a small video: silent MP4 and poster stored, answered as a video, and the work folder left empty', async () => {
+    const file = join(server.dir, 'clip.mp4')
+    await exec('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-f', 'lavfi', '-i', 'testsrc=s=160x90:r=10:d=1', '-f', 'lavfi', '-i', 'sine=d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata', 'location=+51.5-000.1/', file])
+    const response = await share([readFileSync(file)], { hold: '5' })
+
+    expect(response.status).toBe(200)
+    const answer = (await response.json()) as { photos: { id: string, width: number, height: number, kind: string }[] }
+    expect(answer.photos).toHaveLength(1)
+    const video = answer.photos[0]!
+    expect(video).toMatchObject({ kind: 'video', width: 160, height: 90 })
+    expect(stored()).toEqual(expect.arrayContaining([`${video.id}.mp4`, `${video.id}.webp`]))
+    expect(readFileSync(join(server.sharedDir, `${video.id}.mp4`)).toString('latin1')).not.toContain('+51.5')
+    expect(await stateOf()).toMatchObject({ shared: { photos: [video.id] } })
+    expect((await shared()).photos[0]).toMatchObject({ id: video.id, kind: 'video', url: `/shared/${video.id}.webp` })
+    expect(readdirSync(join(server.sharedDir, '.work'))).toEqual([])
   })
 
   it('includes no PIN or path in the list', async () => {
@@ -389,7 +411,7 @@ describe('sharing photos, turned off', async () => {
     const response = await uploadTo('hallway', { files: [await jpeg({ r: 1, g: 1, b: 1 })] })
     expect(response.status).toBe(404)
     expect(await message(response)).toBe('Sharing is turned off')
-    expect(await $fetch<SharedPhotosStatus>('/api/shared')).toEqual({ enabled: false, hold_minutes: 12, keep_days: 90, max_mb: 2000, bytes: 0, count: 0, photos: [] })
+    expect(await $fetch<SharedPhotosStatus>('/api/shared')).toEqual({ enabled: false, hold_minutes: 12, keep_days: 90, max_mb: 2000, max_video_seconds: 120, bytes: 0, count: 0, photos: [] })
     expect(existsSync(server.sharedDir)).toBe(false)
   })
 

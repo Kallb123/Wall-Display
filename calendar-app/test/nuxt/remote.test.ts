@@ -1337,14 +1337,14 @@ describe('the remote page', () => {
     })
 
     describe('the Share a photo button', () => {
-      it('is in the Photos from card, below Next photo, with a picture picker for several images', async () => {
+      it('is in the Photos from card, below Next photo, with a picker for several pictures and videos', async () => {
         photoSources = ['local']
         const { wrapper } = await mountRemote()
 
         const card = find(wrapper, 'photos-from')
         expect(card.find('[data-testid="share-photo"]').text()).toBe('Share a photo')
         const input = card.find('[data-testid="share-photo-input"]')
-        expect(input.attributes('accept')).toBe('image/*')
+        expect(input.attributes('accept')).toBe('image/*,video/*')
         expect(input.attributes('multiple')).toBeDefined()
         const order = card.findAll('button').map(button => button.attributes('data-testid'))
         expect(order.indexOf('share-photo')).toBeGreaterThan(order.indexOf('photo-next'))

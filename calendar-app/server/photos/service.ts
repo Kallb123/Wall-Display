@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { extname, join } from 'node:path'
 import type { PhotoSource } from '../../shared/display'
@@ -21,7 +21,7 @@ import { PhotoRenderError } from './render'
 import type { RenderedPhoto } from './render'
 import { cacheBytesByKind, cachedRenditions, countKinds, getAsset, getRendition, listPool, listUnplayable, loadPlaylist, markShown, markUnplayable, mediaItemName, savePlaylist, syncListing } from './store'
 import { createTranscodeQueue, MediaError } from './transcode'
-import type { Transcoder } from './transcode'
+import type { MediaInfo, Transcoder } from './transcode'
 import { PhotoProviderError, safePhotoError } from './types'
 import type { PhotoProvider } from './types'
 
@@ -58,7 +58,11 @@ import type { PhotoProvider } from './types'
 // The answer says the item's kind, the MP4's address, how long it plays and
 // whether it loops. A clip that ffmpeg can't read is marked unplayable and left
 // out of the pool until its source changes; one that fails because the provider
-// is down is tried again a little later. Everything it touches comes in through
+// is down is tried again a little later. A video of a provider that can hand out
+// a clip that is ready (`fetchClip`, the Shared feed's) is stored as it is, after
+// a probe for its length, and not transcoded again. A share shows an item that
+// moves by making its clip first, ahead of the rotation's own (`prepareClip`, on
+// the same queue), and plays a video once, whatever `loop_short` says. Everything it touches comes in through
 // the options, so a test uses a fake provider, a fake transcoder, fake timers and an in-memory database.
 
 export interface PhotoServiceOptions {
@@ -144,6 +148,23 @@ export interface PhotoService {
    */
   showShared: (displayId: string, assetId: string, rendition?: StageRendition, box?: PhotoBox) => Promise<PhotoInfo | null>
   /**
+   * Runs `job` on the transcoding queue, so there is still only one transcode at a
+   * time on the whole server, ahead of every clip being made for the rotation
+   * (someone is waiting for it), and resolves with what it returns. For a video
+   * shared to the wall, turned into its clip as it is uploaded (PR W.3). Rejects
+   * with a `MediaError` coded `unavailable` when there is no ffmpeg, `aborted`
+   * when the service stops before or while it runs, and with whatever `job` throws.
+   */
+  runTranscode: <T>(job: (tools: Transcoder, signal: AbortSignal) => Promise<T>) => Promise<T>
+  /**
+   * Makes sure an item that moves (a video, or an animation while ffmpeg is there)
+   * has its clip in the cache, making it now, ahead of the clips being made for the
+   * rotation, if it isn't. Resolves true once it is there, false when it can't be
+   * (not an item that moves, no ffmpeg, a file that can't be played, the provider
+   * down, or the service stopped). Never rejects.
+   */
+  prepareClip: (assetId: string) => Promise<boolean>
+  /**
    * Lists the providers that are due now. Never rejects. If a listing is under
    * way it waits for that one. With `force` every provider is listed, whatever
    * its own interval says (the settings page's button).
@@ -181,6 +202,10 @@ export interface PhotoService {
 }
 
 export const REFRESH_INTERVAL_MS = 10 * 60 * 1000
+
+/** Places on the transcoding queue: an upload someone is waiting on goes first, then a clip a share is about to show, then the rotation's own (0). */
+const UPLOAD_PRIORITY = 20
+const SHARE_CLIP_PRIORITY = 10
 
 /** How long a clip that failed for want of its provider is left alone before it is tried again. */
 const TRANSCODE_RETRY_MS = 60 * 1000
@@ -262,6 +287,10 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
   const retryAfter = new Map<string, number>()
   /** How long a video plays when its source didn't say, learnt from the transcoded file. Only kept in memory. */
   const playedLength = new Map<string, number>()
+  /** The clips waiting to be made or being made, so whoever needs one can wait for it (`prepareClip`). Settled when the job ends. */
+  const clipJobs = new Map<string, { promise: Promise<void>, settle: () => void }>()
+  /** The uploads waiting on the queue, each the way to reject its caller if the service stops before it runs. */
+  const uploadJobs = new Set<() => void>()
   // Every failure a job expects is handled in the job; this is for the one it doesn't.
   const queue = createTranscodeQueue({
     onError: (key, error) => {
@@ -497,7 +526,70 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
   function requestClip(id: string): void {
     const tools = transcoder()
     if (!tools || stopped || queue.has(id) || (retryAfter.get(id) ?? 0) > now().getTime()) return
-    queue.enqueue(id, signal => makeClip(id, tools, signal))
+    void startClip(id, tools, 0)
+  }
+
+  /**
+   * Puts the making of an item's clip on the queue, or raises the job already
+   * there to `priority`, and resolves when that job has ended, however it ended
+   * (also when the service stops first).
+   */
+  function startClip(id: string, tools: Transcoder, priority: number): Promise<void> {
+    const pending = clipJobs.get(id)
+    if (pending) {
+      queue.raise(id, priority)
+      return pending.promise
+    }
+    let settle!: () => void
+    const promise = new Promise<void>((resolvePromise) => {
+      settle = resolvePromise
+    })
+    const job = { promise, settle }
+    // Settled when the queue has let go of the key, so a caller that asks again at once can queue the clip again.
+    const accepted = queue.enqueue(id, signal => makeClip(id, tools, signal), priority, () => {
+      clipJobs.delete(id)
+      settle()
+    })
+    if (!accepted) {
+      settle()
+      return promise
+    }
+    clipJobs.set(id, job)
+    return promise
+  }
+
+  async function prepareClip(id: string): Promise<boolean> {
+    const tools = transcoder()
+    const row = getAsset(db, id)
+    if (stopped || !tools || !row || !moves(row) || row.unplayable !== null || broken.has(id)) return false
+    if (clipFile(id)) return true
+    // A provider that failed a moment ago is asked again: someone is waiting for this one.
+    retryAfter.delete(id)
+    await startClip(id, tools, SHARE_CLIP_PRIORITY)
+    return !stopped && clipFile(id) !== null
+  }
+
+  function runTranscode<T>(job: (tools: Transcoder, signal: AbortSignal) => Promise<T>): Promise<T> {
+    const tools = transcoder()
+    if (!tools) return Promise.reject(new MediaError('ffmpeg is not available', 'unavailable'))
+    if (stopped) return Promise.reject(new MediaError('stopped', 'aborted'))
+    return new Promise<T>((resolvePromise, reject) => {
+      // Dropped from the queue unrun if the service stops first: then it is rejected here.
+      const abandon = () => reject(new MediaError('stopped', 'aborted'))
+      uploadJobs.add(abandon)
+      const accepted = queue.enqueue(`upload:${randomBytes(8).toString('hex')}`, async (signal) => {
+        uploadJobs.delete(abandon)
+        try {
+          resolvePromise(await job(tools, signal))
+        } catch (error) {
+          reject(error)
+        }
+      }, UPLOAD_PRIORITY)
+      if (!accepted) {
+        uploadJobs.delete(abandon)
+        abandon()
+      }
+    })
   }
 
   /** Downloads the original, turns it into the clip and stores it. Failures are dealt with here: a bad file is marked, a provider that is down is tried again later. */
@@ -510,16 +602,31 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       const row = getAsset(db, id)
       const provider = row && providerById(row.provider)
       if (!row || !provider || !moves(row) || clipFile(id)) return
-      jobDir = await mkdtemp(join(cache.workDir(), 'job-'))
-      const source = join(jobDir, `source${extname(row.providerAssetId).toLowerCase().replace(/[^.a-z0-9]/g, '')}`)
-      if (provider.fetchFile) await provider.fetchFile(row.providerAssetId, source)
-      else await writeFile(source, await provider.fetch(row.providerAssetId))
-      if (signal.aborted) return
-      const info = await tools.probe(source, { signal })
-      const settings = { maxHeight: video.max_height, maxSeconds: video.max_seconds, signal, workDir: jobDir, info }
-      const made = row.kind === 'video'
-        ? await tools.transcodeVideo(source, output, settings)
-        : await tools.transcodeAnimation(source, output, settings)
+      let info: MediaInfo
+      let length: number
+      if (row.kind === 'video' && provider.fetchClip) {
+        // The provider's video is already a clip the display can play (the Shared feed made it when it was uploaded): it is stored as it is.
+        await mkdir(options.dir, { recursive: true })
+        await provider.fetchClip(row.providerAssetId, output)
+        if (signal.aborted) {
+          await rm(output, { force: true })
+          return
+        }
+        info = await tools.probe(output, { signal })
+        length = info.durationMs
+      } else {
+        jobDir = await mkdtemp(join(cache.workDir(), 'job-'))
+        const source = join(jobDir, `source${extname(row.providerAssetId).toLowerCase().replace(/[^.a-z0-9]/g, '')}`)
+        if (provider.fetchFile) await provider.fetchFile(row.providerAssetId, source)
+        else await writeFile(source, await provider.fetch(row.providerAssetId))
+        if (signal.aborted) return
+        info = await tools.probe(source, { signal })
+        const settings = { maxHeight: video.max_height, maxSeconds: video.max_seconds, signal, workDir: jobDir, info }
+        const made = row.kind === 'video'
+          ? await tools.transcodeVideo(source, output, settings)
+          : await tools.transcodeAnimation(source, output, settings)
+        length = made.durationMs
+      }
       // The listing may have changed or removed it while it was being made: then the clip is of nothing.
       if (stopped || signal.aborted || !getAsset(db, id)) {
         await rm(output, { force: true })
@@ -528,7 +635,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       const orientation: PhotoOrientation = info.height > info.width ? 'portrait' : 'landscape'
       // The photo's size stays the source's, upright: the poster is judged by it, not by the clip's.
       await cache.storeFile(id, 'video', output, { width: info.width, height: info.height, orientation })
-      if (row.kind === 'video') playedLength.set(id, made.durationMs)
+      if (row.kind === 'video') playedLength.set(id, length)
       retryAfter.delete(id)
     } catch (error) {
       await rm(output, { force: true })
@@ -635,8 +742,9 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
    * What is handed out for an item: the poster in `url`, as for a photo, and the
    * fields of a clip. `clip` is the MP4's file name when the item is shown as a
    * clip. An animation with no clip (no ffmpeg) is a still, as it always was.
+   * `once` is for a share: its video is played once in its turn, never looped.
    */
-  function toInfo(row: PhotoAssetRow, file: string, source: PhotoSource, clip: string | null): PhotoInfo {
+  function toInfo(row: PhotoAssetRow, file: string, source: PhotoSource, clip: string | null, once = false): PhotoInfo {
     const kind: MediaKind = clip ? row.kind : 'photo'
     const played = clip ? playedMs(row) : null
     return {
@@ -651,7 +759,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       kind,
       video_url: clip ? photoUrl(clip) : null,
       duration_ms: played,
-      loop: kind === 'animation' || (kind === 'video' && video.loop_short && played !== null && played < intervalSeconds() * 1000),
+      loop: kind === 'animation' || (kind === 'video' && !once && video.loop_short && played !== null && played < intervalSeconds() * 1000),
     }
   }
 
@@ -774,6 +882,16 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     const row = getAsset(db, id)
     const provider = row && providerById(row.provider)
     if (!row || !provider || provider.source !== 'shared' || broken.has(id)) return null
+    // An item that moves is shown from its clip, made now if it isn't there (not through `inTurn`: this runs inside it).
+    if (moves(row) && !clipFile(id)) await prepareClip(id)
+    const clip = moves(row) ? clipFile(id) : null
+    if (row.kind === 'video' && !clip) {
+      if (!stopped && !loggedTranscodes.has(`${id}:share`)) {
+        loggedTranscodes.add(`${id}:share`)
+        log.warn(`[photos] ${provider.id}: a shared video has no clip to play; the feed is shown instead`)
+      }
+      return null
+    }
     let cached: Cached
     try {
       cached = await ensureShown(id, rendition, box)
@@ -783,7 +901,9 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       return null
     }
     markShown(db, id, cached.rendition, now())
-    const info = toInfo(getAsset(db, id)!, cached.file, provider.source, null)
+    if (clip) markShown(db, id, 'video', now())
+    // In a share a video is played once in its turn and an animation loops for it.
+    const info = toInfo(getAsset(db, id)!, cached.file, provider.source, clip, true)
     // The wall asks again at every tick while a share rests on its last photo, and may ask twice as a share starts: one entry for as long as it is on show.
     if (!isOnShow(db, displayId, rendition, id)) noteShown(displayId, rendition, provider.id, cached, provider.source, info)
     shown.set(`${displayId}:${rendition}`, { id, rendition: cached.rendition, file: cached.file })
@@ -814,6 +934,10 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       clearTimeout(timer)
       timer = undefined
       queue.stop()
+      for (const abandon of uploadJobs) abandon()
+      uploadJobs.clear()
+      for (const job of clipJobs.values()) job.settle()
+      clipJobs.clear()
     },
 
     // The Shared feed counts only while it has a photo in it, so a wall with nothing shared shows no photo views.
@@ -827,6 +951,9 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       await refreshProvider(provider, true)
       tidy()
     },
+
+    runTranscode,
+    prepareClip,
 
     showShared(displayId, assetId, rendition = 'landscape', box) {
       if (stopped) return Promise.resolve(null)

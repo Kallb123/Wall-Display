@@ -230,11 +230,11 @@ No home server? A Raspberry Pi 5 can run the app and Mosquitto itself, from the 
 
 ## Sharing photos to the wall
 
-A photo on a phone can go straight onto a display: pick it, choose a caption and how long it stays, and the wall shows it now. The photos are kept on the server as a photo feed of their own, **Shared**, which works without a `photos` block. See [docs/share-to-wall-plan.md](docs/share-to-wall-plan.md) for the whole design.
+A photo or a short video on a phone can go straight onto a display: pick it, choose a caption and how long it stays, and the wall shows it now. The photos and videos are kept on the server as a photo feed of their own, **Shared**, which works without a `photos` block. See [docs/share-to-wall-plan.md](docs/share-to-wall-plan.md) for the whole design.
 
-**Android.** Open `/remote?id=<display id>` in Chrome and install it (menu, then Install app or Add to Home Screen). The wall then appears in the phone's share sheet under the display's name: share a photo from the gallery, and a sheet opens on the remote with a thumbnail of each photo, a caption and how long it stays (5 minutes, 15 minutes, 1 hour or until changed; the default is `share.hold_minutes`). Nothing is sent until **Show on the wall** is tapped. With several displays, each one's remote is its own app and its own entry in the share sheet.
+**Android.** Open `/remote?id=<display id>` in Chrome and install it (menu, then Install app or Add to Home Screen). The wall then appears in the phone's share sheet under the display's name: share a photo or a video from the gallery, and a sheet opens on the remote with a thumbnail of each one, a caption and how long it stays (5 minutes, 15 minutes, 1 hour or until changed; the default is `share.hold_minutes`). Nothing is sent until **Show on the wall** is tapped. With several displays, each one's remote is its own app and its own entry in the share sheet.
 
-**Any phone, any browser.** The remote's **Share a photo** button (in the Photos from card, or a Photos card of its own when there is no photo source) opens the phone's photo picker and the same sheet. It needs no installing and no HTTPS, so it works over plain `http://` on the home network.
+**Any phone, any browser.** The remote's **Share a photo** button (in the Photos from card, or a Photos card of its own when there is no photo source) opens the phone's photo picker (photos and videos) and the same sheet. It needs no installing and no HTTPS, so it works over plain `http://` on the home network.
 
 **iPhone.** iOS doesn't offer web apps in its share sheet, so use the Share a photo button, or make a Shortcut that does the upload:
 
@@ -262,9 +262,10 @@ The app's port is 8080 (`PORT`, in the image). The proxy must pass WebSockets th
 ### Settings and limits
 
 - **A PIN.** Sharing is a write, so `remote.pin` guards it. Set one if guests use your Wi-Fi: anyone on the network could otherwise put a photo on the wall.
-- **`share` block.** `share.enabled: false` turns the route, the Shared feed and the share target off (the remote loses its Share a photo button and the manifest loses `share_target`). `hold_minutes`, `keep_days` and `max_mb` are in [`config.example.yaml`](config.example.yaml), with their defaults (5 minutes, 90 days, 2000 MB).
-- **Limits.** At most 20 photos at once, 25 MB each and 100 MB in all. Videos can't be shared yet. HEIC works only if the server's `sharp` can read it, which is why the Shortcut converts to JPEG.
-- **Privacy.** Each photo is turned upright, scaled to at most 4096 px and saved again as a WebP with no metadata, so its location and camera details are stripped before it is stored. Nothing records who shared it.
+- **`share` block.** `share.enabled: false` turns the route, the Shared feed and the share target off (the remote loses its Share a photo button and the manifest loses `share_target`). `hold_minutes`, `keep_days`, `max_mb` and `max_video_seconds` are in [`config.example.yaml`](config.example.yaml), with their defaults (5 minutes, 90 days, 2000 MB, 2 minutes).
+- **Limits.** At most 20 items at once. A photo may be up to 25 MB and the photos of one share 100 MB in all. A video may be up to 200 MB and `share.max_video_seconds` long (2 minutes unless you change it), and a share with a video in it up to 250 MB in all. HEIC works only if the server's `sharp` can read it, which is why the Shortcut converts to JPEG.
+- **Videos.** A shared video needs `ffmpeg` on the server, which the image has. It is turned into a silent H.264 clip as it arrives (at `photos.video.max_height`, 1080 unless you change it), which takes a while for a long one: the sheet says "Getting the video ready" meanwhile, and the wall shows the share once every item in it is ready. On the wall it plays once, in its turn, with no sound, and the share's hold is stretched to fit it. Sharing the same video again doesn't transcode it again. An animated GIF or WebP keeps moving, and loops for its turn.
+- **Privacy.** Each photo is turned upright, scaled to at most 4096 px and saved again as a WebP with no metadata, so its location and camera details are stripped before it is stored. A video is stored only as its new clip, with no sound and no metadata, and a poster cut from it; the file that was uploaded is never kept. Only the date taken is kept, from the photo's EXIF or the video's creation time. Nothing records who shared it.
 - **Photos from.** The remote's Photos from control gets a **Shared** choice once something has been shared, to show only those photos.
 - **An older install.** A remote installed before this version has to be opened once to pick up its new manifest, and on some Android versions installed again before the wall shows up in the share sheet.
 

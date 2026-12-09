@@ -3,8 +3,9 @@
 // shortcut is named after its display and opens the remote for it. Public: the
 // name and whether sharing is on are the only config it reads, and no PIN or
 // other secret. With sharing on it is also a share target (PR W.2): an
-// installed remote appears in the phone's share sheet, and a share is posted to
-// `/remote/share`, which the remote's service worker keeps for the page.
+// installed remote appears in the phone's share sheet for pictures and, since
+// PR W.3, videos, and a share is posted to `/remote/share`, which the remote's
+// service worker keeps for the page.
 export default defineEventHandler((event) => {
   const displays = useConfig().displays
   const { id } = getQuery(event)
@@ -35,7 +36,7 @@ export default defineEventHandler((event) => {
       action: `/remote/share?id=${encodeURIComponent(display.id)}`,
       method: 'POST',
       enctype: 'multipart/form-data',
-      params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*'] }] },
+      params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*', 'video/*'] }] },
     }
   }
 

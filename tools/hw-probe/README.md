@@ -7,7 +7,7 @@ The probes stay native and don't run in Docker: they are one-off, interactive ch
 | Command | What it finds out |
 |---|---|
 | `hw-probe screen` | Whether the monitor can be switched off and on over HDMI-CEC, whether it reports its power state, whether switching the Pi's HDMI output off puts it into standby, how long each takes to wake, and whether DDC/CI brightness works. It ends with the screen back end to use as the Pi agent's default. |
-| `hw-probe render` | How smoothly Chromium draws a dense month grid and a crossfading photo pair at 2560×1440 with the kiosk's own flags, how much memory it uses, and whether the Organic fonts and OKLCH `color-mix()` colours render. Run it on a Pi 4 and a Pi 5 to compare them. With `--video` it plays test clips instead, and finds the tallest video the Pi plays without dropping frames. |
+| `hw-probe render` | How smoothly Chromium draws a dense month grid and a crossfading photo pair at 2560×1440 with the kiosk's own flags, how much memory it uses, and whether the Organic fonts and OKLCH `color-mix()` colours render. Run it on a Pi 4 and a Pi 5 to compare them. With `--video` it plays test clips instead, and finds the tallest video the Pi plays without dropping frames. With `--resolutions` it runs once per screen resolution (such as 1080p, 1440p and 2160p) and compares them. |
 | `hw-probe button` | Whether the push button on GPIO17 reads single, double and long presses as you mean them, with live output as you press. It measures contact bounce, press lengths and double-press gaps, and suggests the agent's button timings. |
 | `hw-probe mmwave` | What the LD2410 presence sensor's OUT pin says as you leave, walk in, sit still and leave again, and with `--uart` the energy in each of its distance gates. It shows noisy gates and the useful range for placing and tuning the sensor, and suggests the agent's `presence.hold_ms`. |
 | `hw-probe ld2420` | The LD2420 radar over its serial port: the baud rate and firmware it has, the frame layouts it sends in energy mode, the live distance and a bar for each of its 16 gates as you walk about, and an empty-room baseline. It suggests per-gate arrive and stay thresholds for the agent's zones, and checks the size of a gate. |
@@ -144,6 +144,7 @@ Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the prob
 | `--wayland-display PATH` | The running compositor's socket. Default: as for `screen`. |
 | `--extra-flags=STRING` | Extra Chromium flags, as one quoted string, added after the kiosk's. Write it with `=`, as in `--extra-flags='--use-gl=egl'`, because a value that starts with `--` would otherwise be read as an option. Handy for trying a flag before you put it in the kiosk's flags. See [Video playback](#video-playback---video). Works without `--video` too. |
 | `--no-launch` | Don't start Chromium: print the page's URL and wait for any browser to run it. Handy for trying the page on a laptop. |
+| `--resolutions LIST` | Run once per screen resolution and compare them. See [Comparing resolutions](#comparing-resolutions---resolutions). |
 
 ### Reading the results
 
@@ -151,6 +152,31 @@ Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the prob
 - **Frame times**: one row each for the month grid, the photo frame between fades, and the crossfades themselves. A frame is dropped for each refresh that a frame time spans beyond the first, so at 60 Hz a 50 ms frame counts as two dropped. "% of refreshes" is the share of the screen's refreshes in that phase that showed no new frame.
 - **Pass or fail**: the month grid passes with at most 1% of refreshes dropped, and the crossfades with at most 2%. These are rough lines for "smooth enough", not specs: the numbers are what matter when you compare the Pi 4 and the Pi 5. PR 4.2's check of the real photo frame is made against the crossfade row (see [kiosk/README.md](../../kiosk/README.md#checking-photo-frame-performance-on-the-pi)).
 - **Memory**: the peak and final PSS of each kind of Chromium process (browser, GPU, renderer and so on), the page's JavaScript heap, and the lowest `MemAvailable` during the run. The CPU temperature before and after, and `vcgencmd get_throttled`, show whether the Pi slowed itself down to keep cool.
+
+### Comparing resolutions (`--resolutions`)
+
+```sh
+./hw-probe render --resolutions 1080p,1440p,2160p
+```
+
+This runs the benchmark once per resolution, one after another, so you can see what each costs on the same Pi and monitor. Before each run it switches the HDMI output to that mode with `wlr-randr`, the way the kiosk's `--mode` does, and waits a few seconds for the monitor to settle. Each run is a whole render probe run (month grid, then photo frame) in a fresh Chromium, so three resolutions take about three times as long.
+
+Each item in the list is `720p`, `1080p`, `1440p`, `2160p` (or `4k`), or `WIDTHxHEIGHT`. Add `@RATE` to ask for a refresh rate, as in `2160p@30` or `1920x1080@50`. Without one, the probe picks the monitor's mode of that size whose rate is closest to the current mode's, so every resolution is measured at the same refresh rate where the monitor allows it. A resolution the monitor doesn't list is skipped, and the check names the sizes it does list.
+
+Where the mode is switched depends on the compositor:
+
+- **A running compositor** (SSH in as the kiosk user while the kiosk is up): the probe switches the output itself and puts the original mode back at the end, even if you press Ctrl-C. If that fails, the `Mode restored` check gives the `wlr-randr` command to run. The kiosk's own Chromium is redrawn at each resolution too, and its work counts against the numbers, as in any run alongside the kiosk.
+- **A compositor the probe starts** (`cage` or `labwc`, from the Pi's console): `wlr-randr` can only reach it from inside, so the compositor first runs a small helper (`python3 -m hw_probe.resolution`) that switches the mode and then starts Chromium. The compositor stops after each run, so there is nothing to put back. `cage` may not let `wlr-randr` change the mode (see the kiosk README), in which case use `labwc`.
+
+`wlr-randr` must be installed (`sudo apt install wlr-randr`; the kiosk's `setup.sh` installs it). `--resolutions` works with the month grid and photo frame only, not with `--video` or `--no-launch`. Every other render option applies to each run.
+
+#### Reading the results
+
+- **Resolutions compared**: one row per resolution, with the mode that was set, the screen the page saw in device pixels, the month grid's and the crossfades' dropped refreshes, the photo frame's mean frame rate, the crossfades' p95 and worst frame times, Chromium's peak memory and the lowest `MemAvailable`. "Result" is `fail` if any check for that resolution failed.
+- **Checks**: the GPU, font and colour checks appear once. Then each resolution has its own checks, named after it: `1080p: Mode`, `1080p: Page ran`, `1080p: Month grid smoothness` and so on, judged as in a single run. `Mode` fails if the page saw a different screen size from the mode that was set (a rotated screen counts as the same size).
+- **Tables and notes**: each resolution's frame time and memory tables, and its heap and photo decode notes, named after it.
+- The runs are one after another, so the Pi is warmer for the later ones. Check the temperature and `Throttled` facts, and if two rows are close, run again with the list in another order.
+- On a Pi 4, 2160p at 60 Hz needs `hdmi_enable_4kp60=1` in `/boot/firmware/config.txt`. Without it the Pi lists 2160p modes up to 30 Hz only, and the probe picks the closest of those.
 
 ### Video playback (`--video`)
 

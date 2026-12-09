@@ -24,7 +24,9 @@ import {
 // again every 15 seconds while the tab is open. "Refresh now" lists every
 // source again. Under the cache, "Your pools" is where a person mixes sources
 // into pools of their own (PhotoPoolsSection), which a layout's photo pane can
-// show; those are the writes on this tab.
+// show; those are the writes on this tab. After the sources, "Shared" lists the
+// photos sent to the wall from a phone (SettingsSharedPhotos), with a delete
+// button each.
 
 useHead({ title: 'Photos · Settings' })
 
@@ -261,6 +263,9 @@ function lastListingTitle(success: string | null): string | undefined {
         </SettingsNotice>
       </SettingsCard>
     </template>
+
+    <!-- Shown whenever sharing is on, also with no photos block, and not at all when it is off. -->
+    <SettingsSharedPhotos />
 
     <SettingsPinDialog
       v-if="pin.pinNeeded.value"

@@ -111,6 +111,53 @@
         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ]
     },
+    "shared/set": {
+      "direction": "to_app",
+      "retained": false,
+      "description": "Puts photos shared to the wall back on it, or ends the share. OFF ends the share, as end_shared does. A JSON object {\"photos\": [ids], \"minutes\": n | null, \"wake\": bool} (or a bare JSON array of ids) shows them, as show_shared does: photos are one to 20 ids of stored shared photos (64 lowercase hex characters, the id the shared list gives), minutes is 1 to 1440 or null to hold until someone changes the wall (left out, the config's share.hold_minutes), and wake (default true) turns a dark screen on. A payload that is not one of these, or that names a photo that is not stored, is ignored. Uploading a picture is HTTP only.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(OFF|\\[[\\s\\S]*\\]|\\{[\\s\\S]*\\})$"
+        }
+      },
+      "examples": [
+        "OFF",
+        "[\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]",
+        "{\"photos\":[\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],\"minutes\":15}"
+      ],
+      "invalid_examples": [
+        "",
+        "ON",
+        "off",
+        "not json",
+        "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\""
+      ]
+    },
+    "shared/state": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "ON while a share (photos sent to the wall from a phone, or put there by shared/set) holds the wall, OFF otherwise. Home Assistant's Shared photo binary sensor follows it.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "enum": [
+            "ON",
+            "OFF"
+          ]
+        }
+      },
+      "examples": [
+        "ON",
+        "OFF"
+      ],
+      "invalid_examples": [
+        "on",
+        "",
+        "1"
+      ]
+    },
     "month/set": {
       "direction": "to_app",
       "retained": false,

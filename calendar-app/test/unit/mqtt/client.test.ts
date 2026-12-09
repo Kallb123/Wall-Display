@@ -6,12 +6,13 @@ import type { LayoutSummary } from '../../../shared/layouts'
 import type { ButtonConfig, MqttConfig } from '../../../server/config/schema'
 import { defaultDisplayState, expireState, reduceCommand } from '../../../server/control/commands'
 import type { ControlCommand } from '../../../server/control/commands'
+import { UnknownSharedPhotoError } from '../../../server/control/service'
 import { createEventBus } from '../../../server/events/bus'
 import type { EventBus } from '../../../server/events/bus'
 import { createMqttBridge, MAX_RECONNECT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
-import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
+import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
 
 // The bridge with a fake MQTT client and fake timers: no network. The fake
 // records what is published and subscribed, and the test plays the broker by
@@ -99,7 +100,7 @@ class FakeClient extends EventEmitter implements MqttLink {
 }
 
 /** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch), light sensor and monitor input. */
-const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
+const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
 
 const bridges: MqttBridge[] = []
 
@@ -238,7 +239,7 @@ describe('connecting', () => {
     const [first, ...rest] = client().published
     expect(first).toEqual({ topic: 'wallcal/hallway/availability', payload: 'online', qos: 1, retain: true })
     expect(client().subscribed).toEqual([{ topics: OWN_TOPICS, qos: 1 }])
-    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
     expect(rest.every(message => message.qos === 1 && message.retain)).toBe(true)
     expect(Object.fromEntries(rest.map(message => [message.topic.replace('wallcal/hallway/', ''), message.payload]))).toEqual({
       'view/state': 'month',
@@ -254,6 +255,7 @@ describe('connecting', () => {
       'pi/screen/route': 'agent',
       'layout/state': '',
       'monitor_input/state': 'unknown',
+      'shared/state': 'OFF',
     })
     expect(log.info).toHaveBeenCalledWith('[mqtt] hallway: connected to mqtt://broker.local:1883')
   })
@@ -268,7 +270,7 @@ describe('connecting', () => {
     expect(topics).toEqual([
       'wallcal/hallway/availability',
       ...configs,
-      ...[...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`),
+      ...[...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`),
     ])
   })
 
@@ -344,7 +346,7 @@ describe('publishing the state', () => {
     client().up()
     expect(client().payloadsOn('wallcal/hallway/availability')).toEqual(['online'])
     // Everything, not just the change: the broker may have lost it, and a new connection can't know.
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
     expect(client().payloadsOn('wallcal/hallway/view/state')).toEqual(['photo'])
   })
 
@@ -1697,7 +1699,7 @@ describe('last sync', () => {
 
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not read the last sync time: database is locked')
     expect(client().payloadsOn(TOPIC)).toEqual([])
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
 
     expect(() => bus.emit('sync.succeeded', { calendarId: 'family' })).not.toThrow()
     expect(log.error).toHaveBeenCalledTimes(2)
@@ -1830,7 +1832,7 @@ describe('special day', () => {
 
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not read today\'s special day: not ready')
     expect(client().payloadsOn(TOPIC)).toEqual([])
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
 
     expect(() => emitSpecialDays(bus)).not.toThrow()
     expect(log.error).toHaveBeenCalledTimes(2)
@@ -2169,6 +2171,7 @@ describe('schedules', () => {
       'wallcal/hallway/pi/screen/route',
       'wallcal/hallway/layout/state',
       'wallcal/hallway/monitor_input/state',
+      'wallcal/hallway/shared/state',
     ])
     expect(client().payloadsOn('wallcal/hallway/schedule/mornings/state')).toEqual(['ON'])
     expect(client().published.filter(message => message.topic.includes('/schedule/')).every(message => message.qos === 1 && message.retain)).toBe(true)
@@ -2429,6 +2432,117 @@ describe('custom layouts', () => {
     client().clear()
     bus.emit('layouts.updated', { layouts: [] })
     expect(client().published).toEqual([])
+  })
+})
+
+describe('shared photos', () => {
+  const ID = 'a'.repeat(64)
+  const OTHER = 'b'.repeat(64)
+  const SET = 'wallcal/hallway/shared/set'
+  const STATE = 'wallcal/hallway/shared/state'
+  const BINARY_SENSOR = 'homeassistant/binary_sensor/wallcal_hallway/shared_photo/config'
+  const HINT = 'shared/set: must be OFF, a JSON array of photo ids, or a JSON object like {"photos":["<id>"],"minutes":5}'
+
+  it('publishes shared/state retained: OFF, then ON while a share holds the wall, then OFF again', () => {
+    const { client, control } = setup()
+    client().up()
+    expect(client().published.filter(message => message.topic === STATE)).toEqual([{ topic: STATE, payload: 'OFF', qos: 1, retain: true }])
+
+    client().clear()
+    control.applyCommand('hallway', { type: 'show_shared', photos: [ID], wake: true })
+    expect(client().published.filter(message => message.topic === STATE)).toEqual([{ topic: STATE, payload: 'ON', qos: 1, retain: true }])
+
+    client().clear()
+    control.applyCommand('hallway', { type: 'end_shared' })
+    expect(client().payloadsOn(STATE)).toEqual(['OFF'])
+  })
+
+  it('subscribes to shared/set, and has the Shared photo binary sensor in the discovery configs', () => {
+    const { client } = setup()
+
+    client().up()
+
+    expect(client().subscribed[0]!.topics).toContain(SET)
+    const config = JSON.parse(client().published.find(message => message.topic === BINARY_SENSOR)!.payload)
+    expect(config).toMatchObject({ name: 'Shared photo', state_topic: STATE, payload_on: 'ON', payload_off: 'OFF' })
+  })
+
+  it('shows the photos from a JSON object or a bare array, with the hold and wake it gives', () => {
+    const { client, control, states } = setup()
+    client().up()
+
+    client().message(SET, JSON.stringify({ photos: [ID, OTHER], minutes: 15, wake: false }))
+    expect(control.applyCommand).toHaveBeenLastCalledWith('hallway', { type: 'show_shared', photos: [ID, OTHER], minutes: 15, wake: false })
+    expect(states.get('hallway')!.shared).toMatchObject({ photos: [ID, OTHER], index: 0 })
+
+    client().message(SET, JSON.stringify([OTHER]))
+    expect(control.applyCommand).toHaveBeenLastCalledWith('hallway', { type: 'show_shared', photos: [OTHER], wake: true })
+    expect(states.get('hallway')!.shared).toMatchObject({ photos: [OTHER] })
+  })
+
+  it('ends the share on OFF', () => {
+    const { client, control, states } = setup()
+    client().up()
+    client().message(SET, JSON.stringify([ID]))
+
+    client().message(SET, 'OFF')
+
+    expect(control.applyCommand).toHaveBeenLastCalledWith('hallway', { type: 'end_shared' })
+    expect(states.get('hallway')!.shared).toBeNull()
+  })
+
+  it('warns about a payload it cannot read, quoting at most 60 characters, and ignores it', () => {
+    const { client, control, log } = setup()
+    client().up()
+    control.applyCommand.mockClear()
+
+    client().message(SET, 'show me something')
+    client().message(SET, JSON.stringify({ photos: ['nope'] }))
+    client().message(SET, JSON.stringify({ photos: [ID], colour: 'red' }))
+    client().message(SET, JSON.stringify({ photos: [] }))
+    client().message(SET, 'x'.repeat(100))
+
+    expect(control.applyCommand).not.toHaveBeenCalled()
+    expect(log.warn).toHaveBeenCalledTimes(5)
+    expect(log.warn).toHaveBeenCalledWith(`[mqtt] hallway: ignored a message: ${HINT} (got "show me something")`)
+    expect(log.warn).toHaveBeenCalledWith(`[mqtt] hallway: ignored a message: ${HINT} (got "${'x'.repeat(60)}…")`)
+    expect(log.error).not.toHaveBeenCalled()
+  })
+
+  it('logs a photo that is not stored as a warning and drops it', () => {
+    const { client, control, log } = setup()
+    client().up()
+    control.applyCommand.mockImplementationOnce(() => {
+      throw new UnknownSharedPhotoError(ID)
+    })
+
+    client().message(SET, JSON.stringify([ID]))
+
+    expect(log.warn).toHaveBeenCalledWith(`[mqtt] hallway: ignored a message: shared/set: Unknown shared photo "${ID}"`)
+    expect(log.error).not.toHaveBeenCalled()
+  })
+
+  it('logs any other failure as an error', () => {
+    const { client, control, log } = setup()
+    client().up()
+    control.applyCommand.mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+
+    client().message(SET, 'OFF')
+
+    expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not apply the command from shared/set: disk full')
+  })
+
+  it('ignores a retained message, like every other set topic', () => {
+    const { client, control, log } = setup()
+    client().up()
+    control.applyCommand.mockClear()
+
+    client().message(SET, JSON.stringify([ID]), true)
+
+    expect(control.applyCommand).not.toHaveBeenCalled()
+    expect(log.warn).toHaveBeenCalledWith(`[mqtt] hallway: ignored the retained message on ${SET} (publish an empty retained message there to remove it)`)
   })
 })
 

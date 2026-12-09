@@ -52,6 +52,8 @@ EXTRA_WAIT_SECONDS = 120
 SAMPLE_INTERVAL = 2.0
 STOP_GRACE_SECONDS = 10
 MAX_POST_BYTES = 8 * 1024 * 1024
+# How much of the end of Chromium's log goes into a "no results" check.
+LOG_TAIL_CHARS = 600
 
 INSTALLED_FLAGS = ("/etc/wallcal-kiosk/chromium-flags.conf", "/etc/wallcal-kiosk/chromium-flags.local.conf")
 PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
@@ -1198,10 +1200,16 @@ def run_page(
     """Serves the page, runs Chromium on it (`wrap` may put a command in front) and waits for the results."""
     tracker = MemoryTracker()
     meter = PhaseMeter(browser=launch.browser, proc_root=PROC_ROOT, tracker=tracker)
+    last_progress: list[str] = []
+
+    def on_progress(phase: str, message: str) -> None:
+        last_progress[:] = [f"{phase}: {message}"]
+        ctx.say(f"{phase}: {message}")
+
     server = BenchServer(
         config,
         photos,
-        on_progress=lambda phase, msg: ctx.say(f"{phase}: {msg}"),
+        on_progress=on_progress,
         videos=videos,
         on_mark=meter.mark,
     )
@@ -1249,6 +1257,12 @@ def run_page(
             failure = outcome.message.removeprefix("aborted:")
         else:
             failure = f"no results after {outcome.seconds:.0f} s"
+            if launch.plan is not None:
+                failure += (
+                    f"; the page last said {last_progress[0]!r}" if last_progress else "; the page never reported in"
+                )
+                if log_path and (tail := _tail(log_path)):
+                    failure += f"; Chromium's log ends: {tail[-LOG_TAIL_CHARS:]}"
     if log_path:
         with contextlib.suppress(OSError):
             os.unlink(log_path)
@@ -1325,6 +1339,7 @@ class ResolutionRun:
     detail: str
     mode: str = ""  # the mode set, such as "1920x1080 @ 60.000 Hz"
     page: PageRun | None = None
+    landed: bool = True  # False when wlr-randr did not show the output in the mode asked for
     result: str = ""  # pass, fail or skipped, for the comparison table
 
 
@@ -1345,9 +1360,10 @@ def _run_with_running_compositor(
         return ResolutionRun(want, Status.SKIP, str(error))
     except resolution.ModeError as error:
         return ResolutionRun(want, Status.FAIL, str(error))
-    ctx.say(f"{applied.output} is at {applied.mode}")
+    ctx.say(applied.describe())
     page = run_page(args, ctx, launch, config, photos, deadline)
-    return ResolutionRun(want, Status.PASS, f"{applied.output} at {applied.mode}", str(applied.mode), page)
+    status = Status.PASS if applied.landed else Status.FAIL
+    return ResolutionRun(want, status, applied.describe(), str(applied.mode), page, landed=applied.landed)
 
 
 def _run_in_new_compositor(
@@ -1389,7 +1405,9 @@ def _run_in_new_compositor(
     if not status.get("ok"):
         return ResolutionRun(want, Status.SKIP if status.get("not_offered") else Status.FAIL, str(status.get("error")))
     mode = str(status.get("mode"))
-    return ResolutionRun(want, Status.PASS, f"{status.get('output')} at {mode}", mode, page)
+    landed = bool(status.get("landed", True))
+    detail = str(status.get("detail") or f"{status.get('output')} at {mode}")
+    return ResolutionRun(want, Status.PASS if landed else Status.FAIL, detail, mode, page, landed=landed)
 
 
 def _screen_pixels(results: Mapping[str, Any]) -> tuple[int, int] | None:
@@ -1415,10 +1433,10 @@ def _report_resolution(run: ResolutionRun, section: Section, first: bool) -> Non
     """The checks for one resolution. `first` adds the page-wide ones (GPU, fonts, colours) too."""
     part = Section(run.want.label)
     page = run.page
-    if run.status is not Status.PASS or page is None:
+    if page is None:
         part.add("Mode", run.status, run.detail)
     else:
-        mode_status, mode_detail = Status.PASS, run.detail
+        mode_status, mode_detail = run.status, run.detail
         pixels = _screen_pixels(page.results) if page.results is not None else None
         if pixels is not None and not resolution.screen_matches(run.want, *pixels):
             mode_status = Status.FAIL

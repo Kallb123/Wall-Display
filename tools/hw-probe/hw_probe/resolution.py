@@ -132,8 +132,26 @@ class OutputModes:
 @dataclass(frozen=True)
 class Applied:
     output: str
-    mode: wayland.Mode
+    mode: wayland.Mode  # the listed mode asked for
     previous: wayland.Mode | None
+    after: wayland.Mode | None = None  # what wlr-randr listed as current once it was set; None if no listed mode
+
+    @property
+    def landed(self) -> bool:
+        """Whether the output really is in the mode asked for, as far as wlr-randr can tell."""
+        return self.after is not None and _same(self.after, self.mode)
+
+    def describe(self) -> str:
+        """For the report: the mode, and what wlr-randr showed instead if it is not in it."""
+        text = f"{self.output} at {self.mode}"
+        if not self.landed:
+            shown = str(self.after) if self.after else "no listed mode as current (a custom mode?)"
+            text += f", but wlr-randr then showed {shown}"
+        return text
+
+
+def _same(one: wayland.Mode, other: wayland.Mode) -> bool:
+    return (one.width, one.height, one.millihertz) == (other.width, other.height, other.millihertz)
 
 
 def choose_mode(
@@ -203,14 +221,16 @@ def apply(
     if mode is None:
         rate = f" at {want.rate:g} Hz" if want.rate is not None else ""
         raise NotOffered(f"{output.name} does not offer {want.size}{rate} (it offers {_offered(output.modes)})")
-    if previous is None or (previous.width, previous.height, previous.millihertz) != (
-        mode.width,
-        mode.height,
-        mode.millihertz,
-    ):
-        set_mode(runner, output.name, mode, env)
-        sleep(SETTLE_SECONDS)
-    return Applied(output.name, mode, previous)
+    if previous is not None and _same(previous, mode):
+        return Applied(output.name, mode, previous, previous)
+    set_mode(runner, output.name, mode, env)
+    sleep(SETTLE_SECONDS)
+    # Read it back: wlr-randr sets a custom mode, rather than failing, when what it is given matches no listed one.
+    try:
+        after = find_output(runner, env).current
+    except ModeError:
+        after = None
+    return Applied(output.name, mode, previous, after)
 
 
 def restore(runner: Runner, output: OutputModes, env: Mapping[str, str] | None = None) -> wayland.Mode | None:
@@ -292,8 +312,13 @@ def helper_main(
             "output": applied.output,
             "mode": str(applied.mode),
             "previous": str(applied.previous) if applied.previous else None,
+            "after": str(applied.after) if applied.after else None,
+            "landed": applied.landed,
+            "detail": applied.describe(),
         },
     )
+    # Goes to the Chromium log, which the probe quotes if the page sends nothing.
+    print(f"hw-probe: {applied.describe()} (was {applied.previous or 'unknown'})", file=sys.stderr, flush=True)
     execvp(command[0], command)
     return 0  # only reached when execvp is replaced in a test
 

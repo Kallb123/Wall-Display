@@ -131,10 +131,13 @@ def test_choose_mode_with_a_rate():
 class FakeWlrRandr:
     """wlr-randr against one monitor, whose current mode changes when it is set. Other commands are refused."""
 
-    def __init__(self, listing: str = LISTING, screen_file: Path | None = None, fail_set: bool = False) -> None:
+    def __init__(
+        self, listing: str = LISTING, screen_file: Path | None = None, fail_set: bool = False, custom: bool = False
+    ) -> None:
         self.listing = listing
         self.screen_file = screen_file
         self.fail_set = fail_set
+        self.custom = custom  # a set lands on no listed mode, as wlr-randr's custom-mode fallback would
         self.calls: list[tuple[tuple[str, ...], Mapping[str, str] | None]] = []
         self.current = QHD.arg
 
@@ -165,7 +168,7 @@ class FakeWlrRandr:
         if command[:2] == ("wlr-randr", "--output") and command[3] == "--mode":
             if self.fail_set:
                 return result(stderr="failed to apply configuration\n", returncode=1)
-            self.current = command[4]
+            self.current = "custom" if self.custom else command[4]
             if self.screen_file is not None:
                 self.screen_file.write_text(command[4].partition("@")[0])
             return result()
@@ -190,9 +193,23 @@ def test_apply_sets_the_mode_and_waits():
     sleeps: list[float] = []
     env = {"WAYLAND_DISPLAY": "/run/user/1/wayland-0"}
     applied = resolution.apply(Resolution(1920, 1080), wlr, env, sleeps.append)
-    assert applied == resolution.Applied("HDMI-A-1", FHD5994, QHD)
-    assert wlr.calls[-1] == (("wlr-randr", "--output", "HDMI-A-1", "--mode", "1920x1080@59.940"), env)
+    assert applied == resolution.Applied("HDMI-A-1", FHD5994, QHD, Mode(1920, 1080, 59940, current=True))
+    assert applied.landed
+    assert applied.describe() == "HDMI-A-1 at 1920x1080 @ 59.940 Hz"
+    assert wlr.calls[-2] == (("wlr-randr", "--output", "HDMI-A-1", "--mode", "1920x1080@59.940"), env)
+    assert wlr.calls[-1] == (("wlr-randr",), env)  # read back
     assert sleeps == [resolution.SETTLE_SECONDS]
+
+
+def test_apply_says_when_the_mode_did_not_take():
+    applied = resolution.apply(Resolution(1920, 1080), FakeWlrRandr(custom=True), None, lambda s: None)
+    assert not applied.landed
+    assert applied.after is None
+    assert applied.describe() == (
+        "HDMI-A-1 at 1920x1080 @ 59.940 Hz, but wlr-randr then showed no listed mode as current (a custom mode?)"
+    )
+    other = resolution.Applied("HDMI-A-1", FHD5994, QHD, FHD60)
+    assert other.describe() == "HDMI-A-1 at 1920x1080 @ 59.940 Hz, but wlr-randr then showed 1920x1080 @ 60.000 Hz"
 
 
 def test_apply_leaves_the_mode_it_is_already_in():
@@ -260,6 +277,9 @@ def test_helper_main_sets_the_mode_then_runs_the_command(tmp_path: Path):
         "output": "HDMI-A-1",
         "mode": "1920x1080 @ 59.940 Hz",
         "previous": "2560x1440 @ 59.951 Hz",
+        "after": "1920x1080 @ 59.940 Hz",
+        "landed": True,
+        "detail": "HDMI-A-1 at 1920x1080 @ 59.940 Hz",
     }
 
 
@@ -562,3 +582,50 @@ def test_wait_for_results_stops_when_aborted(ctx: Context, monkeypatch: pytest.M
     outcome = render.wait_for_results(server, ctx, 1000, abort=lambda: next(answers))
     assert not outcome.results
     assert outcome.message == "aborted:HDMI-A-1 does not offer 1280x720"
+
+
+def test_resolutions_fail_the_mode_check_when_the_mode_did_not_take(
+    browser: str, running_compositor, ctx: Context, runner: FakeRunner, tmp_path: Path
+):
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    wlr = FakeWlrRandr(custom=True, screen_file=tmp_path / "screen")
+    ctx.runner = lambda argv, **kw: wlr(argv, **kw) if argv[0] == "wlr-randr" else runner(argv, **kw)
+    section = render.run(resolution_args(browser, tmp_path, "--resolutions", "1080p"), ctx)
+    mode = check(section, "1080p: Mode")
+    assert mode.status is Status.FAIL
+    assert "but wlr-randr then showed no listed mode as current" in mode.detail
+    assert check(section, "1080p: Page ran").status is Status.PASS  # it still ran, to show what it could
+
+
+SILENT_POSTER = """
+import json, sys, time, urllib.request
+body = json.dumps({"phase": "warmup", "message": "Warming up"}).encode()
+urllib.request.urlopen(urllib.request.Request(sys.argv[1] + "progress", data=body, method="POST"))
+time.sleep(60)
+"""
+
+SILENT_BROWSER = """#!/bin/sh
+echo "starting up"
+echo "[ERROR:gpu] something went wrong"
+for last; do :; done
+exec {python} {poster} "$last"
+"""
+
+
+def test_no_results_says_how_far_the_page_got_and_quotes_the_log(
+    running_compositor, ctx: Context, runner: FakeRunner, tmp_path: Path, isolated, monkeypatch: pytest.MonkeyPatch
+):
+    poster = tmp_path / "silent_poster.py"
+    poster.write_text(SILENT_POSTER)
+    browser = executable(tmp_path / "silent", SILENT_BROWSER.format(python=sys.executable, poster=poster))
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    monkeypatch.setattr(render, "EXTRA_WAIT_SECONDS", 0)
+    monkeypatch.setattr(render, "SAMPLE_INTERVAL", 0.2)
+    clock = iter(range(0, 10_000, 1))
+    ctx.monotonic = lambda: float(next(clock))
+    args = resolution_args(browser, tmp_path, "--warmup", "1", "--month-seconds", "1", "--seconds", "10")
+    section = render.run(args, ctx)
+    detail = check(section, "Page ran").detail
+    assert detail.startswith("no results after ")
+    assert "the page last said 'warmup: Warming up'" in detail
+    assert "Chromium's log ends: starting up | [ERROR:gpu] something went wrong" in detail

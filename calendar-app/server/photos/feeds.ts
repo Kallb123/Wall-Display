@@ -36,11 +36,20 @@ export const isSourceName = (id: string): boolean => (Object.keys(PHOTO_SOURCE_N
 
 /**
  * The ids a layout's or a rule's `photo_feed` may name: each top-level source
- * that is set up, then each of `photos.feeds`. Takes only the shape it needs, so
- * the config check can use it on a config that has not finished parsing.
+ * that is set up, then the Shared feed while sharing is on (`share.enabled`,
+ * which needs no `photos` block), then each of `photos.feeds`. Takes only the
+ * shapes it needs, so the config check can use it on a config that has not
+ * finished parsing. Without `share` the Shared feed is not counted.
  */
-export function photoFeedIdsOf(photos: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: readonly { id: string }[] }): string[] {
-  return [...SOURCE_BLOCKS.filter(source => photos[source] !== undefined), ...photos.feeds.map(feed => feed.id)]
+export function photoFeedIdsOf(
+  photos: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: readonly { id: string }[] } | undefined,
+  share?: { enabled: boolean } | undefined,
+): string[] {
+  return [
+    ...(photos ? SOURCE_BLOCKS.filter(source => photos[source] !== undefined) : []),
+    ...(share?.enabled ? ['shared'] : []),
+    ...(photos ? photos.feeds.map(feed => feed.id) : []),
+  ]
 }
 
 /**
@@ -120,4 +129,17 @@ export function photoFeedsOf(photos: Pick<PhotosConfig, 'immich' | 'local' | 'un
     } })
   }
   return feeds
+}
+
+/**
+ * Every feed a layout or a rule can choose, as the settings page lists them: the
+ * sources set up, then the Shared feed while sharing is on, then `photos.feeds`
+ * (the order of `photoFeedIdsOf`). Pools are not in it.
+ */
+export function photoFeedChoices(photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>, share?: { enabled: boolean } | undefined): { id: string, name: string, source: PhotoSource }[] {
+  const all = photoFeedsOf(photos).map(({ id, name, source }) => ({ id, name, source }))
+  if (!share?.enabled) return all
+  const shared = { id: 'shared', name: PHOTO_SOURCE_NAMES.shared, source: 'shared' as const }
+  const at = all.findIndex(feed => !isSourceName(feed.id))
+  return at === -1 ? [...all, shared] : [...all.slice(0, at), shared, ...all.slice(at)]
 }

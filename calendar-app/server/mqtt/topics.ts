@@ -63,6 +63,12 @@ export const LAYOUT_SET_TOPIC = 'layout/set'
 /** The name of the layout the display shows, or empty when it shows none (or one that has gone). Retained, and not one of `STATE_TOPICS` for the same reason as `LAYOUT_SET_TOPIC`: it needs the layouts to be told. */
 export const LAYOUT_STATE_TOPIC = 'layout/state'
 
+/** Puts shared photos on the wall (PR W.1): `OFF` ends the share, and a JSON object `{"photos": [ids], "minutes"?, "wake"?}` (or a bare array of ids) shows them. Not one of `COMMAND_TOPICS` for the same reason as `LAYOUT_SET_TOPIC`: the payload is more than `parseCommandPayload`'s one value, and `OFF` is a different command from the JSON. Uploading a picture stays HTTP only. */
+export const SHARED_SET_TOPIC = 'shared/set'
+
+/** `ON` while a share holds the wall, `OFF` otherwise. Retained, and a fact about the display like `LAYOUT_STATE_TOPIC`, so not one of `STATE_TOPICS`: `shared/set` is not the same payload as the state. Home Assistant's "Shared photo" binary sensor reads it. */
+export const SHARED_STATE_TOPIC = 'shared/state'
+
 /** What the Pi agent should make the panel: `on` or `off`. It is for the agent, so it is under `pi/` (the topic the agent subscribes to), and retained so an agent that starts later still gets the last request. Not one of `STATE_TOPICS`: those are the display's settings, each paired with a command topic, and this is the same `screen` setting told to the panel. */
 export const PI_SCREEN_TOPIC = 'pi/screen/set'
 
@@ -278,6 +284,27 @@ export function parseLayoutPayload(payload: string, layouts: readonly LayoutSumm
   return { ok: true, command: { type: 'set_layout', layout: found.id } }
 }
 
+/** Turns a `shared/set` payload into a command: `OFF` is `end_shared`, and a JSON object with `photos` (and optionally `minutes` and `wake`), or a bare array of photo ids, is `show_shared`, checked with `commandSchema`. `reason` is safe to log, like `parseCommandPayload`'s. */
+export function parseSharedPayload(payload: string): ParsedMessage {
+  if (payload === 'OFF') return { ok: true, command: { type: 'end_shared' } }
+  const hint = `${SHARED_SET_TOPIC}: must be OFF, a JSON array of photo ids, or a JSON object like {"photos":["<id>"],"minutes":5}`
+  let json: unknown
+  try {
+    json = JSON.parse(payload)
+  } catch {
+    return { ok: false, reason: `${hint} (got ${quote(payload)})` }
+  }
+  const body = Array.isArray(json) ? { photos: json } : json
+  if (typeof body !== 'object' || body === null) return { ok: false, reason: `${hint} (got ${quote(payload)})` }
+  const parsed = commandSchema.safeParse({ ...body, type: 'show_shared' })
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!
+    const where = issue.path.join('.')
+    return { ok: false, reason: `${SHARED_SET_TOPIC}: ${where ? `${where} ` : ''}${clip(issue.message)} (got ${quote(payload)})` }
+  }
+  return { ok: true, command: parsed.data }
+}
+
 /** Turns a schedule's `set` payload into a `set_schedule` command: `ON` turns the schedule on and `OFF` off, exactly, like the policies' switches. `reason` is safe to log, like `parseCommandPayload`'s: it names the topic as the contract does and quotes at most 60 characters of the payload. */
 export function parseSchedulePayload(scheduleId: string, payload: string): ParsedMessage {
   if (payload !== 'ON' && payload !== 'OFF') return { ok: false, reason: `${scheduleTopic(scheduleId, 'set')}: must be ON or OFF (got ${quote(payload)})` }
@@ -366,6 +393,11 @@ export function schedulePayloads(state: DisplayState, scheduleIds: readonly stri
 /** What `layout/state` carries: the name of the layout the display is set to show, empty when there is none or it is no longer in `layouts`. It stays while the view is something else, as the setting does. */
 export function layoutStatePayload(state: Pick<DisplayState, 'layout'>, layouts: readonly LayoutSummary[]): string {
   return layouts.find(layout => layout.id === state.layout)?.name ?? ''
+}
+
+/** What `shared/state` carries: `ON` while a share holds the wall, `OFF` otherwise. */
+export function sharedStatePayload(state: Pick<DisplayState, 'shared'>): string {
+  return onOffPayload(state.shared !== null)
 }
 
 /** What `last_sync/state` carries: an ISO 8601 UTC instant, such as `2026-10-28T12:00:00.000Z`. */

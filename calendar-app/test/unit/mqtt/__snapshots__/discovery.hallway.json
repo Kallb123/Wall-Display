@@ -313,7 +313,8 @@
         "immich",
         "google",
         "local",
-        "unsplash"
+        "unsplash",
+        "shared"
       ],
       "entity_category": "config",
       "availability_topic": "wallcal/hallway/availability",
@@ -540,6 +541,33 @@
       "icon": "mdi:television",
       "state_topic": "wallcal/hallway/monitor_input/state",
       "value_template": "{{ 'ON' if value == 'wall' else 'OFF' if value == 'other' else None }}",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
+  },
+  {
+    "topic": "homeassistant/binary_sensor/wallcal_hallway/shared_photo/config",
+    "payload": {
+      "name": "Shared photo",
+      "unique_id": "wallcal_hallway_shared_photo",
+      "icon": "mdi:image-multiple",
+      "state_topic": "wallcal/hallway/shared/state",
+      "payload_on": "ON",
+      "payload_off": "OFF",
       "availability_topic": "wallcal/hallway/availability",
       "payload_available": "online",
       "payload_not_available": "offline",

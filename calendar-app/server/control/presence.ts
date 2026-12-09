@@ -77,7 +77,7 @@ interface Watch {
   /** When the sensor last said nobody, in ms. Set while `present` is false. The off timer counts from here, or from the later moment the screen or the policy came on. */
   offSince: number | null
   /** The settings this policy last saw, to tell the screen or the policy coming on from any other change. Undefined until one is read. */
-  seen: Pick<DisplayState, 'auto_presence' | 'screen'> | undefined
+  seen: (Pick<DisplayState, 'auto_presence' | 'screen'> & { shared: boolean }) | undefined
   timer: ReturnType<typeof setTimeout> | undefined
 }
 
@@ -93,7 +93,7 @@ export function createPresencePolicy(options: PresencePolicyOptions): PresencePo
   }
 
   function remember(watch: Watch, state: DisplayState): void {
-    watch.seen = { auto_presence: state.auto_presence, screen: state.screen }
+    watch.seen = { auto_presence: state.auto_presence, screen: state.screen, shared: state.shared !== null }
   }
 
   function cancel(watch: Watch): void {
@@ -101,9 +101,9 @@ export function createPresencePolicy(options: PresencePolicyOptions): PresencePo
     watch.timer = undefined
   }
 
-  /** Whether the display is due to go off after a wait: nobody there, the policy on, and the screen on. */
+  /** Whether the display is due to go off after a wait: nobody there, the policy on, the screen on, and no photos shared to the wall (a share holds the wait off, and counts afresh when it ends). */
   function counting(watch: Watch, state: DisplayState): boolean {
-    return watch.present === false && watch.offSince !== null && state.auto_presence && state.screen === 'on'
+    return watch.present === false && watch.offSince !== null && state.auto_presence && state.screen === 'on' && state.shared === null
   }
 
   function wait(displayId: string, watch: Watch, ms: number): void {
@@ -194,9 +194,14 @@ export function createPresencePolicy(options: PresencePolicyOptions): PresencePo
       cancel(watch)
       return
     }
+    // A share holds the wait off.
+    if (state.shared !== null) {
+      cancel(watch)
+      return
+    }
     if (watch.present !== false) return
-    // The screen or the policy has just come on with nobody in view (someone switched it on by hand, say), so the wait starts again from now. Without this it would go off at once, or never.
-    const cameOn = before !== undefined && (!before.auto_presence || before.screen === 'off')
+    // The screen or the policy has just come on with nobody in view (someone switched it on by hand, say), or a share has just ended, so the wait starts again from now. Without this it would go off at once, or never.
+    const cameOn = before !== undefined && (!before.auto_presence || before.screen === 'off' || before.shared)
     if (cameOn) watch.offSince = now().getTime()
     // Any other change (a new view, say) leaves a wait that is already running alone.
     if (cameOn || watch.timer === undefined) arm(displayId, watch, state)

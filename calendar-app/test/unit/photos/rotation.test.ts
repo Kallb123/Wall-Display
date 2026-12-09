@@ -12,7 +12,7 @@ import type { LayoutSummary } from '../../../shared/layouts'
 const INTERVAL = 60
 const SECOND = 1000
 
-function setup(views: Record<string, View> = { hallway: 'month', kitchen: 'month' }, intervalSeconds = INTERVAL) {
+function setup(views: Record<string, View> = { hallway: 'month', kitchen: 'month' }, intervalSeconds = INTERVAL, beforeTick?: (displayId: string) => void) {
   const bus = createEventBus()
   const emitted: string[] = []
   bus.on('photo.next', ({ displayId }) => emitted.push(displayId))
@@ -25,6 +25,7 @@ function setup(views: Record<string, View> = { hallway: 'month', kitchen: 'month
       return { view: views[id]!, layout: null }
     },
     intervalSeconds,
+    ...(beforeTick ? { beforeTick } : {}),
     log,
   })
   running.push(rotation)
@@ -439,5 +440,58 @@ describe('holding a display on a video', () => {
     vi.advanceTimersByTime(INTERVAL * SECOND)
 
     expect(emitted).toEqual(['hallway'])
+  })
+})
+
+describe('beforeTick', () => {
+  it('is called for a display just before its timer emits photo.next, and only then', () => {
+    const order: string[] = []
+    const beforeTick = vi.fn((displayId: string) => order.push(`tick ${displayId}`))
+    const { bus, setView, emitted } = setup({ hallway: 'month', kitchen: 'month' }, INTERVAL, beforeTick)
+    bus.on('photo.next', ({ displayId }) => order.push(`next ${displayId}`))
+    setView('hallway', 'photo')
+
+    vi.advanceTimersByTime(INTERVAL * SECOND - 1)
+    expect(beforeTick).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+
+    expect(beforeTick.mock.calls).toEqual([['hallway']])
+    expect(order).toEqual(['tick hallway', 'next hallway'])
+    expect(emitted).toEqual(['hallway'])
+
+    vi.advanceTimersByTime(INTERVAL * SECOND)
+    expect(beforeTick).toHaveBeenCalledTimes(2)
+  })
+
+  it('is not called for a photo.next from anywhere else', () => {
+    const beforeTick = vi.fn()
+    const { bus, setView, emitted } = setup({ hallway: 'month' }, INTERVAL, beforeTick)
+    setView('hallway', 'photo')
+
+    bus.emit('photo.next', { displayId: 'hallway' })
+    vi.advanceTimersByTime(INTERVAL * SECOND - 1)
+
+    expect(emitted).toEqual(['hallway'])
+    expect(beforeTick).not.toHaveBeenCalled()
+  })
+
+  it('is not called for a display that is not on a photo view', () => {
+    const beforeTick = vi.fn()
+    setup({ hallway: 'month' }, INTERVAL, beforeTick)
+
+    vi.advanceTimersByTime(10 * INTERVAL * SECOND)
+
+    expect(beforeTick).not.toHaveBeenCalled()
+  })
+
+  it('logs a throw and still emits photo.next and carries on', () => {
+    const beforeTick = vi.fn(() => { throw new Error('database is locked') })
+    const { setView, emitted, log } = setup({ hallway: 'month' }, INTERVAL, beforeTick)
+    setView('hallway', 'photo')
+
+    vi.advanceTimersByTime(2 * INTERVAL * SECOND)
+
+    expect(emitted).toEqual(['hallway', 'hallway'])
+    expect(log.error).toHaveBeenCalledWith('[photos] hallway: could not move the shared photos on: database is locked')
   })
 })

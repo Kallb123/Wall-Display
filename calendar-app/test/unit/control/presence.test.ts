@@ -700,3 +700,64 @@ describe('setConfig', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+describe('photos shared to the wall', () => {
+  const SHARE: Command = { type: 'show_shared', photos: ['a'.repeat(64)], minutes: 5, wake: true }
+  const END_SHARE: Command = { type: 'end_shared' }
+
+  it('holds the off wait while a share lasts, even when nobody was seen before it came', () => {
+    const { policy, change, screen, applied } = setup()
+    policy.report('hallway', false)
+    vi.advanceTimersByTime(3 * MINUTE)
+
+    change(SHARE)
+    vi.advanceTimersByTime(HOUR)
+
+    expect(screen()).toBe('on')
+    expect(applied().filter(([, command]) => command.type === 'set_screen')).toEqual([])
+  })
+
+  it('does not start the wait for nobody while a share is up', () => {
+    const { policy, change, screen } = setup()
+    change(SHARE)
+
+    policy.report('hallway', false)
+    vi.advanceTimersByTime(HOUR)
+
+    expect(screen()).toBe('on')
+  })
+
+  it('counts afresh from the end of the share, so the screen does not go off the instant it ends', () => {
+    const { policy, change, screen } = setup()
+    policy.report('hallway', false)
+    change(SHARE)
+    vi.advanceTimersByTime(HOUR)
+
+    change(END_SHARE)
+    expect(screen()).toBe('on')
+    vi.advanceTimersByTime(OFF_AFTER * MINUTE - 1)
+    expect(screen()).toBe('on')
+    vi.advanceTimersByTime(1)
+
+    expect(screen()).toBe('off')
+  })
+
+  it('still turns a dark screen on when someone arrives during the wait', () => {
+    const { policy, screen } = setup({ state: { screen: 'off' } })
+
+    policy.report('hallway', true)
+
+    expect(screen()).toBe('on')
+  })
+
+  it('goes off after the wait once the share ends by someone changing the wall', () => {
+    const { policy, change, screen } = setup()
+    policy.report('hallway', false)
+    change(SHARE)
+
+    change({ type: 'set_view', view: 'agenda' })
+    vi.advanceTimersByTime(OFF_AFTER * MINUTE)
+
+    expect(screen()).toBe('off')
+  })
+})

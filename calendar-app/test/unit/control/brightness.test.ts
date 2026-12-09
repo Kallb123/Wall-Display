@@ -1251,3 +1251,88 @@ describe('setConfig', () => {
     expect(state().view).toBe('night')
   })
 })
+
+describe('photos shared to the wall', () => {
+  const SHARE: Command = { type: 'show_shared', photos: ['a'.repeat(64)], minutes: 5, wake: true }
+  const END_SHARE: Command = { type: 'end_shared' }
+
+  it('does not turn the screen off for the dark while a share lasts, and does when it ends with the room still dark', () => {
+    const { policy, change, appliedOf, state } = setup({ config: { night_below_lux: 3, night_action: 'screen_off' } })
+    change(SHARE)
+
+    policy.report('hallway', 1)
+    expect(appliedOf('set_screen')).toEqual([])
+    expect(state().screen).toBe('on')
+
+    change(END_SHARE)
+
+    expect(appliedOf('set_screen')).toEqual([['hallway', SCREEN_OFF]])
+    expect(state().screen).toBe('off')
+  })
+
+  it('does not put the night view up for the dark while a share lasts, and does when it ends', () => {
+    const { policy, change, appliedOf, state } = setup({ config: { night_below_lux: 3, night_action: 'night_view' }, state: { view: 'agenda' } })
+    change(SHARE)
+
+    policy.report('hallway', 1)
+    expect(appliedOf('set_view')).toEqual([])
+    expect(state().view).toBe('photo')
+
+    change(END_SHARE)
+
+    expect(state()).toMatchObject({ view: 'night', shared: null })
+  })
+
+  it('puts the view the share put back again when the room gets light after that', () => {
+    const { policy, change, state } = setup({ config: { night_below_lux: 3, night_action: 'night_view' }, state: { view: 'agenda' } })
+    change(SHARE)
+    policy.report('hallway', 1)
+    change(END_SHARE)
+    expect(state().view).toBe('night')
+
+    policy.report('hallway', 10)
+
+    // The share ended on the agenda it came from, which the policy then put the night view over.
+    expect(state().view).toBe('agenda')
+  })
+
+  it('leaves a view someone chose to end the share in the dark, as it leaves any choice made in the dark', () => {
+    const { policy, change, appliedOf, state } = setup({ config: { night_below_lux: 3, night_action: 'night_view' }, state: { view: 'agenda' } })
+    change(SHARE)
+    policy.report('hallway', 1)
+
+    change({ type: 'set_view', view: 'month' })
+
+    expect(appliedOf('set_view')).not.toContainEqual(['hallway', { type: 'set_view', view: 'night' }])
+    expect(state()).toMatchObject({ view: 'month', shared: null })
+  })
+
+  it('does nothing when the share ends and the room is light', () => {
+    const { policy, change, appliedOf } = setup({ config: { night_below_lux: 3, night_action: 'screen_off' } })
+    policy.report('hallway', 50)
+    change(SHARE)
+
+    change(END_SHARE)
+
+    expect(appliedOf('set_screen')).toEqual([])
+  })
+
+  it('does nothing when the share ends and the policy is switched off', () => {
+    const { policy, change, appliedOf } = setup({ config: { night_below_lux: 3, night_action: 'screen_off' }, state: { auto_brightness: false } })
+    policy.report('hallway', 1)
+    change(SHARE)
+
+    change(END_SHARE)
+
+    expect(appliedOf('set_screen')).toEqual([])
+  })
+
+  it('still follows the light with the brightness while a share lasts', () => {
+    const { policy, change, state } = setup()
+    change(SHARE)
+
+    policy.report('hallway', 0)
+
+    expect(state().brightness).toBe(30)
+  })
+})

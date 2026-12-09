@@ -90,7 +90,7 @@ describe('discoveryMessages', () => {
     expect(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS })).toEqual(messages)
     expect(parsed.map(message => message.topic.split('/')[3])).toEqual([
       'view', 'layout', 'month', 'previous_month', 'next_month', 'this_month', 'week', 'previous_week', 'next_week', 'this_week', 'screen', 'photo_source',
-      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'show_wall', 'showing_wall', 'last_sync', 'special_day',
+      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'show_wall', 'showing_wall', 'shared_photo', 'last_sync', 'special_day',
     ])
   })
 
@@ -336,6 +336,15 @@ describe('the entities', () => {
     // The topic carries wall, other or unknown, and the template maps each.
     expect(contract.topics['monitor_input/state']!.payload.schema!.enum).toEqual(['wall', 'other', 'unknown'])
     for (const value of ['wall', 'other', 'unknown']) expect(accepts('monitor_input/state', value)).toBe(true)
+  })
+
+  it('has a Shared photo binary sensor that reads shared/state, with no command topic', () => {
+    const shared = config('shared_photo')
+
+    expect(parsed.find(message => message.topic.endsWith('/binary_sensor/wallcal_hallway/shared_photo/config'))).toBeDefined()
+    expect(shared).toMatchObject({ name: 'Shared photo', unique_id: 'wallcal_hallway_shared_photo', state_topic: 'wallcal/hallway/shared/state', payload_on: 'ON', payload_off: 'OFF' })
+    expect(shared).not.toHaveProperty('command_topic')
+    for (const value of ['ON', 'OFF']) expect(accepts('shared/state', value)).toBe(true)
   })
 
   it('keeps the settings that are rarely changed out of the main controls', () => {

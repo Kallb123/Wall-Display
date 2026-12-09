@@ -30,6 +30,12 @@ export interface DisplayControlOptions {
   cameras?: readonly CameraSummary[]
   /** Whether a photo source is set up, asked when a command arrives because the photo service starts after this one. Default: yes. */
   photosConfigured?: () => boolean
+  /** `photos.interval_seconds`, asked when a command arrives (a share is held for at least this long for each photo). Default: 60. */
+  photoIntervalSeconds?: () => number
+  /** `share.hold_minutes`, asked when a command arrives: how long a `show_shared` that names no time holds the wall. Default: 5. */
+  shareHoldMinutes?: () => number
+  /** Whether a shared photo is stored, asked for each id of a `show_shared`. Default: yes. The sharing store starts after this service, so it is looked up when the command arrives. */
+  sharedPhotoExists?: (id: string) => boolean
   /** Forces a sync of every calendar. Called, not awaited, for `refresh`; a rejection is logged. */
   refresh: () => Promise<unknown>
   /** For tests. Default: the real time. */
@@ -44,8 +50,10 @@ export interface DisplayControl {
   getState: (displayId: string) => DisplayState
   /** Whether the display has a built-in schedule with this id. False for an unknown display. */
   hasSchedule: (displayId: string, scheduleId: string) => boolean
-  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` the display has no schedule for, `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`, and a `show_wall` the same as `wall.show` (also for a `set_camera` that puts a camera up). */
+  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` the display has no schedule for, `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config, and `UnknownSharedPhotoError` for a `show_shared` that names a photo that isn't stored. A `show_shared` also emits `photo.next` and `wall.show`. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`, and a `show_wall` the same as `wall.show` (also for a `set_camera` that puts a camera up). */
   applyCommand: (displayId: string, command: ControlCommand) => DisplayState
+  /** Moves the display's share on to its next photo, the photo rotation's tick (`shared_advance`). Does nothing when the display has no share, and logs rather than throws. */
+  advanceShared: (displayId: string) => void
   /** The display's current `week_start`, as the settings page last set it. Throws `UnknownDisplayError`. */
   weekStartOf: (displayId: string) => 'monday' | 'sunday'
   /**
@@ -88,11 +96,18 @@ export class UnknownCameraError extends Error {
   }
 }
 
+export class UnknownSharedPhotoError extends Error {
+  constructor(readonly photoId: string) {
+    super(`Unknown shared photo "${photoId}"`)
+    this.name = 'UnknownSharedPhotoError'
+  }
+}
+
 /** The longest one timer waits. A timer can't be longer than about 24.8 days, and re-arming daily costs nothing. */
 export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
 export function createDisplayControl(options: DisplayControlOptions): DisplayControl {
-  const { db, timeZone, bus, photosConfigured = () => true, refresh, now = () => new Date(), log = console } = options
+  const { db, timeZone, bus, photosConfigured = () => true, photoIntervalSeconds = () => 60, shareHoldMinutes = () => 5, sharedPhotoExists = () => true, refresh, now = () => new Date(), log = console } = options
   const monthReturnMinutes = new Map(options.displays.map(display => [display.id, display.month_return_minutes]))
   const weekStarts = new Map(options.displays.map(display => [display.id, display.week_start]))
   const scheduleIds = new Map(options.displays.map(display => [display.id, new Set((display.schedules ?? []).map(schedule => schedule.id))]))
@@ -104,7 +119,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
   let stopped = false
 
   function contextFor(displayId: string): ControlContext {
-    return { now: now(), timeZone, monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras }
+    return { now: now(), timeZone, monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras, photoIntervalSeconds: photoIntervalSeconds(), shareHoldMinutes: shareHoldMinutes() }
   }
 
   function assertKnown(displayId: string): void {
@@ -185,7 +200,12 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       if (command.type === 'set_schedule' && !scheduleIds.get(displayId)!.has(command.schedule)) throw new UnknownScheduleError(displayId, command.schedule)
       if (command.type === 'set_layout' && !layouts.some(layout => layout.id === command.layout)) throw new UnknownLayoutError(command.layout)
       if (command.type === 'set_camera' && command.camera !== null && !cameras.some(camera => camera.id === command.camera)) throw new UnknownCameraError(command.camera)
-      commit(displayId, reduceCommand(settle(displayId), command, contextFor(displayId)))
+      if (command.type === 'show_shared') {
+        const missing = command.photos.find(photo => !sharedPhotoExists(photo))
+        if (missing !== undefined) throw new UnknownSharedPhotoError(missing)
+      }
+      const before = settle(displayId)
+      commit(displayId, reduceCommand(before, command, contextFor(displayId)))
 
       if (command.type === 'photo_next') bus.emit('photo.next', { displayId })
       // The switch belongs to the Pi agent: the state is unchanged, and the MQTT bridge sends it on.
@@ -193,13 +213,24 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       // The monitor's input is the Pi agent's to switch: the state is unchanged, and the MQTT bridge sends it on.
       // A camera going up asks for it too, so the camera shows even when the monitor was on one of its own apps.
       // Nothing is sent for the screen coming on: on the CEC route the agent takes the input itself after every `on` (its `screen.cec.take_input`), so the app has nothing to add. A display with a `monitor` block has the Home Assistant route (PR C.1a) instead: the monitor plugin turns it on and off, and switches it to the wall, on `state.updated` and `wall.show`.
-      if (command.type === 'show_wall' || (command.type === 'set_camera' && command.camera !== null)) bus.emit('wall.show', { displayId })
+      if (command.type === 'show_wall' || (command.type === 'set_camera' && command.camera !== null) || command.type === 'show_shared') bus.emit('wall.show', { displayId })
+      // A share starting: a wall already on the photo frame moves on now, and the rotation restarts its timer so the first shared photo gets a whole interval. A share that lost the photo on show (it was deleted) does the same.
+      if (command.type === 'show_shared' || (command.type === 'shared_forget' && sharedPhotoChanged(before, states.get(displayId)!))) bus.emit('photo.next', { displayId })
       if (command.type === 'refresh') {
         refresh().catch((error: unknown) => {
           log.error(`[control] ${displayId}: refreshing the calendars failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       }
       return states.get(displayId)!
+    },
+    advanceShared(displayId) {
+      try {
+        assertKnown(displayId)
+        if (settle(displayId).shared === null) return
+        commit(displayId, reduceCommand(states.get(displayId)!, { type: 'shared_advance' }, contextFor(displayId)))
+      } catch (error) {
+        log.error(`[control] ${displayId}: could not move the shared photos on: ${error instanceof Error ? error.message : String(error)}`)
+      }
     },
     updateDisplay(displayId, update) {
       assertKnown(displayId)
@@ -231,6 +262,11 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       timers.clear()
     },
   }
+}
+
+/** Whether the display's share continues but shows a different photo than before. */
+function sharedPhotoChanged(before: DisplayState, after: DisplayState): boolean {
+  return after.shared !== null && before.shared?.photos[before.shared.index] !== after.shared.photos[after.shared.index]
 }
 
 function isEqual(a: DisplayState, b: DisplayState): boolean {

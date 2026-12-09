@@ -47,6 +47,10 @@ import {
   SCHEDULE_STATE_TEMPLATE,
   schedulePayloads,
   scheduleTopic,
+  parseSharedPayload,
+  SHARED_SET_TOPIC,
+  SHARED_STATE_TOPIC,
+  sharedStatePayload,
   SPECIAL_DAY_ATTRIBUTES_TOPIC,
   SPECIAL_DAY_TOPIC,
   specialDayAttributesPayload,
@@ -155,12 +159,12 @@ describe('the contract file', () => {
 })
 
 describe('the topics', () => {
-  it('has the app\'s command topics, the layout topic and the schedule switch template, and only those, going to the app', () => {
-    expect(namesWhere(topic => topic.direction === 'to_app')).toEqual(sorted([...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TEMPLATE]))
+  it('has the app\'s command topics, the layout and shared topics and the schedule switch template, and only those, going to the app', () => {
+    expect(namesWhere(topic => topic.direction === 'to_app')).toEqual(sorted([...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, SCHEDULE_SET_TEMPLATE]))
   })
 
   it('has the app\'s state, layout, availability, last sync, monitor input and special day topics (and its attributes) going out of the app, and only those', () => {
-    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
+    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
 
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
@@ -184,8 +188,8 @@ describe('the topics', () => {
   })
 
   it('retains state, layout, availability, last sync and special day, and does not retain commands', () => {
-    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
-    for (const name of [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TEMPLATE]) expect(contract.topics[name]!.retained, name).toBe(false)
+    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
+    for (const name of [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, SCHEDULE_SET_TEMPLATE]) expect(contract.topics[name]!.retained, name).toBe(false)
   })
 })
 
@@ -286,6 +290,34 @@ describe('the layout topics', () => {
     expect(contractAccepts('view/set', 'custom')).toBe(true)
     expect(contractAccepts('view/state', 'custom')).toBe(true)
     expect(parseCommandPayload('view/set', 'custom')).toMatchObject({ ok: true, command: { type: 'set_view', view: 'custom' } })
+  })
+})
+
+describe('the shared photo topics', () => {
+  const ID = 'a'.repeat(64)
+
+  it('takes OFF, a bare array of ids or an object on the set topic: the contract and the app accept every example', () => {
+    for (const payload of contract.topics[SHARED_SET_TOPIC]!.examples) {
+      expect(contractAccepts(SHARED_SET_TOPIC, payload), `example ${JSON.stringify(payload)}`).toBe(true)
+      expect(parseSharedPayload(payload), `example ${JSON.stringify(payload)}`).toMatchObject({ ok: true })
+    }
+  })
+
+  it('has no invalid example the app takes', () => {
+    for (const payload of contract.topics[SHARED_SET_TOPIC]!.invalid_examples) expect(parseSharedPayload(payload), `invalid example ${JSON.stringify(payload)}`).toMatchObject({ ok: false })
+  })
+
+  it('turns OFF into end_shared and an object into show_shared', () => {
+    expect(parseSharedPayload('OFF')).toMatchObject({ command: { type: 'end_shared' } })
+    expect(parseSharedPayload(JSON.stringify({ photos: [ID], minutes: 15 }))).toMatchObject({ command: { type: 'show_shared', minutes: 15 } })
+  })
+
+  it('publishes ON or OFF, each passing the state topic\'s schema', () => {
+    const share = { photos: [ID], index: 0, until: null, restore_view: null, restore_screen: false }
+
+    expect(sharedStatePayload({ shared: share })).toBe('ON')
+    expect(sharedStatePayload({ shared: null })).toBe('OFF')
+    for (const payload of ['ON', 'OFF']) expect(contractAccepts(SHARED_STATE_TOPIC, payload), payload).toBe(true)
   })
 })
 

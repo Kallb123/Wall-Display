@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Cloud, FolderOpen, Images, RefreshCw, WifiOff } from 'lucide-vue-next'
+import { Cloud, FolderOpen, Images, RefreshCw, Share2, WifiOff } from 'lucide-vue-next'
 import type { PhotoSource } from '../../../shared/display'
 import type { PhotosSettingsStatus } from '../../../shared/settings'
 import PhotoPoolsSection from '~/components/photos/PhotoPoolsSection.vue'
@@ -24,7 +24,9 @@ import {
 // again every 15 seconds while the tab is open. "Refresh now" lists every
 // source again. Under the cache, "Your pools" is where a person mixes sources
 // into pools of their own (PhotoPoolsSection), which a layout's photo pane can
-// show; those are the writes on this tab.
+// show; those are the writes on this tab. After the sources, "Shared" lists the
+// photos sent to the wall from a phone (SettingsSharedPhotos), with a delete
+// button each.
 
 useHead({ title: 'Photos · Settings' })
 
@@ -54,7 +56,7 @@ async function refreshNow() {
   }
 }
 
-const SOURCE_ICONS: Record<PhotoSource, typeof Cloud> = { immich: Cloud, google: Cloud, local: FolderOpen, unsplash: Cloud }
+const SOURCE_ICONS: Record<PhotoSource, typeof Cloud> = { immich: Cloud, google: Cloud, local: FolderOpen, unsplash: Cloud, shared: Share2 }
 
 const configured = computed(() => photos.value?.configured ? photos.value : null)
 const percent = computed(() => configured.value ? cachePercent(configured.value.cache_bytes, configured.value.cache_max_bytes) : 0)
@@ -261,6 +263,9 @@ function lastListingTitle(success: string | null): string | undefined {
         </SettingsNotice>
       </SettingsCard>
     </template>
+
+    <!-- Shown whenever sharing is on, also with no photos block, and not at all when it is off. -->
+    <SettingsSharedPhotos />
 
     <SettingsPinDialog
       v-if="pin.pinNeeded.value"

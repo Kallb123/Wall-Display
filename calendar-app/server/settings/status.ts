@@ -8,7 +8,7 @@ import { syncStatus } from '../db/schema'
 import type { MqttBridgeStatus } from '../mqtt/client'
 import { brokerName } from '../mqtt/client'
 import type { MonitorStatus } from '../monitor/service'
-import { photoFeedsOf } from '../photos/feeds'
+import { photoFeedChoices, photoFeedsOf } from '../photos/feeds'
 import type { PhotoService } from '../photos/service'
 import { recentFallbacks } from '../sources/fallbacks'
 import type { HaStatus } from '../sources/homeassistant/status'
@@ -145,6 +145,8 @@ export interface PhotosStatusArgs {
   status: ReturnType<PhotoService['status']> | undefined
   /** The photo pools people have made, which a layout can pick as a feed. Default: none. */
   pools?: readonly Pick<PhotoPool, 'id' | 'name'>[]
+  /** The `share` config: while sharing is on, the Shared feed is one a layout or a rule can choose. Default: not counted. */
+  share?: { enabled: boolean } | undefined
 }
 
 /** `host:port` of an address, and nothing else: no scheme, path, query or credentials. Null for something that isn't an address. */
@@ -187,7 +189,7 @@ function mediaItemOf({ id, kind, name, feed, feed_name }: PhotoMediaItem): Photo
  * of their own (no source, `pool: true`), so a layout can pick them. A feed
  * with no status yet (the service starts after the config is read) shows zeros.
  */
-export function photosStatus({ config, status, pools = [] }: PhotosStatusArgs): PhotosSettingsStatus {
+export function photosStatus({ config, status, pools = [], share }: PhotosStatusArgs): PhotosSettingsStatus {
   if (!config) return { configured: false }
 
   // Only the feeds the config sets up are listed: the providers run for a pool's own sources (`~…`) are shown with the pool.
@@ -211,7 +213,7 @@ export function photosStatus({ config, status, pools = [] }: PhotosStatusArgs): 
 
   return {
     configured: true,
-    feeds: [...feeds.map(({ id, name, source }) => ({ id, name, source })), ...pools.map(({ id, name }) => ({ id, name, source: null, pool: true as const }))],
+    feeds: [...photoFeedChoices(config, share), ...pools.map(({ id, name }) => ({ id, name, source: null, pool: true as const }))],
     interval_seconds: config.interval_seconds,
     // `landscape_only` is the older name of the same switch.
     match_orientation: config.match_orientation || config.landscape_only,

@@ -13,5 +13,5 @@ export default defineEventHandler(async (): Promise<PhotosSettingsStatus> => {
   if (!photos || !config) throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'Photos are not set up: add a photos block to the config' })
 
   await photos.refresh({ force: true })
-  return photosStatus({ config, status: photos.status(), pools: getPhotoPools()?.get() ?? [] })
+  return photosStatus({ config, status: photos.status(), pools: getPhotoPools()?.get() ?? [], share: useSettings().config().share })
 })

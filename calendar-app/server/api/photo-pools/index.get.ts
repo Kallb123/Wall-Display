@@ -1,5 +1,5 @@
 import { poolSourceProviderId } from '../../photos/poolIds'
-import { photoFeedsOf } from '../../photos/feeds'
+import { photoFeedChoices } from '../../photos/feeds'
 import { sourceProblems } from '../../photoPools/checks'
 import type { PhotoPoolSourceStatus, PhotoPoolsResponse } from '../../../shared/photoPools'
 import type { PhotoFeedChoice } from '../../../shared/settings'
@@ -14,10 +14,10 @@ export default defineEventHandler((): PhotoPoolsResponse => {
   const providers = usePhotos()?.status().providers ?? []
   const layouts = useLayouts().get()
 
-  const feeds: PhotoFeedChoice[] = photos ? photoFeedsOf(photos).map(feed => ({ id: feed.id, name: feed.name, source: feed.source })) : []
+  const feeds: PhotoFeedChoice[] = photos ? photoFeedChoices(photos, useSettings().config().share) : []
 
   const pools = usePhotoPools().get().map((pool) => {
-    const problems = sourceProblems(pool.sources, photos)
+    const problems = sourceProblems(pool.sources, photos, useSettings().config().share)
     const status = pool.sources.map((source, index): PhotoPoolSourceStatus => {
       const provider = providers.find(candidate => candidate.id === poolSourceProviderId(source))
       return {

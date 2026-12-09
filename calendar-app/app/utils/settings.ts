@@ -2,6 +2,7 @@ import type { CameraKind, Command, PhotoSource, ScreenState, View } from '../../
 import type { CalendarStatus, PhotoTranscodingStatus, ConnectionsStatus, DisplayMonitorStatus, DisplayStatus, FallbackEvent, ImmichMode, MqttLinkState, PhotoProviderSettings, SetupButtonAction, SetupTriggerWhen, SetupWeekday } from '../../shared/settings'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import type { MediaCounts } from '../../shared/photos'
+import type { SharedPhotosStatus } from '../../shared/sharing'
 import { addDays, todayIn } from '../../shared/dates'
 import { monthLabel } from './remote'
 
@@ -415,6 +416,12 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'toggle_photo': return 'Turn the photo frame on or off'
     case 'refresh': return 'Reload the wall'
     case 'show_wall': return 'Show the wall (switch the monitor back to the Pi)'
+    case 'show_shared': {
+      const count = command.photos.length
+      const hold = command.minutes === undefined ? '' : command.minutes === null ? ' until someone changes the wall' : ` for ${lengthLabel(command.minutes * 60)}`
+      return `Show ${count === 1 ? 'a shared photo' : `${count} shared photos`}${hold}`
+    }
+    case 'end_shared': return 'End the shared photos'
     case 'preview_special_day': return `Preview the special ${command.id !== undefined ? `day ${command.id}` : `scene ${command.scene}`} for ${lengthLabel(command.seconds)}`
   }
 }
@@ -430,4 +437,11 @@ export function monitorSummary(monitor: DisplayMonitorStatus): string {
 export function monitorPowerWarning(display: Pick<DisplayStatus, 'monitor' | 'pi_screen_backend'>): string | null {
   if (display.pi_screen_backend !== 'cec' || !display.monitor?.power) return null
   return 'The Pi agent turns the monitor on and off over CEC, and so does Home Assistant: turn one off.'
+}
+
+/** The Shared list's one line on Settings → Photos: `12 photos, 48 MB of 2,000 MB · kept for 90 days · shared photos stay on the wall for 5 minutes`. A `keep_days` of 0 keeps them until they are deleted. */
+export function sharedSummary(status: Pick<SharedPhotosStatus, 'count' | 'bytes' | 'max_mb' | 'keep_days' | 'hold_minutes'>): string {
+  const kept = status.keep_days === 0 ? 'kept until deleted' : `kept for ${status.keep_days} ${status.keep_days === 1 ? 'day' : 'days'}`
+  const hold = lengthLabel(status.hold_minutes * 60)
+  return `${photoCount(status.count)}, ${bytesLabel(status.bytes)} of ${status.max_mb.toLocaleString('en-GB')} MB · ${kept} · shared photos stay on the wall for ${hold}`
 }

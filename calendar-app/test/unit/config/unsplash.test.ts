@@ -190,7 +190,7 @@ describe('a schedule rule\'s photo_feed', () => {
   it('is an error to name one that is not set up, and says which are', async () => {
     const message = (await loadError({ config: withRule('immich', block) })).message
 
-    expect(message).toContain('displays[0].schedules[0].rules[0].photo_feed: unknown photo feed "immich" (must be one of unsplash, mountains)')
+    expect(message).toContain('displays[0].schedules[0].rules[0].photo_feed: unknown photo feed "immich" (must be one of unsplash, shared, mountains)')
   })
 
   it('is an error to name one without a photos block', async () => {

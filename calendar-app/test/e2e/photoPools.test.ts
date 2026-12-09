@@ -44,7 +44,7 @@ describe('photo pools', async () => {
   }
 
   it('lists nothing at first, and says what the config offers', async () => {
-    expect(await list()).toEqual({ configured: true, unsplash_available: false, immich_available: false, immich_media: null, feeds: [{ id: 'local', name: expect.any(String), source: 'local' }], pools: [] })
+    expect(await list()).toEqual({ configured: true, unsplash_available: false, immich_available: false, immich_media: null, feeds: [{ id: 'local', name: expect.any(String), source: 'local' }, { id: 'shared', name: 'Shared', source: 'shared' }], pools: [] })
   })
 
   it('answers 401 to a write without the PIN', async () => {

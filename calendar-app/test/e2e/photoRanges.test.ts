@@ -22,12 +22,12 @@ describe.skipIf(!hasFfmpeg)('serving a video with Range', async () => {
 
   const configFile = join(dir, 'config.yaml')
   const devConfig = readFileSync(join(appDir, 'config.dev.yaml'), 'utf8')
-  // The dev config without its `photos` block (the last in the file), so no photo service runs: it would delete
-  // a file in the photo folder that no row refers to, as it does after each listing.
+  // The dev config without its `photos` block (the last in the file) and with sharing off, so no photo service runs: it would delete
+  // a file in the photo folder that no row refers to, as it does after each listing. (With sharing on, the service runs for the Shared feed alone.)
   const withoutPhotos = devConfig.slice(0, devConfig.search(/^photos:/m))
   expect(withoutPhotos.length).toBeGreaterThan(0)
   expect(withoutPhotos).not.toMatch(/^photos:/m)
-  writeFileSync(configFile, withoutPhotos.replaceAll('file:./', `file:${appDir}/`))
+  writeFileSync(configFile, `${withoutPhotos.replaceAll('file:./', `file:${appDir}/`)}\nshare:\n  enabled: false\n`)
   const photoDir = join(dir, 'data', 'photos')
 
   // A real clip, a second long, so the file is some KB and the ranges mean something.

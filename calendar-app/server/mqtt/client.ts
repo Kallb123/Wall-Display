@@ -7,11 +7,12 @@ import type { PresenceDetail, PresenceStatus } from '../../shared/presence'
 import { DEFAULT_BUTTON } from '../config/schema'
 import type { ButtonConfig, MqttConfig } from '../config/schema'
 import { buttonCommand } from '../control/button'
+import { UnknownSharedPhotoError } from '../control/service'
 import type { DisplayControl } from '../control/service'
 import type { EventBus } from '../events/bus'
 import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
 import type { ScreenBackend } from './topics'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScreenInputPayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, screenInputPayloadReason, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScreenInputPayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -158,7 +159,7 @@ interface Link {
   client: MqttLink | undefined
   state: MqttBridgeStatus['state']
   lastError: string | null
-  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `pi/screen/set`, `pi/screen/route`, `monitor_input/state` and each `schedule/<id>/state`). Emptied on every connect, so a connect publishes everything. */
+  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `shared/state`, `pi/screen/set`, `pi/screen/route`, `monitor_input/state` and each `schedule/<id>/state`). Emptied on every connect, so a connect publishes everything. */
   published: Map<string, string>
   /** Connections that failed or dropped since the last one that lasted `STABLE_MS`. */
   failures: number
@@ -291,6 +292,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       [PI_SCREEN_ROUTE_TOPIC, piScreenRoutePayload(link.monitor)],
       [LAYOUT_STATE_TOPIC, layoutStatePayload(state, layoutsNow(link))],
       [MONITOR_INPUT_TOPIC, monitorInputPayload(state)],
+      [SHARED_STATE_TOPIC, sharedStatePayload(state)],
       ...lastSyncEntry(link),
       ...specialDayEntry(link),
     ]
@@ -314,7 +316,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
     publish(link, AVAILABILITY_TOPIC, ONLINE)
     if (config.discovery) publishDiscovery(link)
-    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => topicFor(link.displayId, suffix))
+    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => topicFor(link.displayId, suffix))
     // One wildcard rather than a topic per schedule: a switch published for an id the display doesn't have (a typo, or a
     // schedule since removed from the config) then gets a warning, where a topic per schedule would drop it silently.
     // Without schedules there is nothing to switch, so nothing is subscribed.
@@ -488,6 +490,28 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
   }
 
+  /** Shared photos put on the wall from an automation: `OFF`, or the ids to show. Retained messages are ignored like every other set topic's. One that is not a payload the contract allows is warned about and ignored, and so is one naming a photo that is not stored (the photo may have been deleted since the automation was written). */
+  function onShared(link: Link, topic: string, payload: string, retained: boolean): void {
+    if (retained) {
+      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
+      return
+    }
+    const parsed = parseSharedPayload(payload)
+    if (!parsed.ok) {
+      log.warn(`[mqtt] ${link.displayId}: ignored a message: ${parsed.reason}`)
+      return
+    }
+    try {
+      control.applyCommand(link.displayId, parsed.command)
+    } catch (error) {
+      if (error instanceof UnknownSharedPhotoError) {
+        log.warn(`[mqtt] ${link.displayId}: ignored a message: ${SHARED_SET_TOPIC}: ${error.message}`)
+        return
+      }
+      log.error(`[mqtt] ${link.displayId}: could not apply the command from ${SHARED_SET_TOPIC}: ${describe(error)}`)
+    }
+  }
+
   /** A schedule's switch from Home Assistant. Retained messages are ignored like every other set topic's, and an id the display doesn't have is warned about and ignored. */
   function onSchedule(link: Link, topic: string, scheduleId: string, payload: string, retained: boolean): void {
     if (retained) {
@@ -549,6 +573,10 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
     if (topic === topicFor(link.displayId, LAYOUT_SET_TOPIC)) {
       onLayout(link, topic, payload.toString('utf8'), retained)
+      return
+    }
+    if (topic === topicFor(link.displayId, SHARED_SET_TOPIC)) {
+      onShared(link, topic, payload.toString('utf8'), retained)
       return
     }
     const parsedSchedule = parseScheduleTopic(topic)

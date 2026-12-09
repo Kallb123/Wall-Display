@@ -75,9 +75,9 @@ function feedFor(source: PhotoPoolSource, photos: Pick<PhotosConfig, 'immich' | 
  * group's members; the rest of the pool still shows. A pool left with no member
  * still has its group, which the service skips like an unknown feed.
  */
-export function poolFeedsOf(pools: readonly Pick<PhotoPool, 'id' | 'name' | 'sources'>[], photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>): PoolFeeds {
+export function poolFeedsOf(pools: readonly Pick<PhotoPool, 'id' | 'name' | 'sources'>[], photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>, share?: { enabled: boolean }): PoolFeeds {
   const feeds = new Map<string, PoolFeed>()
-  const configured = new Set(photoFeedIdsOf(photos))
+  const configured = new Set(photoFeedIdsOf(photos, share))
   const groups = pools.map((pool): PhotoGroup => {
     const members: string[] = []
     for (const source of pool.sources) {

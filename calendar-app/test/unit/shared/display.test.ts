@@ -18,6 +18,7 @@ describe('the display state schema', () => {
       overlay: null,
       preview: null,
       camera: null,
+      shared: null,
       layout: null,
       monitor_input: null,
       monitor_app: null,

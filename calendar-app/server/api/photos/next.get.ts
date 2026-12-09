@@ -26,6 +26,13 @@ import { photoFeedPreferences } from '../../control/photoFeed'
 // page validates the answer strictly and one loaded before an upgrade would
 // reject a field it doesn't know. A video then arrives as its poster. A video that is handed out holds the
 // display's timer for its length, so the next photo doesn't cut it off.
+//
+// While the display has a share (`state.shared`, PR W.1) the answer is the share's photo
+// on show, `shared.photos[index]`, and the playlist doesn't move; the caption is its
+// `credit`. The photo rotation's tick moves the share's index on before the display asks.
+// If that photo has gone (deleted a moment ago) the answer falls through to the normal feed.
+// A shared photo is a still, so `?media=1` changes nothing for it. With no `photos`
+// block the photo service runs on the Shared feed alone, and an empty one answers `{ photo: null }`.
 export default defineEventHandler(async (event): Promise<PhotoResponse> => {
   const { display, orientation, width, height, media } = getQuery(event)
   if (typeof display !== 'string' || display === '') {
@@ -42,11 +49,22 @@ export default defineEventHandler(async (event): Promise<PhotoResponse> => {
   setResponseHeader(event, 'Cache-Control', 'no-store')
   const photos = usePhotos()
   if (!photos) return { photo: null }
+  const state = control.getState(display)
+  // With no `photos` block the interval is the default one, though an answer with no photo doesn't give it.
+  const configuredInterval = useSettings().config().photos?.interval_seconds
+  const interval_seconds = configuredInterval ?? 60
+  const shown = state.shared ? state.shared.photos[state.shared.index] : undefined
+  if (shown !== undefined) {
+    const sharedPhoto = await photos.showShared(display, `shared:${shown}`, rendition, box)
+    if (sharedPhoto) {
+      const { kind: _kind, video_url: _videoUrl, duration_ms: _duration, loop: _loop, ...stillOnly } = sharedPhoto
+      return { photo: media === '1' ? sharedPhoto : stillOnly, interval_seconds }
+    }
+  }
   // The feed to show: the schedule window's, then the layout's, then the display's own choice (control/photoFeed.ts). The service uses the first that is set up.
-  const handedOut = await photos.next(display, photoFeedPreferences(control.getState(display), useLayouts().summaries()), rendition, box)
-  const interval_seconds = useSettings().config().photos?.interval_seconds
+  const handedOut = await photos.next(display, photoFeedPreferences(state, useLayouts().summaries()), rendition, box)
   if (media !== '1') {
-    if (!handedOut) return { photo: null, interval_seconds }
+    if (!handedOut) return { photo: null, interval_seconds: configuredInterval }
     const { kind: _kind, video_url: _videoUrl, duration_ms: _duration, loop: _loop, ...stillOnly } = handedOut
     return { photo: stillOnly, interval_seconds }
   }

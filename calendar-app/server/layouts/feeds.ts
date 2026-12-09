@@ -12,11 +12,12 @@ import { photoFeedIdsOf } from '../photos/feeds'
  * has no provider yet) followed by the `id` of each of `photos.feeds`, in config
  * order, then the ids of the photo pools made on the Photos tab (`poolIds`),
  * which count only when there is a `photos` block, because nothing would show
- * them without one. Empty when there is no `photos` block. The same list the config's
+ * them without one. The Shared feed (`shared`) is in the list when `share` says sharing is on, even with no `photos` block. Empty when there is no `photos` block and no `share`. The same list the config's
  * check of a schedule rule's `photo_feed` uses, so the two can never disagree.
  */
-export function configuredFeedIds(photos: PhotosConfig | undefined, poolIds: readonly string[] = []): string[] {
-  return photos ? [...photoFeedIdsOf(photos), ...poolIds] : []
+export function configuredFeedIds(photos: PhotosConfig | undefined, poolIds: readonly string[] = [], share?: { enabled: boolean }): string[] {
+  const feeds = photoFeedIdsOf(photos, share)
+  return photos ? [...feeds, ...poolIds] : feeds
 }
 
 /**
@@ -24,9 +25,9 @@ export function configuredFeedIds(photos: PhotosConfig | undefined, poolIds: rea
  * set (null or left out), or a feed or pool that is set up. It lists the valid ids so
  * the person fixing a body by hand, or an editor with a stale list, can see them.
  */
-export function photoFeedRefusal(feed: string | null | undefined, photos: PhotosConfig | undefined, poolIds: readonly string[] = []): string | null {
+export function photoFeedRefusal(feed: string | null | undefined, photos: PhotosConfig | undefined, poolIds: readonly string[] = [], share?: { enabled: boolean }): string | null {
   if (feed === null || feed === undefined) return null
-  const ids = configuredFeedIds(photos, poolIds)
+  const ids = configuredFeedIds(photos, poolIds, share)
   if (ids.includes(feed)) return null
   return `photo_feed "${feed}" is not a photo feed that is set up (${ids.length > 0 ? `use ${ids.join(', ')}` : 'there is no photos block in the config'}), or leave it out for the display's own choice`
 }

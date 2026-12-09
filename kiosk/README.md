@@ -143,7 +143,8 @@ Delete that file and restart `getty@tty1` again to bring the kiosk back.
 | `/etc/wallcal-kiosk/chromium-flags.local.conf` | Your extra flags. Never touched. |
 | `/etc/wallcal-kiosk/disabled` | If it exists, `tty1` gives a normal shell. Never touched. |
 | `/usr/local/bin/wallcal-kiosk` | The Chromium launcher and restart loop. |
-| `/usr/local/bin/wallcal-kiosk-session` | Starts the compositor. |
+| `/usr/local/bin/wallcal-kiosk-session` | Starts the compositor with the blank cursor theme. |
+| `/usr/share/icons/wallcal-blank/` | A cursor theme in which every cursor is invisible, so no pointer shows on the panel. Rewritten each run. |
 | `/etc/chromium/policies/managed/wallcal-kiosk.json` and `/etc/chromium-browser/policies/managed/wallcal-kiosk.json` | Chromium policy that switches off translate, sign-in, password and similar prompts. Both paths, because Debian's `chromium` and Raspberry Pi OS's `chromium-browser` read different ones. |
 | `/etc/systemd/system/getty@tty1.service.d/wallcal-autologin.conf` | Console auto-login. |
 | `~/.profile`, or `~/.bash_profile` if it exists | A block between `# >>> wallcal-kiosk >>>` and `# <<< wallcal-kiosk <<<` that starts the kiosk on `tty1`. The rest of the file is left alone. |
@@ -176,7 +177,7 @@ With no `wallcal-agent` user and the uid turned off there is nothing to do, and 
 
 **Wrong resolution.** Check `--mode`. Try `--mode auto` to use the monitor's preferred mode, or ask for a mode your monitor supports. The launcher sets the mode once, when it starts, and carries on if the monitor refuses it (the log says so).
 
-**A mouse cursor shows.** The display page hides the cursor. If you see one, it is the compositor's, and only while a mouse is plugged in.
+**A mouse cursor shows.** It shouldn't. `labwc` and `cage` draw a pointer even with no mouse plugged in (it appears near the top-left corner after boot), so `setup.sh` installs a cursor theme in which every cursor is invisible, `/usr/share/icons/wallcal-blank`, and `wallcal-kiosk-session` selects it with `XCURSOR_THEME`. A mouse plugged in for testing shows no pointer either. If you still see one, re-run `setup.sh` (a Pi set up before the theme existed doesn't have it) and restart the kiosk with `sudo systemctl restart getty@tty1`. To get the pointer back for a while, delete that folder and restart the kiosk: the compositor falls back to its default cursors. The next `setup.sh` run puts the folder back.
 
 **Why `labwc`?** It is what Raspberry Pi OS itself uses, and `wlr-randr` works with it, which the launcher uses to set the mode and which the Pi agent can use to turn the panel off (see Screen power). `cage` is a fallback. It may not let `wlr-randr` change the mode, in which case the monitor's preferred mode is used.
 

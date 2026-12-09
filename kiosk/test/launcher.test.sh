@@ -249,7 +249,9 @@ fi
 compbin=$tmp/compbin
 mkdir -p "$compbin"
 for c in cage labwc; do
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >"%s/%s.args"\n' "$tmp" "$c" >"$compbin/$c"
+  # shellcheck disable=SC2016 # $@ and $XCURSOR_THEME are for the fake to expand
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >"%s/%s.args"\nprintf "%%s\\n" "${XCURSOR_THEME-unset}" >"%s/%s.cursor"\n' \
+    "$tmp" "$c" "$tmp" "$c" >"$compbin/$c"
   chmod 755 "$compbin/$c"
 done
 fake_launcher=/fake/path/wallcal-kiosk
@@ -268,11 +270,13 @@ assert_eq "session: cage is run as 'cage -s -- <launcher>'" "-s
 --
 $fake_launcher" "$(<"$tmp/cage.args")"
 assert_true "session: writes session.log" test -s "$XDG_STATE_HOME/wallcal-kiosk/session.log"
+assert_eq "session: cage gets the blank cursor theme" wallcal-blank "$(<"$tmp/cage.cursor")"
 
 printf 'WALLCAL_COMPOSITOR=labwc\n' >"$tmp/labwc.conf"
 run session_run "$tmp/labwc.conf"
 assert_eq "session: labwc is run as 'labwc -s <launcher>'" "-s
 $fake_launcher" "$(<"$tmp/labwc.args")"
+assert_eq "session: labwc gets the blank cursor theme" wallcal-blank "$(<"$tmp/labwc.cursor")"
 assert_true "session: previous log kept as session.log.1" test -f "$XDG_STATE_HOME/wallcal-kiosk/session.log.1"
 
 rm -f "$tmp/labwc.args"

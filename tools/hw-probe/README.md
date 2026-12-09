@@ -103,7 +103,7 @@ If DDC/CI brightness works, so does the backlog's DDC/CI backlight item.
 ./hw-probe render
 ```
 
-It serves a static benchmark page from this folder on `127.0.0.1` and opens it in Chromium with exactly the kiosk's flags. The flags come from `--flags`, else the installed `/etc/wallcal-kiosk/chromium-flags.conf` (plus your `.local.conf`), else the repo's `kiosk/chromium-flags.conf`. It also uses a throwaway profile. The page has a 2560×1440 stage, scaled to fit the screen like the display page. It:
+It serves a static benchmark page from this folder on `127.0.0.1` and opens it in Chromium with exactly the kiosk's flags. The flags come from `--flags`, else the installed `/etc/wallcal-kiosk/chromium-flags.conf` (plus your `.local.conf`), else the repo's `kiosk/chromium-flags.conf`. It also uses a throwaway profile. The page has a 2560×1440 stage, or 1440×2560 when the window is portrait (a kiosk with `--rotate 90` or `270`), scaled to fit the screen like the display page. It:
 
 1. Loads the bundled Caprasimo and Figtree fonts and checks that each one loaded.
 2. Draws an OKLCH colour and a `color-mix(in oklch, …)` onto a canvas and checks the pixels. An sRGB mix would give a different grey, so this proves the mix happens in OKLCH.
@@ -112,7 +112,7 @@ It serves a static benchmark page from this folder on `127.0.0.1` and opens it i
 5. Shows a dense October 2026 month in the Soft style for `--month-seconds`: side panel, ticking clock, 35 tiles of bars and timed rows, colour mixes, soft shadows and a veil.
 6. Runs the photo frame for `--seconds`, as the app's photo view does: the next photo is decoded off screen, then faded in over the old one, with the slow drift on.
 
-Throughout, it counts the frame time of every `requestAnimationFrame` and works out how many frames were dropped. While it runs, `hw-probe` samples the memory (PSS) of every Chromium process it started. The whole run takes about a minute and a half with the defaults.
+Throughout, it counts the frame time of every `requestAnimationFrame` and works out how many frames were dropped. While it runs, `hw-probe` samples the memory (PSS) of every Chromium process it started. It finds them by their throwaway profile, so the kiosk's own Chromium is never counted. If it finds none, the report says their memory was not measured. The whole run takes about a minute and a half with the defaults.
 
 For a clean baseline, nothing else should be drawing. On a kiosk Pi, switch the kiosk off and log in on the Pi's own keyboard:
 
@@ -123,11 +123,11 @@ sudo systemctl restart getty@tty1
 cd wall-display/tools/hw-probe && ./hw-probe render
 ```
 
-With no compositor running, `render` starts its own: `cage` if it is installed, otherwise `labwc`. A compositor can only start from the Pi's console, not over SSH. Afterwards, bring the kiosk back with `sudo rm /etc/wallcal-kiosk/disabled && sudo systemctl restart getty@tty1`.
+With no compositor running, `render` starts its own: `cage` if it is installed, otherwise `labwc`. A compositor can only start from the Pi's console, not over SSH. Before Chromium starts, it sets the screen to the kiosk's mode and rotation, read from `/etc/wallcal-kiosk/kiosk.conf` (`WALLCAL_MODE` and `WALLCAL_ROTATE`), with `wlr-randr` as the kiosk's launcher does, so the numbers are for the screen the kiosk really draws. `--mode` and `--rotate` choose another. Without `kiosk.conf` or the options, the monitor keeps its own mode, which on a 4K monitor is 3840×2160: more than twice the pixels of the kiosk's default. The report's `Screen mode` line says what it asked for, and `Screen` what the page got. Afterwards, bring the kiosk back with `sudo rm /etc/wallcal-kiosk/disabled && sudo systemctl restart getty@tty1`.
 
 You can also run it over SSH as the kiosk user while the kiosk is up: it then opens in the kiosk's compositor. The kiosk's own Chromium keeps running alongside it, though, and the report says so (`Other Chromium`), so treat those numbers as worse than a clean run.
 
-Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the probe leaves alone), and run each one a few times: the first run after a boot is often slower.
+In the kiosk's own compositor the screen is already as the kiosk set it, and `--mode` and `--rotate` are not used. Use the same mode on both Pis, and run each one a few times: the first run after a boot is often slower.
 
 | Option | Meaning |
 |---|---|
@@ -141,6 +141,8 @@ Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the prob
 | `--browser PATH` | The Chromium to run. Default: `chromium`, then `chromium-browser`. |
 | `--flags FILE` | The Chromium flags file. Default: the kiosk's, as above. |
 | `--compositor auto\|existing\|cage\|labwc` | `existing` uses a running compositor only. `cage` and `labwc` always start that one. `auto` (the default) uses a running one if there is one, otherwise starts one. |
+| `--mode WxH[@R]\|auto` | The HDMI mode for a compositor the probe starts, such as `2560x1440`. Default: the kiosk's `WALLCAL_MODE`, else `auto` (the monitor's own). |
+| `--rotate 0\|90\|180\|270` | The rotation for a compositor the probe starts. Default: the kiosk's `WALLCAL_ROTATE`, else 0. |
 | `--wayland-display PATH` | The running compositor's socket. Default: as for `screen`. |
 | `--extra-flags=STRING` | Extra Chromium flags, as one quoted string, added after the kiosk's. Write it with `=`, as in `--extra-flags='--use-gl=egl'`, because a value that starts with `--` would otherwise be read as an option. Handy for trying a flag before you put it in the kiosk's flags. See [Video playback](#video-playback---video). Works without `--video` too. |
 | `--no-launch` | Don't start Chromium: print the page's URL and wait for any browser to run it. Handy for trying the page on a laptop. |
@@ -186,10 +188,11 @@ By default it makes clips at 720p, 1080p, 1440p and 2160p, in H.264, and adds HE
 
 #### Reading the results
 
-- **One check per clip**, named like `H.264 1080p`. It passes if the clip keeps up: both the alone and the crossfade play with at most 1% of frames dropped by the decoder, at most 3% of the frames that should have shown missed, no stalls, and at most 2% of refreshes dropped during the page's own fades. The detail gives the numbers, the system and Chromium CPU, and "hardware decoding" if Chromium says it is using it. A H.264 clip that can't play fails. An HEVC clip that can't play is skipped ("this Chromium can't play HEVC"), since the app only needs H.264.
+- **One check per clip**, named like `H.264 1080p`. It passes if the decoder keeps up: played alone, the clip has at most 1% of its frames dropped, at most 3% of the frames that should have shown missed, and no stalls; and it plays through its crossfade to the end without stalling. Frames dropped while the clip fades in and out over a photo are not held against the decoder, since the same fade between two photos drops frames with no video at all; the detail then says "keeps up, but the fades to and from it are not smooth".
+- **Fades over video**: the refreshes dropped during the fades to and from the clips that keep up. It passes with at most 2% for every clip, as the render probe's crossfade check does. The detail gives the numbers, the system and Chromium CPU, and "hardware decoding" if Chromium says it is using it. A H.264 clip that can't play fails. An HEVC clip that can't play is skipped ("this Chromium can't play HEVC"), since the app only needs H.264.
 - **Video playback** table, one row for each clip and phase: the bitrate (Mbps), the video's frames and how many the decoder dropped, "Missed %" (frames that should have shown and didn't), the page's dropped % (for a crossfade, during the fades), the worst frame time, how long the first frame took to start, the system's CPU %, Chromium's CPU % (of one core, so it can pass 100) and its peak memory. A "-" means it couldn't be measured. A clip that failed to load gets one row with the error.
 - **Ambient motion on video**: the drift run judged like the alone run. It is skipped if there was none.
-- **Suggested max_height**: the tallest H.264 clip that kept up, and the `photos.video.max_height` to use. It is capped at the screen's height in device pixels (the viewport height times its pixel ratio), because a taller clip would only be scaled down. If taller clips also kept up, a note says so. If no H.264 clip kept up, the check fails. A note gives the YAML to use once the app reads it:
+- **Suggested max_height**: the tallest H.264 clip that kept up, and the `photos.video.max_height` to use. It is capped at the screen's short side in device pixels (its height in landscape, its width in portrait, times its pixel ratio), because `max_height` is a clip's short side and a taller clip would only be scaled down. If taller clips also kept up, a note says so. If no H.264 clip kept up, the check fails. A note gives the YAML to use once the app reads it:
 
   ```yaml
   photos:

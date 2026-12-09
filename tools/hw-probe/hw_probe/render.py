@@ -51,6 +51,7 @@ STOP_GRACE_SECONDS = 10
 MAX_POST_BYTES = 8 * 1024 * 1024
 
 INSTALLED_FLAGS = ("/etc/wallcal-kiosk/chromium-flags.conf", "/etc/wallcal-kiosk/chromium-flags.local.conf")
+KIOSK_CONF = "/etc/wallcal-kiosk/kiosk.conf"
 PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 CHROMIUM_NAMES = ("chromium", "chromium-browse", "chrome")
 PROC_ROOT = "/proc"
@@ -72,6 +73,9 @@ CONTENT_TYPES = {
 FRAME_LABELS = {"month": "month grid", "photo": "photo (between fades)", "crossfade": "crossfade"}
 
 COMPOSITOR_MODES = ("auto", "existing", "cage", "labwc")
+# The kiosk's own patterns (kiosk/setup.sh): WIDTHxHEIGHT or WIDTHxHEIGHT@RATE, or auto; and the rotations.
+OUTPUT_MODE_RE = re.compile(r"[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?")
+ROTATIONS = ("0", "90", "180", "270")
 
 VIDEO_CHUNK_BYTES = 256 * 1024
 FEATURE_FLAGS = ("--enable-features=", "--disable-features=")
@@ -105,6 +109,17 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="where to show the page: the running compositor, or start cage or labwc (default auto)",
     )
     parser.add_argument("--wayland-display", metavar="PATH", help="Wayland socket of the running compositor")
+    parser.add_argument(
+        "--mode",
+        type=output_mode_arg,
+        metavar="WxH[@R]|auto",
+        help="HDMI mode for a compositor the probe starts (default: the kiosk's, from kiosk.conf, else auto)",
+    )
+    parser.add_argument(
+        "--rotate",
+        choices=ROTATIONS,
+        help="rotation for a compositor the probe starts (default: the kiosk's, from kiosk.conf, else 0)",
+    )
     parser.add_argument(
         "--no-launch",
         action="store_true",
@@ -499,12 +514,91 @@ def build_command(browser: str, flags: list[str], profile: str, url: str) -> lis
 
 
 @dataclass(frozen=True)
+class OutputSetting:
+    """The HDMI mode and rotation to give the screen before Chromium starts, as the kiosk's launcher does."""
+
+    mode: str = "auto"
+    rotate: str = "0"
+    source: str = "default"  # where they came from: "the options", the kiosk.conf path, both, or "default"
+
+    @property
+    def changes(self) -> bool:
+        return self.mode != "auto" or self.rotate != "0"
+
+    def describe(self) -> str:
+        parts = [] if self.mode == "auto" else [self.mode]
+        if self.rotate != "0":
+            parts.append(f"rotated {self.rotate}")
+        return " ".join(parts) or "the monitor's own mode"
+
+    def wlr_randr_args(self) -> list[str]:
+        args = [] if self.mode == "auto" else ["--mode", self.mode]
+        # 0 is wlr-randr's "normal", which the output already has.
+        return args + (["--transform", self.rotate] if self.rotate != "0" else [])
+
+
+def output_mode_arg(value: str) -> str:
+    if value != "auto" and not OUTPUT_MODE_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError("must be auto, WIDTHxHEIGHT or WIDTHxHEIGHT@RATE")
+    return value
+
+
+def read_kiosk_conf(path: str = KIOSK_CONF) -> dict[str, str]:
+    """The KEY=value lines of the kiosk's config (setup.sh writes them with printf %q), or {} if it can't be read."""
+    values: dict[str, str] = {}
+    for line in (_read(Path(path)) or "").splitlines():
+        match = re.fullmatch(r"\s*([A-Z_][A-Z0-9_]*)=(.*)", line)
+        if not match:
+            continue
+        try:
+            words = shlex.split(match.group(2))
+        except ValueError:
+            continue
+        values[match.group(1)] = words[0] if words else ""
+    return values
+
+
+def output_setting(mode: str | None, rotate: str | None, conf_path: str = KIOSK_CONF) -> OutputSetting:
+    """--mode and --rotate where given, else the kiosk's saved ones, else the monitor's own mode, unrotated."""
+    conf = read_kiosk_conf(conf_path)
+    saved_mode = conf.get("WALLCAL_MODE", "")
+    saved_rotate = conf.get("WALLCAL_ROTATE", "")
+    if saved_mode != "auto" and not OUTPUT_MODE_RE.fullmatch(saved_mode):
+        saved_mode = ""
+    if saved_rotate not in ROTATIONS:
+        saved_rotate = ""
+    sources = []
+    if mode is not None or rotate is not None:
+        sources.append("the options")
+    if (mode is None and saved_mode) or (rotate is None and saved_rotate):
+        sources.append(conf_path)
+    source = " and ".join(sources) or "default"
+    return OutputSetting(mode or saved_mode or "auto", rotate or saved_rotate or "0", source)
+
+
+# Run inside the new compositor before Chromium: set the first output's mode and rotation, as the kiosk's launcher
+# does (its output names are the unindented lines of wlr-randr's listing), then become the command in "$@".
+_SET_OUTPUT = (
+    'out=$(wlr-randr 2>/dev/null | sed -n "/^[^[:space:]]/{s/ .*//p;q}"); '
+    'if [ -z "$out" ]; then echo "hw-probe: wlr-randr listed no outputs" >&2; '
+    'elif ! wlr-randr --output "$out" {args}; then echo "hw-probe: could not set $out to {what}" >&2; fi; '
+    'exec "$@"'
+)
+
+
+@dataclass(frozen=True)
 class LaunchPlan:
     kind: str  # "existing", "cage" or "labwc"
     description: str
     env: dict[str, str] = field(default_factory=dict)
 
-    def argv(self, command: list[str]) -> list[str]:
+    def argv(self, command: list[str], output: OutputSetting | None = None) -> list[str]:
+        """The command line to start. `output` is applied only inside a compositor the probe starts itself."""
+        if self.kind != "existing" and output is not None and output.changes:
+            script = _SET_OUTPUT.replace("{args}", shlex.join(output.wlr_randr_args())).replace(
+                "{what}", output.describe()
+            )
+            command = ["sh", "-c", script, "sh", *command]
         if self.kind == "cage":
             return ["cage", "--", *command]
         if self.kind == "labwc":
@@ -621,8 +715,15 @@ def _process_kb(proc_root: str, pid: int) -> int | None:
     return None
 
 
-def chromium_processes(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> list[tuple[int, list[str]]]:
-    """(pid, command line) of Chromium's processes among `root_pid` and its descendants."""
+def chromium_processes(
+    root_pid: int, browser: str, proc_root: str = PROC_ROOT, marker: str | None = None
+) -> list[tuple[int, list[str]]]:
+    """(pid, command line) of Chromium's processes among `root_pid` and its descendants.
+
+    `marker` is an argument only our Chromium has (its throwaway `--user-data-dir=`). A process with it, and its
+    descendants, count too, wherever it sits: labwc starts its `-s` command with a double fork, so the Chromium it runs
+    is not a descendant of labwc.
+    """
     processes = list_processes(proc_root)
     children: dict[int, list[int]] = defaultdict(list)
     for pid, (ppid, _comm) in processes.items():
@@ -630,6 +731,8 @@ def chromium_processes(root_pid: int, browser: str, proc_root: str = PROC_ROOT) 
     wanted = os.path.basename(browser)
     found: list[tuple[int, list[str]]] = []
     queue = [root_pid]
+    if marker:
+        queue.extend(pid for pid in processes if marker in _cmdline(proc_root, pid))
     seen = set()
     while queue:
         pid = queue.pop()
@@ -645,10 +748,10 @@ def chromium_processes(root_pid: int, browser: str, proc_root: str = PROC_ROOT) 
     return found
 
 
-def sample_memory(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> MemorySample:
-    """Memory of Chromium's processes among `root_pid` and its descendants."""
+def sample_memory(root_pid: int, browser: str, proc_root: str = PROC_ROOT, marker: str | None = None) -> MemorySample:
+    """Memory of Chromium's processes (see `chromium_processes`)."""
     found: list[ProcessMemory] = []
-    for pid, argv in chromium_processes(root_pid, browser, proc_root):
+    for pid, argv in chromium_processes(root_pid, browser, proc_root, marker):
         kb = _process_kb(proc_root, pid)
         if kb is None:
             continue
@@ -667,12 +770,14 @@ def _process_ticks(proc_root: str, pid: int) -> int | None:
         return None
 
 
-def chromium_cpu_ticks(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> int:
-    """CPU ticks used so far by Chromium's processes (see `chromium_processes`)."""
-    total = 0
-    for pid, _argv in chromium_processes(root_pid, browser, proc_root):
-        total += _process_ticks(proc_root, pid) or 0
-    return total
+def chromium_cpu_ticks(
+    root_pid: int, browser: str, proc_root: str = PROC_ROOT, marker: str | None = None
+) -> int | None:
+    """CPU ticks used so far by Chromium's processes (see `chromium_processes`), or None when none was found."""
+    found = chromium_processes(root_pid, browser, proc_root, marker)
+    if not found:
+        return None
+    return sum(_process_ticks(proc_root, pid) or 0 for pid, _argv in found)
 
 
 def mem_available_kb(proc_root: str = PROC_ROOT) -> int | None:
@@ -708,7 +813,8 @@ class PhaseMeter:
     A start mark records the time, /proc/stat and Chromium's CPU ticks; the end mark turns the difference into a
     `PhaseUsage` keyed by (clip, phase). Every memory sample also goes to the overall tracker and to each phase
     that is open. Marks arrive on the server's thread, so the state is behind a lock. Without a Chromium pid
-    (--no-launch) only the system CPU is measured.
+    (--no-launch) only the system CPU is measured. `marker` finds Chromium outside that pid's tree
+    (see `chromium_processes`).
     """
 
     def __init__(
@@ -719,9 +825,11 @@ class PhaseMeter:
         monotonic: Callable[[], float] = time.monotonic,
         tracker: MemoryTracker | None = None,
         ticks_per_second: float | None = None,
+        marker: str | None = None,
     ) -> None:
         self.pid = pid
         self.browser = browser
+        self.marker = marker
         self.proc_root = proc_root
         self.tracker = tracker if tracker is not None else MemoryTracker()
         self.usage: dict[tuple[str, str], PhaseUsage] = {}
@@ -737,7 +845,7 @@ class PhaseMeter:
     def _sample(self) -> None:
         if self.pid is None:
             return
-        memory = sample_memory(self.pid, self.browser, self.proc_root)
+        memory = sample_memory(self.pid, self.browser, self.proc_root, self.marker)
         available = mem_available_kb(self.proc_root)
         self.tracker.add(memory, available)
         for phase in self._open.values():
@@ -749,7 +857,7 @@ class PhaseMeter:
     def _ticks(self) -> int | None:
         if self.pid is None:
             return None
-        return chromium_cpu_ticks(self.pid, self.browser, self.proc_root)
+        return chromium_cpu_ticks(self.pid, self.browser, self.proc_root, self.marker)
 
     def mark(self, clip: str, phase: str, event: str) -> None:
         """A start or end mark. An end with no start is ignored; a second start restarts the phase."""
@@ -841,7 +949,7 @@ def _check_screen(results: Mapping[str, Any], section: Section) -> None:
             "Screen",
             Status.INFO,
             f"{viewport.get('width')}×{viewport.get('height')} at DPR {viewport.get('devicePixelRatio')}, "  # noqa: RUF001
-            f"stage at {scale}%",
+            f"{'portrait ' if viewport.get('stage') == '1440x2560' else ''}stage at {scale}%",
         )
     interval = results.get("refreshIntervalMs")
     if interval:
@@ -934,6 +1042,9 @@ def _memory_parts(memory: MemoryTracker | None, section: Section) -> None:
     if memory is None or memory.peak is None:
         return
     peak = memory.peak
+    if not peak.processes:
+        section.add("Memory", Status.INFO, "Chromium's processes were not found, so their memory was not measured")
+        return
     section.add(
         "Memory", Status.INFO, f"peak {_mib(peak.total_kb)} MiB across {len(peak.processes)} Chromium processes"
     )
@@ -1017,6 +1128,14 @@ def stop_process_group(proc: subprocess.Popen[bytes], sleep: Callable[[float], N
             continue
 
 
+def stop_strays(marker: str, proc_root: str = PROC_ROOT) -> None:
+    """SIGTERM any process left with our marker: a Chromium that a compositor double-forked is not in our group."""
+    for pid in list_processes(proc_root):
+        if marker in _cmdline(proc_root, pid):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGTERM)
+
+
 def _tail(path: str, lines: int = 5) -> str:
     text = _read(Path(path)) or ""
     return " | ".join(line.strip() for line in text.splitlines()[-lines:] if line.strip())
@@ -1096,6 +1215,7 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
 
     command: list[str] | None = None
     plan: LaunchPlan | None = None
+    output: OutputSetting | None = None
     browser = ""
     if not args.no_launch:
         browser = args.browser or ctx.which("chromium") or ctx.which("chromium-browser") or ""
@@ -1131,6 +1251,26 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
                 section.add("Compositor", Status.FAIL, f"{args.compositor} is not installed")
             return section
         section.add("Compositor", Status.INFO, plan.description)
+        if plan.kind == "existing":
+            if args.mode is not None or args.rotate is not None:
+                section.add(
+                    "Screen mode",
+                    Status.INFO,
+                    "the running compositor's own: --mode and --rotate only apply to a compositor the probe starts",
+                )
+        else:
+            output = output_setting(args.mode, args.rotate)
+            if output.changes and not ctx.which("wlr-randr"):
+                section.add(
+                    "Screen mode",
+                    Status.FAIL,
+                    f"cannot set {output.describe()}: wlr-randr is not installed (sudo apt install wlr-randr)",
+                )
+                output = None
+            elif output.changes:
+                section.add("Screen mode", Status.INFO, f"{output.describe()}, from {output.source}")
+            else:
+                section.add("Screen mode", Status.INFO, "the monitor's own mode, unrotated (no kiosk.conf, no --mode)")
         if plan.kind != "existing" and not on_console_vt():
             ctx.say("Warning: a compositor normally has to be started from the Pi's own console (a text login).")
         if other_chromium_running():
@@ -1177,10 +1317,11 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
             profile = tempfile.mkdtemp(prefix="hw-probe-chromium-")
             log_fd, log_path = tempfile.mkstemp(prefix="hw-probe-chromium-", suffix=".log")
             command = build_command(browser, flags, profile, url)
+            meter.marker = f"--user-data-dir={profile}"
             ctx.say(f"Running Chromium on {url} (about {deadline - EXTRA_WAIT_SECONDS:g} s)")
             with os.fdopen(log_fd, "wb") as log:
                 proc = subprocess.Popen(
-                    plan.argv(command),
+                    plan.argv(command, output),
                     env={**os.environ, **plan.env},
                     stdin=subprocess.DEVNULL,
                     stdout=log,
@@ -1193,6 +1334,8 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
     finally:
         if proc is not None:
             stop_process_group(proc, ctx.sleep)
+        if meter.marker:
+            stop_strays(meter.marker)
         server.stop()
         if profile:
             shutil.rmtree(profile, ignore_errors=True)

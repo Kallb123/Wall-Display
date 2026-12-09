@@ -694,11 +694,43 @@ def test_problems_in_the_alone_phase_fail_the_clip(bad: dict, word: str):
     assert word in got.detail
 
 
-def test_fade_drops_in_the_crossfade_fail_the_clip():
-    result = clip_result(H264_1080, phase("alone"), phase("crossfade", fade_frames=100, fade_dropped=10))
+def test_fade_drops_are_judged_apart_from_the_decoder():
+    # As measured on a Pi 5 at 4K: the clip plays alone cleanly, and the drops come with the fades over it.
+    result = clip_result(
+        H264_1080, phase("alone"), phase("crossfade", dropped=9, presented=353, fade_frames=100, fade_dropped=10)
+    )
+    section = evaluate(page_results(result), [H264_1080])
+    got = check(section, "H.264 1080p")
+    assert got.status is Status.PASS
+    assert got.detail.startswith("keeps up, but the fades to and from it are not smooth")
+    assert "fade drops 9.1%" in got.detail
+    fades = check(section, "Fades over video")
+    assert fades.status is Status.FAIL
+    assert "H.264 1080p 9.1%" in fades.detail
+    assert check(section, "Suggested max_height").detail == "1080"
+
+
+def test_smooth_fades_pass():
+    result = clip_result(H264_1080, phase("alone"), phase("crossfade", fade_frames=100, fade_dropped=1))
+    section = evaluate(page_results(result), [H264_1080])
+    assert check(section, "H.264 1080p").detail.startswith("keeps up (")
+    fades = check(section, "Fades over video")
+    assert fades.status is Status.PASS
+    assert fades.detail == "worst 1.0% of refreshes dropped (H.264 1080p)"
+
+
+def test_a_stall_in_the_crossfade_fails_the_clip():
+    result = clip_result(H264_1080, phase("alone"), phase("crossfade", stalls=1))
     got = check(evaluate(page_results(result), [H264_1080]), "H.264 1080p")
     assert got.status is Status.FAIL
-    assert "fade drops 9.1%" in got.detail
+    assert got.detail.startswith("does not keep up")
+    assert "1 stalls" in got.detail
+
+
+def test_fades_are_judged_only_for_clips_that_keep_up():
+    bad = clip_result(H264_2160, phase(total=360, dropped=50), phase("crossfade", fade_frames=100, fade_dropped=50))
+    section = evaluate(page_results(bad), [H264_2160])
+    assert not any(c.name == "Fades over video" for c in section.checks)
 
 
 def test_unknown_presented_frames_are_not_held_against_a_clip():
@@ -760,6 +792,15 @@ def test_suggestion_is_capped_at_the_screen_height():
     # device pixels count: 540 css pixels at 2x is 1080 high
     results = page_results(good_clip(H264_720), good_clip(H264_1080), good_clip(H264_2160), viewport=(540, 2.0))
     assert check(evaluate(results, [H264_720, H264_1080, H264_2160]), "Suggested max_height").detail == "1080"
+
+
+def test_suggestion_on_a_portrait_screen_uses_its_width():
+    # 2560x1440 rotated 270: 1440 wide and 2560 high, so a 2160p clip would only be scaled down.
+    results = page_results(good_clip(H264_720), good_clip(H264_1080), good_clip(H264_2160), viewport=(2560, 1.0))
+    results["viewport"]["width"] = 1440
+    section = evaluate(results, [H264_720, H264_1080, H264_2160])
+    assert check(section, "Suggested max_height").detail == "1080"
+    assert any("short side is only 1440 pixels" in n for n in section.notes)
 
 
 def test_suggestion_on_a_screen_shorter_than_every_kept_clip():

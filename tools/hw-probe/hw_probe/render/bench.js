@@ -10,8 +10,11 @@
 // Frame time is the gap between consecutive requestAnimationFrame timestamps. The page talks to the server
 // with relative URLs only (GET /config.json, GET /videos/<n>, POST /progress, POST /mark, POST /results) and makes no other requests.
 
-const STAGE_WIDTH = 2560
-const STAGE_HEIGHT = 1440
+// The display's two stages (calendar-app/app/utils/stage.ts): 2560x1440, or 1440x2560 on a portrait screen, such as a
+// kiosk with --rotate 90 or 270. The page takes the shape of the window it opens in, as the display's `auto` does.
+const PORTRAIT = window.innerHeight > window.innerWidth
+const STAGE_WIDTH = PORTRAIT ? 1440 : 2560
+const STAGE_HEIGHT = PORTRAIT ? 2560 : 1440
 
 /** The faces the display bundles; the page checks each one really loaded. */
 const FONT_FACES = [
@@ -441,7 +444,7 @@ function startClocks() {
 // ---------------------------------------------------------------------------------------------------------
 // Photos: the files the probe was given, or four photo-like images drawn here.
 
-/** Draws one 2560x1440 picture with a sky, a sun, soft clouds, ridges and grain, so the JPEG is the weight of a photo. */
+/** Draws one stage-sized picture (2560x1440, or 1440x2560 in portrait) with a sky, a sun, soft clouds, ridges and grain, so the JPEG is the weight of a photo. */
 function drawPhoto(ctx, seed) {
   const random = seeded(seed * 7919 + 13)
   const w = STAGE_WIDTH
@@ -1146,6 +1149,7 @@ async function run(config, results) {
 }
 
 async function main() {
+  stage.classList.toggle('portrait', PORTRAIT)
   fitStage()
   window.addEventListener('resize', fitStage)
 
@@ -1153,7 +1157,13 @@ async function main() {
     version: 1,
     mode: 'render',
     userAgent: navigator.userAgent,
-    viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio, stageScale: 1 },
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio,
+      stageScale: 1,
+      stage: `${STAGE_WIDTH}x${STAGE_HEIGHT}`,
+    },
     refreshIntervalMs: 0,
     gpu: { webgl: false, vendor: '', renderer: '' },
     fonts: [],

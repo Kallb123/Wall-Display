@@ -288,6 +288,74 @@ def test_plan_forced_and_missing():
     assert render.plan_launch("auto", None, which_only("cage"), explicit_display=True) is None
 
 
+def test_output_setting_comes_from_the_options_then_kiosk_conf(tmp_path: Path):
+    conf = tmp_path / "kiosk.conf"
+    conf.write_text(
+        "# Written by wall-display kiosk/setup.sh.\n"
+        "WALLCAL_URL=http://h:8080/display\\?id=wall\n"
+        "WALLCAL_COMPOSITOR=labwc\nWALLCAL_MODE=2560x1440\nWALLCAL_ROTATE=270\n"
+    )
+    saved = render.output_setting(None, None, str(conf))
+    assert (saved.mode, saved.rotate, saved.source) == ("2560x1440", "270", str(conf))
+    assert saved.describe() == "2560x1440 rotated 270"
+    assert saved.wlr_randr_args() == ["--mode", "2560x1440", "--transform", "270"]
+    mixed = render.output_setting("1920x1080@60", None, str(conf))
+    assert (mixed.mode, mixed.rotate, mixed.source) == ("1920x1080@60", "270", f"the options and {conf}")
+    given = render.output_setting("auto", "0", str(conf))
+    assert not given.changes
+    assert given.source == "the options"
+    missing = render.output_setting(None, None, str(tmp_path / "none.conf"))
+    assert (missing.mode, missing.rotate, missing.source, missing.changes) == ("auto", "0", "default", False)
+    conf.write_text("WALLCAL_MODE=nonsense\nWALLCAL_ROTATE=45\n")
+    assert not render.output_setting(None, None, str(conf)).changes
+
+
+def test_output_mode_arg():
+    assert render.output_mode_arg("2560x1440@59.95") == "2560x1440@59.95"
+    assert render.output_mode_arg("auto") == "auto"
+    with pytest.raises(argparse.ArgumentTypeError):
+        render.output_mode_arg("2560 x 1440")
+
+
+def test_a_started_compositor_sets_the_output_first():
+    output = render.OutputSetting("2560x1440", "270")
+    cage = render.LaunchPlan("cage", "x").argv(COMMAND, output)
+    assert cage[:4] == ["cage", "--", "sh", "-c"]
+    assert 'wlr-randr --output "$out" --mode 2560x1440 --transform 270' in cage[4]
+    assert cage[4].endswith('exec "$@"')
+    assert cage[5:] == ["sh", *COMMAND]
+    labwc = render.LaunchPlan("labwc", "x").argv(COMMAND, output)
+    assert labwc[:2] == ["labwc", "-s"]
+    assert labwc[2].startswith("sh -c ")
+    assert labwc[2].endswith("sh chromium --kiosk http://x/")
+    # Nothing to change, or the kiosk's own session: the command as it was.
+    assert render.LaunchPlan("labwc", "x").argv(COMMAND, render.OutputSetting()) == [
+        "labwc",
+        "-s",
+        "chromium --kiosk http://x/",
+    ]
+    assert render.LaunchPlan("existing", "x").argv(COMMAND, output) == COMMAND
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs sh")
+def test_the_output_script_runs_and_execs_the_command(tmp_path: Path):
+    calls = tmp_path / "calls"
+    fake = tmp_path / "wlr-randr"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> {calls}\n'
+        '[ $# -eq 0 ] && printf "HDMI-A-1 \\"Samsung TV\\"\\n  Enabled: yes\\nHDMI-A-2 \\"x\\"\\n"\n'
+        "exit 0\n"
+    )
+    fake.chmod(0o755)
+    argv = render.LaunchPlan("cage", "x").argv(["echo", "ran"], render.OutputSetting("2560x1440", "270"))
+    done = subprocess.run(
+        argv[2:], env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}, capture_output=True, text=True
+    )
+    assert done.stdout == "ran\n"
+    assert calls.read_text().splitlines() == ["", "--output HDMI-A-1 --mode 2560x1440 --transform 270"]
+
+
 def test_labwc_quotes_arguments():
     plan = render.LaunchPlan("labwc", "x")
     assert plan.argv(["c", "--a=b c"]) == ["labwc", "-s", "c '--a=b c'"]
@@ -344,6 +412,32 @@ def test_sample_memory_matches_by_argv0_when_comm_differs(proc_root: Path):
 def test_sample_memory_empty_for_unknown_root(proc_root: Path):
     assert render.sample_memory(999, "chromium", str(proc_root)).processes == ()
     assert render.sample_memory(1, "chromium", str(proc_root / "missing")).processes == ()
+
+
+def test_chromium_outside_the_tree_is_found_by_its_profile(proc_root: Path):
+    # labwc double-forks its -s command: our Chromium's parent is init, not the compositor we started (300).
+    write_proc(proc_root, 300, "labwc", 1, ["labwc", "-s", "chromium"], 9000)
+    marker = "--user-data-dir=/tmp/hw-probe-chromium-x"
+    write_proc(proc_root, 301, "chromium", 1, ["/usr/lib/chromium/chromium", "--kiosk", marker], 100000)
+    write_proc(proc_root, 302, "chromium", 301, ["/usr/lib/chromium/chromium", "--type=zygote"], 20000)
+    write_proc(proc_root, 303, "chromium", 302, ["/usr/lib/chromium/chromium", "--type=renderer"], 50000)
+    assert render.sample_memory(300, "/usr/bin/chromium", str(proc_root)).processes == ()
+    assert render.chromium_cpu_ticks(300, "/usr/bin/chromium", str(proc_root)) is None
+    sample = render.sample_memory(300, "/usr/bin/chromium", str(proc_root), marker)
+    assert {p.pid for p in sample.processes} == {301, 302, 303}
+    assert sample.total_kb == 170000
+    assert render.chromium_cpu_ticks(300, "/usr/bin/chromium", str(proc_root), marker) == 0
+    # The kiosk's own Chromium (200, another profile) is never counted.
+    assert 200 not in {p.pid for p in sample.processes}
+
+
+def test_memory_says_when_chromium_was_not_found():
+    memory = render.MemoryTracker()
+    memory.add(render.MemorySample(()), 600 * 1024)
+    section = evaluated(sample_results(), memory)
+    assert check(section, "Memory").detail == "Chromium's processes were not found, so their memory was not measured"
+    assert [t.title for t in section.tables] == ["Frame times"]
+    assert any("Lowest MemAvailable: 600 MiB" in n for n in section.notes)
 
 
 def test_mem_available_and_other_chromium(proc_root: Path):
@@ -612,7 +706,8 @@ def find_chromium() -> str | None:
     return None
 
 
-def test_page_in_headless_chromium(tmp_path: Path):
+@pytest.mark.parametrize(("window", "stage"), [("1280,720", "2560x1440"), ("720,1280", "1440x2560")])
+def test_page_in_headless_chromium(tmp_path: Path, window: str, stage: str):
     browser = find_chromium()
     if browser is None:
         pytest.skip("no Chromium to run the page in")
@@ -627,7 +722,7 @@ def test_page_in_headless_chromium(tmp_path: Path):
             "--headless=new",
             "--no-sandbox",
             "--disable-gpu-sandbox",
-            "--window-size=1280,720",
+            f"--window-size={window}",
             f"--user-data-dir={tmp_path / 'profile'}",
             url,
         ],
@@ -643,6 +738,8 @@ def test_page_in_headless_chromium(tmp_path: Path):
     assert arrived, "the page posted no results within 90 s"
     results = server.results
     assert results["version"] == 1
+    # A portrait window gets the portrait stage, as a kiosk with --rotate 90 or 270 does.
+    assert results["viewport"]["stage"] == stage
     phases = {p["name"]: p for p in results["phases"]}
     assert set(phases) == {"month", "photo", "crossfade"}
     assert all(p["frames"] > 0 for p in phases.values())

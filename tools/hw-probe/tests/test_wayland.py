@@ -90,9 +90,14 @@ def test_stale_environ_falls_back_to_scan():
 
 def test_parse_wlr_randr():
     assert parse_wlr_randr(WLR_RANDR) == [
-        Output("HDMI-A-1", True, "2560x1440 @ 59.951 Hz"),
+        Output("HDMI-A-1", True, "2560x1440 @ 59.951 Hz", "normal"),
         Output("HDMI-A-2", False, None),
     ]
+
+
+def test_parse_wlr_randr_reads_a_rotated_output():
+    rotated = WLR_RANDR.replace("Transform: normal", "Transform: 90")
+    assert parse_wlr_randr(rotated)[0].transform == "90"
 
 
 def test_parse_wlr_randr_empty_and_garbage():

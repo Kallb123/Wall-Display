@@ -1,10 +1,19 @@
 import io
+from pathlib import Path
 
 import pytest
 
 from hw_probe.context import Context
 
 from .fakes import FakeClock, FakeRunner, ScriptedPrompter
+
+
+@pytest.fixture(autouse=True)
+def no_kiosk_conf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Points the render probe at a kiosk config that doesn't exist, so the Pi's own never leaks into a test."""
+    path = tmp_path / "kiosk.conf"
+    monkeypatch.setenv("WALLCAL_KIOSK_CONF", str(path))
+    return path
 
 
 @pytest.fixture

@@ -31,6 +31,7 @@ HDMI-A-1 "Samsung Electric Company Odyssey G80SD (HDMI-A-1)"
     1920x1080 px, 59.940060 Hz
     1920x1080 px, 50.000000 Hz
   Position: 0,0
+  Transform: normal
   Scale: 1.000000
 HDMI-A-2 "Unknown"
   Enabled: no
@@ -140,6 +141,8 @@ class FakeWlrRandr:
         self.custom = custom  # a set lands on no listed mode, as wlr-randr's custom-mode fallback would
         self.calls: list[tuple[tuple[str, ...], Mapping[str, str] | None]] = []
         self.current = QHD.arg
+        self.transform = "normal"
+        self.ignore_transform = False  # a --transform that does not take
 
     def text(self) -> str:
         lines = []
@@ -150,6 +153,8 @@ class FakeWlrRandr:
                 mode = f"{found.group(1)}@{float(found.group(2)):.3f}"
                 if mode == self.current:
                     line = line[:-1] + ", current)" if line.endswith(")") else line + " (current)"
+            elif line.strip().startswith("Transform:"):
+                line = f"  Transform: {self.transform}"
             lines.append(line)
         return "\n".join(lines) + "\n"
 
@@ -165,17 +170,26 @@ class FakeWlrRandr:
         self.calls.append((command, env))
         if command == ("wlr-randr",):
             return result(self.text())
-        if command[:2] == ("wlr-randr", "--output") and command[3] == "--mode":
+        if command[:2] == ("wlr-randr", "--output") and command[3] in ("--mode", "--transform"):
             if self.fail_set:
                 return result(stderr="failed to apply configuration\n", returncode=1)
-            self.current = "custom" if self.custom else command[4]
-            if self.screen_file is not None:
-                self.screen_file.write_text(command[4].partition("@")[0])
+            options = dict(zip(command[3::2], command[4::2], strict=True))
+            if "--mode" in options:
+                self.current = "custom" if self.custom else options["--mode"]
+                if self.screen_file is not None:
+                    self.screen_file.write_text(options["--mode"].partition("@")[0])
+            if "--transform" in options and not self.ignore_transform:
+                self.transform = options["--transform"]
             return result()
         raise AssertionError(f"unexpected command: {command!r}")
 
     def sets(self) -> list[str]:
-        return [argv[4] for argv, _env in self.calls if len(argv) > 2]
+        """The modes set, in order."""
+        return [argv[argv.index("--mode") + 1] for argv, _env in self.calls if "--mode" in argv]
+
+    def set_calls(self) -> list[tuple[str, ...]]:
+        """Every call that set something, without the leading wlr-randr --output NAME."""
+        return [argv[3:] for argv, _env in self.calls if len(argv) > 2]
 
 
 def test_find_output_takes_the_first_one_that_is_on():
@@ -193,7 +207,9 @@ def test_apply_sets_the_mode_and_waits():
     sleeps: list[float] = []
     env = {"WAYLAND_DISPLAY": "/run/user/1/wayland-0"}
     applied = resolution.apply(Resolution(1920, 1080), wlr, env, sleeps.append)
-    assert applied == resolution.Applied("HDMI-A-1", FHD5994, QHD, Mode(1920, 1080, 59940, current=True))
+    assert applied == resolution.Applied(
+        "HDMI-A-1", FHD5994, QHD, Mode(1920, 1080, 59940, current=True), transform="normal"
+    )
     assert applied.landed
     assert applied.describe() == "HDMI-A-1 at 1920x1080 @ 59.940 Hz"
     assert wlr.calls[-2] == (("wlr-randr", "--output", "HDMI-A-1", "--mode", "1920x1080@59.940"), env)
@@ -280,6 +296,8 @@ def test_helper_main_sets_the_mode_then_runs_the_command(tmp_path: Path):
         "after": "1920x1080 @ 59.940 Hz",
         "landed": True,
         "detail": "HDMI-A-1 at 1920x1080 @ 59.940 Hz",
+        "rotate": None,
+        "transform": "normal",
     }
 
 
@@ -328,9 +346,14 @@ import sys
 from pathlib import Path
 
 state = Path({state!r})
+transform = Path(str(state) + ".transform")
 args = sys.argv[1:]
 if args[:1] == ["--output"]:
-    state.write_text(args[3])
+    options = dict(zip(args[2::2], args[3::2]))
+    if "--mode" in options:
+        state.write_text(options["--mode"])
+    if "--transform" in options:
+        transform.write_text(options["--transform"])
     sys.exit(0)
 current = state.read_text() if state.exists() else "2560x1440@59.951"
 print("HDMI-A-1")
@@ -339,6 +362,7 @@ print("  Modes:")
 for size, rate in (("2560x1440", "59.951002"), ("1920x1080", "60.000000")):
     flag = " (current)" if f"{{size}}@{{float(rate):.3f}}" == current else ""
     print(f"    {{size}} px, {{rate}} Hz{{flag}}")
+print("  Transform: " + (transform.read_text() if transform.exists() else "normal"))
 """
 
 
@@ -385,6 +409,8 @@ results = json.load(open(sys.argv[0] + ".json"))
 screen = os.environ.get("HW_TEST_SCREEN_FILE")
 if screen and os.path.exists(screen):
     width, height = open(screen).read().split("@")[0].split("x")
+    if os.path.exists(screen + ".transform") and open(screen + ".transform").read() in ("90", "270"):
+        width, height = height, width
     results["viewport"].update(width=int(width), height=int(height))
 body = json.dumps(results).encode()
 urllib.request.urlopen(urllib.request.Request(url + "results", data=body, method="POST"))
@@ -542,6 +568,7 @@ def test_resolutions_in_a_compositor_the_probe_starts(
     runner: FakeRunner,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    no_kiosk_conf: Path,
 ):
     """cage (a stand-in that just runs its command) runs the helper, which runs the real-looking wlr-randr."""
     bin_dir = fake_wlr_randr.parent / "bin"
@@ -555,7 +582,9 @@ def test_resolutions_in_a_compositor_the_probe_starts(
     section = render.run(args, ctx)
 
     assert check(section, "Compositor").detail == "started cage"
-    assert check(section, "Resolutions").detail == "switched with wlr-randr inside cage, before each run"
+    assert check(section, "Resolutions").detail == (
+        f"switched with wlr-randr inside cage, before each run, unrotated (no kiosk config at {no_kiosk_conf})"
+    )
     assert check(section, "1440p: Mode").detail == "HDMI-A-1 at 2560x1440 @ 59.951 Hz"
     assert check(section, "720p: Mode").status is Status.SKIP
     assert check(section, "720p: Mode").detail == "HDMI-A-1 does not offer 1280x720 (it offers 2560x1440, 1920x1080)"
@@ -629,3 +658,254 @@ def test_no_results_says_how_far_the_page_got_and_quotes_the_log(
     assert detail.startswith("no results after ")
     assert "the page last said 'warmup: Warming up'" in detail
     assert "Chromium's log ends: starting up | [ERROR:gpu] something went wrong" in detail
+
+
+# -- the kiosk's mode and rotation (--mode, --rotate)
+
+
+def write_conf(path: Path, mode: str = "2560x1440", rotate: str = "90") -> Path:
+    path.write_text(
+        "# Written by wall-display kiosk/setup.sh.\n"
+        "WALLCAL_URL=http://wallcal.local:3000/display\n"
+        "WALLCAL_COMPOSITOR=labwc\n"
+        f"WALLCAL_MODE={mode}\n"
+        f"WALLCAL_ROTATE={rotate}\n"
+    )
+    return path
+
+
+def test_mode_and_rotate_options():
+    args = parse()
+    assert (args.mode, args.rotate) == ("kiosk", "kiosk")
+    args = parse("--mode", "1080p", "--rotate", "270")
+    assert (args.mode, args.rotate) == (Resolution(1920, 1080, None, "1080p"), 270)
+    assert parse("--mode", "AUTO").mode == "auto"
+    for option, value in (("--mode", "huge"), ("--rotate", "45"), ("--rotate", "ninety")):
+        with pytest.raises(SystemExit):
+            parse(option, value)
+
+
+def test_read_kiosk_conf(tmp_path: Path):
+    conf = tmp_path / "kiosk.conf"
+    conf.write_text("# a comment\nWALLCAL_URL=http://x/a\\ b\nWALLCAL_MODE='1920x1080@60'\nnot a setting\nEMPTY=\n")
+    assert resolution.read_kiosk_conf(str(conf)) == {
+        "WALLCAL_URL": "http://x/a b",
+        "WALLCAL_MODE": "1920x1080@60",
+        "EMPTY": "",
+    }
+    assert resolution.read_kiosk_conf(str(tmp_path / "missing")) is None
+
+
+def test_kiosk_screen_from_the_config(tmp_path: Path):
+    conf = str(write_conf(tmp_path / "kiosk.conf"))
+    screen, problems = resolution.kiosk_screen(conf_path=conf)
+    assert screen == resolution.Screen(Resolution(2560, 1440), 90, f"the kiosk's mode and rotation in {conf}")
+    assert screen.needed
+    assert screen.describe() == "2560x1440, rotated 90"
+    assert problems == []
+    screen, _ = resolution.kiosk_screen(Resolution(1920, 1080, None, "1080p"), "kiosk", conf)
+    assert (screen.mode, screen.rotate) == (Resolution(1920, 1080, None, "1080p"), 90)
+    assert screen.source == f"the kiosk's rotation in {conf}, with --mode or --rotate"
+    screen, _ = resolution.kiosk_screen("auto", 0, conf)
+    assert screen == resolution.Screen(None, 0, "--mode and --rotate")
+    assert not screen.needed
+    assert screen.describe() == "the monitor's own mode, unrotated"
+
+
+def test_kiosk_screen_without_a_config_or_with_bad_values(tmp_path: Path):
+    missing = str(tmp_path / "missing.conf")
+    screen, problems = resolution.kiosk_screen(conf_path=missing)
+    assert screen == resolution.Screen(None, 0, f"no kiosk config at {missing}")
+    assert problems == []
+    conf = str(write_conf(tmp_path / "kiosk.conf", mode="huge", rotate="45"))
+    screen, problems = resolution.kiosk_screen(conf_path=conf)
+    assert (screen.mode, screen.rotate) == (None, 0)
+    assert problems == [
+        f"WALLCAL_MODE='huge' in {conf} is not a mode, so it is left as the monitor's",
+        f"WALLCAL_ROTATE='45' in {conf} is not 0, 90, 180 or 270, so it is left at 0",
+    ]
+    screen, _ = resolution.kiosk_screen(conf_path=str(write_conf(tmp_path / "auto.conf", "auto", "0")))
+    assert not screen.needed
+
+
+def test_kiosk_conf_path_follows_the_launchers_variable():
+    assert resolution.kiosk_conf_path({}) == "/etc/wallcal-kiosk/kiosk.conf"
+    assert resolution.kiosk_conf_path({"WALLCAL_KIOSK_CONF": "/x/k.conf"}) == "/x/k.conf"
+
+
+def test_apply_sets_the_mode_and_rotation_in_one_call():
+    wlr = FakeWlrRandr()
+    applied = resolution.apply(Resolution(1920, 1080), wlr, None, lambda s: None, rotate=90)
+    assert wlr.set_calls() == [("--mode", "1920x1080@59.940", "--transform", "90")]
+    assert applied.landed
+    assert applied.describe() == "HDMI-A-1 at 1920x1080 @ 59.940 Hz, rotated 90"
+
+
+def test_apply_can_rotate_alone_and_leaves_what_is_already_so():
+    wlr = FakeWlrRandr()
+    applied = resolution.apply(None, wlr, None, lambda s: None, rotate=270)
+    assert wlr.set_calls() == [("--transform", "270")]
+    assert applied.describe() == "HDMI-A-1 at its own mode, 2560x1440 @ 59.951 Hz, rotated 270"
+    assert resolution.apply(None, wlr, None, lambda s: None, rotate=270).landed
+    assert resolution.apply(Resolution(2560, 1440), wlr, None, lambda s: None, rotate=270).landed
+    assert len(wlr.set_calls()) == 1  # nothing more to change
+    resolution.apply(None, wlr, None, lambda s: None, rotate=0)
+    assert wlr.set_calls()[-1] == ("--transform", "normal")
+
+
+def test_apply_says_when_the_rotation_did_not_take():
+    wlr = FakeWlrRandr()
+    wlr.ignore_transform = True
+    applied = resolution.apply(None, wlr, None, lambda s: None, rotate=90)
+    assert not applied.landed
+    assert applied.describe() == (
+        "HDMI-A-1 at its own mode, 2560x1440 @ 59.951 Hz, rotated 90, but wlr-randr then showed the transform normal"
+    )
+
+
+def test_helper_main_rotates(tmp_path: Path):
+    status = tmp_path / "status.json"
+    wlr = FakeWlrRandr()
+    ran: list[list[str]] = []
+    code = resolution.helper_main(
+        ["--rotate", "90", "--status", str(status), "--", "chromium"],
+        runner=wlr,
+        sleep=lambda s: None,
+        execvp=lambda program, argv: ran.append(argv),
+    )
+    assert code == 0
+    assert ran == [["chromium"]]
+    assert wlr.set_calls() == [("--transform", "90")]
+    written = resolution.read_status(str(status))
+    assert written is not None
+    assert (written["rotate"], written["transform"], written["landed"]) == (90, "90", True)
+    assert written["mode"] == "2560x1440 @ 59.951 Hz"
+    command = resolution.helper_command(None, "/s.json", ["chromium"], 90)
+    assert command[3:] == ["--mode", "auto", "--rotate", "90", "--status", "/s.json", "--", "chromium"]
+
+
+def started_cage(fake_wlr_randr: Path, ctx: Context, runner: FakeRunner, browser: str, monkeypatch) -> None:
+    """cage (a stand-in that just runs its command) and the real-looking wlr-randr, as in the test above."""
+    bin_dir = fake_wlr_randr.parent / "bin"
+    executable(bin_dir / "cage", FAKE_CAGE)
+    monkeypatch.setenv("HW_TEST_SCREEN_FILE", str(fake_wlr_randr))
+    monkeypatch.setattr(resolution, "SETTLE_SECONDS", 0)
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    ctx.which = lambda name: f"{bin_dir}/{name}" if name in ("cage", "wlr-randr") else None
+
+
+def test_a_started_compositor_gets_the_kiosks_mode_and_rotation(
+    browser: str,
+    fake_wlr_randr: Path,
+    ctx: Context,
+    runner: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_kiosk_conf: Path,
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    write_conf(no_kiosk_conf, mode="1920x1080", rotate="90")
+    section = render.run(resolution_args(browser, tmp_path, "--compositor", "cage"), ctx)
+    assert check(section, "Mode and rotation").status is Status.PASS
+    assert check(section, "Mode and rotation").detail == (
+        f"HDMI-A-1 at 1920x1080 @ 60.000 Hz, rotated 90 (the kiosk's mode and rotation in {no_kiosk_conf})"
+    )
+    assert check(section, "Page ran").status is Status.PASS
+    assert fake_wlr_randr.read_text() == "1920x1080@60.000"
+    assert Path(f"{fake_wlr_randr}.transform").read_text() == "90"
+    assert not list(Path(tmp_path).glob("hw-probe-mode-*"))
+
+
+def test_a_started_compositor_without_a_kiosk_config_is_left_alone(
+    browser: str,
+    fake_wlr_randr: Path,
+    ctx: Context,
+    runner: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_kiosk_conf: Path,
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    section = render.run(resolution_args(browser, tmp_path, "--compositor", "cage"), ctx)
+    assert check(section, "Mode and rotation").status is Status.INFO
+    assert check(section, "Mode and rotation").detail == (
+        f"the monitor's own mode, unrotated (no kiosk config at {no_kiosk_conf})"
+    )
+    assert check(section, "Page ran").status is Status.PASS
+    assert not fake_wlr_randr.exists()  # wlr-randr never set anything
+
+
+def test_a_mode_the_monitor_lacks_stops_the_run(
+    browser: str, fake_wlr_randr: Path, ctx: Context, runner: FakeRunner, tmp_path: Path, monkeypatch
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    section = render.run(resolution_args(browser, tmp_path, "--compositor", "cage", "--mode", "720p"), ctx)
+    assert check(section, "Mode and rotation").status is Status.FAIL
+    assert check(section, "Mode and rotation").detail.startswith("HDMI-A-1 does not offer 1280x720")
+    assert check(section, "Page ran").status is Status.FAIL
+
+
+def test_resolutions_in_a_started_compositor_keep_the_kiosks_rotation(
+    browser: str,
+    fake_wlr_randr: Path,
+    ctx: Context,
+    runner: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_kiosk_conf: Path,
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    write_conf(no_kiosk_conf, mode="2560x1440", rotate="270")
+    args = resolution_args(browser, tmp_path, "--compositor", "cage", "--resolutions", "1080p")
+    section = render.run(args, ctx)
+    assert check(section, "Resolutions").detail == (
+        f"switched with wlr-randr inside cage, before each run, rotated 270 (the kiosk's mode and rotation in "
+        f"{no_kiosk_conf})"
+    )
+    assert check(section, "1080p: Mode").detail == "HDMI-A-1 at 1920x1080 @ 60.000 Hz, rotated 270"
+    assert check(section, "1080p: Mode").status is Status.PASS  # the page saw 1080x1920: the same, turned
+    assert Path(f"{fake_wlr_randr}.transform").read_text() == "270"
+
+
+def test_mode_and_rotate_are_refused_where_the_probe_starts_no_compositor(
+    browser: str, running_compositor, ctx: Context, runner: FakeRunner, tmp_path: Path
+):
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    section = render.run(resolution_args(browser, tmp_path, "--rotate", "90"), ctx)
+    assert check(section, "Mode and rotation").status is Status.FAIL
+    assert check(section, "Mode and rotation").detail.startswith(
+        "--rotate set the screen of a compositor the probe starts, so not in the running compositor"
+    )
+    section = render.run(resolution_args(browser, tmp_path, "--resolutions", "1080p", "--mode", "auto"), ctx)
+    assert "Mode and rotation" in [c.name for c in section.checks if c.status is Status.FAIL]
+
+
+def test_mode_and_rotate_are_refused_with_no_launch(ctx: Context, isolated):
+    section = render.run(parse("--no-launch", "--mode", "1080p", "--rotate", "90"), ctx)
+    assert check(section, "Mode and rotation").detail.startswith("--mode and --rotate set the screen")
+    assert "with --no-launch" in check(section, "Mode and rotation").detail
+
+
+def test_mode_and_resolutions_together_are_refused(
+    browser: str, fake_wlr_randr: Path, ctx: Context, runner: FakeRunner, tmp_path: Path, monkeypatch
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    args = resolution_args(browser, tmp_path, "--compositor", "cage", "--resolutions", "1080p", "--mode", "1440p")
+    section = render.run(args, ctx)
+    assert check(section, "Mode and rotation").detail == (
+        "--mode and --resolutions both choose the mode: give one of them"
+    )
+
+
+def test_a_kiosk_rotation_needs_wlr_randr(
+    browser: str, ctx: Context, runner: FakeRunner, tmp_path: Path, no_kiosk_conf: Path, isolated
+):
+    write_conf(no_kiosk_conf, mode="auto", rotate="90")
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    ctx.which = lambda name: "/usr/bin/cage" if name == "cage" else None
+    section = render.run(resolution_args(browser, tmp_path, "--compositor", "cage"), ctx)
+    assert check(section, "Mode and rotation").status is Status.FAIL
+    assert check(section, "Mode and rotation").detail.startswith(
+        "wlr-randr is not installed (sudo apt install wlr-randr), so the screen can't be set to "
+        "the monitor's own mode, rotated 90"
+    )

@@ -128,7 +128,7 @@ body {
   font-family: var(--font-body);
 }
 
-/* 2560x1440 whatever the window; bench.js sets the scale and offset. */
+/* 2560x1440 whatever the window (1440x2560 when it is portrait); bench.js sets the scale and offset. */
 #stage {
   position: absolute;
   top: 0;
@@ -139,6 +139,11 @@ body {
   background: var(--bg);
   color: var(--text);
   transform-origin: 0 0;
+}
+
+#stage.portrait {
+  width: 1440px;
+  height: 2560px;
 }
 
 .scene {
@@ -201,6 +206,26 @@ body {
   gap: 48px;
   padding: 48px;
   overflow: hidden;
+}
+
+/* The portrait stage, as the display's: one column of the title and today's band, then the weeks below. */
+.portrait #month-scene {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.portrait .side {
+  flex: none;
+}
+
+.portrait .panel {
+  flex: none;
+  max-height: 900px;
+}
+
+.portrait .grid {
+  flex: 1;
 }
 
 .side {

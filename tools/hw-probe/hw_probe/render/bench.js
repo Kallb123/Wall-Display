@@ -10,8 +10,11 @@
 // Frame time is the gap between consecutive requestAnimationFrame timestamps. The page talks to the server
 // with relative URLs only (GET /config.json, GET /videos/<n>, POST /progress, POST /mark, POST /results) and makes no other requests.
 
-const STAGE_WIDTH = 2560
-const STAGE_HEIGHT = 1440
+// The display's stages: 2560x1440, or 1440x2560 when the screen is rotated to portrait. fitStage() picks one.
+const LANDSCAPE = { width: 2560, height: 1440 }
+const PORTRAIT = { width: 1440, height: 2560 }
+let STAGE_WIDTH = LANDSCAPE.width
+let STAGE_HEIGHT = LANDSCAPE.height
 
 /** The faces the display bundles; the page checks each one really loaded. */
 const FONT_FACES = [
@@ -91,8 +94,16 @@ function showMessage(title, detail) {
   messageBox.hidden = false
 }
 
-/** Scales the fixed stage to the window and centres it, like the display page, leaving black bars if the shape differs. */
+/**
+ * Picks the landscape or the portrait stage by the window's shape, scales it to the window and centres it, like the
+ * display page, leaving black bars if the shape differs.
+ */
 function fitStage() {
+  const portrait = window.innerHeight > window.innerWidth
+  const size = portrait ? PORTRAIT : LANDSCAPE
+  STAGE_WIDTH = size.width
+  STAGE_HEIGHT = size.height
+  stage.classList.toggle('portrait', portrait)
   stageScale = Math.min(window.innerWidth / STAGE_WIDTH, window.innerHeight / STAGE_HEIGHT)
   const x = (window.innerWidth - STAGE_WIDTH * stageScale) / 2
   const y = (window.innerHeight - STAGE_HEIGHT * stageScale) / 2
@@ -441,7 +452,7 @@ function startClocks() {
 // ---------------------------------------------------------------------------------------------------------
 // Photos: the files the probe was given, or four photo-like images drawn here.
 
-/** Draws one 2560x1440 picture with a sky, a sun, soft clouds, ridges and grain, so the JPEG is the weight of a photo. */
+/** Draws one stage-sized picture (2560x1440, or 1440x2560 on the portrait stage) with a sky, a sun, soft clouds, ridges and grain, so the JPEG is the weight of a photo. */
 function drawPhoto(ctx, seed) {
   const random = seeded(seed * 7919 + 13)
   const w = STAGE_WIDTH
@@ -1153,7 +1164,7 @@ async function main() {
     version: 1,
     mode: 'render',
     userAgent: navigator.userAgent,
-    viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio, stageScale: 1 },
+    viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio, stageScale: 1, stage: '' },
     refreshIntervalMs: 0,
     gpu: { webgl: false, vendor: '', renderer: '' },
     fonts: [],
@@ -1183,6 +1194,7 @@ async function main() {
   }
 
   results.viewport.stageScale = round(stageScale, 4)
+  results.viewport.stage = `${STAGE_WIDTH}x${STAGE_HEIGHT}`
   results.viewport.width = window.innerWidth
   results.viewport.height = window.innerHeight
   if (performance.memory) {

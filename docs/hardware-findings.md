@@ -134,6 +134,8 @@ Not covered by these numbers:
 - Chromium's own memory wasn't measured. The probe didn't find Chromium's processes under the `labwc` it started, so it reported 0 MiB.
 - The Pi 4 hasn't been measured, and nor has video (`hw-probe render --video`, H.5).
 
+The probe has since been fixed on the first two: a compositor it starts now gets the kiosk's mode and rotation (portrait gets the display's 1440×2560 stage), and it finds Chromium by its profile wherever the compositor started it. A run again with the same command would fill both gaps.
+
 ### Home Assistant, by hand
 
 `hw-probe` has no Home Assistant, so these are checked by hand, with the M80F on the network. They choose the README's recommended setup and the defaults of C.1a.

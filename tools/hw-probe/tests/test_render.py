@@ -341,6 +341,19 @@ def test_sample_memory_matches_by_argv0_when_comm_differs(proc_root: Path):
     assert "utility" in kinds
 
 
+def test_sample_memory_finds_a_detached_chromium_by_its_profile(proc_root: Path):
+    """labwc starts its command detached: Chromium's parent is init, not the compositor."""
+    write_proc(proc_root, 300, "labwc", 1, ["labwc", "-s", "chromium ..."], 5000)
+    write_proc(proc_root, 301, "chromium", 1, ["/usr/bin/chromium", "--user-data-dir=/tmp/p1", "http://x/"], 1000)
+    write_proc(proc_root, 302, "chromium", 301, ["/usr/bin/chromium", "--type=renderer"], 2000)
+    write_proc(proc_root, 303, "chromium", 1, ["/usr/bin/chromium", "--user-data-dir=/tmp/other"], 4000)
+    assert render.sample_memory(300, "chromium", str(proc_root)).processes == ()
+    found = render.sample_memory(300, "chromium", str(proc_root), profile="/tmp/p1")
+    assert {(p.pid, p.kind) for p in found.processes} == {(301, "browser"), (302, "renderer")}
+    (proc_root / "301" / "stat").write_text("301 (chromium) S 1 301 301 0 -1 0 0 0 0 0 70 30 0 0\n")
+    assert render.chromium_cpu_ticks(300, "chromium", str(proc_root), profile="/tmp/p1") == 100
+
+
 def test_sample_memory_empty_for_unknown_root(proc_root: Path):
     assert render.sample_memory(999, "chromium", str(proc_root)).processes == ()
     assert render.sample_memory(1, "chromium", str(proc_root / "missing")).processes == ()
@@ -612,7 +625,9 @@ def find_chromium() -> str | None:
     return None
 
 
-def test_page_in_headless_chromium(tmp_path: Path):
+@pytest.mark.parametrize(("window", "stage"), [("1280,720", "2560x1440"), ("720,1280", "1440x2560")])
+def test_page_in_headless_chromium(window: str, stage: str, tmp_path: Path):
+    """A landscape window gets the landscape stage; a portrait one (a rotated screen) the portrait stage."""
     browser = find_chromium()
     if browser is None:
         pytest.skip("no Chromium to run the page in")
@@ -627,7 +642,7 @@ def test_page_in_headless_chromium(tmp_path: Path):
             "--headless=new",
             "--no-sandbox",
             "--disable-gpu-sandbox",
-            "--window-size=1280,720",
+            f"--window-size={window}",
             f"--user-data-dir={tmp_path / 'profile'}",
             url,
         ],
@@ -643,6 +658,7 @@ def test_page_in_headless_chromium(tmp_path: Path):
     assert arrived, "the page posted no results within 90 s"
     results = server.results
     assert results["version"] == 1
+    assert results["viewport"]["stage"] == stage
     phases = {p["name"]: p for p in results["phases"]}
     assert set(phases) == {"month", "photo", "crossfade"}
     assert all(p["frames"] > 0 for p in phases.values())

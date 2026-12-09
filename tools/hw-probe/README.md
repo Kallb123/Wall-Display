@@ -123,7 +123,7 @@ sudo systemctl restart getty@tty1
 cd wall-display/tools/hw-probe && ./hw-probe render
 ```
 
-With no compositor running, `render` starts its own: `cage` if it is installed, otherwise `labwc`. A compositor can only start from the Pi's console, not over SSH. Afterwards, bring the kiosk back with `sudo rm /etc/wallcal-kiosk/disabled && sudo systemctl restart getty@tty1`.
+With no compositor running, `render` starts its own: `cage` if it is installed, otherwise `labwc`. A compositor can only start from the Pi's console, not over SSH. Before it does, it checks that no kiosk launcher (`wallcal-kiosk`) is still running from the kiosk's last session. A leftover one would open the real display over the benchmark as soon as the new compositor starts, so the probe stops and gives the `kill` command. Run that, then run the probe again. Afterwards, bring the kiosk back with `sudo rm /etc/wallcal-kiosk/disabled && sudo systemctl restart getty@tty1`.
 
 You can also run it over SSH as the kiosk user while the kiosk is up: it then opens in the kiosk's compositor. The kiosk's own Chromium keeps running alongside it, though, and the report says so (`Other Chromium`), so treat those numbers as worse than a clean run.
 

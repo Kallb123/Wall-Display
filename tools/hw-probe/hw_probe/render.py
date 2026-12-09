@@ -58,6 +58,7 @@ LOG_TAIL_CHARS = 600
 INSTALLED_FLAGS = ("/etc/wallcal-kiosk/chromium-flags.conf", "/etc/wallcal-kiosk/chromium-flags.local.conf")
 PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 CHROMIUM_NAMES = ("chromium", "chromium-browse", "chrome")
+KIOSK_LAUNCHER = "wallcal-kiosk"
 PROC_ROOT = "/proc"
 STATIC_ROOT = Path(__file__).with_name("render")
 
@@ -692,6 +693,16 @@ def mem_available_kb(proc_root: str = PROC_ROOT) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def kiosk_launchers(proc_root: str | None = None) -> list[int]:
+    """The pids of running kiosk launchers (`wallcal-kiosk`, a bash script, so look at the arguments)."""
+    root = PROC_ROOT if proc_root is None else proc_root
+    return sorted(
+        pid
+        for pid in list_processes(root)
+        if any(os.path.basename(arg) == KIOSK_LAUNCHER for arg in _cmdline(root, pid)[:3])
+    )
+
+
 def other_chromium_running(proc_root: str = PROC_ROOT) -> bool:
     return any(comm in CHROMIUM_NAMES for _ppid, comm in list_processes(proc_root).values())
 
@@ -1158,6 +1169,17 @@ def _prepare_launch(args: argparse.Namespace, ctx: Context, section: Section, ex
             section.add("Compositor", Status.FAIL, f"{args.compositor} is not installed")
         return None
     section.add("Compositor", Status.INFO, plan.description)
+    if plan.kind != "existing" and (launchers := kiosk_launchers()):
+        # Left over from the kiosk's last session (logout doesn't stop it): it keeps restarting Chromium, which
+        # opens the real display over the benchmark as soon as the new compositor takes the Wayland socket.
+        pids = " ".join(str(pid) for pid in launchers)
+        section.add(
+            "Kiosk launcher",
+            Status.FAIL,
+            f"the kiosk's launcher is still running (pid {pids}) and would open the real display over the "
+            f"benchmark; stop it with: kill {pids}",
+        )
+        return None
     if plan.kind != "existing" and not on_console_vt():
         ctx.say("Warning: a compositor normally has to be started from the Pi's own console (a text login).")
     if other_chromium_running():

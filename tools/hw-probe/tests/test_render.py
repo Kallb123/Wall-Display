@@ -654,3 +654,44 @@ def test_page_in_headless_chromium(tmp_path: Path):
     section = Section("Render probe")
     render.evaluate(results, None, section)
     assert check(section, "Fonts").status is Status.PASS
+
+
+# -- a kiosk launcher left over from the kiosk's last session
+
+
+def test_kiosk_launchers_found_by_their_arguments(proc_root: Path):
+    write_proc(proc_root, 300, "bash", 1, ["bash", "/usr/local/bin/wallcal-kiosk"], 100)
+    write_proc(proc_root, 301, "wallcal-kiosk", 1, ["/usr/local/bin/wallcal-kiosk"], 100)
+    write_proc(proc_root, 302, "bash", 1, ["bash", "/home/pi/wallcal-kiosk-notes.sh"], 100)
+    write_proc(proc_root, 303, "python3", 1, ["python3", "./hw-probe", "render"], 100)
+    assert render.kiosk_launchers(str(proc_root)) == [300, 301]
+
+
+def test_a_leftover_launcher_stops_a_run_in_a_new_compositor(
+    ctx: Context, runner, isolated, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    runner.on(["/usr/bin/chromium", "--version"], "Chromium 130.0\n")
+    flags = tmp_path / "flags.conf"
+    flags.write_text("--kiosk\n")
+    monkeypatch.setattr(render, "kiosk_launchers", lambda: [4321])
+    ctx.which = lambda name: f"/usr/bin/{name}" if name in ("chromium", "labwc") else None
+    section = render.run(fast_args("--flags", str(flags), "--compositor", "labwc"), ctx)
+    got = check(section, "Kiosk launcher")
+    assert got.status is Status.FAIL
+    assert got.detail.endswith("stop it with: kill 4321")
+    assert "Page ran" not in [c.name for c in section.checks]
+
+
+def test_a_running_kiosk_is_fine_in_its_own_compositor(
+    ctx: Context, runner, isolated, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    browser = make_fake_browser(tmp_path, "ok", monkeypatch)
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    flags = tmp_path / "flags.conf"
+    flags.write_text("--kiosk\n")
+    monkeypatch.setattr(render, "kiosk_launchers", lambda: [4321])
+    monkeypatch.setattr(wayland, "find_session", lambda *a, **k: wayland.Session("/run/user/1/wayland-0"))
+    ctx.which = lambda name: None
+    section = render.run(fast_args("--browser", browser, "--flags", str(flags)), ctx)
+    assert "Kiosk launcher" not in [c.name for c in section.checks]
+    assert check(section, "Page ran").status is Status.PASS

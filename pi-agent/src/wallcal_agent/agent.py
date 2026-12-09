@@ -82,6 +82,7 @@ chose at the wall. A save that fails is a warning and not an error: the switch s
 """
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -206,6 +207,14 @@ class Agent:
         self._screen_stop = False
         # The newest request that hasn't been applied yet. A later request replaces an earlier one.
         self._screen_wanted: bool | None = None
+        # Set when a WALL request is waiting: the monitor should be switched to the Pi's input, power untouched.
+        self._screen_take_input = False
+        # The power the panel is meant to be in: the newest on or off asked for. None until the first request. A WALL
+        # request is skipped while this is off, because Active Source wakes some monitors.
+        self._screen_power_wanted: bool | None = None
+        # Whether the log has already said that this back end can't switch the input, so it is said once, not on
+        # every request.
+        self._screen_input_unsupported_logged = False
         # Set on each connect: the current panel state should be published.
         self._screen_announce = False
         # What was last published on this connection, so a poll only publishes a change.
@@ -290,6 +299,9 @@ class Agent:
         # The newest valid pi/screen/set, applied again at the hand-back. An app that never went away (it was the
         # Pi that lost the broker) does not publish it again, and the fallback may have switched the panel since.
         self._latest_request: bool | None = None
+        # The newest valid pi/screen/route, so a repeat (every reconnect replays the retained one) is not warned about
+        # again. Forgotten when the retained message is cleared.
+        self._route: str | None = None
 
     def _topic(self, name: str) -> str:
         return topics.topic_for(self._config.display_id, name)
@@ -336,15 +348,33 @@ class Agent:
         self._start_button()
         self._start_light()
 
-    def run(self, stop: threading.Event) -> None:
-        """Publishes the diagnostics every interval until `stop` is set."""
+    def run(self, stop: threading.Event, on_tick: Callable[[], None] | None = None, tick_seconds: float = 10.0) -> None:
+        """Publishes the diagnostics every interval until `stop` is set.
+
+        `on_tick`, if given, is called at once and then at least every `tick_seconds`, between the diagnostics. The
+        command line uses it to write the heartbeat file. Without it the waits are the diagnostics interval alone."""
         interval = self._config.diagnostics_interval_seconds
         due = self._clock() + interval
-        while not stop.wait(max(0.0, due - self._clock())):
-            # Counting from the due time keeps the rhythm steady; if the Pi was suspended, don't fire a burst.
-            due = max(due + interval, self._clock())
-            if self._connected.is_set():
-                self.publish_diagnostics()
+        next_tick = math.inf
+        if on_tick is not None:
+            on_tick()
+            next_tick = self._clock() + tick_seconds
+        while not stop.wait(max(0.0, min(due, next_tick) - self._clock())):
+            now = self._clock()
+            if on_tick is not None and now >= next_tick:
+                on_tick()
+                next_tick = max(next_tick + tick_seconds, now)
+            # Without a tick, every wake is the diagnostics, as the wait was for nothing else.
+            if on_tick is None or now >= due:
+                # Counting from the due time keeps the rhythm steady; if the Pi was suspended, don't fire a burst.
+                due = max(due + interval, self._clock())
+                if self._connected.is_set():
+                    self.publish_diagnostics()
+
+    @property
+    def connected(self) -> bool:
+        """Whether the agent is connected to the broker now."""
+        return self._connected.is_set()
 
     def stop(self) -> None:
         """Says the Pi is offline, then disconnects. Safe to call more than once."""
@@ -444,6 +474,8 @@ class Agent:
                 client.subscribe(self._topic(name), qos=1)
         # Retained, so the last request arrives straight away: an agent that starts late still obeys it.
         client.subscribe(self._topic(topics.SCREEN_SET), qos=1)
+        # Retained too. It only ever produces a warning, so it is subscribed to whatever the back end is.
+        client.subscribe(self._topic(topics.SCREEN_ROUTE), qos=1)
         if self._camera_configured:
             # Not retained, so nothing arrives at once: the saved choice is the agent's own, and it publishes it below.
             client.subscribe(self._topic(topics.CAMERA_SET), qos=1)
@@ -452,6 +484,7 @@ class Agent:
         for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
             client.subscribe(topic, qos=1)
         self.publish_diagnostics()
+        self._publish_screen_backend()
         self._announce_on_connect()
         self._restart_light_reports()
         self._restart_presence_reports()
@@ -488,6 +521,8 @@ class Agent:
         text = message.payload.decode("utf-8", errors="replace")
         if message.topic == self._topic(topics.SCREEN_SET):
             self._on_screen_request(message.topic, text, message.retain)
+        elif message.topic == self._topic(topics.SCREEN_ROUTE):
+            self._on_screen_route(message.topic, text)
         elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SET):
             self._on_camera_request(message.topic, text, message.retain)
         elif message.topic in {self._topic(name) for name in topics.WATCHED}:
@@ -529,15 +564,55 @@ class Agent:
             logger.warning('Ignoring %s: expected "online" or "offline", got %r', topic, shown)
         self._feed_app(bool(up))
 
+    def _publish_screen_backend(self) -> None:
+        """Publishes the screen back end, retained, so the app can tell whether it and `cec` would both switch power."""
+        client = self._client
+        if client is None or not self._connected.is_set():
+            return
+        payload = topics.screen_backend_payload(self._config.screen.backend)
+        client.publish(self._topic(topics.SCREEN_BACKEND), payload, qos=1, retain=True)
+
+    def _on_screen_route(self, topic: str, text: str) -> None:
+        """Runs on paho's thread. Warns, once per change, when the app says Home Assistant switches the monitor's power
+        and the `cec` back end does too. Changes nothing else: a bad payload is logged and ignored, and an empty one
+        (a cleared retained message) forgets what was said."""
+        route = topics.parse_route_payload(text)
+        if route is None:
+            if text == "":
+                self._route = None
+            else:
+                shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
+                logger.warning('Ignoring %s: expected "agent" or "homeassistant", got %r', topic, shown)
+            return
+        if route == self._route:
+            return
+        self._route = route
+        if route == topics.ROUTE_HOME_ASSISTANT and self._config.screen.backend == "cec":
+            logger.warning(
+                "The app says Home Assistant switches the monitor's power (monitor.power), and screen.backend: cec "
+                "does too. Turn one off: set screen.backend: black here, or monitor.power: false in the app's config"
+            )
+
     def _on_screen_request(self, topic: str, text: str, retained: bool = False) -> None:
         """Runs on paho's thread, so it only passes the request on."""
         if text == "":
             # Someone cleared the retained request. There is nothing to do, and nothing wrong.
             return
+        if topics.is_screen_wall_payload(text):
+            # Show the wall. It is about the input, not the power, so it is not the latest on or off (the hand-back
+            # would apply it as one), it is not "someone turned the screen on" for the fallback, and the panel's
+            # power is left alone.
+            if retained:
+                # The app sends it without retain, so a retained one is a stale copy. The broker would replay it on
+                # every reconnect and switch the monitor away from whatever someone is watching.
+                logger.info("Ignoring the retained WALL on %s", topic)
+                return
+            self._request_input()
+            return
         wanted = topics.parse_screen_payload(text)
         if wanted is None:
             shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
-            logger.warning('Ignoring %s: expected "on" or "off", got %r', topic, shown)
+            logger.warning('Ignoring %s: expected "on", "off" or "WALL", got %r', topic, shown)
             return
         with self._fallback_cond:
             # Kept for the hand-back, ignored or not: it is the newest word on what the panel should be.
@@ -605,6 +680,13 @@ class Agent:
         """Notes what the panel should be, for the screen worker to apply. The newest request wins."""
         with self._screen_cond:
             self._screen_wanted = on
+            self._screen_power_wanted = on
+            self._screen_cond.notify_all()
+
+    def _request_input(self) -> None:
+        """Notes that the monitor should be switched to the Pi's input, for the screen worker to do."""
+        with self._screen_cond:
+            self._screen_take_input = True
             self._screen_cond.notify_all()
 
     def _announce_on_connect(self) -> None:
@@ -615,24 +697,36 @@ class Agent:
             self._screen_cond.notify_all()
 
     def run_screen_work(self) -> None:
-        """Does what the screen needs: applies the newest request, or publishes the state after a connect.
+        """Does what the screen needs: applies the newest request, switches the input, or publishes the state after a
+        connect.
 
         The worker thread calls this. If a request comes in while one is being applied, the newer one replaces any
         in between and is applied once the current one is done, so on, off, on in a burst ends with the panel on
-        and the middle off is skipped. Without the worker (`screen_worker=False`) tests call it themselves.
+        and the middle off is skipped. A request to show the wall (WALL) is done after the power, so one that arrives
+        with an `on` is folded into it when the `on` already takes the input, and one that arrives with an `off` or
+        while the panel is meant to be off is skipped. Without the worker (`screen_worker=False`) tests call it
+        themselves.
         """
         while True:
             with self._screen_cond:
                 if self._screen_stop:
                     return
                 wanted, self._screen_wanted = self._screen_wanted, None
+                take_input, self._screen_take_input = self._screen_take_input, False
                 announce, self._screen_announce = self._screen_announce, False
+                panel_meant_on = self._screen_power_wanted is not False
+            took_input = False
             if wanted is not None:
                 # Applying publishes the state too, which is all an announcement would do.
-                self._apply_screen(wanted)
-            elif announce:
+                took_input = self._apply_screen(wanted)
+            if take_input:
+                if not panel_meant_on:
+                    logger.info("Not showing the wall: the panel is meant to be off, and the next on takes the input")
+                elif not took_input:
+                    self._take_screen_input()
+            if wanted is None and announce:
                 self._publish_read_screen_state(only_changes=False)
-            else:
+            elif wanted is None and not take_input:
                 return
 
     def poll_screen(self) -> None:
@@ -640,24 +734,52 @@ class Agent:
         if self._connected.is_set():
             self._publish_read_screen_state(only_changes=True)
 
-    def _apply_screen(self, on: bool) -> None:
+    def _apply_screen(self, on: bool) -> bool:
+        """Turns the panel on or off, and publishes its state. Returns whether it also switched the monitor to the
+        Pi's input (only an `on` with the cec back end and `screen.cec.take_input` does)."""
         word = "on" if on else "off"
         logger.info("Turning the panel %s", word)
         succeeded = False
+        took_input = False
         try:
             self._hardware.screen.set_power(on)
             succeeded = True
             self._screen_failures.pop("set", None)
         except ScreenError as error:
             self._note_screen_failure("set", f"Could not turn the panel {word}: {error}")
+        screen_config = self._config.screen
+        if on and succeeded and screen_config.backend == "cec" and screen_config.cec.take_input:
+            # The monitor may have been on one of its own apps or a cast when it was last on. Turning it on does
+            # not bring it back to the Pi by itself, so say that the Pi is the active source. This is also what the
+            # offline fallback's "someone is there" goes through. A failure here is not a failure to turn it on.
+            took_input = self._take_screen_input()
         if self._screen_stopping():
-            return
+            return took_input
         state = self._read_screen()
         if state is None and succeeded:
             # Some panels can't be asked. The command worked, so the request is the best answer there is.
             state = on
         if state is not None:
             self._publish_screen_state(state)
+        return took_input
+
+    def _take_screen_input(self) -> bool:
+        """Switches the monitor to the Pi's input. Returns whether the request was sent. A back end that can't do it
+        is said so once, and a failure is logged like the other screen failures, as kind "input"."""
+        screen = self._hardware.screen
+        logger.info("Making the Pi the monitor's active source")
+        try:
+            supported = screen.take_input()
+        except ScreenError as error:
+            self._note_screen_failure("input", f"Could not switch the monitor to the Pi's input: {error}")
+            return False
+        self._screen_failures.pop("input", None)
+        if not supported and not self._screen_input_unsupported_logged:
+            self._screen_input_unsupported_logged = True
+            logger.info(
+                "The %s back end can't switch the monitor's input; screen.backend: cec can", self._config.screen.backend
+            )
+        return supported
 
     def _publish_read_screen_state(self, only_changes: bool) -> None:
         state = self._read_screen()
@@ -708,7 +830,12 @@ class Agent:
         next_poll = self._clock() + poll
         while True:
             with self._screen_cond:
-                while not self._screen_stop and self._screen_wanted is None and not self._screen_announce:
+                while (
+                    not self._screen_stop
+                    and self._screen_wanted is None
+                    and not self._screen_take_input
+                    and not self._screen_announce
+                ):
                     if poll == 0:
                         self._screen_cond.wait()
                         continue

@@ -50,7 +50,14 @@ function feedFor(source: PhotoPoolSource, photos: Pick<PhotosConfig, 'immich' | 
   const id = poolSourceProviderId(source)
   const name = nameOf(source)
   if (source.kind === 'immich_album') {
-    return photos.immich ? { id, name, source: 'immich', settings: resolveImmich(photos.immich, { mode: 'albums', album_ids: [source.album_id] }) } : null
+    if (!photos.immich) return null
+    // A switch the source leaves out is not passed on, so it follows the `photos.immich` block.
+    const media = {
+      ...(source.videos === undefined ? {} : { videos: source.videos }),
+      ...(source.live_photos === undefined ? {} : { live_photos: source.live_photos }),
+      ...(source.animations === undefined ? {} : { animations: source.animations }),
+    }
+    return { id, name, source: 'immich', settings: resolveImmich(photos.immich, { mode: 'albums', album_ids: [source.album_id], ...media }) }
   }
   if (source.kind === 'feed' || !photos.unsplash) return null
   const asked = source.kind === 'unsplash_search' ? { query: source.query } : source.kind === 'unsplash_collection' ? { collections: [source.collection] } : { topics: [source.topic] }
@@ -68,9 +75,9 @@ function feedFor(source: PhotoPoolSource, photos: Pick<PhotosConfig, 'immich' | 
  * group's members; the rest of the pool still shows. A pool left with no member
  * still has its group, which the service skips like an unknown feed.
  */
-export function poolFeedsOf(pools: readonly Pick<PhotoPool, 'id' | 'name' | 'sources'>[], photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>): PoolFeeds {
+export function poolFeedsOf(pools: readonly Pick<PhotoPool, 'id' | 'name' | 'sources'>[], photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>, share?: { enabled: boolean }): PoolFeeds {
   const feeds = new Map<string, PoolFeed>()
-  const configured = new Set(photoFeedIdsOf(photos))
+  const configured = new Set(photoFeedIdsOf(photos, share))
   const groups = pools.map((pool): PhotoGroup => {
     const members: string[] = []
     for (const source of pool.sources) {

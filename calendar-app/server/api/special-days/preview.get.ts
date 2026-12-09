@@ -1,6 +1,7 @@
 import { todayIn } from '../../../shared/dates'
 import { resolvePreview } from '../../../shared/special-days'
 import type { SpecialDaysResponse } from '../../../shared/special-days'
+import { specialDayPeople } from '../../special-days/people'
 import { listScenes } from '../../special-days/scenes'
 import { listSpecialDays } from '../../special-days/store'
 
@@ -16,8 +17,9 @@ export default defineEventHandler((event): SpecialDaysResponse => {
   }
 
   const db = useDb()
-  const today = todayIn(new Date(), useConfig().timezone)
-  const resolution = resolvePreview(listSpecialDays(db), listScenes(db), typeof day === 'string' ? { special_day: day } : { scene: scene as string }, today)
+  const config = useConfig()
+  const today = todayIn(new Date(), config.timezone)
+  const resolution = resolvePreview(listSpecialDays(db), listScenes(db), typeof day === 'string' ? { special_day: day } : { scene: scene as string }, today, specialDayPeople(config))
   if (!resolution) {
     throw createError({ statusCode: 404, statusMessage: 'Not Found', message: typeof day === 'string' ? `Unknown special day "${day}"` : `Unknown scene "${scene as string}"` })
   }

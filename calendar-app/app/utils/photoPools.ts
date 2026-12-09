@@ -1,7 +1,8 @@
 import { DEFAULT_POOL_UNSPLASH_COUNT, MAX_POOL_SOURCES, photoPoolInputSchema } from '../../shared/photoPools'
-import type { PhotoPool, PhotoPoolInput, PhotoPoolSource, PhotoPoolSourceKind, PhotoPoolSourceStatus, PhotoPoolsResponse , UNSPLASH_ORIENTATIONS} from '../../shared/photoPools'
+import type { ImmichMediaSettings, PhotoPool, PhotoPoolInput, PhotoPoolSource, PhotoPoolSourceKind, PhotoPoolSourceStatus, PhotoPoolsResponse, UNSPLASH_ORIENTATIONS } from '../../shared/photoPools'
+import type { LivePhotoMode } from '../../shared/photos'
 import type { ChipStatus } from './settings'
-import { photoCount } from './settings'
+import { mediaCountsLabel } from './settings'
 
 // What the photo pool editor does to the pool it is editing (Settings → Photos):
 // a draft of the form, with one flat row per source so each field is a plain
@@ -20,6 +21,10 @@ export interface DraftSource {
   orientation: string
   /** A whole number, or '' for the default. Only Unsplash kinds use it. A number input holds a number once it has one, so either is read. */
   count: string | number
+  /** An Immich album's switches (PR 4.9), always explicit in the form; `inputOfDraft` leaves out the ones that match what the config already says. */
+  videos: boolean
+  livePhotos: LivePhotoMode
+  animations: boolean
 }
 
 /** The form's state. */
@@ -40,11 +45,18 @@ export const isUnsplashKind = (kind: PhotoPoolSourceKind): boolean => UNSPLASH_K
 /** The count input's placeholder: what a source lists if no count is given. */
 export const COUNT_PLACEHOLDER = String(DEFAULT_POOL_UNSPLASH_COUNT)
 
+/** What `photos.immich` means without a word about videos, Live Photos and animations (the config's own defaults), for a config with no Immich block. */
+export const DEFAULT_IMMICH_MEDIA: ImmichMediaSettings = { videos: false, live_photos: 'still', animations: true }
+
 let nextKey = 1
 
-/** A source of this kind with nothing filled in. A feed starts on `feed`, if given (the first feed on offer). */
-export function newSource(kind: PhotoPoolSourceKind, feed = ''): DraftSource {
-  return { key: nextKey++, kind, text: kind === 'feed' ? feed : '', orientation: '', count: '' }
+/** A source of this kind with nothing filled in. A feed starts on `feed`, if given (the first feed on offer); an album's switches start as the config has them. */
+export function newSource(kind: PhotoPoolSourceKind, feed = '', media: ImmichMediaSettings = DEFAULT_IMMICH_MEDIA): DraftSource {
+  return { key: nextKey++, kind, text: kind === 'feed' ? feed : '', orientation: '', count: '', ...mediaFields(media) }
+}
+
+function mediaFields(media: ImmichMediaSettings): Pick<DraftSource, 'videos' | 'livePhotos' | 'animations'> {
+  return { videos: media.videos, livePhotos: media.live_photos, animations: media.animations }
 }
 
 /** A form for a pool not yet made: no name, no sources. */
@@ -52,12 +64,12 @@ export function emptyDraft(): PoolDraft {
   return { name: '', sources: [] }
 }
 
-/** The form for a saved pool, to change it. */
-export function poolDraftOf(pool: PhotoPool): PoolDraft {
+/** The form for a saved pool, to change it. An album's switch it doesn't set shows as the config has it. */
+export function poolDraftOf(pool: PhotoPool, media: ImmichMediaSettings = DEFAULT_IMMICH_MEDIA): PoolDraft {
   return {
     name: pool.name,
     sources: pool.sources.map((source): DraftSource => {
-      const base = { key: nextKey++, orientation: '', count: '' }
+      const base = { key: nextKey++, orientation: '', count: '', ...mediaFields(media) }
       switch (source.kind) {
         case 'unsplash_search':
           return { ...base, kind: source.kind, text: source.query, orientation: source.orientation ?? '', count: source.count === undefined ? '' : String(source.count) }
@@ -66,7 +78,14 @@ export function poolDraftOf(pool: PhotoPool): PoolDraft {
         case 'unsplash_topic':
           return { ...base, kind: source.kind, text: source.topic, orientation: source.orientation ?? '', count: source.count === undefined ? '' : String(source.count) }
         case 'immich_album':
-          return { ...base, kind: source.kind, text: source.album_id }
+          return {
+            ...base,
+            kind: source.kind,
+            text: source.album_id,
+            videos: source.videos ?? media.videos,
+            livePhotos: source.live_photos ?? media.live_photos,
+            animations: source.animations ?? media.animations,
+          }
         case 'feed':
           return { ...base, kind: source.kind, text: source.feed }
       }
@@ -94,8 +113,13 @@ export function moveSource(draft: PoolDraft, index: number, by: -1 | 1): PoolDra
   return { ...draft, sources }
 }
 
-/** What the form holds as the server takes it: names and ids trimmed, and an orientation or count left empty left out. */
-export function inputOfDraft(draft: PoolDraft): PhotoPoolInput {
+/**
+ * What the form holds as the server takes it: names and ids trimmed, and an
+ * orientation or count left empty left out. An album's switch is written only
+ * where it differs from `media` (what the config says), so an album left as the
+ * config has it sets nothing and goes on following it.
+ */
+export function inputOfDraft(draft: PoolDraft, media: ImmichMediaSettings = DEFAULT_IMMICH_MEDIA): PhotoPoolInput {
   return {
     name: draft.name.trim(),
     sources: draft.sources.map((source): PhotoPoolSource => {
@@ -112,7 +136,13 @@ export function inputOfDraft(draft: PoolDraft): PhotoPoolInput {
         case 'unsplash_topic':
           return { kind: 'unsplash_topic', topic: text, ...extras }
         case 'immich_album':
-          return { kind: 'immich_album', album_id: text }
+          return {
+            kind: 'immich_album',
+            album_id: text,
+            ...(source.videos !== media.videos ? { videos: source.videos } : {}),
+            ...(source.livePhotos !== media.live_photos ? { live_photos: source.livePhotos } : {}),
+            ...(source.animations !== media.animations ? { animations: source.animations } : {}),
+          }
         case 'feed':
           return { kind: 'feed', feed: text }
       }
@@ -132,8 +162,8 @@ export function sourceFieldPath(index: number, kind: PhotoPoolSourceKind, field:
  * (`name`, `sources`, `sources.1.query`), the first message for each. Empty
  * when it can be saved. A message reads on after the field's name ("must not be empty").
  */
-export function poolErrors(draft: PoolDraft): Record<string, string> {
-  const parsed = photoPoolInputSchema.safeParse(inputOfDraft(draft))
+export function poolErrors(draft: PoolDraft, media: ImmichMediaSettings = DEFAULT_IMMICH_MEDIA): Record<string, string> {
+  const parsed = photoPoolInputSchema.safeParse(inputOfDraft(draft, media))
   const errors: Record<string, string> = {}
   if (parsed.success) return errors
   for (const issue of parsed.error.issues) {
@@ -145,7 +175,7 @@ export function poolErrors(draft: PoolDraft): Record<string, string> {
 
 /** Whether two forms hold the same thing, so the editor can tell if there is anything to save. */
 export function sameDraft(a: PoolDraft, b: PoolDraft): boolean {
-  const flat = (draft: PoolDraft) => JSON.stringify([draft.name.trim(), draft.sources.map(({ kind, text, orientation, count }) => [kind, text.trim(), orientation, String(count).trim()])])
+  const flat = (draft: PoolDraft) => JSON.stringify([draft.name.trim(), draft.sources.map(({ kind, text, orientation, count, videos, livePhotos, animations }) => [kind, text.trim(), orientation, String(count).trim(), ...(kind === 'immich_album' ? [videos, livePhotos, animations] : [])])])
   return flat(a) === flat(b)
 }
 
@@ -162,7 +192,7 @@ export function availableKinds(response: Pick<PhotoPoolsResponse, 'unsplash_avai
 /** What is said about one source of a saved pool: a chip, and a line under it. */
 export interface SourceStatusLine {
   chip: ChipStatus
-  /** "Can't run: …", the last error, "N photos" or "Not listed yet". */
+  /** "Can't run: …", the last error, "1,240 photos, 3 videos" or "Not listed yet". */
   text: string
 }
 
@@ -170,6 +200,6 @@ export interface SourceStatusLine {
 export function sourceStatusLine(status: PhotoPoolSourceStatus | undefined): SourceStatusLine {
   if (status?.problem) return { chip: { label: 'Can\'t run', tone: 'bad', detail: null }, text: `Can't run: ${status.problem}` }
   if (status?.last_error) return { chip: { label: status.last_success_at ? 'Out of reach' : 'Not working', tone: 'bad', detail: null }, text: status.last_error }
-  if (status?.last_success_at) return { chip: { label: 'Working', tone: 'ok', detail: null }, text: photoCount(status.photos) }
+  if (status?.last_success_at) return { chip: { label: 'Working', tone: 'ok', detail: null }, text: mediaCountsLabel(status.kinds) }
   return { chip: { label: 'Not listed yet', tone: 'warn', detail: null }, text: 'Not listed yet' }
 }

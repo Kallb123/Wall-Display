@@ -69,7 +69,7 @@ The app image gets Debian's `ffmpeg` package (`node:24-bookworm-slim` already ha
 
 - `PhotoListing` gains `kind` (`photo` | `animation` | `video`) and, for videos, `duration_ms`. The listing table `photo_assets` gains the two columns in a migration. A row stored before it is a `photo`.
 - **Local:** a file with a video extension is a `video` (when `videos` is on). Its duration and size come from `ffprobe`, run once when the file is first listed and kept in the table, and re-run only when the file's size or modification time changes. A GIF, WebP or PNG is an `animation` when `sharp` says it has more than one frame. The date comes from the container's `creation_time` tag, else the file's modification time.
-- **Immich:** with `videos: true`, the album and random searches ask for `type: 'VIDEO'` as well as `'IMAGE'` (two requests, or no type filter, whichever Immich's API makes cheaper; this is decided in PR 4.8). A video's duration is Immich's `duration`. With `live_photos: motion`, a photo that has a `livePhotoVideoId` is listed as a `video`, using that id's file and the photo's own details. Archived and binned assets, and any asset whose id is not a UUID, stay out as now.
+- **Immich:** with `videos: true`, the album and random searches send no `type` filter, which is one request and one paging pass rather than two typed ones, and the provider keeps only `IMAGE` and `VIDEO` assets (decided in PR 4.8; with `videos: false` the searches still send `type: 'IMAGE'`, so existing requests don't change). A video's duration is Immich's `duration`. With `live_photos: motion`, a photo that has a `livePhotoVideoId` is listed as a `video` under the photo's own id, using that id's file and the photo's own details; the hidden motion asset is never listed on its own. A GIF is an `animation` unless `animations: false`. Archived and binned assets, and any asset whose id is not a UUID, stay out as now.
 
 ### 3.3 Renditions
 
@@ -88,7 +88,7 @@ A video is never sent to the display as it was uploaded. Each one is transcoded 
 ### 3.4 Serving and the API
 
 - Video files are served from `/photos/<hash>.mp4`, like the photos, with `Content-Type: video/mp4`, `Cache-Control: public, max-age=31536000, immutable` and **HTTP Range** support, which `<video>` needs to seek and to start quickly. The route is tested with ranges at the start, the middle, the end, and past the end (a 416).
-- `GET /api/photos/next` keeps every field it has and adds `kind`, `video_url` (null for a photo), `duration_ms` (null for a photo or an animation) and `loop` (true for an animation, and for a short video with `loop_short`). `url` stays the image: the poster for a video or an animation. A page cached before this change ignores the new fields and shows the poster, so an old page never breaks.
+- `GET /api/photos/next` keeps every field it has and adds `kind`, `video_url` (null for a photo), `duration_ms` (null for a photo or an animation) and `loop` (true for an animation, and for a short video with `loop_short`). `url` stays the image: the poster for a video or an animation. **The new fields are sent only with `?media=1`.** The display validates the answer with a strict schema, so a page loaded before the upgrade would reject a field it doesn't know and show nothing; without `media=1` the answer has exactly the fields it had, and a video arrives as its poster. The 4.6 display didn't send `media=1`, so nothing on the wall changed in 4.6; the 4.7 display does.
 - **Timing.** The server still owns the clock. When it hands a display a video, it sets that display's next `photo.next` to `max(interval, duration + 1 s)` rather than the interval. `photo_next` still skips at once, as now, so the remote's Next photo and the button stop a clip.
 - **History** stores the kind and the duration with each entry, and points `image_url` at the poster.
 
@@ -102,7 +102,7 @@ All three photo places use the same photo component, so this is one change:
 - **One decoder at a time.** The outgoing video is paused when the fade starts, and its source is released (`removeAttribute('src')` and `load()`) when the fade ends, so a Pi never decodes two clips at once.
 - **Shape.** As for photos: a clip close to its box's shape (`coversBox`) fills the box with `object-fit: cover`. Any other clip is drawn whole (`object-fit: contain`) over its poster composite, whose blurred copy is the backdrop.
 - **Pausing.** A video pauses and releases its decoder when the screen is `off`, when the dimming is at 0, when the view stops showing photos, and when the page is hidden. It starts again from the beginning when it is back. The `night` view never shows photos anyway.
-- **Ambient motion** (`motion: subtle`) is not applied to videos, because a transform on a playing video costs a Pi far more than one on an image. An animation does get it if H.5 shows that it's cheap. Burn-in shifting still moves the whole stage, videos included.
+- **Ambient motion** (`motion: subtle`) is not applied to videos, because a transform on a playing video costs a Pi far more than one on an image. An animation could get it if H.5 shows that it's cheap; until then (PR 4.7) it doesn't either. Burn-in shifting still moves the whole stage, videos included.
 - **`prefers-reduced-motion`** shows the poster for videos and animations. A kiosk doesn't set it, but a phone or tablet showing the wall might.
 - The overlays (time, date, weather, credit) and the overlay banner are unchanged and sit over a video as they do over a photo.
 
@@ -114,13 +114,15 @@ All three photo places use the same photo component, so this is one change:
 - **Settings Photos tab:** for each feed and pool, how many photos, animations and videos it has; the transcoding queue (how many waiting, the one in progress); the unplayable items, each with its reason; and the cache size, split by kind.
 - **Pool editor:** an Immich album source gets Include videos, Live Photos (Still or Moving) and Animations switches, stored in the pool's `sources` JSON. No migration is needed for that.
 - **Setup tab** (read-only): the `photos.video` block.
+
+Built in PR 4.9. The history route adds `kind` and `duration_ms` only with `?media=1`, for the same reason as `GET /api/photos/next`. A pool's album switches are stored only where they differ from `photos.immich`, so an album left as the config has it follows the block, and its provider id (a hash of what it asks for) is the one it had before.
 - Nothing changes on the remote's Photo frame tile or in Home Assistant: Next photo already does the right thing.
 
 ---
 
 ## 6. Pi performance
 
-Playing video is the one new cost on the Pi, and it competes with Chromium drawing the rest of the stage. **PR H.5** measures it before PR 4.7 sets the defaults. It extends `hw-probe render` with `--video`, which plays test clips (generated with `ffmpeg` on the Pi, so none are committed) in the same kiosk flags at 720p, 1080p and 1440p, in H.264, and in HEVC on a Pi 5. It records dropped frames (`getVideoPlaybackQuality()`), CPU and memory, with a crossfade from a photo to a clip and back, and with the overlay pill on top. Its findings choose:
+Playing video is the one new cost on the Pi, and it competes with Chromium drawing the rest of the stage. **PR H.5** measures it before PR 4.7 sets the defaults. It extends `hw-probe render` with `--video`, which plays test clips (generated with `ffmpeg` on the Pi, so none are committed) in the same kiosk flags at 720p, 1080p, 1440p and 2160p, in H.264, and in HEVC on a Pi 5. It records dropped frames (`getVideoPlaybackQuality()`), CPU and memory, with a crossfade from a photo to a clip and back, and with the overlay pill on top. Its findings choose:
 
 - the default `photos.video.max_height`;
 - whether the kiosk's Chromium needs a flag for hardware decoding on a Pi 4 (Pi 5 has no H.264 decoder, so it decodes in software, and the findings say whether 1080p keeps up);
@@ -132,9 +134,11 @@ Like the rest of the hardware track, nothing waits on H.5: PRs 4.6 and 4.7 are b
 
 ## 7. Pull requests
 
+**Tracking:** [#138](https://github.com/Kallb123/Wall-Display/issues/138). Tick the PRs there as they merge.
+
 | PR | Title | Size | Contents |
 |---|---|---|---|
-| H.5 | Video playback probe | S | `hw-probe render --video`: generates test clips with `ffmpeg` on the Pi (720p, 1080p and 1440p; H.264, plus HEVC on a Pi 5), plays each in the kiosk's Chromium flags, alone and crossfading to and from a photo under the overlay pill, and records dropped frames, CPU and memory. It suggests `photos.video.max_height` and any Chromium flag the kiosk needs, and adds a section to `docs/hardware-findings.md`. |
+| H.5 | Video playback probe | S | `hw-probe render --video`: generates test clips with `ffmpeg` on the Pi (720p, 1080p, 1440p and 2160p; H.264, plus HEVC on a Pi 5), plays each in the kiosk's Chromium flags, alone and crossfading to and from a photo under the overlay pill, and records dropped frames, CPU and memory. It suggests `photos.video.max_height` and any Chromium flag the kiosk needs, and adds a section to `docs/hardware-findings.md`. |
 | 4.6 | Media items and the transcoding pipeline | L | `kind` and `duration_ms` on listings and in `photo_assets` (a migration); `ffmpeg` in the image, the dev setup and CI; `server/photos/transcode.ts` (`ffprobe` reads, the queue, H.264 renditions with no audio, trimming, posters through the existing `sharp` renditions, `unplayable` with a reason); the `video` rendition kind and the cache counting it; Range-serving of `/photos/<hash>.mp4`; the `photos.video` block; the local provider's `videos` and `animations`; `GET /api/photos/next`'s new fields, and the rotation timer stretched to a video's length. The display still shows posters only, which is what it does today for a GIF. Tested with short clips generated in the test setup (never committed), a corrupt file, a clip longer than `max_seconds` in both `long` modes, and a single-frame GIF staying a photo. |
 | 4.7 | Videos and animations on the display | M | The photo component plays videos and animations as in §4: preparing them off screen, the crossfade, one decoder at a time, `cover` and `contain` over the backdrop, pausing with the screen, the dimming, the view and the page's visibility, holding or looping a short clip, reduced motion and ambient motion. The same component serves the photo frame, `week_photo` and the custom layout's photo pane, so all three get it. Nuxt component tests with a fake media element; Playwright tests with a generated clip that check the poster, the switch to playing and the release of the old clip, and visual baselines from the poster only (a playing frame isn't stable enough for a pixel baseline). |
 | 4.8 | Immich videos and Live Photos | M | `videos` and `live_photos` on the Immich block and on feeds; video and Live Photo listing as in §3.2; downloads from Immich's video playback endpoint with the same timeout, no-redirect and error rules as photos; details (camera, place, people) for videos. Tested against recorded Immich answers, including a Live Photo, a binned video and a video whose transcode fails. |
@@ -161,7 +165,7 @@ Like the rest of the hardware track, nothing waits on H.5: PRs 4.6 and 4.7 are b
 
 ## 9. Open questions
 
-- Should the Immich search ask for photos and videos in one request with no type filter, or two typed requests? (Settled in PR 4.8 against Immich's API.)
+- ~~Should the Immich search ask for photos and videos in one request with no type filter, or two typed requests?~~ Settled in PR 4.8: with `videos: true` one request with no type filter, keeping only `IMAGE` and `VIDEO`; with `videos: false` `type: 'IMAGE'` as before, so existing requests don't change.
 - Is 1080p the right default on a Pi 5, which decodes H.264 in software? (H.5 answers this.)
 - Should a pool be able to ask for videos only, for a "clips" layout?
 

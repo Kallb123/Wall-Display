@@ -1,5 +1,6 @@
 import type { PhotoSource } from '../../shared/display'
 import type { PhotoDetails } from '../../shared/photoHistory'
+import type { MediaKind } from '../../shared/photos'
 
 // What a source of photos has to offer (architecture §5.1). The service lists a
 // provider's pool now and then and asks it for the bytes of one photo when it
@@ -18,6 +19,16 @@ export interface PhotoListing {
   credit?: string | null
   /** What the source says about the photo (place, caption, camera, links). Undefined leaves what is stored; null clears it. */
   details?: PhotoDetails | null
+  /** What it is: a still photo (the default), an animation or a video (PR 4.6). */
+  kind?: MediaKind
+  /** A video's length in milliseconds, when the provider knows it. Null or left out for a photo or an animation. */
+  durationMs?: number | null
+  /**
+   * Something that changes when the source file does (the local provider uses
+   * its size and modification time). An item marked unplayable is tried again
+   * once it changes. Left out: never compared.
+   */
+  version?: string
 }
 
 export interface PhotoProvider {
@@ -40,6 +51,20 @@ export interface PhotoProvider {
   list: () => Promise<PhotoListing[]>
   /** The image bytes to render. Throws a `PhotoProviderError` if they can't be had. */
   fetch: (providerAssetId: string) => Promise<Buffer>
+  /**
+   * Writes the original to `dest` (a path in the cache folder), for a video or
+   * an animation that ffmpeg is to read from a file. Optional: without it the
+   * service writes what `fetch` gives. Throws a `PhotoProviderError` like `fetch`.
+   */
+  fetchFile?: (providerAssetId: string, dest: string) => Promise<void>
+  /**
+   * Writes a video that is already a clip the display can play (a silent H.264
+   * MP4 the size the service would make) to `dest`, so it is stored as it is
+   * and not transcoded again: the Shared feed's videos, made when they were
+   * uploaded (PR W.3). Optional, and only asked for a video. Throws a
+   * `PhotoProviderError` like `fetch`.
+   */
+  fetchClip?: (providerAssetId: string, dest: string) => Promise<void>
 }
 
 /**

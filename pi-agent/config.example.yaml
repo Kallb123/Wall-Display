@@ -165,7 +165,7 @@ presence:
 #           - [[0.70, 0.00], [1.00, 0.00], [1.00, 0.45], [0.70, 0.45]]
 #       person:                  # all checked, even with enabled: false; unknown keys are errors
 #         enabled: true          # default true; false: motion only. With no model file it falls back to motion anyway
-#         model: /var/lib/wallcal-agent/models/person.onnx   # default; an ONNX file the wallcal-vision user can read
+#         model: /var/lib/wallcal-agent/models/person.onnx   # default (/models/person.onnx in Docker); an ONNX file the vision service can read
 #         model_format: yolov8   # default yolov8 (also YOLO11); or yolox (YOLOX-Nano, not exported with --decode_in_inference)
 #         size: 320              # default 320, 128 to 640, a multiple of 32; the model's input size (416 for the official yolox_nano.onnx)
 #         runtime: onnxruntime   # default onnxruntime; or opencv (OpenCV's own, slower)
@@ -210,6 +210,9 @@ screen:
   backend: black
   cec:                       # used by the cec back end
     device: 0                # default 0 (the TV); a CEC logical address, 0 to 15
+    take_input: true         # default true; after turning the monitor on, also make the Pi the active source
+                             # (CEC Active Source), so a monitor that had switched to one of its own apps or a
+                             # cast comes back to the wall. false = only switch the power
   output:                    # used by the output back end
     tool: wlopm              # default wlopm; or wlr-randr
     name: HDMI-A-1           # default HDMI-A-1; the output's name (list them with: wlopm)

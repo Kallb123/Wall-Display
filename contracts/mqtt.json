@@ -111,6 +111,53 @@
         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ]
     },
+    "shared/set": {
+      "direction": "to_app",
+      "retained": false,
+      "description": "Puts photos shared to the wall back on it, or ends the share. OFF ends the share, as end_shared does. A JSON object {\"photos\": [ids], \"minutes\": n | null, \"wake\": bool} (or a bare JSON array of ids) shows them, as show_shared does: photos are one to 20 ids of stored shared photos (64 lowercase hex characters, the id the shared list gives), minutes is 1 to 1440 or null to hold until someone changes the wall (left out, the config's share.hold_minutes), and wake (default true) turns a dark screen on. A payload that is not one of these, or that names a photo that is not stored, is ignored. Uploading a picture is HTTP only.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(OFF|\\[[\\s\\S]*\\]|\\{[\\s\\S]*\\})$"
+        }
+      },
+      "examples": [
+        "OFF",
+        "[\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]",
+        "{\"photos\":[\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],\"minutes\":15}"
+      ],
+      "invalid_examples": [
+        "",
+        "ON",
+        "off",
+        "not json",
+        "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\""
+      ]
+    },
+    "shared/state": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "ON while a share (photos sent to the wall from a phone, or put there by shared/set) holds the wall, OFF otherwise. Home Assistant's Shared photo binary sensor follows it.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "enum": [
+            "ON",
+            "OFF"
+          ]
+        }
+      },
+      "examples": [
+        "ON",
+        "OFF"
+      ],
+      "invalid_examples": [
+        "on",
+        "",
+        "1"
+      ]
+    },
     "month/set": {
       "direction": "to_app",
       "retained": false,
@@ -267,7 +314,8 @@
             "immich",
             "google",
             "local",
-            "unsplash"
+            "unsplash",
+            "shared"
           ]
         }
       },
@@ -275,7 +323,8 @@
         "immich",
         "google",
         "local",
-        "unsplash"
+        "unsplash",
+        "shared"
       ],
       "invalid_examples": [
         "Immich",
@@ -295,7 +344,8 @@
             "immich",
             "google",
             "local",
-            "unsplash"
+            "unsplash",
+            "shared"
           ]
         }
       },
@@ -603,6 +653,19 @@
       ],
       "invalid_examples": []
     },
+    "show_wall": {
+      "direction": "to_app",
+      "retained": false,
+      "description": "Show the wall: switches the monitor back to the Pi's input, after a cast to the monitor or one of its own apps, without changing anything else. The app sends it on by the display's route: to the pi agent as WALL on pi/screen/set. It is Home Assistant's Show the wall button. The payload is ignored.",
+      "payload": {
+        "encoding": "any"
+      },
+      "examples": [
+        "",
+        "1"
+      ],
+      "invalid_examples": []
+    },
     "last_sync/state": {
       "direction": "from_app",
       "retained": true,
@@ -641,6 +704,65 @@
         ""
       ],
       "invalid_examples": []
+    },
+    "special_day/attributes": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "The attributes of the special day sensor: the name of the person today's special day is linked to, or null when there is no special day or it is linked to nobody.",
+      "payload": {
+        "encoding": "json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "person": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "person"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "examples": [
+        "{\"person\":\"Theo\"}",
+        "{\"person\":null}"
+      ],
+      "invalid_examples": [
+        "{}",
+        "{\"person\":3}",
+        "{\"person\":\"Theo\",\"colour\":\"blue\"}",
+        "Theo"
+      ]
+    },
+    "monitor_input/state": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "Whether the monitor is showing the wall: \"wall\" when it is on the Pi's input, \"other\" when it has switched to one of its own apps or a cast, and \"unknown\" when nothing has said (the pi agent only reports it where the monitor says on the CEC bus that it switched, in pi/screen/input). Home Assistant's \"Showing the wall\" binary sensor reads it.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "wall",
+            "other",
+            "unknown"
+          ]
+        }
+      },
+      "examples": [
+        "wall",
+        "other",
+        "unknown"
+      ],
+      "invalid_examples": [
+        "WALL",
+        "on",
+        ""
+      ]
     },
     "pi/button": {
       "direction": "from_pi",
@@ -1012,24 +1134,27 @@
     "pi/screen/set": {
       "direction": "to_pi",
       "retained": true,
-      "description": "Tells the pi agent to turn the panel on or off. Retained, so an agent that starts later still gets the last request. The app publishes it whenever the display's screen state changes, and on every connect.",
+      "description": "Tells the pi agent to turn the panel on or off, or with WALL to switch the monitor to the Pi's input. on and off are retained, so an agent that starts later still gets the last request: the app publishes them whenever the display's screen state changes, and on every connect. WALL (Show the wall) is sent without retain, so the retained on or off stays, and the agent ignores a retained WALL. WALL sends CEC Active Source with the cec back end and changes nothing about the power; with the other back ends, or while the panel is meant to be off, it does nothing. With screen.cec.take_input (on by default) the agent also sends Active Source after every on.",
       "payload": {
         "encoding": "text",
         "schema": {
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "WALL"
           ]
         }
       },
       "examples": [
         "on",
-        "off"
+        "off",
+        "WALL"
       ],
       "invalid_examples": [
         "ON",
         "true",
+        "wall",
         ""
       ]
     },
@@ -1054,6 +1179,80 @@
       "invalid_examples": [
         "ON",
         "true",
+        ""
+      ]
+    },
+    "pi/screen/input": {
+      "direction": "from_pi",
+      "retained": true,
+      "description": "Which input the monitor is showing, as the monitor itself says on the HDMI CEC bus: \"wall\" when the Pi is the active source, \"other\" when the monitor announced that it switched to one of its own apps, a cast or another input. Retained, because it is a state. Only published where the monitor announces switching away (H.1 checks whether the M80F does); without it the app reports the input as unknown.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "wall",
+            "other"
+          ]
+        }
+      },
+      "examples": [
+        "wall",
+        "other"
+      ],
+      "invalid_examples": [
+        "WALL",
+        "unknown",
+        ""
+      ]
+    },
+    "pi/screen/backend": {
+      "direction": "from_pi",
+      "retained": true,
+      "description": "Which back end the agent switches the panel with (its screen.backend): black, cec or output. The agent publishes it on every connect, retained, because it is a state. The app uses it to warn when the agent's cec back end and the display's monitor.power would both switch the monitor's power.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "black",
+            "cec",
+            "output"
+          ]
+        }
+      },
+      "examples": [
+        "black",
+        "cec",
+        "output"
+      ],
+      "invalid_examples": [
+        "CEC",
+        "hdmi",
+        ""
+      ]
+    },
+    "pi/screen/route": {
+      "direction": "to_pi",
+      "retained": true,
+      "description": "Who switches the monitor's power for this display: homeassistant when the display's monitor.power is on (the app turns the monitor on and off through Home Assistant), agent otherwise. The app publishes it on every connect, retained. The agent only warns: with homeassistant and the cec back end both would switch the monitor's power, so it logs it once per change, and doctor reads the retained message and warns too. It changes nothing else, and a bad payload is ignored.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "homeassistant"
+          ]
+        }
+      },
+      "examples": [
+        "agent",
+        "homeassistant"
+      ],
+      "invalid_examples": [
+        "HA",
+        "Agent",
         ""
       ]
     },

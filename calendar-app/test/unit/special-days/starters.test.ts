@@ -17,6 +17,9 @@ import { migratedMemoryDb } from '../db/helpers'
 const ASSETS = join(__dirname, '..', '..', '..', 'server', 'assets')
 const read = async (path: string): Promise<Buffer> => readFileSync(join(ASSETS, path))
 const NOW = new Date('2026-11-11T12:00:00Z')
+// Rasterising a full-size SVG with sharp takes a second or more each, and the
+// Christmas art is the heaviest: on a busy CI runner the default 5 s isn't enough.
+const RASTER_TIMEOUT = 30_000
 
 describe('STARTER_SCENES', () => {
   it('has birthday, Christmas and Easter, each with a unique id', () => {
@@ -66,14 +69,14 @@ describe.each(STARTER_SCENES.map(starter => [starter.id] as const))('the %s art'
       const meta = await sharp(full.data).metadata()
       expect([meta.width, meta.height]).toEqual(box)
     }
-  })
+  }, RASTER_TIMEOUT)
 
   it('leaves the ground of its full art clear, so it can go over the view: any sky is in the backdrop', async () => {
     for (const slot of ['full', 'full-portrait'] as const) {
       const full = await processArt(slot, await read(starterArtPath(id, slot)))
       expect((await sharp(full.data).stats()).isOpaque, slot).toBe(false)
     }
-  })
+  }, RASTER_TIMEOUT)
 })
 
 describe('addStarterScene', () => {

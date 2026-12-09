@@ -90,7 +90,7 @@ describe('discoveryMessages', () => {
     expect(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS })).toEqual(messages)
     expect(parsed.map(message => message.topic.split('/')[3])).toEqual([
       'view', 'layout', 'month', 'previous_month', 'next_month', 'this_month', 'week', 'previous_week', 'next_week', 'this_week', 'screen', 'photo_source',
-      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'last_sync', 'special_day',
+      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'show_wall', 'showing_wall', 'shared_photo', 'last_sync', 'special_day',
     ])
   })
 
@@ -130,7 +130,7 @@ describe('discoveryMessages', () => {
     const custom = discoveryMessages({ prefix: 'ha/discovery', display: hallway, displayCount: 1, layouts: LAYOUTS })
 
     expect(custom).toHaveLength(messages.length)
-    for (const message of custom) expect(message.topic).toMatch(/^ha\/discovery\/(select|sensor|button|switch|number|text)\/wallcal_hallway\/[a-z_]+\/config$/)
+    for (const message of custom) expect(message.topic).toMatch(/^ha\/discovery\/(select|sensor|binary_sensor|button|switch|number|text)\/wallcal_hallway\/[a-z_]+\/config$/)
     // Only the topic changes: the configs say the same.
     expect(custom.map(message => message.payload)).toEqual(messages.map(message => message.payload))
   })
@@ -147,7 +147,7 @@ describe('discoveryMessages', () => {
 describe('every config', () => {
   it('is published on <prefix>/<component>/wallcal_<display id>/<object id>/config', () => {
     for (const { topic } of parsed) {
-      expect(topic).toMatch(/^homeassistant\/(select|sensor|button|switch|number|text)\/wallcal_hallway\/[a-z_]+\/config$/)
+      expect(topic).toMatch(/^homeassistant\/(select|sensor|binary_sensor|button|switch|number|text)\/wallcal_hallway\/[a-z_]+\/config$/)
     }
   })
 
@@ -233,7 +233,7 @@ describe('the entities', () => {
   it('has buttons whose press is a payload the app accepts', () => {
     const buttons = parsed.filter(message => message.topic.includes('/button/'))
 
-    expect(buttons.map(message => message.config.name)).toEqual(['Previous month', 'Next month', 'This month', 'Previous week', 'Next week', 'This week', 'Next photo', 'Refresh calendars'])
+    expect(buttons.map(message => message.config.name)).toEqual(['Previous month', 'Next month', 'This month', 'Previous week', 'Next week', 'This week', 'Next photo', 'Refresh calendars', 'Show the wall'])
     for (const { config } of buttons) {
       // Home Assistant sends PRESS when the config does not say.
       const press = (config.payload_press as string | undefined) ?? 'PRESS'
@@ -317,7 +317,34 @@ describe('the entities', () => {
     expect(config('month').state_topic).toBe('wallcal/hallway/month/state')
     expect(config('week').state_topic).toBe('wallcal/hallway/week/state')
     expect(config('last_sync')).toMatchObject({ state_topic: 'wallcal/hallway/last_sync/state', device_class: 'timestamp', entity_category: 'diagnostic' })
-    expect(config('special_day')).toMatchObject({ state_topic: 'wallcal/hallway/special_day/state', icon: 'mdi:party-popper' })
+    expect(config('special_day')).toMatchObject({ state_topic: 'wallcal/hallway/special_day/state', json_attributes_topic: 'wallcal/hallway/special_day/attributes', icon: 'mdi:party-popper' })
+  })
+
+  it('has a Show the wall button that sends show_wall, which takes any payload', () => {
+    expect(config('show_wall')).toMatchObject({ name: 'Show the wall', icon: 'mdi:television-play', command_topic: 'wallcal/hallway/show_wall' })
+    expect(contract.topics.show_wall!.direction).toBe('to_app')
+  })
+
+  it('has a Showing the wall binary sensor that reads monitor_input/state: wall is on, other is off, and anything else is unknown', () => {
+    const showing = config('showing_wall')
+
+    expect(parsed.find(message => message.topic.endsWith('/binary_sensor/wallcal_hallway/showing_wall/config'))).toBeDefined()
+    expect(showing).toMatchObject({ name: 'Showing the wall', icon: 'mdi:television', state_topic: 'wallcal/hallway/monitor_input/state' })
+    expect(showing).not.toHaveProperty('command_topic')
+    // The template's two outcomes are Home Assistant's own binary sensor payloads, and its third (None) is its "unknown".
+    expect(showing.value_template).toBe('{{ \'ON\' if value == \'wall\' else \'OFF\' if value == \'other\' else None }}')
+    // The topic carries wall, other or unknown, and the template maps each.
+    expect(contract.topics['monitor_input/state']!.payload.schema!.enum).toEqual(['wall', 'other', 'unknown'])
+    for (const value of ['wall', 'other', 'unknown']) expect(accepts('monitor_input/state', value)).toBe(true)
+  })
+
+  it('has a Shared photo binary sensor that reads shared/state, with no command topic', () => {
+    const shared = config('shared_photo')
+
+    expect(parsed.find(message => message.topic.endsWith('/binary_sensor/wallcal_hallway/shared_photo/config'))).toBeDefined()
+    expect(shared).toMatchObject({ name: 'Shared photo', unique_id: 'wallcal_hallway_shared_photo', state_topic: 'wallcal/hallway/shared/state', payload_on: 'ON', payload_off: 'OFF' })
+    expect(shared).not.toHaveProperty('command_topic')
+    for (const value of ['ON', 'OFF']) expect(accepts('shared/state', value)).toBe(true)
   })
 
   it('keeps the settings that are rarely changed out of the main controls', () => {

@@ -209,6 +209,17 @@ describe('the photo routes', async () => {
       expect(entries[0]!.details.file_name).toBe(two.id.replace('local:', ''))
     })
 
+    it('leaves out the kind and the length unless asked with media=1, so a remote page from before still parses', async () => {
+      await next()
+
+      const [plain] = (await (await fetch('/api/displays/hallway/photo-history?limit=1')).json()).entries
+      expect(plain).not.toHaveProperty('kind')
+      expect(plain).not.toHaveProperty('duration_ms')
+
+      const [media] = photoHistoryResponseSchema.parse(await (await fetch('/api/displays/hallway/photo-history?limit=1&media=1')).json()).entries
+      expect(media).toMatchObject({ kind: 'photo', duration_ms: null })
+    })
+
     it('answers 30 entries at most when no limit is given', async () => {
       const { entries } = photoHistoryResponseSchema.parse(await $fetch('/api/displays/hallway/photo-history'))
       expect(entries.length).toBeLessThanOrEqual(30)

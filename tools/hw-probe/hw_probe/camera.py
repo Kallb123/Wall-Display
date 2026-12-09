@@ -49,6 +49,8 @@ from . import system
 from .context import Context
 from .report import Section, Status, Table
 from .runner import CommandMissing, CommandTimeout
+from .system import CpuTimes, parse_proc_stat
+from .system import cpu_busy as cpu_busy  # re-exported: the camera tests import it from here
 
 DEFAULT_FPS = 5.0
 RUNTIMES = ("onnxruntime", "opencv")
@@ -258,36 +260,6 @@ def runs_per_minute(median_ms: float, budget_percent: float = DETECTOR_CPU_BUDGE
     if median_ms <= 0:
         return math.inf
     return 60000 * budget_percent / 100 / median_ms
-
-
-@dataclass(frozen=True)
-class CpuTimes:
-    busy: int  # jiffies
-    total: int
-
-
-def parse_proc_stat(text: str | None) -> CpuTimes | None:
-    """The system-wide CPU times from the `cpu` line of /proc/stat. Idle is `idle` plus `iowait`."""
-    for line in (text or "").splitlines():
-        fields = line.split()
-        if fields and fields[0] == "cpu":
-            try:
-                values = [int(field) for field in fields[1:]]
-            except ValueError:
-                return None
-            if len(values) < 4:
-                return None
-            idle = values[3] + (values[4] if len(values) > 4 else 0)
-            total = sum(values[:8])  # guest time is already counted in user
-            return CpuTimes(total - idle, total)
-    return None
-
-
-def cpu_busy(prev: CpuTimes | None, cur: CpuTimes | None) -> float | None:
-    """How busy the whole system was between two readings of /proc/stat, 0 to 100. None if it can't be told."""
-    if prev is None or cur is None or cur.total <= prev.total:
-        return None
-    return 100 * max(0, cur.busy - prev.busy) / (cur.total - prev.total)
 
 
 class CpuMeter:

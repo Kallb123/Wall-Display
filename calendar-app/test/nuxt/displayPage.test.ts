@@ -58,13 +58,13 @@ class FakeImage {
 // Halloween 2026, a Saturday, at 10:00 in London (the clocks went back on the 25th).
 const NOW = new Date('2026-10-31T10:00:00Z')
 
-const halloween: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: 'bat-tall.png' }
+const halloween: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: 'bat-tall.png', person: null }
 const resolution = (changes: Partial<SpecialDaysResolution> = {}): SpecialDaysResolution => ({
   today: '2026-10-31',
   from: '2026-09-28',
   to: '2026-12-13',
-  tiles: [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg' }] }],
-  current: { id: 'halloween', name: 'Halloween' },
+  tiles: [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg', person: null }] }],
+  current: { id: 'halloween', name: 'Halloween', person: null },
   takeover: halloween,
   tomorrow_art: [],
   ...changes,
@@ -74,9 +74,9 @@ const christmas = resolution({
   today: '2026-12-25',
   from: '2026-11-16',
   to: '2027-01-10',
-  tiles: [{ date: '2026-12-25', days: [{ id: 'christmas', name: 'Christmas', palette: 'frost', tile_art: 'tree.svg' }] }],
-  current: { id: 'christmas', name: 'Christmas' },
-  takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'snow.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null },
+  tiles: [{ date: '2026-12-25', days: [{ id: 'christmas', name: 'Christmas', palette: 'frost', tile_art: 'tree.svg', person: null }] }],
+  current: { id: 'christmas', name: 'Christmas', person: null },
+  takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'snow.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
 })
 
 const state = (changes: Partial<DisplayState> = {}): DisplayState => displayStateSchema.parse({ view: 'month', ...changes })
@@ -688,11 +688,50 @@ describe('ambient motion', () => {
   })
 })
 
+describe('videos and animations', () => {
+  const VIDEO = `/photos/${'v'.repeat(64)}.mp4`
+  const CLIP = { id: 'local:v.mp4', url: `/photos/${'v'.padEnd(64, '0')}.webp`, width: 1280, height: 720, orientation: 'landscape', taken_at: null, provider: 'local', kind: 'video', video_url: VIDEO, duration_ms: 5000, loop: false }
+
+  it('lets the clip play only while the screen is on and not dimmed to nothing', async () => {
+    const created: HTMLVideoElement[] = []
+    const create = document.createElement.bind(document) as (tag: string, options?: ElementCreationOptions) => HTMLElement
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const element = create(tag, options)
+      if (tag === 'video') created.push(element as HTMLVideoElement)
+      return element
+    }) as typeof document.createElement)
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+    fetchMock.mockImplementation((url: string, options?: { query?: Record<string, string> }) => url === '/api/photos/next' ? { photo: CLIP, interval_seconds: 60 } : server(url, options))
+    const wall = await openWall({ state: state({ view: 'photo' }) })
+    await flushPromises()
+    created[0]!.dispatchEvent(new Event('canplaythrough'))
+    await flushPromises()
+    const playing = () => created[0]!.hasAttribute('src')
+
+    expect(playing()).toBe(true)
+
+    await wall.setState({ view: 'photo', screen: 'off' })
+    expect(playing()).toBe(false)
+
+    await wall.setState({ view: 'photo', screen: 'on' })
+    expect(playing()).toBe(true)
+
+    await wall.setState({ view: 'photo', brightness: 0 })
+    expect(playing()).toBe(false)
+
+    // Dimmed for the night, but not out: it plays.
+    await wall.setState({ view: 'photo', brightness: 20 })
+    expect(playing()).toBe(true)
+  })
+})
+
 describe('settings changed on the settings page', () => {
   const update = (changes: Record<string, unknown>) => ({
     type: 'settings.updated',
     display_id: 'hallway',
-    settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], ...changes },
+    settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 }, ...changes },
   })
 
   it('re-themes the wall at once', async () => {
@@ -962,7 +1001,7 @@ describe('orientation', () => {
     const wall = await openWall({ state: night() })
     expect(stageSize(wall)).toEqual([1440, 2560])
 
-    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'landscape', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] } })
+    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'landscape', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } } })
     await flushPromises()
     expect(stageSize(wall)).toEqual([2560, 1440])
   })
@@ -1091,7 +1130,7 @@ describe('styles', () => {
     const wall = await openWall()
     expect(styleOfView(wall, 'month-view')).toBe('soft')
 
-    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'classic', styles: { ...soft, month: 'classic' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] } })
+    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'classic', styles: { ...soft, month: 'classic' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } } })
     await flushPromises()
 
     expect(styleOfView(wall, 'month-view')).toBe('classic')

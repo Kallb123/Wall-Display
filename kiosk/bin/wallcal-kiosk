@@ -13,10 +13,6 @@ BACKOFF_MAX=${WALLCAL_KIOSK_BACKOFF_MAX:-60}
 STABLE_AFTER=${WALLCAL_KIOSK_STABLE_AFTER:-60}
 WAIT_INTERVAL=${WALLCAL_KIOSK_WAIT_INTERVAL:-5}
 
-# The Pi agent's system user. It turns the panel off by running wlopm against our
-# compositor, so it needs to reach the Wayland socket (see grant_agent_access).
-AGENT_USER=${WALLCAL_KIOSK_AGENT_USER:-wallcal-agent}
-
 print_only=0
 BG_PID=0
 FLAGS=()
@@ -37,7 +33,10 @@ Environment overrides (for tests and debugging):
   WALLCAL_KIOSK_LOCAL_FLAGS  extra flags (default /etc/wallcal-kiosk/chromium-flags.local.conf)
   WALLCAL_CHROMIUM           path to the browser
   WALLCAL_KIOSK_AGENT_USER   Pi agent account to give access to the Wayland socket
-                             (default wallcal-agent; nothing happens if it does not exist)
+                             (default wallcal-agent; skipped if it does not exist)
+  WALLCAL_KIOSK_AGENT_UID    uid the Pi agent runs as in its Docker container, given the same
+                             access (default 10001; set it to nothing to turn it off).
+                             Both can also be set in the kiosk config.
 USAGE
 }
 
@@ -144,30 +143,55 @@ set_mode() {
   fi
 }
 
+# Give one ACL subject (a user name or a numeric uid) access to the Wayland socket.
+grant_one() { # LABEL SUBJECT DIR SOCKET
+  if setfacl -m "u:$2:x" "$3" && setfacl -m "u:$2:rw" "$4"; then
+    log "gave $1 access to the Wayland socket $4"
+  else
+    log "warning: could not give $1 access to the Wayland socket $4; carrying on"
+  fi
+}
+
 # $XDG_RUNTIME_DIR is mode 0700, so the Pi agent (another user) cannot reach our Wayland
 # socket. Give it an ACL entry: search on the directory, read and write on the socket.
-# Does nothing when the agent is not installed, and never stops the kiosk.
+# Two subjects: the agent's system user, and the uid it runs as in its Docker container
+# (pi/docker-compose.yml), which has no account on this host, so setfacl gets the number.
+# Does nothing when neither applies, and never stops the kiosk.
 grant_agent_access() {
   local dir=${XDG_RUNTIME_DIR:-} sock=${WAYLAND_DISPLAY:-}
-  if ! getent passwd "$AGENT_USER" >/dev/null 2>&1; then
-    return 0
+  # Read here, not at the top, so kiosk.conf can set them. The uid is on by default;
+  # set it to nothing to turn it off.
+  local user=${WALLCAL_KIOSK_AGENT_USER:-wallcal-agent}
+  local uid=${WALLCAL_KIOSK_AGENT_UID-10001}
+  local labels=() subjects=()
+  if getent passwd "$user" >/dev/null 2>&1; then
+    labels+=("$user")
+    subjects+=("$user")
   fi
+  if [[ -n $uid ]]; then
+    if [[ $uid =~ ^[0-9]+$ ]]; then
+      labels+=("uid $uid (the agent's container)")
+      subjects+=("$uid")
+    else
+      log "warning: WALLCAL_KIOSK_AGENT_UID is '$uid', not a whole number; skipping it"
+    fi
+  fi
+  ((${#subjects[@]})) || return 0
   if [[ -n $sock && $sock != /* ]]; then
     sock=$dir/$sock
   fi
   if [[ -z $dir || -z $sock ]]; then
-    log "warning: cannot give $AGENT_USER access to the Wayland socket: XDG_RUNTIME_DIR or WAYLAND_DISPLAY is not set"
+    log "warning: cannot give the Pi agent access to the Wayland socket: XDG_RUNTIME_DIR or WAYLAND_DISPLAY is not set"
     return 0
   fi
   if ! have setfacl; then
-    log "warning: cannot give $AGENT_USER access to the Wayland socket: setfacl is not installed (apt install acl)"
+    log "warning: cannot give the Pi agent access to the Wayland socket: setfacl is not installed (apt install acl)"
     return 0
   fi
-  if setfacl -m "u:$AGENT_USER:x" "$dir" && setfacl -m "u:$AGENT_USER:rw" "$sock"; then
-    log "gave $AGENT_USER access to the Wayland socket $sock"
-  else
-    log "warning: could not give $AGENT_USER access to the Wayland socket $sock; carrying on"
-  fi
+  local i
+  for i in "${!subjects[@]}"; do
+    grant_one "${labels[$i]}" "${subjects[$i]}" "$dir" "$sock"
+  done
 }
 
 # After a crash or power cut Chromium asks "Restore pages?" on the next start.

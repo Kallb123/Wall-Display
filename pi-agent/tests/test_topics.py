@@ -21,6 +21,7 @@ def test_published_retains_availability_the_panel_state_and_presence_only() -> N
         "pi/cpu_temperature": False,
         "pi/uptime": False,
         "pi/screen/state": True,
+        "pi/screen/backend": True,
         "pi/camera/state": True,
         "pi/button": False,
         "pi/presence": True,
@@ -37,7 +38,7 @@ def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
     assert topics.APP_AVAILABILITY == "availability"
     assert topics.WATCHED == ("availability",)
     assert topics.APP_AVAILABILITY != topics.AVAILABILITY
-    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/camera/set")
+    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set")
 
 
 def test_the_app_availability_topic_is_not_under_pi() -> None:
@@ -89,7 +90,7 @@ def test_the_illuminance_topic() -> None:
 
 
 def test_the_agent_listens_for_screen_requests() -> None:
-    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/camera/set")
+    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set")
     assert topics.topic_for("hallway", topics.SCREEN_SET) == "wallcal/hallway/pi/screen/set"
     assert topics.topic_for("hallway", topics.SCREEN_STATE) == "wallcal/hallway/pi/screen/state"
 
@@ -100,9 +101,16 @@ def test_screen_payloads_round_trip(text: str, expected: bool) -> None:
     assert topics.screen_payload(expected) == text
 
 
-@pytest.mark.parametrize("text", ["", "ON", "Off", " on", "on\n", "true", "1", "toggle", "onn"])
+@pytest.mark.parametrize("text", ["", "ON", "Off", " on", "on\n", "true", "1", "toggle", "onn", "WALL", "wall"])
 def test_anything_else_is_not_a_screen_payload(text: str) -> None:
     assert topics.parse_screen_payload(text) is None
+
+
+def test_wall_is_exactly_upper_case_and_is_not_an_on_or_off() -> None:
+    assert topics.SCREEN_WALL == "WALL"
+    assert topics.is_screen_wall_payload("WALL") is True
+    for text in ("", "wall", "Wall", " WALL", "WALL\n", "on", "off", "WALLS"):
+        assert topics.is_screen_wall_payload(text) is False, text
 
 
 @pytest.mark.parametrize(
@@ -427,3 +435,22 @@ def test_a_detail_says_a_camera_is_off() -> None:
         "people": None,
         "off": True,
     }
+
+
+def test_the_route_payload_is_exact() -> None:
+    assert topics.topic_for("hallway", topics.SCREEN_ROUTE) == "wallcal/hallway/pi/screen/route"
+    assert topics.parse_route_payload("agent") == "agent"
+    assert topics.parse_route_payload("homeassistant") == "homeassistant"
+    for text in ("", "HA", "Agent", " agent", "homeassistant\n"):
+        assert topics.parse_route_payload(text) is None, text
+
+
+def test_the_backend_payload_is_exact() -> None:
+    assert topics.topic_for("hallway", topics.SCREEN_BACKEND) == "wallcal/hallway/pi/screen/backend"
+    assert topics.PUBLISHED[topics.SCREEN_BACKEND] is True
+    assert topics.SCREEN_ROUTE in topics.SUBSCRIBED
+    for backend in ("black", "cec", "output"):
+        assert topics.screen_backend_payload(backend) == backend
+    for text in ("CEC", "", "hdmi"):
+        with pytest.raises(ValueError):
+            topics.screen_backend_payload(text)

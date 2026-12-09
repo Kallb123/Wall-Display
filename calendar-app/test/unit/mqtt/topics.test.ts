@@ -25,12 +25,22 @@ import {
   presenceDetailPayloadReason,
   PI_ILLUMINANCE_TOPIC,
   PI_PRESENCE_TOPIC,
+  PI_SCREEN_INPUT_TOPIC,
   illuminancePayloadReason,
+  MONITOR_INPUT_TOPIC,
+  monitorInputPayload,
+  parseScreenInputPayload,
+  screenInputPayloadReason,
   presencePayloadReason,
   SCHEDULE_SET_TEMPLATE,
   SCHEDULE_STATE_TEMPLATE,
   schedulePayloads,
   scheduleTopic,
+  parseSharedPayload,
+  SHARED_SET_TOPIC,
+  SHARED_STATE_TOPIC,
+  sharedStatePayload,
+  STATE_TOPICS,
   statePayloads,
   topicFor,
 } from '../../../server/mqtt/topics'
@@ -366,6 +376,10 @@ describe('parseCommandPayload', () => {
     }
   })
 
+  it('takes any payload for show_wall', () => {
+    for (const payload of ['', '1', 'now', '{"a":1}']) expect(command('show_wall', payload)).toEqual({ type: 'show_wall' })
+  })
+
   it('rejects a word that is not in the set, whatever its case or spacing', () => {
     for (const [suffix, payload] of [
       ['view/set', 'Month'],
@@ -574,5 +588,80 @@ describe('schedulePayloads', () => {
   it('gives nothing for a display without schedules, and leaves out an id that is no longer configured', () => {
     expect(schedulePayloads(state(), [])).toEqual({})
     expect(schedulePayloads(state({ schedules_off: ['gone'] }), ['mornings'])).toEqual({ 'schedule/mornings/state': 'ON' })
+  })
+})
+
+describe('the monitor\'s input', () => {
+  it('reads wall and other from pi/screen/input, exactly, and nothing else', () => {
+    expect(parseScreenInputPayload('wall')).toBe('wall')
+    expect(parseScreenInputPayload('other')).toBe('other')
+    for (const payload of ['', 'WALL', 'Wall', 'wall ', ' other', 'unknown', 'hdmi2', 'ON']) expect(parseScreenInputPayload(payload), JSON.stringify(payload)).toBeNull()
+  })
+
+  it('words the warning for a payload that is not an input, quoting at most 60 characters of it', () => {
+    expect(screenInputPayloadReason('hdmi2')).toBe(`${PI_SCREEN_INPUT_TOPIC}: must be wall or other (got "hdmi2")`)
+    expect(screenInputPayloadReason('x'.repeat(100))).toBe(`${PI_SCREEN_INPUT_TOPIC}: must be wall or other (got "${'x'.repeat(60)}…")`)
+  })
+
+  it('publishes wall, other or unknown on monitor_input/state', () => {
+    expect(MONITOR_INPUT_TOPIC).toBe('monitor_input/state')
+    expect(monitorInputPayload({ monitor_input: 'wall' })).toBe('wall')
+    expect(monitorInputPayload({ monitor_input: 'other' })).toBe('other')
+    expect(monitorInputPayload({ monitor_input: null })).toBe('unknown')
+  })
+
+  it('does not count monitor_input/state among the state topics, as it has no command of its own', () => {
+    expect(STATE_TOPICS).not.toContain(MONITOR_INPUT_TOPIC)
+    expect(Object.keys(statePayloads(defaultDisplayState(), new Date('2026-10-28T12:00:00Z'), 'Europe/London', 'monday'))).not.toContain(MONITOR_INPUT_TOPIC)
+  })
+})
+
+describe('the shared photo topics', () => {
+  const ID = 'a'.repeat(64)
+
+  it('puts the set topic and the retained state topic under the display', () => {
+    expect(topicFor('hallway', SHARED_SET_TOPIC)).toBe('wallcal/hallway/shared/set')
+    expect(topicFor('hallway', SHARED_STATE_TOPIC)).toBe('wallcal/hallway/shared/state')
+  })
+
+  it('turns OFF into end_shared, and only exactly OFF', () => {
+    expect(parseSharedPayload('OFF')).toEqual({ ok: true, command: { type: 'end_shared' } })
+    for (const payload of ['off', 'ON', ' OFF', '']) expect(parseSharedPayload(payload).ok, JSON.stringify(payload)).toBe(false)
+  })
+
+  it('turns a bare array of ids into show_shared, with the defaults of the command', () => {
+    expect(parseSharedPayload(JSON.stringify([ID]))).toEqual({ ok: true, command: { type: 'show_shared', photos: [ID], wake: true } })
+  })
+
+  it('turns an object into show_shared with its minutes (a number or null) and wake', () => {
+    expect(parseSharedPayload(JSON.stringify({ photos: [ID], minutes: 15 }))).toEqual({ ok: true, command: { type: 'show_shared', photos: [ID], minutes: 15, wake: true } })
+    expect(parseSharedPayload(JSON.stringify({ photos: [ID], minutes: null, wake: false }))).toEqual({ ok: true, command: { type: 'show_shared', photos: [ID], minutes: null, wake: false } })
+  })
+
+  it('refuses what the command refuses, naming the field and quoting the payload', () => {
+    const reasonFor = (payload: string): string => {
+      const parsed = parseSharedPayload(payload)
+      if (parsed.ok) throw new Error(`accepted ${payload}`)
+      return parsed.reason
+    }
+
+    expect(reasonFor('[]')).toMatch(/^shared\/set: photos /)
+    expect(reasonFor(JSON.stringify({ photos: ['nope'] }))).toMatch(/^shared\/set: photos\.0 /)
+    expect(reasonFor(JSON.stringify({ photos: [ID], minutes: 0 }))).toMatch(/^shared\/set: minutes /)
+    expect(reasonFor(JSON.stringify({ photos: [ID], minutes: 1441 }))).toMatch(/^shared\/set: minutes /)
+    expect(reasonFor(JSON.stringify({ photos: [ID], extra: 1 }))).toMatch(/^shared\/set: /)
+    expect(reasonFor(JSON.stringify({ photos: Array.from({ length: 21 }, () => ID) }))).toMatch(/^shared\/set: photos /)
+  })
+
+  it('does not take a type from the payload, and refuses what is not an object or array', () => {
+    expect(parseSharedPayload(JSON.stringify({ type: 'end_shared', photos: [ID] }))).toMatchObject({ ok: true, command: { type: 'show_shared' } })
+    for (const payload of ['not json', 'null', '3', '"text"']) expect(parseSharedPayload(payload).ok, payload).toBe(false)
+  })
+
+  it('says ON while a share holds the wall, and OFF otherwise', () => {
+    const share = { photos: [ID], index: 0, until: null, restore_view: null, restore_screen: false }
+
+    expect(sharedStatePayload(state({ shared: share }))).toBe('ON')
+    expect(sharedStatePayload(state({ shared: null }))).toBe('OFF')
   })
 })

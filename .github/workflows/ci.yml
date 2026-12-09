@@ -32,6 +32,8 @@ jobs:
           cache-dependency-path: calendar-app/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
+      # The transcoder's tests and the photo route's e2e test generate tiny clips with ffmpeg.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Check the migrations match the schema
         run: |
           pnpm db:generate
@@ -71,6 +73,8 @@ jobs:
       - run: pnpm build
       # The Chromium revision that goes with the pinned @playwright/test, the one the baselines were made with.
       - run: pnpm exec playwright install --with-deps chromium
+      # The video specs generate tiny clips with ffmpeg, which they skip without it.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pnpm test:visual
 
       - name: Keep the report and the failed screenshots
@@ -177,7 +181,7 @@ jobs:
       # The tests include the contract tests against contracts/mqtt.json, and the install script's.
       - run: pytest
       # shellcheck is preinstalled on the GitHub-hosted Ubuntu runners.
-      - run: shellcheck install.sh
+      - run: shellcheck install.sh docker/entrypoint.sh docker/test/*.sh
 
   hw-probe:
     runs-on: ubuntu-latest
@@ -200,5 +204,455 @@ jobs:
       - run: pip install pytest ruff==0.17.3 pyyaml gpiozero numpy opencv-python-headless
       - run: ruff check .
       - run: ruff format --check .
+      # The video probe's tests generate tiny clips with ffmpeg.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # One test opens the benchmark page in headless Chrome, which the GitHub-hosted Ubuntu runners have.
       - run: pytest
+
+  # Builds the pi-agent image for amd64 and runs it against a real broker, with --fake-hardware. The device-group
+  # logic is tested by the entrypoint test, which makes fake device nodes inside a container. A real Pi's hardware is
+  # checked by hand (docs/pi-docker-plan.md section 9).
+  pi-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: wallcal/pi-agent:ci
+      VISION_IMAGE: wallcal/pi-agent-vision:ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the agent image
+        uses: docker/build-push-action@v7
+        with:
+          context: pi-agent
+          target: agent
+          push: false
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha,scope=pi-agent
+          cache-to: type=gha,scope=pi-agent,mode=max
+
+      # The same Dockerfile, its other target. A cache scope of its own, so the two don't evict each other.
+      - name: Build the vision image
+        uses: docker/build-push-action@v7
+        with:
+          context: pi-agent
+          target: vision
+          push: false
+          load: true
+          tags: ${{ env.VISION_IMAGE }}
+          cache-from: type=gha,scope=pi-agent-vision
+          cache-to: type=gha,scope=pi-agent-vision,mode=max
+
+      # The sizes are uncompressed, as `docker image inspect` gives them, and include the Python base image (about 195 MB
+      # of the agent's). The limits are a little over what they were when set, so a heavy new dependency is noticed.
+      - name: Check the image sizes
+        run: |
+          check() { # IMAGE LIMIT_MB
+            size=$(docker image inspect --format '{{.Size}}' "$1")
+            echo "$1: $((size / 1000000)) MB (limit $2 MB)"
+            if [ "$size" -gt "$(($2 * 1000000))" ]; then
+              echo "::error::$1 is over $2 MB."
+              exit 1
+            fi
+          }
+          check "$IMAGE" 260
+          check "$VISION_IMAGE" 760
+
+      # The camera's libraries have to load on the slim image: OpenCV needs some system libraries at import, and
+      # onnxruntime needs the C++ runtime.
+      - name: Check the vision image runs
+        run: |
+          docker run --rm --entrypoint python "$VISION_IMAGE" -c 'import cv2, numpy, onnxruntime; print(cv2.__version__, onnxruntime.__version__)'
+          docker run --rm "$VISION_IMAGE" wallcal-vision --help
+          # The agent's image has to stay free of them.
+          if docker run --rm --entrypoint python "$IMAGE" -c 'import cv2' 2>/dev/null; then
+            echo "::error::The agent image has OpenCV in it."
+            exit 1
+          fi
+
+      - name: Test the entrypoint
+        run: pi-agent/docker/test/entrypoint.test.sh "$IMAGE" "$VISION_IMAGE"
+
+      # The repo's own Mosquitto config: anonymous, on port 1883.
+      - name: Start Mosquitto
+        run: |
+          docker network create wallcal-ci
+          docker run -d --name mosquitto --network wallcal-ci \
+            -v "$PWD/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2
+          for _ in $(seq 1 15); do
+            docker exec mosquitto mosquitto_pub -h localhost -t ci/ping -m ping && exit 0
+            sleep 1
+          done
+          echo "::error::Mosquitto did not start."
+          exit 1
+
+      # The file holds only a setting that no variable sets, so the agent has to read both the file and the
+      # environment (WALLCAL_DISPLAY_ID and WALLCAL_MQTT_HOST) to get going.
+      - name: Start the agent
+        run: |
+          mkdir -p "$RUNNER_TEMP/agent"
+          echo 'diagnostics_interval_seconds: 5' > "$RUNNER_TEMP/agent/agent.yaml"
+          # The agent runs as uid 10001, which has to be able to read it.
+          chmod 644 "$RUNNER_TEMP/agent/agent.yaml"
+          docker run -d --init --name agent --network wallcal-ci \
+            -v "$RUNNER_TEMP/agent/agent.yaml:/config/agent.yaml:ro" \
+            -e WALLCAL_DISPLAY_ID=ci \
+            -e WALLCAL_MQTT_HOST=mosquitto \
+            "$IMAGE" wallcal-agent --fake-hardware
+
+      - name: Check what the agent publishes
+        run: |
+          sub() { docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 "$@"; }
+          test "$(sub -t wallcal/ci/pi/availability)" = online
+          # Retained, so a late subscriber gets it: the first config under this Pi's node.
+          config=$(sub -t 'homeassistant/+/wallcal_pi_ci/+/config')
+          echo "$config" | head -c 300; echo
+          echo "$config" | grep -q '"unique_id"'
+          # Not retained, and the diagnostics interval is 5 seconds.
+          uptime=$(sub -W 15 -t wallcal/ci/pi/uptime)
+          echo "uptime: $uptime"
+          test -n "$uptime"
+
+      - name: Wait until the agent is healthy
+        run: |
+          for _ in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' agent)
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            [ "$(docker inspect --format '{{.State.Running}}' agent)" = true ] || break
+            sleep 2
+          done
+          echo "::error::The agent did not become healthy."
+          exit 1
+
+      - name: Check the agent's user and log
+        run: |
+          # With --init, pid 1 is tini, so look at the agent's own process. docker top shows the uid as the host sees
+          # it, which is the container's, as the daemon has no user namespace here.
+          uid=$(docker top agent -eo pid,uid,args | awk '$3 ~ /python/ && /wallcal-agent/ { print $2 }')
+          echo "the agent runs as uid: $uid"
+          test "$uid" = 10001
+          docker exec agent wallcal-agent health
+          docker logs agent 2>&1 | grep -F 'Settings from the environment: display_id, mqtt.host'
+
+      - name: Stop cleanly and go offline
+        run: |
+          docker stop agent
+          code=$(docker inspect --format '{{.State.ExitCode}}' agent)
+          echo "exit code: $code"
+          test "$code" = 0
+          # The agent publishes offline itself on a clean stop (and the broker would on a lost connection).
+          test "$(docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 -t wallcal/ci/pi/availability)" = offline
+
+      # A config the agent can't use must not crash-loop under restart: unless-stopped. It stays up, says so once,
+      # and is unhealthy.
+      - name: Start the agent with a bad config
+        run: |
+          mkdir -p "$RUNNER_TEMP/bad"
+          echo 'display_id: Not_OK' > "$RUNNER_TEMP/bad/agent.yaml"
+          chmod 644 "$RUNNER_TEMP/bad/agent.yaml"
+          docker run -d --init --name bad --network wallcal-ci \
+            -v "$RUNNER_TEMP/bad/agent.yaml:/config/agent.yaml:ro" \
+            -e WALLCAL_MQTT_HOST=mosquitto \
+            "$IMAGE" wallcal-agent --fake-hardware
+          sleep 40
+
+      - name: Check it stays up, unhealthy, with one error
+        run: |
+          test "$(docker inspect --format '{{.State.Running}}' bad)" = true
+          if out=$(docker exec bad wallcal-agent health); then
+            echo "::error::The health check passed with a bad config: $out"
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -qi config
+          for _ in $(seq 1 40); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' bad)
+            echo "health: $status"
+            [ "$status" = unhealthy ] && break
+            sleep 4
+          done
+          test "$status" = unhealthy
+          docker logs bad 2>&1
+          test "$(docker logs bad 2>&1 | grep -c '^ERROR')" = 1
+
+      # The Compose file in pi/ has to be valid with the example .env, and say nothing about unset variables, with
+      # each mix of profiles. The camera one has to leave the vision service with no network. The server one adds the
+      # app and Mosquitto, which have to use the repo root's config/, data/ and mosquitto/ folders, as the home
+      # server's docker-compose.yml does, and not folders in pi/.
+      - name: Check the Compose file
+        working-directory: pi
+        run: |
+          cp .env.example .env
+          for profiles in "" camera server camera,server; do
+            echo "COMPOSE_PROFILES=$profiles"
+            out=$(COMPOSE_PROFILES=$profiles docker compose config -q 2>&1) || { echo "$out"; exit 1; }
+            if [ -n "$out" ]; then
+              echo "::error::docker compose config printed warnings with COMPOSE_PROFILES=$profiles:"
+              echo "$out"
+              exit 1
+            fi
+          done
+          docker compose config | grep -F 'propagation: rslave'
+          test -z "$(COMPOSE_PROFILES= docker compose config --services | grep -x vision)"
+          COMPOSE_PROFILES=camera docker compose config --services | grep -x vision
+          COMPOSE_PROFILES=camera docker compose config | grep -F 'network_mode: none'
+          for profiles in "" camera; do
+            services=$(COMPOSE_PROFILES=$profiles docker compose config --services)
+            if echo "$services" | grep -xE 'calendar-app|mosquitto'; then
+              echo "::error::The server services are on with COMPOSE_PROFILES=$profiles."
+              exit 1
+            fi
+          done
+          for profiles in server camera,server; do
+            services=$(COMPOSE_PROFILES=$profiles docker compose config --services)
+            echo "$services" | grep -x calendar-app
+            echo "$services" | grep -x mosquitto
+          done
+          root=$(cd .. && pwd)
+          COMPOSE_PROFILES=server docker compose config --format json > "$RUNNER_TEMP/server-config.json"
+          source_of() { # SERVICE TARGET
+            jq -r --arg service "$1" --arg target "$2" \
+              '.services[$service].volumes[] | select(.target == $target) | .source' "$RUNNER_TEMP/server-config.json"
+          }
+          test "$(source_of calendar-app /config)" = "$root/config"
+          test "$(source_of calendar-app /data)" = "$root/data"
+          test "$(source_of mosquitto /mosquitto/config)" = "$root/mosquitto/config"
+          test "$(source_of mosquitto /mosquitto/data)" = "$root/mosquitto/data"
+          # The agent is told the profile, which is how it knows to use the broker next door.
+          test "$(jq -r '.services.agent.environment.WALLCAL_COMPOSE_PROFILES' "$RUNNER_TEMP/server-config.json")" = server
+
+      # The real stack, against the same Mosquitto, with the camera profile. The override only adds the network
+      # Mosquitto is on (the vision service has none, and needs none). The images are the ones just built, tagged as
+      # Compose expects. The containers are wallcal-agent-1 and wallcal-vision-1, so they don't clash with the docker
+      # run ones above.
+      #
+      # The config turns presence on with a camera input, so the agent opens the vision socket. This stack does not use
+      # --fake-hardware, as that swaps every presence input, the camera's included, for a fake one that makes no socket.
+      # A camera input is the only thing that is on, so no GPIO, serial port or I2C bus is touched. CI has no camera, so
+      # /dev/video0 is never there: the service has to wait for it without failing. The agent runs as uid 10001, which
+      # has to be able to read the file.
+      - name: Start the Compose stack
+        working-directory: pi
+        run: |
+          docker tag "$IMAGE" ghcr.io/kallb123/wall-display/pi-agent:ci
+          docker tag "$VISION_IMAGE" ghcr.io/kallb123/wall-display/pi-agent-vision:ci
+          cat > config/agent.yaml <<'EOF'
+          sensors:
+            presence: true
+          presence:
+            inputs:
+              - id: webcam
+                type: camera
+                device: /dev/video0
+          EOF
+          chmod 644 config/agent.yaml
+          cat > "$RUNNER_TEMP/compose.ci.yml" <<'EOF'
+          services:
+            agent:
+              networks: [default, ci]
+          networks:
+            ci:
+              name: wallcal-ci
+              external: true
+          EOF
+          # For this step and the ones after it.
+          {
+            echo "WALLCAL_TAG=ci"
+            echo "WALLCAL_DISPLAY_ID=compose"
+            echo "WALLCAL_MQTT_HOST=mosquitto"
+            echo "COMPOSE_PROFILES=camera"
+            echo "COMPOSE_FILE=docker-compose.yml:$RUNNER_TEMP/compose.ci.yml"
+          } >> "$GITHUB_ENV"
+          export WALLCAL_TAG=ci WALLCAL_DISPLAY_ID=compose WALLCAL_MQTT_HOST=mosquitto COMPOSE_PROFILES=camera
+          export COMPOSE_FILE="docker-compose.yml:$RUNNER_TEMP/compose.ci.yml"
+          docker compose up -d --pull never
+
+      - name: Wait until the Compose agent is healthy
+        working-directory: pi
+        run: |
+          id=$(docker compose ps -q agent)
+          for _ in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$id")
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            [ "$(docker inspect --format '{{.State.Running}}' "$id")" = true ] || break
+            sleep 2
+          done
+          echo "::error::The Compose agent did not become healthy."
+          exit 1
+
+      - name: Check the Compose agent
+        working-directory: pi
+        run: |
+          test "$(docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 -t wallcal/compose/pi/availability)" = online
+          # The agent's own process (with --init, pid 1 is tini): its uid and capabilities.
+          docker compose exec -T agent sh -c '
+            for p in /proc/[0-9]*; do
+              if tr "\0" " " < "$p/cmdline" | grep -q "^[^ ]*python"; then
+                grep -E "^(Uid|CapEff|NoNewPrivs)" "$p/status"
+              fi
+            done' | tee "$RUNNER_TEMP/agent-status"
+          grep -qE '^Uid:[[:space:]]+10001[[:space:]]+10001' "$RUNNER_TEMP/agent-status"
+          grep -qE '^CapEff:[[:space:]]+0+$' "$RUNNER_TEMP/agent-status"
+          grep -qE '^NoNewPrivs:[[:space:]]+1$' "$RUNNER_TEMP/agent-status"
+          # The root filesystem is read-only, even for root, and /tmp is not.
+          if out=$(docker compose exec -T -u 0 agent touch /x 2>&1); then
+            echo "::error::Wrote to the root filesystem."
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -q 'Read-only file system'
+          docker compose exec -T agent touch /tmp/x
+          # /run/wallcal-agent is a tmpfs, so a stale heartbeat can't outlive a reboot. /dev is read-only.
+          docker compose exec -T agent grep -E ' /run/wallcal-agent tmpfs | /dev devtmpfs ro,' /proc/mounts
+
+      # The agent is up, so it has made the socket. It is what the vision service connects to.
+      - name: Check the vision socket
+        working-directory: pi
+        run: |
+          for _ in $(seq 1 15); do
+            docker compose exec -T agent test -S /run/wallcal-agent/vision.sock && break
+            sleep 2
+          done
+          listing=$(docker compose exec -T agent ls -ln /run/wallcal-agent/vision.sock)
+          echo "$listing"
+          # Owner and group read and write, nobody else: the mode, and the group number the image gives (10003).
+          echo "$listing" | grep -E '^srw-rw----[[:space:]]+1[[:space:]]+[0-9]+[[:space:]]+10003[[:space:]]'
+
+      - name: Check the vision service's user and sandbox
+        working-directory: pi
+        run: |
+          # Wait for it to have connected to the agent, which also shows the socket is reachable through the read-only
+          # mount with no network.
+          for _ in $(seq 1 30); do
+            docker compose logs vision 2>&1 | grep -F 'Connected to the agent' && break
+            sleep 2
+          done
+          docker compose logs vision 2>&1 | grep -F 'Connected to the agent'
+          # The service's own process (with --init, pid 1 is tini): its uid, groups and capabilities.
+          docker compose exec -T vision sh -c '
+            for p in /proc/[0-9]*; do
+              if tr "\0" " " < "$p/cmdline" | grep -q "^[^ ]*python.*wallcal-vision"; then
+                grep -E "^(Uid|Groups|CapEff|NoNewPrivs)" "$p/status"
+              fi
+            done' | tee "$RUNNER_TEMP/vision-status"
+          grep -qE '^Uid:[[:space:]]+10002[[:space:]]+10002' "$RUNNER_TEMP/vision-status"
+          grep -qE '^CapEff:[[:space:]]+0+$' "$RUNNER_TEMP/vision-status"
+          grep -qE '^NoNewPrivs:[[:space:]]+1$' "$RUNNER_TEMP/vision-status"
+          # The socket's group (10003) and the video group (44, which Compose's default gives it).
+          grep -E '^Groups:' "$RUNNER_TEMP/vision-status" | grep -qw 10003
+          grep -E '^Groups:' "$RUNNER_TEMP/vision-status" | grep -qw 44
+          # No network interface but the loopback one.
+          interfaces=$(docker compose exec -T vision ls /sys/class/net)
+          echo "network interfaces: $interfaces"
+          test "$interfaces" = lo
+          # And what Compose asked Docker for.
+          id=$(docker compose ps -q vision)
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$id")" = none
+          test "$(docker inspect --format '{{.HostConfig.NanoCpus}}' "$id")" = 600000000
+          test "$(docker inspect --format '{{.HostConfig.Memory}}' "$id")" = 471859200
+          test "$(docker inspect --format '{{.HostConfig.CpuShares}}' "$id")" = 256
+          test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$id")" = true
+          # No health check: the agent's would read the agent's heartbeat.
+          test "$(docker inspect --format '{{if .State.Health}}yes{{else}}no{{end}}' "$id")" = no
+
+      # With no camera it waits and tries again, quietly: it must not fail, restart, or fill the log.
+      - name: Check the vision service waits for a camera
+        working-directory: pi
+        run: |
+          sleep 20
+          id=$(docker compose ps -q vision)
+          test "$(docker inspect --format '{{.State.Running}}' "$id")" = true
+          test "$(docker inspect --format '{{.RestartCount}}' "$id")" = 0
+          lines=$(docker compose logs --no-log-prefix vision 2>&1 | wc -l)
+          echo "the vision service has logged $lines lines"
+          test "$lines" -lt 30
+          if docker compose logs vision 2>&1 | grep -E 'Traceback|^ERROR'; then
+            echo "::error::The vision service logged an error."
+            exit 1
+          fi
+
+      # `wallcal-vision doctor` in a throwaway container with the same sandbox. It exits 1 here, as there is no camera,
+      # but must say the agent's socket is fine and there is no network. The agent's doctor says the camera input is
+      # the vision service's, and that the agent is in the socket's group. The agent's own exit status isn't checked:
+      # it has no model to find, which it counts as a problem when person detection is on.
+      - name: Check the doctors
+        working-directory: pi
+        run: |
+          # Without pipefail a pipeline's status is tee's, and the doctor's exit code would be lost.
+          set -o pipefail
+          code=0
+          docker compose run --rm vision wallcal-vision doctor | tee "$RUNNER_TEMP/vision-doctor" || code=$?
+          test "$code" = 1
+          grep -E '^ok +Agent socket +/run/wallcal-agent/vision.sock exists and this user may connect' "$RUNNER_TEMP/vision-doctor"
+          grep -E '^ok +Network +no network' "$RUNNER_TEMP/vision-doctor"
+          grep -E '^problem +Camera +no camera found' "$RUNNER_TEMP/vision-doctor"
+          docker compose run --rm agent wallcal-agent doctor | tee "$RUNNER_TEMP/agent-doctor" || true
+          grep -E '^info +Presence input webcam +camera /dev/video0: the vision service opens it' "$RUNNER_TEMP/agent-doctor"
+          grep -E '^ok +Vision socket group' "$RUNNER_TEMP/agent-doctor"
+
+      - name: Stop the Compose stack and go offline
+        working-directory: pi
+        run: |
+          docker compose down
+          test "$(docker exec mosquitto mosquitto_sub -h localhost -C 1 -W 30 -t wallcal/compose/pi/availability)" = offline
+
+      # A Pi that is its own server: the server profile's Mosquitto, and the agent with no WALLCAL_MQTT_HOST, so it has to
+      # use the broker from the profile. The app is left out, as there is no calendar-app image in this job. The
+      # variables the earlier steps put in the environment are overridden here (the broker is on this stack's own
+      # network, so no CI override file). The containers are wallcal-agent-1 and wallcal-mosquitto-1. The config file
+      # has no mqtt section. The repo's mosquitto/data isn't in a checkout, so it is made, and anyone can write to it as
+      # Mosquitto's own user has to.
+      - name: Start the server profile (the agent and Mosquitto)
+        working-directory: pi
+        env:
+          COMPOSE_FILE: docker-compose.yml
+          COMPOSE_PROFILES: server
+          WALLCAL_TAG: ci
+          WALLCAL_DISPLAY_ID: compose-server
+          WALLCAL_MQTT_HOST: ""
+        run: |
+          # Empty, not unset, so it wins over the .env's example host: the agent must find the broker by itself.
+          export WALLCAL_MQTT_HOST=
+          mkdir -p ../mosquitto/data
+          chmod 777 ../mosquitto/data
+          echo 'diagnostics_interval_seconds: 5' > config/agent.yaml
+          chmod 644 config/agent.yaml
+          docker compose up -d --pull never agent mosquitto
+          for _ in $(seq 1 15); do
+            docker compose exec -T mosquitto mosquitto_pub -h localhost -t ci/ping -m ping && exit 0
+            sleep 1
+          done
+          echo "::error::The Compose Mosquitto did not start."
+          exit 1
+
+      - name: Check the agent uses the server profile's broker
+        working-directory: pi
+        env:
+          COMPOSE_FILE: docker-compose.yml
+          COMPOSE_PROFILES: server
+          WALLCAL_TAG: ci
+          WALLCAL_DISPLAY_ID: compose-server
+          WALLCAL_MQTT_HOST: ""
+        run: |
+          export WALLCAL_MQTT_HOST=
+          test "$(docker compose exec -T mosquitto mosquitto_sub -h localhost -C 1 -W 30 -t wallcal/compose-server/pi/availability)" = online
+          docker compose logs agent 2>&1 | grep -F 'from the server profile'
+          # Port 1883 is published, for Home Assistant and other displays.
+          docker compose port mosquitto 1883
+          docker compose down
+          test -z "$(docker compose ps -q)"
+
+      - name: Show the logs
+        if: failure()
+        run: |
+          for name in agent bad wallcal-agent-1 wallcal-vision-1 wallcal-mosquitto-1 mosquitto; do
+            echo "::group::$name"
+            docker logs "$name" 2>&1 || true
+            echo "::endgroup::"
+          done

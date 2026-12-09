@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-vue-next'
+import { LIVE_PHOTO_MODES } from '../../../shared/photos'
 import { MAX_POOL_SOURCES, POOL_SOURCE_LABELS, UNSPLASH_ORIENTATIONS } from '../../../shared/photoPools'
 import type { PhotoPoolInput, PhotoPoolSourceKind, PhotoPoolWithStatus, PhotoPoolsResponse } from '../../../shared/photoPools'
 import {
   COUNT_PLACEHOLDER,
+  DEFAULT_IMMICH_MEDIA,
   addSource,
   availableKinds,
   poolDraftOf,
@@ -25,7 +27,9 @@ import '~/assets/special-days-form.css'
 // needs its block for the access key, Immich its block for the address and
 // key, a feed needs at least one feed set up). What is wrong with the form is
 // found with the server's own schema and shown by the field once Save has been
-// tried. The page owns the request: this only hands the input up.
+// tried. An album also has the switches for videos, Live Photos and animations,
+// shown as the pool's own value, else the config's; one left as the config has
+// it isn't saved, so the album goes on following the config. The page owns the request: this only hands the input up.
 
 const props = defineProps<{
   /** What the config can offer: which blocks are set up, and the feeds. */
@@ -44,10 +48,12 @@ const emit = defineEmits<{
 }>()
 
 const id = useId()
-const draft = ref<PoolDraft>(props.pool ? poolDraftOf(props.pool) : emptyDraft())
+/** What `photos.immich` says about videos, Live Photos and animations, which an album follows unless a switch is set on it. */
+const media = computed(() => props.response.immich_media ?? DEFAULT_IMMICH_MEDIA)
+const draft = ref<PoolDraft>(props.pool ? poolDraftOf(props.pool, media.value) : emptyDraft())
 const submitted = ref(false)
 
-const errors = computed(() => poolErrors(draft.value))
+const errors = computed(() => poolErrors(draft.value, media.value))
 const visible = computed(() => submitted.value ? errors.value : {})
 const kinds = computed(() => availableKinds(props.response, draft.value.sources.length))
 
@@ -58,7 +64,7 @@ const noFeeds = computed(() => props.response.feeds.length === 0)
 const pending = ref<string>('')
 
 function add(kind: PhotoPoolSourceKind) {
-  draft.value = addSource(draft.value, newSource(kind, props.response.feeds[0]?.id ?? ''))
+  draft.value = addSource(draft.value, newSource(kind, props.response.feeds[0]?.id ?? '', media.value))
 }
 
 function addPicked() {
@@ -84,12 +90,14 @@ const TEXT_LABELS: Record<PhotoPoolSourceKind, { label: string, placeholder: str
   feed: { label: 'Feed', placeholder: '' },
 }
 
+const LIVE_PHOTO_LABELS = { still: 'Still', motion: 'Moving' } as const
+
 const hasUnsplash = computed(() => draft.value.sources.some(source => isUnsplashKind(source.kind)))
 
 function save() {
   submitted.value = true
   if (Object.keys(errors.value).length > 0) return
-  emit('save', inputOfDraft(draft.value))
+  emit('save', inputOfDraft(draft.value, media.value))
 }
 
 const errorOf = (index: number, source: DraftSource, field: 'text' | 'orientation' | 'count') => visible.value[sourceFieldPath(index, source.kind, field)]
@@ -219,6 +227,37 @@ const rowError = (index: number) => visible.value[`sources.${index}`]
                   </p>
                 </div>
               </template>
+
+              <div v-if="source.kind === 'immich_album'" class="media">
+                <div class="sd-field">
+                  <span class="sd-label">Include videos</span>
+                  <label class="check">
+                    <input v-model="source.videos" type="checkbox" data-testid="album-videos">
+                    Videos
+                  </label>
+                </div>
+                <div class="sd-field">
+                  <label :for="`${id}-${source.key}-live`" class="sd-label">Live Photos</label>
+                  <span class="sd-select">
+                    <select :id="`${id}-${source.key}-live`" :value="source.livePhotos" class="sd-input" data-testid="album-live-photos" @change="patch(source, { livePhotos: ($event.target as HTMLSelectElement).value as typeof source.livePhotos })">
+                      <option v-for="mode in LIVE_PHOTO_MODES" :key="mode" :value="mode">
+                        {{ LIVE_PHOTO_LABELS[mode] }}
+                      </option>
+                    </select>
+                    <AppIcon :icon="ChevronDown" :size="22" />
+                  </span>
+                </div>
+                <div class="sd-field">
+                  <span class="sd-label">Animations</span>
+                  <label class="check">
+                    <input v-model="source.animations" type="checkbox" data-testid="album-animations">
+                    Animations
+                  </label>
+                </div>
+                <p class="sd-hint note">
+                  Videos are transcoded on the server and take more disk space.
+                </p>
+              </div>
             </div>
             <p v-if="rowError(index)" class="sd-error" data-testid="source-error">
               Source {{ index + 1 }} {{ rowError(index) }}
@@ -375,6 +414,32 @@ const rowError = (index: number) => visible.value[`sources.${index}`]
   min-width: 0;
 }
 
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.check input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent-ink);
+}
+
+.media {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.note {
+  grid-column: 1 / -1;
+}
+
 .add {
   display: flex;
   flex-wrap: wrap;
@@ -413,6 +478,10 @@ const rowError = (index: number) => visible.value[`sources.${index}`]
 
   .wide {
     grid-column: 1 / -1;
+  }
+
+  .media {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 </style>

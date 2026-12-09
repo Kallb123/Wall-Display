@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import SpecialPerson from '../SpecialPerson.vue'
 import { greetingSize } from '~/utils/specialDays'
 import { WEEK_CLASSIC } from '~/utils/weekView'
+import type { SpecialDayPerson } from '../../../../shared/special-days'
 
 // The week's title, and a takeover's greeting at its right (on a line of its own
 // in portrait). The full title is the range with the year muted; a pane's short
@@ -18,6 +20,8 @@ defineProps<{
   shortTitle: { range: string, label: string }
   /** A takeover's greeting, if there is one. */
   greeting?: string | null
+  /** The person the greeting's day is linked to: their badge (Soft) or dot (Classic) follows it. */
+  person?: SpecialDayPerson | null
 }>()
 
 const classic = inject(WEEK_CLASSIC, ref(false))
@@ -39,6 +43,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
       :style="classic ? undefined : { fontSize: `${greetingSize(greeting)}px` }"
     >
       {{ greeting }}
+      <SpecialPerson v-if="person" :person="person" :variant="classic ? 'dot' : 'badge'" :size="classic ? '0.28em' : '0.7em'" inline />
     </div>
   </header>
 </template>

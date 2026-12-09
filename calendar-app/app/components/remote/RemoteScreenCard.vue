@@ -1,20 +1,31 @@
 <script setup lang="ts">
 import { Power } from 'lucide-vue-next'
 
-// The screen card: whether the panel is on, and the switch that turns it on or
-// off. A tap is only a request (`toggle`); the page sends it.
+import type { MonitorInput } from '../../../shared/display'
 
-defineProps<{
+// The screen card: whether the panel is on, and the switch that turns it on or
+// off. When the monitor has switched to something else (one of its own apps, a
+// cast), it also says so, with a button to bring the wall back. A tap is only a
+// request (`toggle`, `show-wall`); the page sends it.
+
+const props = defineProps<{
   screenOn: boolean
+  /** What the monitor is showing, or null when nothing has said. */
+  monitorInput: MonitorInput | null
+  /** The monitor's app when the route reports one, such as "Netflix". Only means something with `other`. */
+  monitorApp: string | null
 }>()
 
 const emit = defineEmits<{
-  toggle: []
+  'toggle': []
+  'show-wall': []
 }>()
+
+const elsewhere = computed(() => props.monitorInput === 'other')
 </script>
 
 <template>
-  <section class="card screen" aria-labelledby="screen-title">
+  <section class="card screen" aria-labelledby="screen-title" data-testid="screen-card">
     <span class="power" :class="{ off: !screenOn }">
       <AppIcon :icon="Power" :size="26" />
     </span>
@@ -37,6 +48,14 @@ const emit = defineEmits<{
     >
       <span class="track"><span class="knob" /></span>
     </button>
+    <div v-if="elsewhere" class="monitor" data-testid="monitor">
+      <p class="hint monitor-text" data-testid="monitor-state">
+        The monitor is showing {{ monitorApp ?? 'something else' }}
+      </p>
+      <button type="button" class="button small" data-testid="monitor-show-wall" @click="emit('show-wall')">
+        Show the wall
+      </button>
+    </div>
   </section>
 </template>
 
@@ -45,6 +64,7 @@ const emit = defineEmits<{
 <style scoped>
 .screen {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   padding: 16px 16px 16px 18px;
@@ -53,6 +73,19 @@ const emit = defineEmits<{
 .screen-text {
   flex: 1;
   min-width: 0;
+}
+
+.monitor {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 12px;
+}
+
+.monitor-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
 .screen-title {

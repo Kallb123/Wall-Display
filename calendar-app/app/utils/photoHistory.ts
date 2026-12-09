@@ -40,7 +40,35 @@ export function historyTitle(entry: PhotoHistoryEntry): string {
     ?? text(details.location)
     ?? text(details.photographer)
     ?? (fileName ? baseName(fileName) : null)
-    ?? `Photo from ${sourceName(entry)}`
+    ?? `${KIND_NOUNS[entry.kind ?? 'photo']} from ${sourceName(entry)}`
+}
+
+/** What an entry is called in a title or a details row; an entry from a server that doesn't send the kind is a photo. */
+const KIND_NOUNS = { photo: 'Photo', animation: 'Animation', video: 'Video' } as const
+
+/**
+ * A clip's length as a clock reads it: "0:42", "1:05", "12:00", and "1:02:03"
+ * from an hour up. Rounded to the nearest second.
+ */
+export function clipLength(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = String(total % 60).padStart(2, '0')
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`
+}
+
+/** The mark on a thumbnail of a clip: a video's play mark with its length (when known), an animation's loop mark with none. A photo has no mark. */
+export interface MediaMark {
+  kind: 'video' | 'animation'
+  /** The length to write beside a video's mark; null for an animation, or a video whose length isn't known. */
+  length: string | null
+}
+
+export function mediaMark(entry: PhotoHistoryEntry): MediaMark | null {
+  if (entry.kind === 'animation') return { kind: 'animation', length: null }
+  if (entry.kind !== 'video') return null
+  return { kind: 'video', length: typeof entry.duration_ms === 'number' ? clipLength(entry.duration_ms) : null }
 }
 
 /** A short second line: where it was taken (unless the title already says), then where it came from. */
@@ -159,7 +187,8 @@ function openLinkText(entry: PhotoHistoryEntry): string {
  * The rows of the expanded view, in a fixed order, each only if there is
  * something to say: when it was taken, where, a caption, who took it, who is in
  * it, the camera, the file, which feed it came from, when and for how long it
- * was on the wall, and a link to the photo's page.
+ * was on the wall, and a link to the photo's page. A video or an animation
+ * starts with its kind, and a video of known length gives that too.
  */
 export function detailRows(entry: PhotoHistoryEntry, now: Date, timeZone: string): DetailRow[] {
   const { details } = entry
@@ -168,6 +197,8 @@ export function detailRows(entry: PhotoHistoryEntry, now: Date, timeZone: string
     const shown = text(value)
     if (shown) rows.push(href ? { label, value: shown, href } : { label, value: shown })
   }
+  if (entry.kind === 'video' || entry.kind === 'animation') add('Kind', KIND_NOUNS[entry.kind])
+  if (entry.kind === 'video' && typeof entry.duration_ms === 'number') add('Length', clipLength(entry.duration_ms))
   add('Taken', takenLabel(entry, timeZone))
   add('Location', details.location)
   add('Description', details.description)

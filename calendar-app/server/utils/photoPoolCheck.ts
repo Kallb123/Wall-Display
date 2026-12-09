@@ -7,6 +7,6 @@ import { poolRefusal } from '../photoPools/checks'
  * Read from the settings, so a block added while the app runs counts at once.
  */
 export function checkPhotoPool(input: PhotoPoolInput): void {
-  const refusal = poolRefusal(input, useSettings().config().photos)
+  const refusal = poolRefusal(input, useSettings().config().photos, useSettings().config().share)
   if (refusal) throw createError({ statusCode: refusal.statusCode, statusMessage: refusal.statusCode === 409 ? 'Conflict' : 'Bad Request', message: refusal.message })
 }

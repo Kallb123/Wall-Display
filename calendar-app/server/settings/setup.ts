@@ -10,7 +10,7 @@ import { brokerName } from '../mqtt/client'
 
 export type SetupConfig = Pick<AppConfig,
   'timezone' | 'sync' | 'remote' | 'displays' | 'people' | 'groups' | 'homeassistant' | 'mqtt'
-  | 'button' | 'policies' | 'weather' | 'alarm' | 'timers' | 'cameras' | 'triggers'>
+  | 'button' | 'policies' | 'weather' | 'alarm' | 'timers' | 'cameras' | 'triggers' | 'photos'>
 
 /** `host:port` of an address, or null for something that isn't one. */
 function hostOf(address: string): string | null {
@@ -75,6 +75,9 @@ export function setupStatus(config: SetupConfig): SetupStatus {
           done_seconds: config.timers.done_seconds,
           entities: config.timers.entities.map(({ entity_id, displays }) => ({ entity_id, displays: displays ? [...displays] : null })),
         }
+      : null,
+    photo_video: config.photos
+      ? { max_seconds: config.photos.video.max_seconds, long: config.photos.video.long, loop_short: config.photos.video.loop_short, max_height: config.photos.video.max_height }
       : null,
     cameras: config.cameras.map(({ id, name, kind, url }) => ({ id, name, kind, where: hostAndPath(url) })),
     triggers: config.triggers.map(({ id, when, displays, actions }) => ({

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpecialPerson from './SpecialPerson.vue'
 import { Leaf } from 'lucide-vue-next'
 import type { CalendarEvent } from '../../../shared/types/events'
 import { agendaDays, PORTRAIT_MAX_ROWS } from '~/utils/agenda'
@@ -139,6 +140,7 @@ function barColour(event: CalendarEvent): string {
 
       <p v-if="index === 0 && specialDays.takeover?.greeting" class="greeting" data-testid="greeting">
         {{ specialDays.takeover.greeting }}
+        <SpecialPerson v-if="specialDays.takeover.person" :person="specialDays.takeover.person" variant='badge' size="0.7em" inline />
       </p>
 
       <div v-if="isEmpty(day)" class="empty" data-testid="empty-day">

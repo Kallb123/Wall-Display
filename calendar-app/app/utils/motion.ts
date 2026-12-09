@@ -34,6 +34,18 @@ export function motionRuns({ motion, screen, view, brightness }: MotionState): b
 }
 
 /**
+ * Whether a video or an animation on the photo frame may play now: the screen is
+ * on and the wall has not been dimmed right down to 0. Unlike drift it does not
+ * wait for the night dimming level, since a clip that has begun is no more
+ * disturbing than the picture itself, but there is no use decoding one that
+ * nobody can see. A clip that may not play is let go of, not paused (the frame
+ * decides), so the Pi's decoder rests too.
+ */
+export function mediaPlays({ screen, brightness }: { screen: 'on' | 'off', brightness: number }): boolean {
+  return screen === 'on' && brightness > 0
+}
+
+/**
  * How far a drifting photo is scaled at its larger end: a few percent, so it is
  * barely noticed and yet is not static.
  */

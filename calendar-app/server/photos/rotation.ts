@@ -13,7 +13,9 @@ import type { EventBus } from '../events/bus'
 // skip is never followed straight away by a scheduled change. Moving between
 // photo views keeps the timer running, and leaving them all stops it. A change to
 // the custom layouts is looked at again, as a photo pane may have been added to
-// the layout on the wall, or taken out of it. The interval can be changed while it runs
+// the layout on the wall, or taken out of it. Just before a tick a share may say the wall is to keep what it shows
+// (`beforeTick` returning false), and then nothing is emitted. A video longer than the interval holds its display's timer
+// (`hold`) so it plays to its end. The interval can be changed while it runs
 // (`setIntervalSeconds`, from the settings page). Everything it touches comes in through the options, so a
 // test uses fake timers and a bus of its own.
 
@@ -27,6 +29,12 @@ export interface PhotoRotationOptions {
   layouts?: () => readonly LayoutSummary[]
   /** Seconds between photos (`photos.interval_seconds`). */
   intervalSeconds: number
+  /**
+   * Called for a display just before its timer emits `photo.next`, so a share can move on to its next photo first (`control.advanceShared`): the wall then asks for the photo and gets the new one. Only the timer calls it, so a `photo.next` from anywhere else (a skip, a share starting) does not advance anything. It may return `false` to say the wall is to keep what it shows: that tick then emits no `photo.next` (a share resting on a video that has had its one play, which the wall asking again would start over) and the display's timer is armed again for a whole interval. A throw is logged and the `photo.next` still goes out.
+   */
+  // `void` is meant: most callers have nothing to say.
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  beforeTick?: (displayId: string) => boolean | void
   /** For tests. Default: the console. */
   log?: Pick<Console, 'warn' | 'error'>
 }
@@ -34,6 +42,12 @@ export interface PhotoRotationOptions {
 export interface PhotoRotation {
   /** Whether a display's timer is running. For tests. */
   isRunning: (displayId: string) => boolean
+  /**
+   * Keeps a display on what it shows for at least `ms` from now: a running timer is re-armed
+   * for the longer of that and the interval, so a video is not cut off by the next photo. A
+   * display with no timer running is left alone.
+   */
+  hold: (displayId: string, ms: number) => void
   /** Changes the interval: every running timer restarts with a whole new interval from now, and timers started later use it too. */
   setIntervalSeconds: (seconds: number) => void
   /** Stops every timer and listens to the bus no more. */
@@ -41,7 +55,7 @@ export interface PhotoRotation {
 }
 
 export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation {
-  const { bus, getState, layouts = () => [], log = console } = options
+  const { bus, getState, layouts = () => [], beforeTick, log = console } = options
   let intervalSeconds = options.intervalSeconds
   const known = new Set(options.displayIds)
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -52,16 +66,27 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
     timers.delete(displayId)
   }
 
-  /** (Re)starts a display's timer for a whole interval from now. */
-  function arm(displayId: string): void {
+  /** (Re)starts a display's timer for a whole interval from now, or for `delayMs` when given (see `hold`). */
+  function arm(displayId: string, delayMs = intervalSeconds * 1000): void {
     clear(displayId)
     if (stopped) return
     timers.set(displayId, setTimeout(() => {
       timers.delete(displayId)
+      let keep = false
+      try {
+        keep = beforeTick?.(displayId) === false
+      } catch (error) {
+        log.error(`[photos] ${displayId}: could not move the shared photos on: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      // The wall keeps what it has: nothing is emitted, so nothing else arms the next wait.
+      if (keep) {
+        if (inPhotoView(displayId)) arm(displayId)
+        return
+      }
       // The bus handler below arms the next wait, as it does for every `photo.next`; this is for the case where it does not get to.
       bus.emit('photo.next', { displayId })
       if (!stopped && !timers.has(displayId) && inPhotoView(displayId)) arm(displayId)
-    }, intervalSeconds * 1000))
+    }, delayMs))
   }
 
   /** Whether a state shows photos, with its layout looked up in the library as it is now. */
@@ -106,6 +131,9 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
 
   return {
     isRunning: displayId => timers.has(displayId),
+    hold(displayId, ms) {
+      if (timers.has(displayId)) arm(displayId, Math.max(intervalSeconds * 1000, ms))
+    },
     setIntervalSeconds(seconds) {
       intervalSeconds = seconds
       for (const displayId of [...timers.keys()]) arm(displayId)

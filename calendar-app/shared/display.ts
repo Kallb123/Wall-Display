@@ -41,12 +41,15 @@ export const PHOTO_VIEWS = ['photo', 'week_photo'] as const satisfies readonly V
 
 export const showsPhotos = (view: View): boolean => (PHOTO_VIEWS as readonly View[]).includes(view)
 
-// The same values as PHOTO_PROVIDERS in server/db/schema.ts, which shared code can't import.
-export const PHOTO_SOURCES = ['immich', 'google', 'local', 'unsplash'] as const
+// The values the photo history's `source` column takes too (server/db/schema.ts). `shared` is the photos shared to the wall from a phone (PR W.1); it is last so the fallback order of the others doesn't change.
+export const PHOTO_SOURCES = ['immich', 'google', 'local', 'unsplash', 'shared'] as const
 export type PhotoSource = (typeof PHOTO_SOURCES)[number]
 
 export const SCREEN_STATES = ['on', 'off'] as const
 export type ScreenState = (typeof SCREEN_STATES)[number]
+
+/** What the monitor can be showing: the Pi's input (the wall), or something else (one of its own apps, a cast, another input). */
+export const MONITOR_INPUTS = ['wall', 'other'] as const
 
 /** The base themes, set per display in config. A special day's palette (later) is another set of the same tokens. */
 export const THEMES = ['light', 'dark'] as const
@@ -144,6 +147,20 @@ export const DEFAULT_CAMERA_SECONDS = 60
 /** The shortest and longest a camera may stay up, in seconds. */
 export const MIN_CAMERA_SECONDS = 5
 export const MAX_CAMERA_SECONDS = 1800
+
+// Photos shared to the wall from a phone (PR W.1, docs/share-to-wall-plan.md).
+/** The id of a shared photo: the lowercase hex SHA-256 of the cleaned WebP that is stored. */
+export const SHARED_PHOTO_ID_PATTERN = /^[0-9a-f]{64}$/
+export const sharedPhotoIdSchema = z.string().regex(SHARED_PHOTO_ID_PATTERN, 'must be the id of a shared photo')
+/** The most photos one share, and one upload, may hold. */
+export const MAX_SHARED_PHOTOS = 20
+/** The shortest and longest a share may hold the wall, in minutes. */
+export const MIN_SHARE_MINUTES = 1
+export const MAX_SHARE_MINUTES = 1440
+/** How long a share holds the wall when neither the command nor the config says. */
+export const DEFAULT_SHARE_MINUTES = 5
+/** The longest caption, in characters. */
+export const MAX_SHARE_CAPTION = 120
 
 /**
  * How the wall shows a camera's feed: `page` is a web page in a frame (go2rtc's
@@ -244,6 +261,20 @@ export const cameraStateSchema = z.strictObject({
 })
 
 /**
+ * Photos shared to the wall (PR W.1): the photos in the order they play, the
+ * one on show, when the hold ends (null: until someone changes the wall), the
+ * view to go back to if the share moved the wall to the photo frame, and
+ * whether the share turned the screen on (so its end turns it off again).
+ */
+export const sharedStateSchema = z.strictObject({
+  photos: z.array(sharedPhotoIdSchema).min(1).max(MAX_SHARED_PHOTOS),
+  index: z.number().int().min(0),
+  until: z.iso.datetime().nullable(),
+  restore_view: z.enum(VIEWS).nullable(),
+  restore_screen: z.boolean(),
+})
+
+/**
  * The schedule window that put the view on the wall (PR 5.4, architecture §7.8):
  * the schedule's id, the rule's index in its `rules`, the view the rule shows,
  * and the view to go back to when the window ends. For a custom view it also
@@ -289,17 +320,25 @@ export const displayStateSchema = z.object({
   preview: previewSchema.nullable().default(null),
   /** The camera feed shown over the view, or null. */
   camera: cameraStateSchema.nullable().default(null),
+  /** The photos shared to the wall now, or null. */
+  shared: sharedStateSchema.nullable().default(null),
   /** The layout the custom view shows. Sticky: it stays when the view changes away, so coming back to `custom` shows the same layout. */
   layout: layoutIdSchema.nullable().default(null),
+  /** What the monitor is showing: the Pi's input (`wall`), something else such as one of its own apps or a cast (`other`), or null when nothing has said. Kept by the `monitor_input` command, from the Pi agent's `pi/screen/input`. */
+  monitor_input: z.enum(MONITOR_INPUTS).nullable().default(null),
+  /** The name of the monitor's app when the route reports one ("Netflix"). Nothing sets it until the Home Assistant route (PR C.1a), which watches the monitor; it only means something with `monitor_input` `other`, and is null otherwise. */
+  monitor_app: z.string().min(1).max(60).nullable().default(null),
   /** The ids of this display's schedules that are turned off (from Home Assistant). A schedule not listed is on. Sorted, no repeats. */
   schedules_off: z.array(scheduleIdSchema).default([]),
   /** The schedule window in charge of the view, or null. Kept by the command handler. */
   schedule: scheduleWindowSchema.nullable().default(null),
 })
 
+export type MonitorInput = (typeof MONITOR_INPUTS)[number]
 export type Overlay = z.output<typeof overlaySchema>
 export type Preview = z.output<typeof previewSchema>
 export type CameraState = z.output<typeof cameraStateSchema>
+export type SharedState = z.output<typeof sharedStateSchema>
 export type ScheduleWindow = z.output<typeof scheduleWindowSchema>
 export type DisplayState = z.output<typeof displayStateSchema>
 
@@ -344,10 +383,26 @@ export const commandSchema = z.discriminatedUnion('type', [
   }),
   // Switches the Pi agent's camera (the one that senses presence) on or off, by `pi/camera/set`. Nothing in the display's state changes. Not to be confused with `set_camera`, which shows a camera feed over the view.
   z.strictObject({ type: z.literal('set_presence_camera'), on: z.boolean() }),
+  // Switches the monitor back to the Pi's input (the wall), after a cast or one of the monitor's own apps. Nothing in the display's state changes; the MQTT bridge sends it to the Pi agent as `WALL` on `pi/screen/set`.
+  z.strictObject({ type: z.literal('show_wall') }),
   z.strictObject({ type: z.literal('photo_next') }),
   // The photo frame if it isn't on, otherwise the view it replaced (`last_calendar_view`). The button's double press, not an MQTT topic.
   z.strictObject({ type: z.literal('toggle_photo') }),
   z.strictObject({ type: z.literal('refresh') }),
+  // Puts shared photos (by id, in order) on the wall for `minutes`, or with `minutes: null` until someone changes the wall; left out, the config's `share.hold_minutes`. The time is stretched so every photo gets the photo interval. `wake` (on unless set to false) turns a screen that is off on, and off again when the share ends. An id that isn't a stored shared photo is refused by the control service.
+  z.strictObject({
+    type: z.literal('show_shared'),
+    photos: z.array(sharedPhotoIdSchema).min(1).max(MAX_SHARED_PHOTOS),
+    minutes: z.number()
+      .int('must be a whole number')
+      .min(MIN_SHARE_MINUTES, `must be from ${MIN_SHARE_MINUTES} to ${MAX_SHARE_MINUTES}`)
+      .max(MAX_SHARE_MINUTES, `must be from ${MIN_SHARE_MINUTES} to ${MAX_SHARE_MINUTES}`)
+      .nullable()
+      .optional(),
+    wake: z.boolean().default(true),
+  }),
+  // Ends a share now, as if its time were up. Nothing happens when there isn't one.
+  z.strictObject({ type: z.literal('end_shared') }),
   // Shows a special day (`id`) or a scene (`scene`) on the wall for `seconds`, as if today were that day (architecture §6.5).
   z.strictObject({
     type: z.literal('preview_special_day'),
@@ -359,7 +414,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .max(MAX_PREVIEW_SECONDS, `must be from ${MIN_PREVIEW_SECONDS} to ${MAX_PREVIEW_SECONDS}`)
       .default(DEFAULT_PREVIEW_SECONDS),
   }).refine(command => (command.id === undefined) !== (command.scene === undefined), { message: 'needs exactly one of id and scene' }),
-], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, photo_next, toggle_photo, refresh or preview_special_day' })
+], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, show_wall, photo_next, toggle_photo, refresh, show_shared, end_shared or preview_special_day' })
 
 export type Command = z.output<typeof commandSchema>
 /** A command as it is sent, before the schema fills in the defaults (`set_camera`'s `seconds` and `wake`, say). */
@@ -450,6 +505,14 @@ export const displaySettingsSchema = z.object({
    * credentials. Empty with none. The same for every display.
    */
   cameras: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })),
+  /**
+   * Sharing from a phone (PR W.2): whether it is on (`share.enabled`, which
+   * also decides if the remote's manifest takes shares) and the hold the share
+   * sheet starts with (`share.hold_minutes`). The same for every display. Only
+   * the remote reads it, and it loads settings fresh, but the wall's cache is
+   * not parsed against this schema, so an entry from before it existed stays valid.
+   */
+  share: z.object({ enabled: z.boolean(), hold_minutes: z.number().int().min(MIN_SHARE_MINUTES).max(MAX_SHARE_MINUTES) }),
 })
 
 export type DisplaySettings = z.output<typeof displaySettingsSchema>

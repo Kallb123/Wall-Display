@@ -4,9 +4,12 @@
 #
 # With --vision it also installs the camera's motion and person detection (wallcal-vision), a second, sandboxed service.
 #
+# With --uninstall it removes the systemd install so the Docker one can take over (docs/pi-docker-plan.md). It keeps the
+# config, the saved state and the users, and prints the steps for moving over to Docker.
+#
 # Hidden test hook (not in --help): --target DIR prefixes every path with DIR and skips
 # everything that needs root or a real system (root check, apt, useradd, usermod, chown,
-# the venv and pip, systemctl).
+# the venv and pip, systemctl). It works with --uninstall too.
 set -euo pipefail
 
 SRC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -23,6 +26,9 @@ VISION_UNIT_FILE=/etc/systemd/system/wallcal-vision.service
 # Where the person-detection model goes. No model is shipped or downloaded; this is only the folder, readable by
 # everyone so that the wallcal-vision user can read the file you put in it.
 MODELS_DIR=/var/lib/wallcal-agent/models
+# What the agent keeps between runs (the saved camera switch in state.json, and the models). --uninstall leaves it.
+STATE_DIR=/var/lib/wallcal-agent
+INSTALL_DIR=/opt/wallcal-agent
 # Groups that give access to the hardware: the GPIO for the button and the presence sensor's OUT pin (gpio), the
 # serial port for the presence sensor's uart source (dialout), /dev/cec* (video) for the cec screen back end, and
 # /dev/i2c-* (i2c) for the light sensor. Only those that exist are used.
@@ -30,12 +36,14 @@ DEVICE_GROUPS=(gpio i2c dialout video)
 
 TARGET=''
 VISION=0
+UNINSTALL=0
 CONFIG_CREATED=0
 
 usage() {
   cat <<'EOF'
 Usage:
   sudo ./install.sh [--vision]
+  sudo ./install.sh --uninstall
   ./install.sh --help
 
 Installs the agent into /opt/wallcal-agent, creates /etc/wallcal-agent/config.yaml from
@@ -51,6 +59,13 @@ Later runs upgrade the agent, keep your config and restart the service.
           model (none is installed: see "Getting a model" in pi-agent/README.md). Use it
           for a presence input of type camera. Without it nothing about the camera is
           touched.
+
+--uninstall  removes the systemd install, so that the Docker one can take over: it stops
+          and disables the wallcal-agent and wallcal-vision services, removes their unit
+          files and /opt/wallcal-agent, and keeps /etc/wallcal-agent (your config, with the
+          MQTT password), /var/lib/wallcal-agent (the saved camera switch and the models)
+          and the wallcal-agent and wallcal-vision users. It then prints the steps for
+          moving to Docker. It can't be used with --vision, and it is safe to run again.
 EOF
 }
 
@@ -79,6 +94,7 @@ parse_args() {
     case $1 in
       -h|--help) usage; exit 0 ;;
       --vision) VISION=1; shift ;;
+      --uninstall) UNINSTALL=1; shift ;;
       --target)
         (($# >= 2)) || usage_error "$1 needs a value"
         TARGET=${2%/}
@@ -87,6 +103,7 @@ parse_args() {
       *) usage_error "unknown option: $1" ;;
     esac
   done
+  if ((UNINSTALL && VISION)); then usage_error "--uninstall can't be used with --vision"; fi
 }
 
 # Names every missing source file at once so a half-copied checkout is obvious.
@@ -102,6 +119,13 @@ check_sources() {
 }
 
 preflight() {
+  if ((UNINSTALL)); then
+    if ! in_target; then
+      [[ $EUID -eq 0 ]] || fail "run it with sudo"
+      command -v systemctl >/dev/null || fail "systemctl not found; the agent runs as a systemd service"
+    fi
+    return 0
+  fi
   if ! in_target; then
     [[ $EUID -eq 0 ]] || fail "run it with sudo"
     command -v apt-get >/dev/null || fail "apt-get not found; this script is for Raspberry Pi OS"
@@ -275,9 +299,92 @@ EOF
   fi
 }
 
+# Stops and disables a service, if its unit file is there. A service that isn't loaded or running is not an error.
+stop_service() {
+  local name=$1 unit=$2
+  if [[ ! -e $(path "$unit") ]]; then
+    echo "    $name: not installed, nothing to remove"
+    return 0
+  fi
+  echo "    $name: stopping and removing"
+  run_system systemctl stop "$name" || true
+  run_system systemctl disable "$name" || true
+  rm -f "$(path "$unit")"
+}
+
+uninstall_services() {
+  step "Removing the systemd services"
+  # The vision service goes first: it is the agent's helper.
+  stop_service wallcal-vision "$VISION_UNIT_FILE"
+  stop_service wallcal-agent "$UNIT_FILE"
+  run_system systemctl daemon-reload
+  run_system systemctl reset-failed wallcal-vision wallcal-agent || true
+}
+
+uninstall_venv() {
+  step "Removing $INSTALL_DIR"
+  if [[ -e $(path "$INSTALL_DIR") ]]; then
+    rm -rf "${TARGET:?}${INSTALL_DIR}"
+  else
+    echo "    nothing to remove"
+  fi
+}
+
+# True when the folder has anything in it.
+has_files() {
+  [[ -d $1 ]] && [[ -n $(find "$1" -mindepth 1 -maxdepth 1 -print -quit) ]]
+}
+
+print_uninstall_summary() {
+  local kept=()
+  [[ -e $(path "$CONFIG_DIR") ]] && kept+=("$CONFIG_DIR (your config, with the MQTT password)")
+  [[ -e $(path "$STATE_DIR") ]] && kept+=("$STATE_DIR (the saved camera switch and the models)")
+  if ((${#kept[@]})); then
+    printf '\nKept:\n'
+    printf '  %s\n' "${kept[@]}"
+  fi
+  cat <<'EOF'
+
+The wallcal-agent and wallcal-vision users and groups are kept too, because the kiosk launcher
+still looks the user up. To remove them: sudo userdel wallcal-agent; sudo userdel wallcal-vision
+
+To move to Docker:
+  1. In the repo's pi/ folder, run 'cp .env.example .env' and 'chmod 600 .env'. Fill in the
+     display id and the broker, or leave the broker lines empty to use the config file's values.
+  2. Give the container your config. Its agent runs as uid and gid 10001, and the file holds the
+     password, so only that group may read it:
+       sudo install -o root -g 10001 -m 0640 /etc/wallcal-agent/config.yaml config/agent.yaml
+EOF
+  local n=3
+  if has_files "$(path "$MODELS_DIR")"; then
+    printf "  %s. The camera doesn't run in Docker yet. Your person-detection model stays in %s,\n" "$n" "$MODELS_DIR"
+    printf '       to copy into the models/ folder once it does.\n'
+    n=$((n + 1))
+  fi
+  printf '  %s. Start it:\n       docker compose up -d\n' "$n"
+  if [[ -f $(path "$STATE_DIR/state.json") ]]; then
+    cat <<EOF
+     Then restore the saved camera switch:
+       docker compose cp $STATE_DIR/state.json agent:$STATE_DIR/
+       docker compose restart agent
+EOF
+  fi
+  printf '\nSee "Run with Docker" in pi-agent/README.md.\n'
+}
+
+uninstall() {
+  uninstall_services
+  uninstall_venv
+  print_uninstall_summary
+}
+
 main() {
   parse_args "$@"
   preflight
+  if ((UNINSTALL)); then
+    uninstall
+    return 0
+  fi
   warn_if_unexpected_system
   install_packages
   create_user

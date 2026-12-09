@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { displayStateSchema } from '../../../shared/display'
 import type { Command, DisplayState, View } from '../../../shared/display'
-import { defaultDisplayState, expireState, nextExpiry, reduceCommand } from '../../../server/control/commands'
+import { defaultDisplayState, expireState, initialDisplayState, nextExpiry, reduceCommand } from '../../../server/control/commands'
 import type { ControlCommand, ControlContext } from '../../../server/control/commands'
 import type { LayoutSummary } from '../../../shared/layouts'
 
@@ -37,6 +37,38 @@ function monthAfter(start: DisplayState, now: string, ...commands: Command[]): s
 describe('the default state', () => {
   it('follows the current month in the month view, with the screen on', () => {
     expect(defaultDisplayState()).toMatchObject({ view: 'month', month: null, screen: 'on', overlay: null })
+  })
+})
+
+describe('initialDisplayState', () => {
+  it('is the default state with no config, or an empty block', () => {
+    expect(initialDisplayState()).toEqual(defaultDisplayState())
+    expect(initialDisplayState({})).toEqual(defaultDisplayState())
+  })
+
+  it('takes the view, the photo source and the two policy switches', () => {
+    expect(initialDisplayState({ view: 'agenda', photo_source: 'local', auto_presence: false, auto_brightness: false })).toEqual({
+      ...defaultDisplayState(),
+      view: 'agenda',
+      last_calendar_view: 'agenda',
+      photo_source: 'local',
+      auto_presence: false,
+      auto_brightness: false,
+    })
+  })
+
+  it('changes only what it is given', () => {
+    expect(initialDisplayState({ auto_presence: false })).toEqual({ ...defaultDisplayState(), auto_presence: false })
+  })
+
+  it('makes a view that can be returned to the last calendar view as well', () => {
+    for (const view of ['month', 'week', 'week_parts', 'week_photo', 'agenda', 'night'] as const) {
+      expect(initialDisplayState({ view })).toMatchObject({ view, last_calendar_view: view })
+    }
+  })
+
+  it('keeps month as the last calendar view when it starts on the photo frame', () => {
+    expect(initialDisplayState({ view: 'photo' })).toMatchObject({ view: 'photo', last_calendar_view: 'month' })
   })
 })
 
@@ -424,6 +456,32 @@ describe('the other commands', () => {
   it('set_presence_camera changes nothing: the switch is the Pi agent\'s', () => {
     const start = defaultDisplayState()
     expect(reduceCommand(start, { type: 'set_presence_camera', on: false }, ctx())).toEqual(start)
+  })
+
+  it('show_wall changes nothing: the monitor is the Pi agent\'s', () => {
+    const start = defaultDisplayState()
+    expect(reduceCommand(start, { type: 'show_wall' }, ctx())).toEqual(start)
+  })
+
+  it('monitor_input records what the monitor shows, and its app only when it is something else', () => {
+    const start = defaultDisplayState()
+
+    const wall = reduceCommand(start, { type: 'monitor_input', input: 'wall' }, ctx())
+    expect(wall).toMatchObject({ monitor_input: 'wall', monitor_app: null })
+
+    const other = reduceCommand(wall, { type: 'monitor_input', input: 'other', app: 'Netflix' }, ctx())
+    expect(other).toMatchObject({ monitor_input: 'other', monitor_app: 'Netflix' })
+    expect(reduceCommand(other, { type: 'monitor_input', input: 'other', app: null }, ctx())).toMatchObject({ monitor_input: 'other', monitor_app: null })
+    expect(reduceCommand(other, { type: 'monitor_input', input: 'other' }, ctx())).toMatchObject({ monitor_input: 'other', monitor_app: null })
+
+    // An app means nothing on the wall, or when nothing is known.
+    expect(reduceCommand(other, { type: 'monitor_input', input: 'wall', app: 'Netflix' }, ctx())).toMatchObject({ monitor_input: 'wall', monitor_app: null })
+    expect(reduceCommand(other, { type: 'monitor_input', input: null }, ctx())).toMatchObject({ monitor_input: null, monitor_app: null })
+  })
+
+  it('monitor_input leaves everything else as it was', () => {
+    const start = pinned('2026-12', NOW, { brightness: 55 })
+    expect(reduceCommand(start, { type: 'monitor_input', input: 'other' }, ctx())).toEqual({ ...start, monitor_input: 'other' })
   })
 
   it('photo_next and refresh change nothing', () => {
@@ -1022,5 +1080,44 @@ describe('custom layouts', () => {
     it('records no layout for a window on a built-in view', () => {
       expect(play(state({ view: 'month', layout: 'slides' }), start('agenda'))).toMatchObject({ layout: 'slides', schedule: { layout: null, return_layout: 'slides' } })
     })
+  })
+})
+
+describe('show_shared', () => {
+  const A = 'a'.repeat(64)
+  const B = 'b'.repeat(64)
+  const C = 'c'.repeat(64)
+  const show = (photos: string[], minutes: number | null | undefined, extra: Partial<ControlContext>): DisplayState => reduceCommand(state(), { type: 'show_shared', photos, ...(minutes === undefined ? {} : { minutes }), wake: true }, { ...ctx(), ...extra })
+  const untilSeconds = (shown: DisplayState) => (new Date(shown.shared!.until!).getTime() - NOW.getTime()) / 1000
+
+  it('holds a still for the photo interval and stretches the hold to the sum of the turns', () => {
+    const shown = show([A, B, C], 1, { photoIntervalSeconds: 30 })
+
+    // Three stills at 30 seconds is longer than the minute asked for.
+    expect(untilSeconds(shown)).toBe(90)
+  })
+
+  it('gives a video a turn as long as it plays, rounded up to the second, with a second to spare', () => {
+    const lengths: Record<string, number> = { [B]: 100_200 }
+    const shown = show([A, B], 0, { photoIntervalSeconds: 30, sharedDurationMs: id => lengths[id] ?? null })
+
+    // 30 for the still, and 101 + 1 for the video.
+    expect(untilSeconds(shown)).toBe(30 + 102)
+  })
+
+  it('gives a video that is shorter than the interval a whole interval', () => {
+    const shown = show([A, B], 0, { photoIntervalSeconds: 30, sharedDurationMs: id => id === B ? 5000 : null })
+
+    expect(untilSeconds(shown)).toBe(60)
+  })
+
+  it('keeps the asked-for time when it is longer than the turns, and holds with no end for null minutes', () => {
+    const durations = { sharedDurationMs: () => 10_000 }
+    expect(untilSeconds(show([A], 10, { photoIntervalSeconds: 30, ...durations }))).toBe(600)
+    expect(show([A], null, { photoIntervalSeconds: 30, ...durations }).shared!.until).toBeNull()
+  })
+
+  it('treats every photo as a still when the context knows no lengths', () => {
+    expect(untilSeconds(show([A, B], 0, { photoIntervalSeconds: 30 }))).toBe(60)
   })
 })

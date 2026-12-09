@@ -1,7 +1,9 @@
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { displayStateSchema } from '../../shared/display'
 import type { CalendarStatus, ConnectionsStatus, DisplayPreferences, DisplayStatus, PhotosSettingsStatus, PreferencesStatus, SharedPreferences } from '../../shared/settings'
+import type { SharedPhotosStatus } from '../../shared/sharing'
 import type { StarChart, StarSettingsEntry } from '../../shared/stars'
 import { NOW, fontsReady } from './helpers'
 
@@ -85,6 +87,8 @@ const displays: DisplayStatus[] = [
     sockets: { display: 1, remote: 2 },
     mqtt: 'connected',
     mqtt_error: null,
+    monitor: null,
+    pi_screen_backend: null,
   },
   {
     id: 'kitchen',
@@ -95,6 +99,8 @@ const displays: DisplayStatus[] = [
     sockets: { display: 0, remote: 0 },
     mqtt: 'disconnected',
     mqtt_error: 'Connection refused',
+    monitor: null,
+    pi_screen_backend: null,
   },
 ]
 
@@ -111,10 +117,20 @@ const photos: PhotosSettingsStatus = {
   match_orientation: true,
   cache_bytes: 1536 * MB,
   cache_max_bytes: 2048 * MB,
+  cache_by_kind: { photo: 1100 * MB, animation: 36 * MB, video: 400 * MB },
+  transcoding: {
+    available: true,
+    waiting: 2,
+    current: { id: 'immich:5d1e0f6a-3b7c-4e2d-9a18-7c4b2e6f0a93', kind: 'video', name: 'IMG_4127.MOV', feed: 'immich', feed_name: 'Immich' },
+  },
+  unplayable: [
+    { id: 'local:clips/party.webm', kind: 'video', name: 'party.webm', feed: 'local', feed_name: 'Local folder', reason: 'ffmpeg could not read the file' },
+  ],
+  unplayable_count: 1,
   google_ignored: false,
   providers: [
-    { id: 'immich', source: 'immich', name: 'Immich', mode: 'albums', where: 'immich.local:2283', photos: 1240, cached: 312, last_success_at: minutesAgo(7), last_error: null },
-    { id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 0, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there' },
+    { id: 'immich', source: 'immich', name: 'Immich', mode: 'albums', where: 'immich.local:2283', photos: 1240, kinds: { photo: 1180, animation: 12, video: 48 }, cached: 312, last_success_at: minutesAgo(7), last_error: null },
+    { id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there' },
   ],
   feeds: [
     { id: 'immich', name: 'Immich', source: 'immich' },
@@ -177,6 +193,7 @@ const photoPools = {
   configured: true,
   unsplash_available: false,
   immich_available: true,
+  immich_media: { videos: false, live_photos: 'still', animations: true },
   feeds: photos.configured ? photos.feeds : [],
   pools: [{
     id: 'mountains',
@@ -185,16 +202,42 @@ const photoPools = {
     created_at: '2026-10-01T10:00:00.000Z',
     updated_at: '2026-10-01T10:00:00.000Z',
     status: [
-      { photos: 0, cached: 0, last_success_at: null, last_error: null, problem: 'the config has no photos.unsplash block' },
-      { photos: 214, cached: 60, last_success_at: minutesAgo(7), last_error: null, problem: null },
-      { photos: 0, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there', problem: null },
+      { photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 0, last_success_at: null, last_error: null, problem: 'the config has no photos.unsplash block' },
+      { photos: 214, kinds: { photo: 209, animation: 2, video: 3 }, cached: 60, last_success_at: minutesAgo(7), last_error: null, problem: null },
+      { photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there', problem: null },
     ],
     used_by: ['Kitchen'],
   }],
 }
 
-async function playSettings(page: Page, status: ConnectionsStatus = connections, pinRequired = false, photosStatus: PhotosSettingsStatus = photos) {
+const SHARED_A = 'a'.repeat(64)
+const SHARED_B = 'b'.repeat(64)
+
+/** The Shared list: two photos, one of them on the wall now. The pictures are the fixture photos, answered for the `/shared/<id>.webp` addresses. */
+const sharedPhotos: SharedPhotosStatus = {
+  enabled: true,
+  hold_minutes: 5,
+  keep_days: 90,
+  max_mb: 2000,
+  bytes: 9 * MB,
+  count: 2,
+  photos: [
+    { id: SHARED_A, url: `/shared/${SHARED_A}.webp`, width: 1600, height: 1067, caption: 'Isla\'s first day', taken_at: minutesAgo(1500), shared_at: minutesAgo(12), display_id: 'hallway', on_show: true },
+    { id: SHARED_B, url: `/shared/${SHARED_B}.webp`, width: 900, height: 1350, caption: null, taken_at: null, shared_at: minutesAgo(3000), display_id: 'kitchen', on_show: false },
+  ],
+}
+
+const SHARED_PICTURES: Record<string, string> = { [SHARED_A]: 'sunset-landscape.jpg', [SHARED_B]: 'tall-portrait.jpg' }
+
+async function playSettings(page: Page, status: ConnectionsStatus = connections, pinRequired = false, photosStatus: PhotosSettingsStatus = photos, sharedStatus: SharedPhotosStatus | null = sharedPhotos) {
   await page.clock.setFixedTime(NOW)
+  // The built app is served on its own here, so GET /api/shared is played too. `null` is a server without the route.
+  await page.route('**/api/shared', route => sharedStatus ? route.fulfill({ json: sharedStatus }) : route.fulfill({ status: 404, json: { statusCode: 404, message: 'Not found' } }))
+  await page.route('**/shared/*.webp', (route) => {
+    const id = /\/shared\/([0-9a-f]{64})\.webp$/.exec(route.request().url())?.[1]
+    const file = id ? SHARED_PICTURES[id] : undefined
+    return file ? route.fulfill({ path: join(import.meta.dirname, '..', 'fixtures', 'photos', file), contentType: 'image/jpeg' }) : route.fulfill({ status: 404 })
+  })
   await page.route('**/api/settings/calendars', route => route.fulfill({ json: calendars }))
   await page.route('**/api/settings/displays', route => route.fulfill({ json: displays }))
   await page.route('**/api/settings/connections', route => route.fulfill({ json: status }))
@@ -248,12 +291,18 @@ async function openDisplays(page: Page) {
   await fontsReady(page)
 }
 
-async function openPhotos(page: Page, photosStatus: PhotosSettingsStatus = photos) {
-  await playSettings(page, connections, false, photosStatus)
+async function openPhotos(page: Page, photosStatus: PhotosSettingsStatus = photos, sharedStatus: SharedPhotosStatus | null = sharedPhotos) {
+  await playSettings(page, connections, false, photosStatus, sharedStatus)
   await page.goto('/settings/photos')
   await expect(page.getByTestId('tab-photos')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('cache-card').or(page.getByTestId('photos-off'))).toBeVisible()
   await expect(page.getByTestId('chip-mqtt')).toContainText('1 of 2 connected')
+  if (sharedStatus?.enabled && sharedStatus.photos.length > 0) {
+    // The thumbnails load lazily, so scroll to them and wait until each is drawn.
+    await page.getByTestId('shared-list').scrollIntoViewIfNeeded()
+    await expect.poll(() => page.locator('[data-testid="shared-photo"] img').evaluateAll(images => images.every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true)
+    await page.evaluate(() => window.scrollTo(0, 0))
+  }
   await fontsReady(page)
 }
 
@@ -274,6 +323,7 @@ test.describe('light', () => {
     await openPhotos(page)
 
     await expect(page.getByTestId('provider-card')).toHaveCount(2)
+    await expect(page.getByTestId('shared-photo')).toHaveCount(2)
     await expect(page).toHaveScreenshot('photos-light.png', { fullPage: true })
   })
 
@@ -311,6 +361,7 @@ test.describe('dark', () => {
     await openPhotos(page)
 
     await expect(page.getByTestId('provider-card')).toHaveCount(2)
+    await expect(page.getByTestId('shared-photo')).toHaveCount(2)
     await expect(page).toHaveScreenshot('photos-dark.png', { fullPage: true })
   })
 
@@ -355,6 +406,52 @@ test.describe('on a tablet held upright', () => {
 
     await expect(page).toHaveScreenshot('displays-tablet.png', { fullPage: true })
   })
+})
+
+test('the Photos tab says what the Shared list will hold when it is empty', async ({ page }) => {
+  await openPhotos(page, photos, { ...sharedPhotos, photos: [], count: 0, bytes: 0 })
+
+  await expect(page.getByTestId('shared-empty')).toHaveText('Photos shared to the wall will be listed here.')
+  await expect(page.getByTestId('shared-summary')).toContainText('0 photos')
+})
+
+test('the Photos tab has no Shared list when sharing is off', async ({ page }) => {
+  await openPhotos(page, photos, { ...sharedPhotos, enabled: false, photos: [], count: 0 })
+
+  await expect(page.getByTestId('shared-section')).toHaveCount(0)
+})
+
+test('the Photos tab has no Shared list, and no error, when the server has no such route', async ({ page }) => {
+  await openPhotos(page, photos, null)
+
+  await expect(page.getByTestId('shared-section')).toHaveCount(0)
+  await expect(page.getByTestId('unreachable')).toHaveCount(0)
+})
+
+test('deleting a shared photo asks first, and sends the PIN', async ({ page }) => {
+  await playSettings(page, connections, true)
+  const deletes: (string | undefined)[] = []
+  await page.route(`**/api/shared/${SHARED_B}`, async (route) => {
+    const pin = route.request().headers()['x-wallcal-pin']
+    deletes.push(pin)
+    if (pin === '4821') await route.fulfill({ status: 204, body: '' })
+    else await route.fulfill({ status: 401, json: { statusCode: 401, message: 'PIN required' } })
+  })
+  await page.route('**/api/remote/pin', route => route.fulfill(route.request().headers()['x-wallcal-pin'] === '4821'
+    ? { status: 200, body: '' }
+    : { status: 401, json: { statusCode: 401, message: 'Wrong PIN' } }))
+  await page.goto('/settings/photos')
+  await expect(page.getByTestId('shared-photo')).toHaveCount(2)
+
+  await page.locator(`[data-photo="${SHARED_B}"]`).getByTestId('shared-delete').click()
+  await expect(page.getByTestId('confirm-dialog')).toBeVisible()
+  await page.getByTestId('confirm-ok').click()
+  await expect(page.getByTestId('pin-dialog')).toBeVisible()
+  await page.getByTestId('pin-input').fill('4821')
+  await page.getByTestId('pin-submit').click()
+
+  await expect(page.getByTestId('pin-dialog')).toHaveCount(0)
+  await expect.poll(() => deletes).toEqual([undefined, '4821'])
 })
 
 test('Photos refresh asks for the PIN, then refreshes with it', async ({ page }) => {

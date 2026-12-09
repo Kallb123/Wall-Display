@@ -2,10 +2,12 @@
 
 `hw-probe` answers the hardware questions from architecture §12 on the real Pi and monitor, without the calendar app. It needs no server, MQTT or config, and nothing from pip: just the Pi's own Python (3.11 on Bookworm) and a few apt packages. The sensor probes (`button`, `mmwave` and `light`) run the Pi agent's own sensor code from [`pi-agent/src`](../../pi-agent/src), so the timings and thresholds you choose with them behave exactly as they will in the agent. Each probe prints a pass/fail summary and adds a section to a markdown report, which you commit as [`docs/hardware-findings.md`](../../docs/hardware-findings.md).
 
+The probes stay native and don't run in Docker: they are one-off, interactive checks of bare hardware and of Chromium's own rendering, made before anything else (the agent's containers included) is installed.
+
 | Command | What it finds out |
 |---|---|
 | `hw-probe screen` | Whether the monitor can be switched off and on over HDMI-CEC, whether it reports its power state, whether switching the Pi's HDMI output off puts it into standby, how long each takes to wake, and whether DDC/CI brightness works. It ends with the screen back end to use as the Pi agent's default. |
-| `hw-probe render` | How smoothly Chromium draws a dense month grid and a crossfading photo pair at 2560×1440 with the kiosk's own flags, how much memory it uses, and whether the Organic fonts and OKLCH `color-mix()` colours render. Run it on a Pi 4 and a Pi 5 to compare them. |
+| `hw-probe render` | How smoothly Chromium draws a dense month grid and a crossfading photo pair at 2560×1440 with the kiosk's own flags, how much memory it uses, and whether the Organic fonts and OKLCH `color-mix()` colours render. Run it on a Pi 4 and a Pi 5 to compare them. With `--video` it plays test clips instead, and finds the tallest video the Pi plays without dropping frames. With `--resolutions` it runs once per screen resolution (such as 1080p, 1440p and 2160p) and compares them. |
 | `hw-probe button` | Whether the push button on GPIO17 reads single, double and long presses as you mean them, with live output as you press. It measures contact bounce, press lengths and double-press gaps, and suggests the agent's button timings. |
 | `hw-probe mmwave` | What the LD2410 presence sensor's OUT pin says as you leave, walk in, sit still and leave again, and with `--uart` the energy in each of its distance gates. It shows noisy gates and the useful range for placing and tuning the sensor, and suggests the agent's `presence.hold_ms`. |
 | `hw-probe ld2420` | The LD2420 radar over its serial port: the baud rate and firmware it has, the frame layouts it sends in energy mode, the live distance and a bar for each of its 16 gates as you walk about, and an empty-room baseline. It suggests per-gate arrive and stay thresholds for the agent's zones, and checks the size of a gate. |
@@ -38,6 +40,8 @@ Install what the probes drive. Raspberry Pi OS Bookworm calls Chromium `chromium
 sudo apt install cec-utils ddcutil wlr-randr wlopm labwc chromium-browser
 ```
 
+`render --video` also needs `ffmpeg` (`sudo apt install ffmpeg`), to make its test clips.
+
 The sensor probes use the same Python libraries as the Pi agent, from apt rather than pip:
 
 ```sh
@@ -66,7 +70,9 @@ Sit where you can see the monitor. The probe sends a command, then asks what hap
 
 It has three parts:
 
-- **CEC**: finds the CEC adapter (`cec-client -l`) and scans the bus for the monitor. It asks for its power state, sends `standby`, then `on` and `as` (which makes the Pi the active source so the monitor switches back to its input). It also checks whether the power state the monitor reports follows what it really did.
+- **CEC**: finds the CEC adapter (`cec-client -l`) and scans the bus for the monitor. It asks for its power state, sends `standby`, then `on` and `as` (which makes the Pi the active source so the monitor switches back to its input). It also checks whether the power state the monitor reports follows what it really did. Then it offers the casting checks (you can answer `n` to skip them), which answer two questions for the Pi agent. You need the monitor's remote, or a phone to cast from.
+  - It watches the CEC bus for `--watch-seconds` (`cec-client -m`, stopped by `timeout`) while you switch the monitor to one of its own apps, or cast to it (YouTube, Google Cast, AirPlay), and leave it showing. It records whether the monitor announced the switch: Active Source (0x82), Routing Change (0x80), Set Stream Path (0x86) or Inactive Source (0x9D), sent from the monitor's address. If it did, the Pi agent can publish `pi/screen/input`. If it said nothing (`not seen`), it can't.
+  - Then it sends `as` and asks whether the Pi's picture came back. If it did, the agent's `screen.cec.take_input` is useful: after every `on`, and for Show the wall, the monitor comes back to the wall. If not, set `screen.cec.take_input: false`.
 - **HDMI output**: switches the Pi's HDMI output off in the compositor (`wlopm`, or `wlr-randr`). It waits `--off-seconds` and asks whether the monitor went into standby by itself rather than just showing "no signal". Then it switches the output back on and times the picture's return. This part needs a Wayland compositor running as your user. On a kiosk Pi, SSH in as the kiosk user while the kiosk is up.
 - **DDC/CI**: finds the monitor with `ddcutil detect`, reads the brightness (VCP code 0x10), moves it by 30, reads it back, asks whether the picture changed, then restores it.
 
@@ -81,6 +87,7 @@ Without a person at the screen (`--no-prompt`, or input that isn't a terminal) t
 | `--wayland-display PATH` | The compositor's socket, such as `/run/user/1000/wayland-0`. Default: `$WAYLAND_DISPLAY`, then the first socket in `/run/user/<your uid>`. |
 | `--off-seconds N` | How long the output stays off before the standby question. Default 15. |
 | `--wake-timeout N` | How long to wait for the picture to come back. Default 60. |
+| `--watch-seconds N` | How long to watch the CEC bus while you switch the monitor to an app or a cast. Default 30. |
 
 The last line, `Recommended back end`, is the Pi agent's `screen.backend` to use (see [pi-agent/README.md](../../pi-agent/README.md)):
 
@@ -135,7 +142,9 @@ Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the prob
 | `--flags FILE` | The Chromium flags file. Default: the kiosk's, as above. |
 | `--compositor auto\|existing\|cage\|labwc` | `existing` uses a running compositor only. `cage` and `labwc` always start that one. `auto` (the default) uses a running one if there is one, otherwise starts one. |
 | `--wayland-display PATH` | The running compositor's socket. Default: as for `screen`. |
+| `--extra-flags=STRING` | Extra Chromium flags, as one quoted string, added after the kiosk's. Write it with `=`, as in `--extra-flags='--use-gl=egl'`, because a value that starts with `--` would otherwise be read as an option. Handy for trying a flag before you put it in the kiosk's flags. See [Video playback](#video-playback---video). Works without `--video` too. |
 | `--no-launch` | Don't start Chromium: print the page's URL and wait for any browser to run it. Handy for trying the page on a laptop. |
+| `--resolutions LIST` | Run once per screen resolution and compare them. See [Comparing resolutions](#comparing-resolutions---resolutions). |
 
 ### Reading the results
 
@@ -143,6 +152,79 @@ Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the prob
 - **Frame times**: one row each for the month grid, the photo frame between fades, and the crossfades themselves. A frame is dropped for each refresh that a frame time spans beyond the first, so at 60 Hz a 50 ms frame counts as two dropped. "% of refreshes" is the share of the screen's refreshes in that phase that showed no new frame.
 - **Pass or fail**: the month grid passes with at most 1% of refreshes dropped, and the crossfades with at most 2%. These are rough lines for "smooth enough", not specs: the numbers are what matter when you compare the Pi 4 and the Pi 5. PR 4.2's check of the real photo frame is made against the crossfade row (see [kiosk/README.md](../../kiosk/README.md#checking-photo-frame-performance-on-the-pi)).
 - **Memory**: the peak and final PSS of each kind of Chromium process (browser, GPU, renderer and so on), the page's JavaScript heap, and the lowest `MemAvailable` during the run. The CPU temperature before and after, and `vcgencmd get_throttled`, show whether the Pi slowed itself down to keep cool.
+
+### Comparing resolutions (`--resolutions`)
+
+```sh
+./hw-probe render --resolutions 1080p,1440p,2160p
+```
+
+This runs the benchmark once per resolution, one after another, so you can see what each costs on the same Pi and monitor. Before each run it switches the HDMI output to that mode with `wlr-randr`, the way the kiosk's `--mode` does, and waits a few seconds for the monitor to settle. Each run is a whole render probe run (month grid, then photo frame) in a fresh Chromium, so three resolutions take about three times as long.
+
+Each item in the list is `720p`, `1080p`, `1440p`, `2160p` (or `4k`), or `WIDTHxHEIGHT`. Add `@RATE` to ask for a refresh rate, as in `2160p@30` or `1920x1080@50`. Without one, the probe picks the monitor's mode of that size whose rate is closest to the current mode's, so every resolution is measured at the same refresh rate where the monitor allows it. A resolution the monitor doesn't list is skipped, and the check names the sizes it does list.
+
+Where the mode is switched depends on the compositor:
+
+- **A running compositor** (SSH in as the kiosk user while the kiosk is up): the probe switches the output itself and puts the original mode back at the end, even if you press Ctrl-C. If that fails, the `Mode restored` check gives the `wlr-randr` command to run. The kiosk's own Chromium is redrawn at each resolution too, and its work counts against the numbers, as in any run alongside the kiosk.
+- **A compositor the probe starts** (`cage` or `labwc`, from the Pi's console): `wlr-randr` can only reach it from inside, so the compositor first runs a small helper (`python3 -m hw_probe.resolution`) that switches the mode and then starts Chromium. The compositor stops after each run, so there is nothing to put back. `cage` may not let `wlr-randr` change the mode (see the kiosk README), in which case use `labwc`.
+
+`wlr-randr` must be installed (`sudo apt install wlr-randr`; the kiosk's `setup.sh` installs it). `--resolutions` works with the month grid and photo frame only, not with `--video` or `--no-launch`. Every other render option applies to each run.
+
+#### Reading the results
+
+- **Resolutions compared**: one row per resolution, with the mode that was set, the screen the page saw in device pixels, the month grid's and the crossfades' dropped refreshes, the photo frame's mean frame rate, the crossfades' p95 and worst frame times, Chromium's peak memory and the lowest `MemAvailable`. "Result" is `fail` if any check for that resolution failed.
+- **Checks**: the GPU, font and colour checks appear once. Then each resolution has its own checks, named after it: `1080p: Mode`, `1080p: Page ran`, `1080p: Month grid smoothness` and so on, judged as in a single run. `Mode` fails if the page saw a different screen size from the mode that was set (a rotated screen counts as the same size).
+- **Tables and notes**: each resolution's frame time and memory tables, and its heap and photo decode notes, named after it.
+- The runs are one after another, so the Pi is warmer for the later ones. Check the temperature and `Throttled` facts, and if two rows are close, run again with the list in another order.
+- On a Pi 4, 2160p at 60 Hz needs `hdmi_enable_4kp60=1` in `/boot/firmware/config.txt`. Without it the Pi lists 2160p modes up to 30 Hz only, and the probe picks the closest of those.
+
+### Video playback (`--video`)
+
+```sh
+./hw-probe render --video
+```
+
+This answers how tall a video the Pi's Chromium can play, for the app's `photos.video.max_height`. It replaces the month grid and the photo frame with video. It uses the same server, the same Chromium with the kiosk's flags, the same compositor and the same memory sampling. Step by step:
+
+1. **ffmpeg.** It checks that `ffmpeg` is installed and has the `libx264` encoder (and `libx265` if HEVC is on). Then it makes any test clips that are missing: a moving test pattern with a little noise, 12 seconds at 30 fps, no sound, as H.264 High in an MP4 (the kind of file the app will serve). It keeps them in the clip cache (`--clip-dir`) and reuses them on later runs. Nothing is committed to the repo.
+2. **Set-up.** The page checks the fonts, the colours and the GPU as usual, prepares the photos, and shows the first photo with the pill on top. It warms up there for `--warmup` seconds to find the refresh rate.
+3. **Each clip, in turn.**
+   - **Alone**: the clip fills the stage at once and plays once to its end.
+   - **Crossfade**: a photo is on show, the clip is loaded off screen, then it plays and fades in over the photo. It keeps playing, then the photo fades back in over the end of it. The pill stays on top the whole time, as it will in the app.
+   - Then the video is released, and the page rests for a second before the next clip.
+4. **Drift.** For one clip (the H.264 one at 1080p, or the nearest below), it plays again alone with the slow photo drift on the video. This answers whether ambient motion is cheap enough to keep on a video. `--no-drift` skips it.
+
+By default it makes clips at 720p, 1080p, 1440p and 2160p, in H.264, and adds HEVC on a Pi 5. The stage is 2560×1440, so 2160p is more than the screen can show. It is there to see how far the Pi can go.
+
+**How long it takes.** The first run makes the clips, which takes minutes on a Pi, and 2160p is the slowest (it says so before each one). Later runs reuse them. Then each clip is played about twice (alone and crossfade) plus a few seconds to load, so a full run is several minutes. Without `--video`, nothing here applies and `ffmpeg` isn't needed.
+
+`--seconds`, `--month-seconds` and `--photo-interval` don't apply to `--video`. `--photos`, `--no-drift`, `--no-launch` and the other render options work as before.
+
+| Option | Meaning |
+|---|---|
+| `--video` | Play test clips instead of the month grid and the photo frame. |
+| `--video-heights LIST` | Clip heights, comma-separated, each an even number from 144 to 2160. The width is 16:9. Default `720,1080,1440,2160`. |
+| `--video-codecs LIST` | `h264`, `hevc` or both. Default `auto`: `h264`, plus `hevc` on a Pi 5. |
+| `--clip-seconds N` | How long each clip is. Default 12, at least 4. |
+| `--video-fps N` | The clips' frame rate, 1 to 60. Default 30. |
+| `--clip-dir DIR` | Where the clips are kept and reused. Default `$XDG_CACHE_HOME/hw-probe/clips`, else `~/.cache/hw-probe/clips`. |
+| `--extra-flags=STRING` | Extra Chromium flags, as above. Use it to try a hardware-decoding flag. |
+
+#### Reading the results
+
+- **One check per clip**, named like `H.264 1080p`. It passes if the clip keeps up: both the alone and the crossfade play with at most 1% of frames dropped by the decoder, at most 3% of the frames that should have shown missed, no stalls, and at most 2% of refreshes dropped during the page's own fades. The detail gives the numbers, the system and Chromium CPU, and "hardware decoding" if Chromium says it is using it. A H.264 clip that can't play fails. An HEVC clip that can't play is skipped ("this Chromium can't play HEVC"), since the app only needs H.264.
+- **Video playback** table, one row for each clip and phase: the bitrate (Mbps), the video's frames and how many the decoder dropped, "Missed %" (frames that should have shown and didn't), the page's dropped % (for a crossfade, during the fades), the worst frame time, how long the first frame took to start, the system's CPU %, Chromium's CPU % (of one core, so it can pass 100) and its peak memory. A "-" means it couldn't be measured. A clip that failed to load gets one row with the error.
+- **Ambient motion on video**: the drift run judged like the alone run. It is skipped if there was none.
+- **Suggested max_height**: the tallest H.264 clip that kept up, and the `photos.video.max_height` to use. It is capped at the screen's height in device pixels (the viewport height times its pixel ratio), because a taller clip would only be scaled down. If taller clips also kept up, a note says so. If no H.264 clip kept up, the check fails. A note gives the YAML to use once the app reads it:
+
+  ```yaml
+  photos:
+    video:
+      max_height: 1080
+  ```
+
+- **Hardware decoding**: a note for each codec lists the heights that Chromium reported as power efficient, which usually means hardware decoding. On a Pi 4, an H.264 clip up to 1080p that isn't power efficient is probably decoding in software. Try your Chromium's hardware-decoding flag with `--extra-flags` (for example `./hw-probe render --video --extra-flags='--enable-features=<feature>'`; which feature depends on the Chromium build, so check its release notes) and compare the runs. A flag that helps goes in `/etc/wallcal-kiosk/chromium-flags.local.conf`. The Pi 5 has no H.264 decoder, so it decodes in software, and the table shows whether that keeps up.
+- **Feature flags are merged.** Chromium only honours the last `--enable-features=` and the last `--disable-features=` on the command line. So the probe adds your `--extra-flags` values to the kiosk's lists rather than adding a second one, and the report shows the flags that ran. The report also says how many CPU cores there are.
 
 ## Button probe
 

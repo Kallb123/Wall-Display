@@ -176,6 +176,34 @@ displays:
     day_parts: { afternoon: 12, evening: 17 } # where the week by part of day view (week_parts) splits a day: morning is before afternoon, evening from evening on (whole hours, 1 <= afternoon < evening <= 23)
     # weather_on_dates: { month: true, week: true, week_parts: true, agenda: true } # which views show each day's forecast next to its date; every key defaults to true, so list only the ones to turn off, such as { week_parts: false }
     # show_locations: true # default true; the views show an event's location as a quieter line under its title, only where there is room left once every title has what it needs
+    # What this display starts with. Every key is optional, and what you leave out
+    # keeps its usual default (month view, immich, both policies on). It applies
+    # only the first time the display starts, when it has no stored state. After
+    # that the stored state wins, and changing this does nothing to a display that
+    # already has one. It is handy for a demo device that has a display of its own:
+    # auto_presence: false stops it from switching its screen off with the room.
+    # view is month, week, week_parts, week_photo, agenda, photo or night (not
+    # custom, as a layout may not exist yet). photo and week_photo need the photos
+    # block below, and photo_source must be one that is set up there.
+    # initial_state:
+    #   view: agenda
+    #   photo_source: local
+    #   auto_presence: false
+    #   auto_brightness: false
+    # The monitor as a Home Assistant media_player (needs the homeassistant block above).
+    # Show the wall then switches its source, and the Pi agent is left out of it. entity_id
+    # is the monitor in Home Assistant, and wall_source is the source that is the Pi, as the
+    # entity names it (HDMI with the built-in Samsung Smart TV integration, HDMI1 with SmartThings).
+    # power: true turns the monitor on and off with the wall's screen, so leave the Pi agent
+    # on its black back end (cec and power both on would fight). track_input: true (default)
+    # reads the entity's source to know when the monitor shows something else; set it to
+    # false for the built-in Samsung Smart TV integration, which only shows the last source
+    # Home Assistant chose. Not editable on the settings page.
+    # monitor:
+    #   entity_id: media_player.hallway_monitor
+    #   wall_source: HDMI
+    #   power: false # default false
+    #   track_input: true # default true
     # Optional built-in schedules: rules that put a view on the wall for part of
     # the day. Each schedule has an id (letters, digits, - and _), an optional
     # name (default: the id) and rules. A rule is a view, from and to ("HH:MM",
@@ -217,6 +245,7 @@ displays:
 #   next_month, prev_month, this_month   change the month shown
 #   next_week, prev_week, this_week      change the week shown
 #   refresh        sync the calendars now
+#   show_wall      switch the monitor back to the Pi's input, after a cast or one of its own apps
 #   ha             the app does nothing; a Home Assistant automation decides
 #   none           nothing at all
 button:
@@ -314,7 +343,17 @@ photos:
   match_orientation: false # true shows each display only photos of its own shape: no portrait photos on a landscape display, no landscape ones on a portrait display
   # landscape_only: false # the older name of match_orientation, which it still means
   cache_max_mb: 2048 # size cap of the rendered photos; the ones shown longest ago go first
-  immich: # photos from Immich. Previews only (thumbnail?size=preview), never the originals
+  # How videos (and animations, which are played as short looping clips) are
+  # made fit to play on a display. The server transcodes each one once with
+  # ffmpeg (in the Docker image; install it yourself otherwise), and it is
+  # cached like a photo, so raise cache_max_mb when videos are on. A clip that
+  # can't be transcoded is left out. Every line here is optional.
+  video:
+    max_seconds: 60 # 1 to 600; a longer clip plays only its first max_seconds
+    long: trim # trim: play the first max_seconds of a longer clip. skip: leave a longer clip out
+    loop_short: false # true: a clip shorter than interval_seconds loops until the interval is up
+    max_height: 1080 # 240 to 2160, even; the height of a landscape clip (the width of a portrait one). Never enlarged
+  immich: # photos from Immich. A photo is downloaded as its preview (thumbnail?size=preview), never the original
     url: http://immich.local:2283 # may have a path if Immich is behind a reverse proxy; no user name or password in it
     api_key: !secret immich_api_key # Immich -> Account Settings -> API Keys; sent as the x-api-key header
     # Which photos: albums (every photo in album_ids), random (a random pick from the
@@ -328,6 +367,9 @@ photos:
     #   person_ids: ["5c7e9a1b-3d5f-4b7a-9c2e-4f6a8b0c2d03"] # only photos of these people (Immich -> People)
     #   taken_after: "2022-01-01" # quote dates; a day starts at midnight UTC
     #   taken_before: "2024-12-31" # and this one includes the whole day
+    videos: false # true: also show the videos (Immich's own playback copy). Off by default: they take much more disk space and server time
+    live_photos: still # still: a Live Photo is a photo. motion: show its moving part as a video (works without videos)
+    animations: true # false: a gif shows as a still, from its preview. On, its original is downloaded (up to 64 MB), so the API key needs asset.download
   google: # not built yet: accepted, but ignored
     client_id: example.apps.googleusercontent.com
     client_secret: !secret google_client_secret
@@ -337,6 +379,8 @@ photos:
     # holding this file. In Docker, mount it, e.g. ./photos:/photos:ro. A folder
     # that is not there is a warning in the log, not an error.
     path: /photos
+    videos: false # true: also show the folder's video files (mp4, m4v, mov, webm). Off by default: they take much more disk space and server time
+    animations: true # false: an animated gif, webp or png shows its first frame only, as a still
   unsplash: # photos from Unsplash (unsplash.com). Each photo is shown with "Photo by <name> on Unsplash"
     # Create an application at unsplash.com/oauth/applications and use its Access Key
     # (not the Secret Key). It is sent as `Authorization: Client-ID <key>` to
@@ -376,5 +420,21 @@ photos:
       unsplash: { query: "mountain lake", orientation: landscape }
     # - id: holidays
     #   immich: { mode: albums, album_ids: ["0b6a1c52-7a3e-4a47-9c1d-1d8d4a8f1a01"] }
+    # - id: family-clips
+    #   immich: { album_ids: ["0b6a1c52-7a3e-4a47-9c1d-1d8d4a8f1a01"], videos: true, live_photos: motion } # animations follows the immich block when a feed leaves it out
     # - id: garden
     #   local: { path: ./photos/garden }
+    # - id: clips
+    #   local: { path: ./photos/clips, videos: true } # videos and animations follow the local block when a feed leaves them out
+
+# Share to the wall: put a photo from a phone on a display now (the remote's
+# share sheet, or POST /api/displays/<id>/share). Leave the block out for the
+# defaults below; it needs no photos block. Shared photos are kept on the server
+# as a photo feed of their own, "shared", which a display, layout, schedule or
+# pool can use, and which the settings page's Photos tab lists with a delete button.
+# share:
+#   enabled: true # false turns the share route and the Shared feed off
+#   hold_minutes: 5 # 1 to 1440; how long a share holds the wall when the upload doesn't say
+#   keep_days: 90 # 0 keeps shared photos for ever; a photo a display is showing is never deleted
+#   max_mb: 2000 # the most the shared photos may take up; the oldest go first
+#   max_video_seconds: 120 # 1 to 600; a longer video is refused (needs ffmpeg, which the image has)

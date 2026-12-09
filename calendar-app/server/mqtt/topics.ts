@@ -1,5 +1,5 @@
-import { commandSchema, currentMonth, currentWeek, scheduleIdSchema } from '../../shared/display'
-import type { Command, DisplayState } from '../../shared/display'
+import { commandSchema, currentMonth, currentWeek, MONITOR_INPUTS, scheduleIdSchema } from '../../shared/display'
+import type { Command, DisplayState, MonitorInput } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
 import { presenceDetailSchema } from '../../shared/presence'
 import type { PresenceDetail } from '../../shared/presence'
@@ -24,6 +24,7 @@ export const COMMAND_TOPICS = [
   'overlay/set',
   'photo/next',
   'refresh',
+  'show_wall',
 ] as const
 export type CommandTopic = (typeof COMMAND_TOPICS)[number]
 
@@ -44,8 +45,17 @@ export type StateTopic = (typeof STATE_TOPICS)[number]
 /** When the last calendar sync finished. Retained, but not one of `STATE_TOPICS`: those are the display's settings, each paired with a command topic, and this is a fact about the app. */
 export const LAST_SYNC_TOPIC = 'last_sync/state'
 
+/** Whether the monitor is showing the wall: `wall`, `other` (one of its own apps, a cast) or `unknown` when nothing has said. Retained, and a fact the app reports like `LAST_SYNC_TOPIC`, so not one of `STATE_TOPICS`: it has no command topic of its own (`show_wall` is the command). Home Assistant's "Showing the wall" binary sensor reads it. */
+export const MONITOR_INPUT_TOPIC = 'monitor_input/state'
+
+/** What `monitor_input/state` carries when the monitor's input is not known. */
+export const MONITOR_INPUT_UNKNOWN = 'unknown'
+
 /** Today's special day name, or empty when there is none. Retained, and a fact about the app like `LAST_SYNC_TOPIC`, so not one of `STATE_TOPICS`. */
 export const SPECIAL_DAY_TOPIC = 'special_day/state'
+
+/** The attributes of the special day sensor (PR S.5): a JSON object with the name of the person today's special day is linked to, or null. Retained, and the sensor's `json_attributes_topic`. */
+export const SPECIAL_DAY_ATTRIBUTES_TOPIC = 'special_day/attributes'
 
 /** Which custom layout to show (PR 5.17): the layout's id, or its exact name, which is what Home Assistant's select sends. Not one of `COMMAND_TOPICS`: the payload only means something with the layouts at hand (`parseLayoutPayload`), so `parseCommandPayload` can't read it. */
 export const LAYOUT_SET_TOPIC = 'layout/set'
@@ -53,8 +63,30 @@ export const LAYOUT_SET_TOPIC = 'layout/set'
 /** The name of the layout the display shows, or empty when it shows none (or one that has gone). Retained, and not one of `STATE_TOPICS` for the same reason as `LAYOUT_SET_TOPIC`: it needs the layouts to be told. */
 export const LAYOUT_STATE_TOPIC = 'layout/state'
 
+/** Puts shared photos on the wall (PR W.1): `OFF` ends the share, and a JSON object `{"photos": [ids], "minutes"?, "wake"?}` (or a bare array of ids) shows them. Not one of `COMMAND_TOPICS` for the same reason as `LAYOUT_SET_TOPIC`: the payload is more than `parseCommandPayload`'s one value, and `OFF` is a different command from the JSON. Uploading a picture stays HTTP only. */
+export const SHARED_SET_TOPIC = 'shared/set'
+
+/** `ON` while a share holds the wall, `OFF` otherwise. Retained, and a fact about the display like `LAYOUT_STATE_TOPIC`, so not one of `STATE_TOPICS`: `shared/set` is not the same payload as the state. Home Assistant's "Shared photo" binary sensor reads it. */
+export const SHARED_STATE_TOPIC = 'shared/state'
+
 /** What the Pi agent should make the panel: `on` or `off`. It is for the agent, so it is under `pi/` (the topic the agent subscribes to), and retained so an agent that starts later still gets the last request. Not one of `STATE_TOPICS`: those are the display's settings, each paired with a command topic, and this is the same `screen` setting told to the panel. */
 export const PI_SCREEN_TOPIC = 'pi/screen/set'
+
+/** Which input the monitor is showing, as the Pi agent says it: `wall` or `other`. It is under `pi/` like the others, and a state, so retained: the app takes a retained message, and an empty one (the retained value cleared) means the input is not known. The agent only publishes it where the monitor announces switching away, so it may never come. */
+export const PI_SCREEN_INPUT_TOPIC = 'pi/screen/input'
+
+/** Which back end the Pi agent switches the panel with: `black`, `cec` or `output`. The agent says it on every connect, so it is a retained state, and an empty message (the retained value cleared) means it is not known. The settings page warns when it is `cec` and the display's `monitor.power` is on. */
+export const PI_SCREEN_BACKEND_TOPIC = 'pi/screen/backend'
+
+/** The back ends the agent can report on `pi/screen/backend`. */
+export const SCREEN_BACKENDS = ['black', 'cec', 'output'] as const
+export type ScreenBackend = typeof SCREEN_BACKENDS[number]
+
+/** Who switches the monitor's power, as the app tells the Pi agent: `homeassistant` when the display's `monitor.power` is on, `agent` otherwise. The app publishes it, retained, on every connect. The agent only uses it to warn that `cec` and Home Assistant would both switch the power. */
+export const PI_SCREEN_ROUTE_TOPIC = 'pi/screen/route'
+
+/** What `pi/screen/set` carries to switch the monitor to the Pi's input (Show the wall). Sent without retain, so the retained `on` or `off` stays on the broker. */
+export const PI_SCREEN_WALL_PAYLOAD = 'WALL'
 
 /** A press of the physical button, as the Pi agent classifies it. The app subscribes to it (it is under `pi/`, like `pi/screen/set`), but it is not a command topic: the payload is a gesture, and the `button:` config decides what it does. Not retained, so a press is never replayed. */
 export const PI_BUTTON_TOPIC = 'pi/button'
@@ -176,6 +208,8 @@ function candidateFor(suffix: CommandTopic, payload: string): Candidate {
     case 'overlay/set': return overlayCandidate(payload)
     case 'photo/next': return { command: { type: 'photo_next' } }
     case 'refresh': return { command: { type: 'refresh' } }
+    // The payload is ignored, like the refresh's.
+    case 'show_wall': return { command: { type: 'show_wall' } }
   }
 }
 
@@ -218,6 +252,16 @@ export function illuminancePayloadReason(payload: string): string {
   return `${PI_ILLUMINANCE_TOPIC}: must be a number of lux such as 12.5 (got ${quote(payload)})`
 }
 
+/** The warning reason for a `pi/screen/input` payload that is not `wall` or `other`: names the topic and quotes at most 60 characters of the payload, like the button's. */
+export function screenInputPayloadReason(payload: string): string {
+  return `${PI_SCREEN_INPUT_TOPIC}: must be wall or other (got ${quote(payload)})`
+}
+
+/** The warning reason for a `pi/screen/backend` payload that is not `black`, `cec` or `output`: names the topic and quotes at most 60 characters of the payload, like the button's. */
+export function screenBackendPayloadReason(payload: string): string {
+  return `${PI_SCREEN_BACKEND_TOPIC}: must be black, cec or output (got ${quote(payload)})`
+}
+
 /** Turns a command topic's payload into a Command, validated with commandSchema. `reason` is safe to log: it names the topic and the fault, and quotes at most 60 characters of the payload. */
 export function parseCommandPayload(suffix: CommandTopic, payload: string): ParsedMessage {
   const candidate = candidateFor(suffix, payload)
@@ -238,6 +282,27 @@ export function parseLayoutPayload(payload: string, layouts: readonly LayoutSumm
   const found = layouts.find(layout => layout.name === payload) ?? layouts.find(layout => layout.id === payload)
   if (!found) return { ok: false, reason: `${LAYOUT_SET_TOPIC}: must be the id or exact name of a custom layout (got ${quote(payload)})` }
   return { ok: true, command: { type: 'set_layout', layout: found.id } }
+}
+
+/** Turns a `shared/set` payload into a command: `OFF` is `end_shared`, and a JSON object with `photos` (and optionally `minutes` and `wake`), or a bare array of photo ids, is `show_shared`, checked with `commandSchema`. `reason` is safe to log, like `parseCommandPayload`'s. */
+export function parseSharedPayload(payload: string): ParsedMessage {
+  if (payload === 'OFF') return { ok: true, command: { type: 'end_shared' } }
+  const hint = `${SHARED_SET_TOPIC}: must be OFF, a JSON array of photo ids, or a JSON object like {"photos":["<id>"],"minutes":5}`
+  let json: unknown
+  try {
+    json = JSON.parse(payload)
+  } catch {
+    return { ok: false, reason: `${hint} (got ${quote(payload)})` }
+  }
+  const body = Array.isArray(json) ? { photos: json } : json
+  if (typeof body !== 'object' || body === null) return { ok: false, reason: `${hint} (got ${quote(payload)})` }
+  const parsed = commandSchema.safeParse({ ...body, type: 'show_shared' })
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!
+    const where = issue.path.join('.')
+    return { ok: false, reason: `${SHARED_SET_TOPIC}: ${where ? `${where} ` : ''}${clip(issue.message)} (got ${quote(payload)})` }
+  }
+  return { ok: true, command: parsed.data }
 }
 
 /** Turns a schedule's `set` payload into a `set_schedule` command: `ON` turns the schedule on and `OFF` off, exactly, like the policies' switches. `reason` is safe to log, like `parseCommandPayload`'s: it names the topic as the contract does and quotes at most 60 characters of the payload. */
@@ -282,6 +347,16 @@ export function cameraSetPayload(on: boolean): 'ON' | 'OFF' {
   return on ? 'ON' : 'OFF'
 }
 
+/** The input a `pi/screen/input` payload names, or null for anything else. An exact match, like the contract: `WALL` and `wall ` are not inputs. */
+export function parseScreenInputPayload(payload: string): MonitorInput | null {
+  return (MONITOR_INPUTS as readonly string[]).includes(payload) ? payload as MonitorInput : null
+}
+
+/** The back end a `pi/screen/backend` payload names, or null for anything else. An exact match, like the contract. */
+export function parseScreenBackendPayload(payload: string): ScreenBackend | null {
+  return (SCREEN_BACKENDS as readonly string[]).includes(payload) ? payload as ScreenBackend : null
+}
+
 /** A `pi/illuminance` payload as the contract allows it: a plain decimal number, with no sign, no exponent, no leading zeros and no comma. */
 const LUX = /^(0|[1-9]\d*)(\.\d+)?$/
 
@@ -320,6 +395,11 @@ export function layoutStatePayload(state: Pick<DisplayState, 'layout'>, layouts:
   return layouts.find(layout => layout.id === state.layout)?.name ?? ''
 }
 
+/** What `shared/state` carries: `ON` while a share holds the wall, `OFF` otherwise. */
+export function sharedStatePayload(state: Pick<DisplayState, 'shared'>): string {
+  return onOffPayload(state.shared !== null)
+}
+
 /** What `last_sync/state` carries: an ISO 8601 UTC instant, such as `2026-10-28T12:00:00.000Z`. */
 export function lastSyncPayload(at: Date): string {
   return at.toISOString()
@@ -330,7 +410,22 @@ export function specialDayPayload(name: string | null): string {
   return name ?? ''
 }
 
+/** What `special_day/attributes` carries: `{"person":"Theo"}`, or `{"person":null}` when there is no special day or it is linked to nobody. */
+export function specialDayAttributesPayload(person: string | null): string {
+  return JSON.stringify({ person })
+}
+
 /** What `pi/screen/set` carries: `state.screen` as it is, `on` or `off`. */
 export function piScreenPayload(state: DisplayState): string {
   return state.screen
+}
+
+/** What `pi/screen/route` carries: `homeassistant` when the display's monitor has `power` on, `agent` otherwise. */
+export function piScreenRoutePayload(monitor: { power: boolean } | undefined): string {
+  return monitor?.power ? 'homeassistant' : 'agent'
+}
+
+/** What `monitor_input/state` carries: `state.monitor_input` as it is, `wall` or `other`, or `unknown` when nothing has said. */
+export function monitorInputPayload(state: Pick<DisplayState, 'monitor_input'>): string {
+  return state.monitor_input ?? MONITOR_INPUT_UNKNOWN
 }

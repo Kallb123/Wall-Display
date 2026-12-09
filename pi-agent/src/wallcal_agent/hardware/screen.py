@@ -78,6 +78,9 @@ class BlackScreen:
     def read_power(self) -> bool | None:
         return self._on
 
+    def take_input(self) -> bool:
+        return False
+
 
 # What `cec-client`'s `pow` command prints after "power status:". "unknown" and anything else give None.
 _CEC_POWER = {
@@ -111,6 +114,12 @@ class CecScreen:
             return None
         return _CEC_POWER.get(match.group(1).lower())
 
+    def take_input(self) -> bool:
+        """`as` makes the adapter the active source, which tells the monitor to show the Pi's HDMI input. It is sent
+        to everyone on the bus (Active Source is a broadcast), so it needs no device address."""
+        self._runner(["cec-client", "-s", "-d", "1"], stdin="as\n")
+        return True
+
 
 class OutputScreen:
     """Switches one output in the Wayland compositor, with `wlopm` or `wlr-randr`.
@@ -141,6 +150,9 @@ class OutputScreen:
         if self._tool == "wlopm":
             return self._read_wlopm(output)
         return self._read_wlr_randr(output)
+
+    def take_input(self) -> bool:
+        return False
 
     def _read_wlopm(self, output: str) -> bool | None:
         """`wlopm` with no arguments lists each output and its state, one per line: `HDMI-A-1 on`."""

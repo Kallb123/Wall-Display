@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { greetingSize } from '~/utils/specialDays'
+import type { SpecialDayPerson } from '../../../../shared/special-days'
+import SpecialPerson from '../SpecialPerson.vue'
 
 // A takeover's greeting (architecture §6): in the panel, in the portrait band or,
 // with no panel, in the header row. The size is set from the length of the
@@ -7,12 +9,15 @@ import { greetingSize } from '~/utils/specialDays'
 // to the root.
 defineProps<{
   greeting: string
+  /** The person the day is linked to: their badge follows the greeting. */
+  person?: SpecialDayPerson | null
 }>()
 </script>
 
 <template>
   <div class="greeting" data-testid="greeting" :style="{ fontSize: `${greetingSize(greeting)}px` }">
     {{ greeting }}
+    <SpecialPerson v-if="person" :person="person" variant='badge' size="0.7em" inline />
   </div>
 </template>
 

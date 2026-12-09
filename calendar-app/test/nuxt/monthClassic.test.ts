@@ -125,6 +125,35 @@ describe('MonthClassicView landscape', () => {
     expect(wrapper.findAll('[data-testid="tile-art"]')).toHaveLength(1)
   })
 
+  it('draws a dot in the person\'s colour in a linked day\'s cell, even with no art', async () => {
+    const theo = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+    const tiles = [{ date: '2026-10-31', days: [{ id: 'bday', name: 'Birthday', palette: 'warm', tile_art: [], person: theo }] }] as unknown as ViewProps['specialDays']['tiles']
+    const wrapper = await mountSuspended(MonthClassicView, { props: props({ specialDays: { tiles, takeover: null } }) })
+
+    const dots = wrapper.findAll('[data-testid="special-person"]')
+    expect(dots).toHaveLength(1)
+    expect(dots[0]!.attributes('data-variant')).toBe('dot')
+    expect(dots[0]!.attributes('data-person')).toBe('theo')
+    expect(dots[0]!.attributes('style')).toContain('background: #4A7FC1')
+    expect(dots[0]!.text()).toBe('')
+  })
+
+  it('draws no dot for an unlinked day', async () => {
+    const tiles = [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: ['pumpkin.svg'], person: null }] }] as unknown as ViewProps['specialDays']['tiles']
+    const wrapper = await mountSuspended(MonthClassicView, { props: props({ specialDays: { tiles, takeover: null } }) })
+
+    expect(wrapper.find('[data-testid="special-person"]').exists()).toBe(false)
+  })
+
+  it('carries the person\'s dot on the takeover\'s greeting', async () => {
+    const person = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+    const wrapper = await mountSuspended(MonthClassicView, { props: props({ specialDays: { tiles: [], takeover: { ...takeover, person } } }) })
+
+    const dot = wrapper.find('.side [data-testid="greeting"] [data-testid="special-person"]')
+    expect(dot.attributes('data-variant')).toBe('dot')
+    expect(dot.attributes('data-person')).toBe('theo')
+  })
+
   it('pins the grid to another month while the column stays on today', async () => {
     const wrapper = await mountSuspended(MonthClassicView, { props: props({ month: '2026-12' }) })
 

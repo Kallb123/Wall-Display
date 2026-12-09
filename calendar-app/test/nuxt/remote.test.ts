@@ -10,6 +10,8 @@ import type { PhotoHistoryEntry } from '../../shared/photoHistory'
 import type { StarChart } from '../../shared/stars'
 import type { SocketStatus } from '~/composables/useDisplaySocket'
 import { OVERLAY_DURATIONS, OVERLAY_ICON_CHOICES } from '~/utils/overlay'
+import { SHARE_QUERY_MESSAGES } from '~/utils/keptShares'
+import { FakeXhr } from '../helpers/fakeXhr'
 
 // The remote page against a pretend server: `$fetch` is replaced by one that
 // answers the display list, the commands and the PIN check as the real routes
@@ -18,10 +20,23 @@ import { OVERLAY_DURATIONS, OVERLAY_ICON_CHOICES } from '~/utils/overlay'
 
 // `$fetch` is an auto-import that is fixed when the page is loaded, so it is
 // replaced the way Nuxt means imports to be.
-const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }))
+const { fetchMock, navigateMock, keptShares } = vi.hoisted(() => ({
+  fetchMock: vi.fn(),
+  navigateMock: vi.fn(),
+  // The kept shares the worker would have left in the cache (PR W.2): what the page reads, deletes and prunes.
+  keptShares: { read: vi.fn(), remove: vi.fn(), prune: vi.fn() },
+}))
+vi.mock('~/utils/keptShares', async importOriginal => ({
+  ...await importOriginal<typeof import('~/utils/keptShares')>(),
+  readKeptShare: keptShares.read,
+  deleteKeptShare: keptShares.remove,
+  pruneKeptShares: keptShares.prune,
+}))
 mockNuxtImport('$fetch', () => fetchMock)
+// Switching display is a full page load, which a test only needs to see asked for.
+mockNuxtImport('navigateTo', () => navigateMock)
 
-const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [] }
+const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } }
 const NOW = new Date('2026-10-28T09:41:00Z')
 
 class FakeSocket {
@@ -60,6 +75,10 @@ let lockedOut = false
 let photoSources: PhotoSource[] = []
 // The cameras in the pretend server's config.
 let cameras: DisplaySettings['cameras'] = []
+// The server's `share` settings (PR W.2), or undefined for settings cached before the field existed.
+let shareSettings: DisplaySettings['share'] | undefined = { enabled: true, hold_minutes: 5 }
+// The other displays the pretend server has besides the hallway.
+let otherDisplays: { id: string, name: string }[] = []
 const CAMERAS = { 'front-door': 'Front door', 'garden': 'Garden' } as Record<string, string>
 // The photo history the pretend server answers with, newest first, and how often it was asked.
 let history: PhotoHistoryEntry[] = []
@@ -105,7 +124,7 @@ interface Options { method?: string, body?: unknown, headers?: Record<string, st
 /** The server: it answers each request as the real routes do (architecture §7.5). */
 async function server(url: string, options: Options = {}) {
   const sentPin = options.headers?.[PIN_HEADER] ?? null
-  if (url === '/api/displays') return [{ ...settings, photo_sources: photoSources, cameras }]
+  if (url === '/api/displays') return [{ ...settings, photo_sources: photoSources, cameras, share: shareSettings }, ...otherDisplays.map(other => ({ ...settings, ...other }))]
   if (url === '/api/remote') return { pin_required: pin !== null }
   if (url === '/api/remote/pin') {
     pinChecks.push(sentPin)
@@ -163,6 +182,13 @@ describe('the remote page', () => {
     lockedOut = false
     photoSources = []
     cameras = []
+    shareSettings = { enabled: true, hold_minutes: 5 }
+    keptShares.read.mockReset().mockResolvedValue(null)
+    keptShares.remove.mockReset().mockResolvedValue(undefined)
+    keptShares.prune.mockReset().mockResolvedValue(undefined)
+    window.history.replaceState(null, '', '/remote?id=hallway')
+    otherDisplays = []
+    navigateMock.mockReset()
     history = []
     historyReads = 0
     starChart = NO_STARS
@@ -181,6 +207,61 @@ describe('the remote page', () => {
     expect(wrapper.find('[data-testid="display-name"]').text()).toBe('Hallway')
     expect(wrapper.find('[data-testid="connection-pill"]').text()).toBe('Connected')
     expect(FakeSocket.all.at(-1)!.url).toContain('/_ws?display=hallway&role=remote')
+  })
+
+  describe('the display switcher', () => {
+    it('is only a heading with one display', async () => {
+      const { wrapper } = await mountRemote()
+
+      expect(wrapper.find('[data-testid="display-switcher"]').exists()).toBe(false)
+      expect(wrapper.find('h1[data-testid="display-name"]').text()).toBe('Hallway')
+    })
+
+    it('is a button on the name with two or three displays, and lists them with this one marked', async () => {
+      otherDisplays = [{ id: 'kitchen', name: 'Kitchen' }, { id: 'porch', name: 'Porch' }]
+      const { wrapper } = await mountRemote()
+
+      const button = wrapper.find('[data-testid="display-switcher"]')
+      expect(button.attributes('aria-label')).toBe('Hallway, switch display')
+      expect(button.find('[data-testid="display-name"]').text()).toBe('Hallway')
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+
+      await button.trigger('click')
+
+      const choices = wrapper.findAll('[data-testid^="display-choice-"]')
+      expect(choices.map(choice => choice.text())).toEqual(['Hallway', 'Kitchen', 'Porch'])
+      expect(choices.map(choice => choice.attributes('aria-current'))).toEqual(['true', undefined, undefined])
+    })
+
+    it('goes to the display that is picked', async () => {
+      otherDisplays = [{ id: 'kitchen', name: 'Kitchen' }]
+      const { wrapper } = await mountRemote()
+
+      await wrapper.find('[data-testid="display-switcher"]').trigger('click')
+      await wrapper.find('[data-testid="display-choice-kitchen"]').trigger('click')
+
+      expect(navigateMock).toHaveBeenCalledWith('/remote?id=kitchen', { external: true })
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+    })
+
+    it('only closes for the display it is already on, and for Escape and the close button', async () => {
+      otherDisplays = [{ id: 'kitchen', name: 'Kitchen' }]
+      const { wrapper } = await mountRemote()
+      const open = async () => wrapper.find('[data-testid="display-switcher"]').trigger('click')
+
+      await open()
+      await wrapper.find('[data-testid="display-choice-hallway"]').trigger('click')
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+
+      await open()
+      await wrapper.find('[role="dialog"]').trigger('keydown', { key: 'Escape' })
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+
+      await open()
+      await wrapper.find('[data-testid="display-close"]').trigger('click')
+      expect(wrapper.find('[data-testid="display-sheet"]').exists()).toBe(false)
+      expect(navigateMock).not.toHaveBeenCalled()
+    })
   })
 
   it('says Reconnecting until the socket opens, and Connecting before it has a state', async () => {
@@ -311,6 +392,42 @@ describe('the remote page', () => {
       expect(entries(wrapper)[1]!.text()).not.toContain('On the wall')
       expect(entries(wrapper)[1]!.find('img').attributes('src')).toBe('/photos/cache/a.jpg')
       expect(entries(wrapper)[0]!.find('img').exists()).toBe(false)
+    })
+
+    it('asks for the kind and length, and marks a video and an animation on their thumbnails', async () => {
+      photoSources = ['immich']
+      history = [
+        entryAt(0, { kind: 'video', duration_ms: 65_000, image_url: '/photos/cache/v.webp' }),
+        entryAt(1, { kind: 'animation', image_url: '/photos/cache/a.webp' }),
+        entryAt(2, { kind: 'photo' }),
+      ]
+      const { wrapper } = await mountRemote({ view: 'photo' })
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/displays/hallway/photo-history', { query: { limit: 50, media: 1 } })
+      const marks = entries(wrapper).map(entry => entry.find('[data-testid="photo-history-mark"]'))
+      expect(marks[0]!.attributes('data-kind')).toBe('video')
+      expect(marks[0]!.text()).toBe('1:05')
+      expect(marks[1]!.attributes('data-kind')).toBe('animation')
+      expect(marks[1]!.text()).not.toMatch(/\d/)
+      expect(marks[2]!.exists()).toBe(false)
+      expect(entries(wrapper)[0]!.text()).toContain('Video from Immich')
+      expect(entries(wrapper)[1]!.text()).toContain('Animation from Immich')
+    })
+
+    it('adds the kind and the length to a clip\'s details, and nothing to a photo\'s', async () => {
+      photoSources = ['immich']
+      history = [entryAt(0, { kind: 'video', duration_ms: 42_000 }), entryAt(1, { kind: 'photo' })]
+      const { wrapper } = await mountRemote({ view: 'photo' })
+
+      await entries(wrapper)[0]!.find('button').trigger('click')
+      const rows = wrapper.find('[data-testid="photo-history-details"]').findAll('.detail').map(row => [row.find('dt').text(), row.find('dd').text()])
+      expect(rows).toContainEqual(['Kind', 'Video'])
+      expect(rows).toContainEqual(['Length', '0:42'])
+
+      await entries(wrapper)[1]!.find('button').trigger('click')
+      const photoLabels = wrapper.find('[data-testid="photo-history-details"]').findAll('dt').map(label => label.text())
+      expect(photoLabels).not.toContain('Kind')
+      expect(photoLabels).not.toContain('Length')
     })
 
     it('does not say "On the wall" when the wall is on a view without photos', async () => {
@@ -781,6 +898,68 @@ describe('the remote page', () => {
     })
   })
 
+  describe('the monitor', () => {
+    it('says nothing about it while the wall is up or nothing has said', async () => {
+      for (const monitor_input of [null, 'wall'] as const) {
+        const { wrapper } = await mountRemote({ monitor_input })
+
+        expect(wrapper.find('[data-testid="monitor"]').exists(), String(monitor_input)).toBe(false)
+        expect(wrapper.find('[data-testid="monitor-show-wall"]').exists()).toBe(false)
+      }
+    })
+
+    it('says it is showing something else, with a button beside it that shows the wall', async () => {
+      const { wrapper } = await mountRemote({ monitor_input: 'other' })
+
+      expect(wrapper.find('[data-testid="monitor-state"]').text()).toBe('The monitor is showing something else')
+
+      await wrapper.find('[data-testid="monitor-show-wall"]').trigger('click')
+      await flushPromises()
+
+      expect(sent()).toEqual([{ type: 'show_wall' }])
+    })
+
+    it('names the monitor\'s app when the route reports one', async () => {
+      const { wrapper } = await mountRemote({ monitor_input: 'other', monitor_app: 'Netflix' })
+
+      expect(wrapper.find('[data-testid="monitor-state"]').text()).toBe('The monitor is showing Netflix')
+    })
+
+    it('follows the state: the line comes when the monitor switches away and goes when it is back', async () => {
+      const { wrapper, socket } = await mountRemote({ monitor_input: 'wall' })
+
+      socket!.push(stateWith({ monitor_input: 'other', monitor_app: 'YouTube' }))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="monitor-state"]').text()).toBe('The monitor is showing YouTube')
+
+      socket!.push(stateWith({ monitor_input: 'wall' }))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="monitor"]').exists()).toBe(false)
+    })
+
+    it('always has Show the wall in More, as not every monitor says what it is showing', async () => {
+      const { wrapper } = await mountRemote()
+      const button = wrapper.find('[data-testid="show-wall"]')
+      expect(button.text()).toBe('Show the wall')
+
+      await button.trigger('click')
+      await flushPromises()
+
+      expect(sent()).toEqual([{ type: 'show_wall' }])
+      expect(button.text()).toBe('Asked')
+    })
+
+    it('says so when the wall will not take it, as for any other command', async () => {
+      const { wrapper } = await mountRemote({ monitor_input: 'other' })
+      fetchMock.mockRejectedValue(refusal(409, 'MQTT isn\'t connected, so the monitor can\'t be switched to the wall'))
+
+      await wrapper.find('[data-testid="monitor-show-wall"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="error"]').exists()).toBe(true)
+    })
+  })
+
   describe('the cameras', () => {
     const FRONT_AND_GARDEN = [{ id: 'front-door', name: 'Front door' }, { id: 'garden', name: 'Garden' }]
     const rows = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper']) => wrapper.findAll('[data-testid="cameras"] li').map(row => ({
@@ -1135,6 +1314,225 @@ describe('the remote page', () => {
 
       expect(wrapper.find('[data-testid="error"]').text()).toContain('Couldn\'t reach the wall')
       expect(text(wrapper, 'star-today-isla')).toBe('2')
+    })
+  })
+
+  describe('sharing', () => {
+    const find = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper'], id: string) => wrapper.find<HTMLElement>(`[data-testid="${id}"]`)
+    const file = (name: string, type = 'image/jpeg') => new File(['x'], name, { type })
+
+    /** Picks photos with the Share a photo button's input, as the phone's picker would. */
+    async function pick(wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper'], files: File[]) {
+      const input = find(wrapper, 'share-photo-input').element as HTMLInputElement
+      Object.defineProperty(input, 'files', { value: files, configurable: true })
+      await find(wrapper, 'share-photo-input').trigger('change')
+    }
+
+    beforeEach(() => {
+      FakeXhr.all = []
+      FakeXhr.onSend = null
+      vi.stubGlobal('XMLHttpRequest', FakeXhr)
+      vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:thumb')
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    })
+
+    describe('the Share a photo button', () => {
+      it('is in the Photos from card, below Next photo, with a picker for several pictures and videos', async () => {
+        photoSources = ['local']
+        const { wrapper } = await mountRemote()
+
+        const card = find(wrapper, 'photos-from')
+        expect(card.find('[data-testid="share-photo"]').text()).toBe('Share a photo')
+        const input = card.find('[data-testid="share-photo-input"]')
+        expect(input.attributes('accept')).toBe('image/*,video/*')
+        expect(input.attributes('multiple')).toBeDefined()
+        const order = card.findAll('button').map(button => button.attributes('data-testid'))
+        expect(order.indexOf('share-photo')).toBeGreaterThan(order.indexOf('photo-next'))
+      })
+
+      it('is alone in a small Photos section when no photo source is set up', async () => {
+        const { wrapper } = await mountRemote()
+
+        expect(find(wrapper, 'photos-from').exists()).toBe(false)
+        const section = find(wrapper, 'photos-share')
+        expect(section.find('h2').text()).toBe('Photos')
+        expect(section.findAll('button').map(button => button.attributes('data-testid'))).toEqual(['share-photo'])
+      })
+
+      it('is left out when sharing is off, with the whole section if there are no photos either', async () => {
+        shareSettings = { enabled: false, hold_minutes: 5 }
+        const { wrapper } = await mountRemote()
+        expect(wrapper.find('[data-testid="share-photo"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="photos-share"]').exists()).toBe(false)
+
+        photoSources = ['local']
+        const { wrapper: withPhotos } = await mountRemote()
+        expect(withPhotos.find('[data-testid="photos-from"]').exists()).toBe(true)
+        expect(withPhotos.find('[data-testid="share-photo"]').exists()).toBe(false)
+      })
+
+      it('is left out for settings cached before there was a share field', async () => {
+        shareSettings = undefined
+        photoSources = ['local']
+        const { wrapper } = await mountRemote()
+
+        expect(wrapper.find('[data-testid="share-photo"]').exists()).toBe(false)
+      })
+
+      it('opens the sheet with the photos picked, on the display\'s name and default hold', async () => {
+        shareSettings = { enabled: true, hold_minutes: 15 }
+        const { wrapper } = await mountRemote()
+
+        await pick(wrapper, [file('a.jpg'), file('b.jpg')])
+
+        expect(find(wrapper, 'share-sheet').find('h2').text()).toBe('Show on Hallway')
+        expect(wrapper.findAll('[data-testid="share-thumb"]')).toHaveLength(2)
+        expect(find(wrapper, 'share-hold-15').attributes('aria-pressed')).toBe('true')
+        // Picking nothing (a cancelled picker) opens nothing.
+        await find(wrapper, 'share-cancel').trigger('click')
+        await pick(wrapper, [])
+        expect(wrapper.find('[data-testid="share-sheet"]').exists()).toBe(false)
+      })
+
+      it('deletes nothing when the sheet of picked photos closes, and refreshes the history after a share', async () => {
+        photoSources = ['local']
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout'], now: NOW })
+        const { wrapper } = await mountRemote({ view: 'photo', photo_source: 'local' })
+        const reads = historyReads
+
+        await pick(wrapper, [file('a.jpg')])
+        await find(wrapper, 'share-send').trigger('click')
+        FakeXhr.all[0]!.answer(200, { photos: [{ id: 'a'.repeat(64), width: 1, height: 1 }] })
+        await flushPromises()
+        // The list is read a moment after the wall has had time to change.
+        await vi.advanceTimersByTimeAsync(1600)
+        await flushPromises()
+
+        expect(historyReads).toBe(reads + 1)
+        // The sheet closes by itself after "On the wall", and there is no kept copy to delete.
+        await vi.advanceTimersByTimeAsync(1600)
+        expect(wrapper.find('[data-testid="share-sheet"]').exists()).toBe(false)
+        expect(keptShares.remove).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('the Shared source', () => {
+      const segments = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper']) => wrapper.findAll('[data-testid^="photo-source-"]').map(button => button.attributes('data-testid')!.replace('photo-source-', ''))
+
+      it('is not offered while the server has no shared photos, so a wall looks as it did', async () => {
+        photoSources = ['local']
+        const { wrapper } = await mountRemote()
+
+        expect(segments(wrapper)).toEqual(['immich', 'google', 'local', 'unsplash'])
+        expect(find(wrapper, 'photos-from').find('.segments').classes('wrapped')).toBe(false)
+      })
+
+      it('is offered once the server lists it, and sends set_photo_source shared when tapped', async () => {
+        photoSources = ['local', 'shared']
+        const { wrapper } = await mountRemote({ view: 'photo', photo_source: 'local' })
+
+        expect(segments(wrapper)).toEqual(['immich', 'google', 'local', 'unsplash', 'shared'])
+        expect(find(wrapper, 'photo-source-shared').text()).toBe('Shared')
+        expect(find(wrapper, 'photo-source-shared').attributes('disabled')).toBeUndefined()
+        expect(find(wrapper, 'photos-from').find('.segments').classes('wrapped')).toBe(true)
+
+        await find(wrapper, 'photo-source-shared').trigger('click')
+        await flushPromises()
+        expect(sent()).toEqual([{ type: 'set_photo_source', photo_source: 'shared' }])
+        expect(find(wrapper, 'photo-source-shared').attributes('aria-pressed')).toBe('true')
+      })
+
+      it('is selected when it is the source on the wall', async () => {
+        photoSources = ['shared']
+        const { wrapper } = await mountRemote({ view: 'photo', photo_source: 'shared' })
+
+        expect(find(wrapper, 'photo-source-shared').attributes('aria-pressed')).toBe('true')
+        expect(find(wrapper, 'photo-source-local').attributes('disabled')).toBeDefined()
+      })
+    })
+
+    describe('a share from the installed remote', () => {
+      const here = (query: string) => window.history.replaceState(null, '', `/remote${query}`)
+
+      it('says so when the worker had nothing, could not read it, or never saw it, and cleans the address', async () => {
+        for (const word of ['none', 'failed', 'unavailable'] as const) {
+          here(`?id=hallway&share=${word}`)
+          const { wrapper } = await mountRemote({}, `?id=hallway&share=${word}`)
+
+          expect(find(wrapper, 'error').text()).toContain(SHARE_QUERY_MESSAGES[word])
+          expect(window.location.search).toBe('?id=hallway')
+          expect(wrapper.find('[data-testid="share-sheet"]').exists()).toBe(false)
+          expect(keptShares.read).not.toHaveBeenCalled()
+          wrapper.unmount()
+        }
+      })
+
+      it('opens the sheet with the kept photos, and deletes them once it closes', async () => {
+        const key = '3f2c1a9e-5b7d-4c1a-9e2f-0a1b2c3d4e5f'
+        keptShares.read.mockResolvedValue([file('a.jpg'), file('b.jpg'), file('c.jpg')])
+        here(`?id=hallway&share=${key}`)
+        const { wrapper } = await mountRemote({}, `?id=hallway&share=${key}`)
+
+        expect(keptShares.prune).toHaveBeenCalled()
+        expect(keptShares.read).toHaveBeenCalledWith(key)
+        expect(wrapper.findAll('[data-testid="share-thumb"]')).toHaveLength(3)
+        expect(window.location.search).toBe('?id=hallway')
+        expect(keptShares.remove).not.toHaveBeenCalled()
+
+        await find(wrapper, 'share-cancel').trigger('click')
+
+        expect(wrapper.find('[data-testid="share-sheet"]').exists()).toBe(false)
+        expect(keptShares.remove).toHaveBeenCalledWith(key)
+      })
+
+      it('says the share has expired when nothing is kept under the key', async () => {
+        const key = '3f2c1a9e-5b7d-4c1a-9e2f-0a1b2c3d4e5f'
+        here(`?id=hallway&share=${key}`)
+        const { wrapper } = await mountRemote({}, `?id=hallway&share=${key}`)
+
+        expect(find(wrapper, 'error').text()).toContain(SHARE_QUERY_MESSAGES.expired)
+        expect(wrapper.find('[data-testid="share-sheet"]').exists()).toBe(false)
+      })
+
+      it('shows nothing about a share when there is no share in the address', async () => {
+        const { wrapper } = await mountRemote()
+
+        expect(wrapper.find('[data-testid="error"]').exists()).toBe(false)
+        expect(keptShares.read).not.toHaveBeenCalled()
+        expect(keptShares.prune).toHaveBeenCalled()
+      })
+    })
+
+    describe('behind a PIN', () => {
+      it('opens the PIN sheet on a 401, then sends the upload again with the PIN once it is accepted', async () => {
+        pin = '4821'
+        localStorage.setItem('wallcal.remote.pin', '0000')
+        FakeXhr.onSend = (xhr) => {
+          if (xhr.headers[PIN_HEADER] === '4821') xhr.answer(200, { photos: [{ id: 'a'.repeat(64), width: 1, height: 1 }] })
+          else xhr.answer(401, { statusCode: 401, message: PIN_ERRORS.wrong })
+        }
+        const { wrapper } = await mountRemote()
+        await pick(wrapper, [file('a.jpg')])
+
+        await find(wrapper, 'share-send').trigger('click')
+        await flushPromises()
+
+        expect(find(wrapper, 'pin-sheet').exists()).toBe(true)
+        expect(find(wrapper, 'pin-message').text()).toBe(PIN_ERRORS.wrong)
+        // The sheet stays under it, ready to go again, with nothing said to be wrong.
+        expect(find(wrapper, 'share-sheet').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="share-failure"]').exists()).toBe(false)
+        expect(FakeXhr.all).toHaveLength(1)
+
+        await find(wrapper, 'pin-input').setValue('4821')
+        await wrapper.find('[data-testid="pin-sheet"] form').trigger('submit')
+        await flushPromises()
+
+        expect(FakeXhr.all).toHaveLength(2)
+        expect(FakeXhr.all[1]!.headers[PIN_HEADER]).toBe('4821')
+        expect(find(wrapper, 'pin-sheet').exists()).toBe(false)
+        expect(find(wrapper, 'share-status').text()).toBe('On the wall')
+      })
     })
   })
 

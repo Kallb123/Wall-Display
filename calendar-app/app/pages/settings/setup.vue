@@ -302,6 +302,43 @@ const GESTURES = [
         </p>
       </SettingsCard>
 
+      <SettingsCard v-if="setup.photo_video" data-testid="setup-photo-video">
+        <header class="head">
+          <h2 class="name">
+            Photo videos
+          </h2>
+          <p class="where">
+            <code>photos.video</code>
+          </p>
+        </header>
+        <dl class="rows">
+          <div class="row">
+            <dt>Longest clip</dt>
+            <dd data-testid="setup-video-max">
+              {{ setup.photo_video.max_seconds }} s
+            </dd>
+          </div>
+          <div class="row">
+            <dt>Longer clips</dt>
+            <dd data-testid="setup-video-long">
+              {{ setup.photo_video.long === 'trim' ? 'Trimmed' : 'Left out' }}
+            </dd>
+          </div>
+          <div class="row">
+            <dt>Short clips</dt>
+            <dd data-testid="setup-video-short">
+              {{ setup.photo_video.loop_short ? 'Loop until the interval is up' : 'Hold the last frame' }}
+            </dd>
+          </div>
+          <div class="row">
+            <dt>Clip size</dt>
+            <dd data-testid="setup-video-height">
+              {{ setup.photo_video.max_height }}p
+            </dd>
+          </div>
+        </dl>
+      </SettingsCard>
+
       <SettingsCard data-testid="setup-cameras">
         <header class="head">
           <h2 class="name">

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { PHOTO_SOURCES } from './display'
-import { PHOTO_STAGE_RENDITIONS } from './photos'
+import { MEDIA_KINDS, PHOTO_STAGE_RENDITIONS } from './photos'
 
 // The photo history (architecture §5.1, §7.5): which photos a display has shown
 // lately, when each was on show, and what is known about it. The server writes
@@ -69,6 +69,16 @@ export const photoHistoryEntrySchema = z.strictObject({
   /** The credit drawn on the frame ("Photo by Jane Doe on Unsplash"), if any. */
   credit: z.string().nullable(),
   details: photoDetailsSchema,
+  /**
+   * What it was (PR 4.9): a still `photo`, an `animation` that looped, or a
+   * `video`. `image_url` is always a still (the poster, for the other two).
+   * Sent only when the page asks with `?media=1`, because the remote validates
+   * the answer strictly and a page cached from before would reject a field it
+   * doesn't know.
+   */
+  kind: z.enum(MEDIA_KINDS).optional(),
+  /** How long a video played, in milliseconds; null for a photo, an animation, or a video whose length isn't known. Sent only with `?media=1`. */
+  duration_ms: z.number().int().min(0).nullable().optional(),
 })
 export type PhotoHistoryEntry = z.infer<typeof photoHistoryEntrySchema>
 

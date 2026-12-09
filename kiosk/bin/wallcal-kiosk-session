@@ -44,6 +44,12 @@ case $compositor in
 esac
 command -v "$compositor" >/dev/null 2>&1 || fail "$compositor is not installed"
 
+# setup.sh installs this theme, in which every cursor is invisible. Without it the
+# compositor draws a pointer even when no mouse is plugged in. If the theme is missing,
+# the compositor falls back to its default cursors.
+export XCURSOR_THEME=wallcal-blank
+export XCURSOR_SIZE=24
+
 log "starting $compositor"
 case $compositor in
   # labwc's -s runs a startup command, so nothing is written into ~/.config/labwc.

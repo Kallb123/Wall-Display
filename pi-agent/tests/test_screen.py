@@ -60,6 +60,10 @@ def test_black_does_nothing_and_reports_the_last_request() -> None:
     assert screen.read_power() is True
 
 
+def test_black_cannot_take_the_input() -> None:
+    assert BlackScreen().take_input() is False
+
+
 # cec
 
 CEC_ARGV = ("cec-client", "-s", "-d", "1")
@@ -82,6 +86,26 @@ def test_cec_uses_the_configured_device() -> None:
     screen.read_power()
 
     assert [call.stdin for call in runner.calls] == ["standby 5\n", "pow 5\n"]
+
+
+def test_cec_take_input_sends_active_source_on_stdin() -> None:
+    runner = runner_saying()
+
+    assert CecScreen(CecConfig(), runner).take_input() is True
+    assert runner.calls == [Call(CEC_ARGV, "as\n", None)]
+
+
+def test_cec_take_input_does_not_depend_on_the_device() -> None:
+    runner = runner_saying()
+
+    CecScreen(CecConfig(device=5), runner).take_input()
+
+    assert [call.stdin for call in runner.calls] == ["as\n"]
+
+
+def test_cec_take_input_errors_are_passed_on() -> None:
+    with pytest.raises(ScreenError, match="not installed"):
+        CecScreen(CecConfig(), runner_saying(ScreenError("cec-client is not installed"))).take_input()
 
 
 # What cec-client -s -d 1 prints for `pow 0`, with its other output (and a chatty first line) around it.

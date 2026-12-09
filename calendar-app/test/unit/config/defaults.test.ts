@@ -269,7 +269,8 @@ describe('defaults', () => {
       match_orientation: false,
       landscape_only: false,
       cache_max_mb: 2048,
-      immich: { url: 'http://immich.local', api_key: 'k', mode: 'random', album_ids: [], random: { count: 200, person_ids: [] } },
+      video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 },
+      immich: { url: 'http://immich.local', api_key: 'k', mode: 'random', album_ids: [], random: { count: 200, person_ids: [] }, videos: false, live_photos: 'still', animations: true },
       feeds: [],
     })
     expect(config.calendars[1]!.source).toEqual({ type: 'homeassistant', entity_id: 'calendar.bins', poll_seconds: 300 })

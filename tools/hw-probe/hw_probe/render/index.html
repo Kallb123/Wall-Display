@@ -14,6 +14,8 @@
       <section id="photo-scene" class="scene" hidden>
         <img class="layer" id="layer-0" alt="" draggable="false">
         <img class="layer" id="layer-1" alt="" draggable="false">
+        <!-- Video probe only: stays at opacity 0 until a clip is faded in. Muted as a property too (bench.js), so play() needs no gesture. -->
+        <video class="layer" id="layer-video" muted playsinline preload="auto"></video>
         <div class="pill">
           <div class="line">
             <span class="clock" id="pill-clock">00:00</span>

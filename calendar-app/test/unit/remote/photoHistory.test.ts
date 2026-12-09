@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PhotoHistoryEntry } from '../../../shared/photoHistory'
-import { detailRows, durationLabel, historySubtitle, historyTitle, onDisplayLabel, takenLabel } from '../../../app/utils/photoHistory'
+import { clipLength, detailRows, durationLabel, historySubtitle, historyTitle, mediaMark, onDisplayLabel, takenLabel } from '../../../app/utils/photoHistory'
 
 // A Wednesday afternoon in London, in summer time (BST, UTC+1): 14:30 local.
 const NOW = new Date('2026-06-10T13:30:00Z')
@@ -42,6 +42,33 @@ describe('historyTitle', () => {
     expect(historyTitle(entry({ provider: 'unsplash' }))).toBe('Photo from Unsplash')
     expect(historyTitle(entry({ provider: 'local' }))).toBe('Photo from Local folder')
     expect(historyTitle(entry({ provider: 'google' }))).toBe('Photo from Google Photos')
+  })
+
+  it('says a video or an animation, not a photo', () => {
+    expect(historyTitle(entry({ kind: 'video' }))).toBe('Video from Immich')
+    expect(historyTitle(entry({ kind: 'animation', provider: 'local' }))).toBe('Animation from Local folder')
+    expect(historyTitle(entry({ kind: 'photo' }))).toBe('Photo from Immich')
+  })
+})
+
+describe('clipLength', () => {
+  it('reads as a clock: minutes and seconds, with hours from an hour up', () => {
+    expect([0, 42_000, 65_000, 720_000, 3_723_000].map(clipLength)).toEqual(['0:00', '0:42', '1:05', '12:00', '1:02:03'])
+  })
+
+  it('rounds to the nearest second and never goes negative', () => {
+    expect([41_600, 41_400, -5].map(clipLength)).toEqual(['0:42', '0:41', '0:00'])
+  })
+})
+
+describe('mediaMark', () => {
+  it('gives a video its length, an animation none, and a photo no mark', () => {
+    expect(mediaMark(entry({ kind: 'video', duration_ms: 42_000 }))).toEqual({ kind: 'video', length: '0:42' })
+    expect(mediaMark(entry({ kind: 'video', duration_ms: null }))).toEqual({ kind: 'video', length: null })
+    expect(mediaMark(entry({ kind: 'video' }))).toEqual({ kind: 'video', length: null })
+    expect(mediaMark(entry({ kind: 'animation', duration_ms: 5000 }))).toEqual({ kind: 'animation', length: null })
+    expect(mediaMark(entry({ kind: 'photo' }))).toBeNull()
+    expect(mediaMark(entry())).toBeNull()
   })
 })
 
@@ -170,5 +197,12 @@ describe('detailRows', () => {
 
     expect(rows.map(row => row.label)).toEqual(['Photographer', 'From', 'On display'])
     expect(rows[0]).toEqual({ label: 'Photographer', value: 'Jane' })
+  })
+
+  it('starts a clip with its kind, and gives a video\'s length', () => {
+    expect(detailRows(entry({ kind: 'video', duration_ms: 65_000 }), NOW, TZ).slice(0, 2)).toEqual([{ label: 'Kind', value: 'Video' }, { label: 'Length', value: '1:05' }])
+    expect(detailRows(entry({ kind: 'video', duration_ms: null }), NOW, TZ).map(row => row.label)).toEqual(['Kind', 'From', 'On display'])
+    expect(detailRows(entry({ kind: 'animation', duration_ms: 5000 }), NOW, TZ).map(row => row.label)).toEqual(['Kind', 'From', 'On display'])
+    expect(detailRows(entry({ kind: 'photo' }), NOW, TZ).map(row => row.label)).toEqual(['From', 'On display'])
   })
 })

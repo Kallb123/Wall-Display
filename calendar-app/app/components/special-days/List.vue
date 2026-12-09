@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ImageIcon, Plus, Sparkles } from 'lucide-vue-next'
-import { specialDayArtUrl } from '../../../shared/special-days'
+import { specialDayArtUrl, linkedPerson  } from '../../../shared/special-days'
 import type { SpecialDay, SpecialDayScene } from '../../../shared/special-days'
-import { dateChip, daySummary, daysUsing, lacksPortraitArt, usedByLabel } from '~/utils/specialDayEditor'
+import type { SetupStatus } from '../../../shared/settings'
+import { dateChip, dayPersonIsMissing, daySummary, daysUsing, lacksPortraitArt, usedByLabel } from '~/utils/specialDayEditor'
 
 // The left-hand column of the special days page: a switch between the days and
 // the scenes, the list for the one chosen, and a button to add to it. Choosing
@@ -12,15 +13,17 @@ import { dateChip, daySummary, daysUsing, lacksPortraitArt, usedByLabel } from '
 // changes that are not saved. A day that takes over with full-screen art but
 // has no portrait cut of it says so, as a portrait wall shows none of it.
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   mode: 'days' | 'scenes'
   days: readonly SpecialDay[]
   scenes: readonly SpecialDayScene[]
+  /** The people in the config: a linked day shows its person's badge, and one whose person is not here is marked. */
+  people?: SetupStatus['people']
   /** What the editor is showing. An `id` of null is a new one that has no row yet. */
   selected: { kind: 'day' | 'scene', id: string | null } | null
   /** The selected one has changes that are not saved. */
   dirty: boolean
-}>()
+}>(), { people: () => [] })
 
 const emit = defineEmits<{
   'update:mode': [mode: 'days' | 'scenes']
@@ -84,8 +87,17 @@ const adding = computed(() => props.selected !== null && props.selected.id === n
             <span class="chip-month">{{ dateChip(day).month }}</span>
           </span>
           <span class="text">
-            <span class="name">{{ day.name }}</span>
+            <span class="name">
+              <SettingsPersonBadge v-if="linkedPerson(day, people)" :person="linkedPerson(day, people)!" :size="20" class="person" data-testid="person-badge" />
+              {{ day.name }}
+            </span>
             <span class="summary">{{ daySummary(day, scenes) }}</span>
+            <span
+              v-if="dayPersonIsMissing(day, people)"
+              class="no-portrait"
+              title="This day is linked to a person who is not in the config, so the wall draws it unlinked."
+              data-testid="person-missing"
+            >Person not in the config</span>
             <span
               v-if="lacksPortraitArt(day, scenes)"
               class="no-portrait"
@@ -307,6 +319,11 @@ button.row:hover {
   color: var(--muted);
   font-size: 14px;
   font-weight: 600;
+}
+
+.person {
+  margin-right: 6px;
+  vertical-align: -4px;
 }
 
 .no-portrait {

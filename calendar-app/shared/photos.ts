@@ -24,6 +24,19 @@ export const photoInfoSchema = z.strictObject({
    * Unsplash"), when the source asks for that; null or left out otherwise.
    */
   credit: z.string().nullable().optional(),
+  /**
+   * What the item is (PR 4.6, docs/photo-video-plan.md): a still `photo`, an
+   * `animation` that loops, or a `video` that plays once. `url` is always an
+   * image (the poster, for the other two). Left out by the server unless the
+   * page asks for media (`?media=1`), so a page from before it still parses.
+   */
+  kind: z.enum(['photo', 'animation', 'video']).optional(),
+  /** The silent MP4 to play (`/photos/<sha256>.mp4`), or null for a photo. */
+  video_url: z.string().nullable().optional(),
+  /** How long a video plays, in milliseconds; null for a photo or an animation. */
+  duration_ms: z.number().int().min(0).nullable().optional(),
+  /** Whether the clip loops until the interval is up: an animation, or a short video with `photos.video.loop_short`. */
+  loop: z.boolean().optional(),
 })
 export type PhotoInfo = z.infer<typeof photoInfoSchema>
 
@@ -45,11 +58,23 @@ export const PHOTO_SOURCE_NAMES: Record<PhotoSource, string> = {
   google: 'Google Photos',
   local: 'Local folder',
   unsplash: 'Unsplash',
+  shared: 'Shared',
 }
 
 export { MAX_PHOTO_FEED_ID, photoFeedIdSchema } from './display'
 
-/** Where a rendered photo (a `<sha256>.webp` name) is served from. */
+/** The kinds of item a photo view shows (docs/photo-video-plan.md §1). */
+export const MEDIA_KINDS = ['photo', 'animation', 'video'] as const
+export type MediaKind = (typeof MEDIA_KINDS)[number]
+
+/** A number for each kind of item: how many a feed has, or the bytes the cache holds of each (PR 4.9). */
+export type MediaCounts = Record<MediaKind, number>
+
+/** How an Immich source shows a Live Photo: its `still`, or its moving part as a video (`motion`). */
+export const LIVE_PHOTO_MODES = ['still', 'motion'] as const
+export type LivePhotoMode = (typeof LIVE_PHOTO_MODES)[number]
+
+/** Where a rendered photo or video (a `<sha256>.webp` or `<sha256>.mp4` name) is served from. */
 export function photoUrl(name: string): string {
   return `/photos/${name}`
 }
@@ -66,6 +91,15 @@ export type StageRendition = (typeof PHOTO_STAGE_RENDITIONS)[number]
  */
 export const PHOTO_RENDITIONS = [...PHOTO_STAGE_RENDITIONS, 'cover'] as const
 export type PhotoRendition = (typeof PHOTO_RENDITIONS)[number]
+
+/**
+ * Every kind of file the cache keeps for an item: the image renditions above,
+ * and `video`, the silent H.264 MP4 of a video or an animation (PR 4.6). An
+ * item that moves has its `video` file and, as its poster, the same image
+ * renditions as a photo.
+ */
+export const CACHE_RENDITIONS = [...PHOTO_RENDITIONS, 'video'] as const
+export type CacheRendition = (typeof CACHE_RENDITIONS)[number]
 
 /** The pixel size of a stage rendition, the same as the stage it is drawn on. */
 export function photoRenditionSize(rendition: StageRendition): { width: number, height: number } {
@@ -111,6 +145,25 @@ export function coversBox(photo: PhotoBox, box: PhotoBox): boolean {
   const a = photo.width / photo.height
   const b = box.width / box.height
   return Math.max(a, b) / Math.min(a, b) <= COVER_MAX_RATIO
+}
+
+/**
+ * How far apart in shape (the photo's aspect ratio over the composite's, less
+ * one, in either direction) a photo may be from a stage-shaped composite to be
+ * cropped to fill it rather than fitted whole over a blurred backdrop.
+ */
+export const COVER_TOLERANCE = 0.1
+
+/**
+ * Whether a photo of this size is cropped to fill the composite of that shape
+ * (the stage's) rather than fitted over a backdrop. The server decides this when
+ * it renders the composite (server/photos/render.ts), and the display needs the
+ * same answer to know where the picture lies in a composite poster, so the one
+ * rule lives here.
+ */
+export function fillsComposite(width: number, height: number, rendition: StageRendition = 'landscape'): boolean {
+  const target = photoRenditionSize(rendition)
+  return Math.abs(width / height / (target.width / target.height) - 1) <= COVER_TOLERANCE
 }
 
 /**

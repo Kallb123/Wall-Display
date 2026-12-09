@@ -1,6 +1,8 @@
 import type { CameraKind, Command, PhotoSource, ScreenState, View } from '../../shared/display'
-import type { CalendarStatus, ConnectionsStatus, FallbackEvent, ImmichMode, MqttLinkState, PhotoProviderSettings, SetupButtonAction, SetupTriggerWhen, SetupWeekday } from '../../shared/settings'
+import type { CalendarStatus, PhotoTranscodingStatus, ConnectionsStatus, DisplayMonitorStatus, DisplayStatus, FallbackEvent, ImmichMode, MqttLinkState, PhotoProviderSettings, SetupButtonAction, SetupTriggerWhen, SetupWeekday } from '../../shared/settings'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
+import type { MediaCounts } from '../../shared/photos'
+import type { SharedPhotosStatus } from '../../shared/sharing'
 import { addDays, todayIn } from '../../shared/dates'
 import { monthLabel } from './remote'
 
@@ -246,6 +248,28 @@ export function photoCount(count: number): string {
   return `${count.toLocaleString('en-GB')} ${count === 1 ? 'photo' : 'photos'}`
 }
 
+/**
+ * What a pool holds, by kind: `1,240 photos, 3 animations, 12 videos`. A kind
+ * with none is left out, and a pool with nothing says `0 photos`.
+ */
+export function mediaCountsLabel(kinds: MediaCounts): string {
+  const parts = [
+    { count: kinds.photo, one: 'photo', many: 'photos' },
+    { count: kinds.animation, one: 'animation', many: 'animations' },
+    { count: kinds.video, one: 'video', many: 'videos' },
+  ]
+    .filter(part => part.count > 0)
+    .map(part => `${part.count.toLocaleString('en-GB')} ${part.count === 1 ? part.one : part.many}`)
+  return parts.length > 0 ? parts.join(', ') : photoCount(0)
+}
+
+/** The clip queue in a line: "Nothing waiting", or "Making a clip of IMG_1.mov (Immich) · 3 waiting". */
+export function transcodingLabel(status: PhotoTranscodingStatus): string {
+  const waiting = status.waiting > 0 ? `${status.waiting.toLocaleString('en-GB')} waiting` : null
+  const current = status.current ? `Making a clip of ${status.current.name} (${status.current.feed_name})` : null
+  return [current, waiting].filter(Boolean).join(' · ') || 'Nothing waiting'
+}
+
 const IMMICH_MODE_LABELS: Record<ImmichMode, string> = {
   albums: 'Albums',
   random: 'Random from the library',
@@ -308,6 +332,7 @@ const BUTTON_ACTION_LABELS: Record<SetupButtonAction, string> = {
   prev_week: 'Previous week',
   this_week: 'This week',
   refresh: 'Reload the wall',
+  show_wall: 'Show the wall',
   ha: 'Left to Home Assistant',
   none: 'Nothing',
 }
@@ -390,6 +415,33 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'photo_next': return 'Go to the next photo'
     case 'toggle_photo': return 'Turn the photo frame on or off'
     case 'refresh': return 'Reload the wall'
+    case 'show_wall': return 'Show the wall (switch the monitor back to the Pi)'
+    case 'show_shared': {
+      const count = command.photos.length
+      const hold = command.minutes === undefined ? '' : command.minutes === null ? ' until someone changes the wall' : ` for ${lengthLabel(command.minutes * 60)}`
+      return `Show ${count === 1 ? 'a shared photo' : `${count} shared photos`}${hold}`
+    }
+    case 'end_shared': return 'End the shared photos'
     case 'preview_special_day': return `Preview the special ${command.id !== undefined ? `day ${command.id}` : `scene ${command.scene}`} for ${lengthLabel(command.seconds)}`
   }
+}
+
+/** The Displays tab's Monitor line for a display's `monitor` block: which entity, which source is the Pi, and what Home Assistant does with the power and the input. */
+export function monitorSummary(monitor: DisplayMonitorStatus): string {
+  const power = monitor.power ? 'power with the screen' : 'power left alone'
+  const input = monitor.track_input ? '' : ', input not tracked'
+  return `${monitor.entity_id} through Home Assistant, the Pi is ${monitor.wall_source}, ${power}${input}`
+}
+
+/** The warning for a display whose Pi agent and Home Assistant would both switch the monitor's power, or null when they would not. */
+export function monitorPowerWarning(display: Pick<DisplayStatus, 'monitor' | 'pi_screen_backend'>): string | null {
+  if (display.pi_screen_backend !== 'cec' || !display.monitor?.power) return null
+  return 'The Pi agent turns the monitor on and off over CEC, and so does Home Assistant: turn one off.'
+}
+
+/** The Shared list's one line on Settings → Photos: `12 photos, 48 MB of 2,000 MB · kept for 90 days · shared photos stay on the wall for 5 minutes`. A `keep_days` of 0 keeps them until they are deleted. */
+export function sharedSummary(status: Pick<SharedPhotosStatus, 'count' | 'bytes' | 'max_mb' | 'keep_days' | 'hold_minutes'>): string {
+  const kept = status.keep_days === 0 ? 'kept until deleted' : `kept for ${status.keep_days} ${status.keep_days === 1 ? 'day' : 'days'}`
+  const hold = lengthLabel(status.hold_minutes * 60)
+  return `${photoCount(status.count)}, ${bytesLabel(status.bytes)} of ${status.max_mb.toLocaleString('en-GB')} MB · ${kept} · shared photos stay on the wall for ${hold}`
 }

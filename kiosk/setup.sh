@@ -224,6 +224,60 @@ install_files() {
   write_conf
 }
 
+# Prints a little-endian 32-bit number as printf escapes, for le32s below.
+le32() { printf '\\x%02x\\x%02x\\x%02x\\x%02x' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)); }
+# Writes the given 32-bit numbers to stdout as little-endian bytes. NUL bytes are fine:
+# printf makes them from the escapes, and they never sit in a shell variable.
+le32s() {
+  local n fmt=''
+  for n in "$@"; do fmt+=$(le32 "$n"); done
+  # shellcheck disable=SC2059 # the format is the escapes built above
+  printf "$fmt"
+}
+
+# A 24x24 Xcursor image with every pixel transparent: file header, one table entry, then
+# the image chunk (header, then width*height ARGB pixels). See Xcursor(3).
+blank_xcursor() {
+  local size=24 image=0xfffd0002
+  printf 'Xcur'
+  le32s 16 0x10000 1                  # header size, version, entries
+  le32s "$image" "$size" 28           # entry: type, nominal size, offset of the chunk
+  le32s 36 "$image" "$size" 1 "$size" "$size" 0 0 0 # chunk header, w, h, hotspot, delay
+  head -c $((size * size * 4)) /dev/zero
+}
+
+# Every cursor name a compositor or Chromium might ask for: the CSS / cursor-shape-v1
+# names and the older X11 ones. All point at the same blank image.
+BLANK_CURSOR_NAMES=(
+  context-menu help pointer progress wait cell crosshair text vertical-text alias copy
+  move no-drop not-allowed grab grabbing all-scroll col-resize row-resize zoom-in
+  zoom-out e-resize n-resize ne-resize nw-resize s-resize se-resize sw-resize w-resize
+  ew-resize ns-resize nesw-resize nwse-resize
+  left_ptr arrow top_left_arrow hand1 hand2 xterm watch left_ptr_watch question_arrow
+  fleur cross tcross top_side bottom_side left_side right_side top_left_corner
+  top_right_corner bottom_left_corner bottom_right_corner sb_h_double_arrow
+  sb_v_double_arrow
+)
+
+# The kiosk has no use for a pointer, but the compositor draws one even with no mouse
+# plugged in. wallcal-kiosk-session selects this theme, which makes it invisible.
+install_blank_cursor_theme() {
+  step "Installing a blank cursor theme to hide the mouse pointer"
+  local dir name
+  dir=$(path /usr/share/icons/wallcal-blank)
+  install -d -m 0755 "$dir/cursors"
+  write_file 0644 "$dir/index.theme" <<'EOF'
+# Written by wall-display kiosk/setup.sh: a cursor theme where every cursor is invisible.
+[Icon Theme]
+Name=wallcal-blank
+Comment=Invisible cursors for the wall-display kiosk
+EOF
+  blank_xcursor | write_file 0644 "$dir/cursors/default"
+  for name in "${BLANK_CURSOR_NAMES[@]}"; do
+    ln -sfn default "$dir/cursors/$name"
+  done
+}
+
 # The file name sorts after raspi-config's autologin.conf, so this drop-in wins.
 write_autologin() {
   step "Setting up console auto-login for $KIOSK_USER on tty1"
@@ -341,6 +395,7 @@ main() {
   install_packages
   add_user_to_groups
   install_files
+  install_blank_cursor_theme
   write_autologin
   write_login_hook
   disable_console_blanking

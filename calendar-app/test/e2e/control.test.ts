@@ -75,14 +75,14 @@ describe('display state, commands and the WebSocket', async () => {
 
     expect(displays).toEqual([
       // The dev config has a local photo folder (not there from this temporary config, but set up), and no other source.
-      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: ['local'], cameras: [] },
+      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: ['local'], cameras: [], share: { enabled: true, hold_minutes: 5 } },
     ])
   })
 
   it('GET /api/displays/:id/state is the default state for a new display', async () => {
     const state = await $fetch<DisplayState>('/api/displays/hallway/state')
 
-    expect(state).toEqual({ view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, schedules_off: [], schedule: null })
+    expect(state).toEqual({ view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: [], schedule: null, shared: null })
   })
 
   it('GET /api/displays/:id/state answers 404 for an unknown display', async () => {
@@ -149,6 +149,13 @@ describe('display state, commands and the WebSocket', async () => {
         { src: '/icons/remote-512.png', sizes: '512x512', type: 'image/png' },
         { src: '/icons/remote-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
+      // Sharing is on unless config says otherwise.
+      share_target: {
+        action: '/remote/share?id=hallway',
+        method: 'POST',
+        enctype: 'multipart/form-data',
+        params: { title: 'title', text: 'text', files: [{ name: 'file', accept: ['image/*', 'video/*'] }] },
+      },
     })
   })
 

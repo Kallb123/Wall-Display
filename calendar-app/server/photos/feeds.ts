@@ -17,6 +17,10 @@ type ImmichFeedConfig = NonNullable<PhotoFeedConfig['immich']>
 /** The `local` source's settings: a folder, absolute by the time the config is parsed. */
 export interface LocalSettings {
   path: string
+  /** Also list the folder's video files. */
+  videos: boolean
+  /** Play animated GIF, WebP and PNG files; off shows their first frame. */
+  animations: boolean
 }
 
 export type PhotoFeed =
@@ -32,11 +36,20 @@ export const isSourceName = (id: string): boolean => (Object.keys(PHOTO_SOURCE_N
 
 /**
  * The ids a layout's or a rule's `photo_feed` may name: each top-level source
- * that is set up, then each of `photos.feeds`. Takes only the shape it needs, so
- * the config check can use it on a config that has not finished parsing.
+ * that is set up, then the Shared feed while sharing is on (`share.enabled`,
+ * which needs no `photos` block), then each of `photos.feeds`. Takes only the
+ * shapes it needs, so the config check can use it on a config that has not
+ * finished parsing. Without `share` the Shared feed is not counted.
  */
-export function photoFeedIdsOf(photos: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: readonly { id: string }[] }): string[] {
-  return [...SOURCE_BLOCKS.filter(source => photos[source] !== undefined), ...photos.feeds.map(feed => feed.id)]
+export function photoFeedIdsOf(
+  photos: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: readonly { id: string }[] } | undefined,
+  share?: { enabled: boolean } | undefined,
+): string[] {
+  return [
+    ...(photos ? SOURCE_BLOCKS.filter(source => photos[source] !== undefined) : []),
+    ...(share?.enabled ? ['shared'] : []),
+    ...(photos ? photos.feeds.map(feed => feed.id) : []),
+  ]
 }
 
 /**
@@ -66,7 +79,8 @@ export function resolveUnsplash(block: UnsplashConfig, feed: UnsplashFeedConfig)
 
 /**
  * An Immich feed's settings: the top-level block's address and key, with the
- * feed's own `mode`, `album_ids` and `random` laid over the block's. The mode
+ * feed's own `mode`, `album_ids` and `random` laid over the block's, and its own
+ * `videos`, `live_photos` and `animations` where it says them. The mode
  * is the feed's if it says one; otherwise it follows what the feed gave, as the
  * block's does (album ids mean `albums`, a `random` filter means `random`), and
  * a feed that gives nothing of that kind keeps the block's mode.
@@ -79,7 +93,17 @@ export function resolveImmich(block: ImmichConfig, feed: ImmichFeedConfig): Immi
   }
   const mode = feed.mode
     ?? (feed.album_ids !== undefined && feed.album_ids.length > 0 ? 'albums' : feed.random !== undefined ? 'random' : block.mode)
-  return { url: block.url, api_key: block.api_key, mode, album_ids: albumIds, random }
+  return {
+    url: block.url,
+    api_key: block.api_key,
+    mode,
+    album_ids: albumIds,
+    random,
+    // What a feed leaves out follows the top-level block.
+    videos: feed.videos ?? block.videos,
+    live_photos: feed.live_photos ?? block.live_photos,
+    animations: feed.animations ?? block.animations,
+  }
 }
 
 /**
@@ -91,13 +115,31 @@ export function resolveImmich(block: ImmichConfig, feed: ImmichFeedConfig): Immi
 export function photoFeedsOf(photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>): PhotoFeed[] {
   const feeds: PhotoFeed[] = []
   if (photos.immich) feeds.push({ id: 'immich', name: PHOTO_SOURCE_NAMES.immich, source: 'immich', settings: photos.immich })
-  if (photos.local) feeds.push({ id: 'local', name: PHOTO_SOURCE_NAMES.local, source: 'local', settings: { path: photos.local.path } })
+  if (photos.local) feeds.push({ id: 'local', name: PHOTO_SOURCE_NAMES.local, source: 'local', settings: { path: photos.local.path, videos: photos.local.videos, animations: photos.local.animations } })
   if (photos.unsplash) feeds.push({ id: 'unsplash', name: PHOTO_SOURCE_NAMES.unsplash, source: 'unsplash', settings: photos.unsplash })
   for (const feed of photos.feeds) {
     const name = feed.name ?? feed.id
     if (feed.immich && photos.immich) feeds.push({ id: feed.id, name, source: 'immich', settings: resolveImmich(photos.immich, feed.immich) })
     else if (feed.unsplash && photos.unsplash) feeds.push({ id: feed.id, name, source: 'unsplash', settings: resolveUnsplash(photos.unsplash, feed.unsplash) })
-    else if (feed.local) feeds.push({ id: feed.id, name, source: 'local', settings: { path: feed.local.path } })
+    else if (feed.local) feeds.push({ id: feed.id, name, source: 'local', settings: {
+      path: feed.local.path,
+      // What a feed leaves out follows the top-level block, when there is one.
+      videos: feed.local.videos ?? photos.local?.videos ?? false,
+      animations: feed.local.animations ?? photos.local?.animations ?? true,
+    } })
   }
   return feeds
+}
+
+/**
+ * Every feed a layout or a rule can choose, as the settings page lists them: the
+ * sources set up, then the Shared feed while sharing is on, then `photos.feeds`
+ * (the order of `photoFeedIdsOf`). Pools are not in it.
+ */
+export function photoFeedChoices(photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>, share?: { enabled: boolean } | undefined): { id: string, name: string, source: PhotoSource }[] {
+  const all = photoFeedsOf(photos).map(({ id, name, source }) => ({ id, name, source }))
+  if (!share?.enabled) return all
+  const shared = { id: 'shared', name: PHOTO_SOURCE_NAMES.shared, source: 'shared' as const }
+  const at = all.findIndex(feed => !isSourceName(feed.id))
+  return at === -1 ? [...all, shared] : [...all.slice(0, at), shared, ...all.slice(at)]
 }

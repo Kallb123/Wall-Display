@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../server/config/load'
 import { expandIcs } from '../../../server/sources/ics/expand'
 import { syncWindow } from '../../../server/sources/time'
-import { createIconResolver, createPeopleResolver, DETECTION_VERSION, htmlToText, resolvePeople, rulesUseTime } from '../../../shared/people'
+import { createIconResolver, createPeopleResolver, DETECTION_VERSION, htmlToText, personNamed, resolvePeople, rulesUseTime } from '../../../shared/people'
 import type { DetectableEvent, DetectionCalendar, DetectionGroup, DetectionRule } from '../../../shared/people'
 
 // The family from config.dev.yaml: Mum/Sarah/Mummy, Dad/Tom/Daddy, Isla, Theo,
@@ -780,5 +780,33 @@ describe('the family fixture with the dev config', () => {
     ['Rent due', ['home'], 'Rent due'],
   ])('%s', (title, people, shown) => {
     expect(resolved(title)).toMatchObject({ personIds: people, displayTitle: shown })
+  })
+})
+
+describe('personNamed', () => {
+  const people = [
+    { id: 'isla', name: 'Isla', aliases: ['Izzy', 'Little  Isla'] },
+    { id: 'theo', name: 'Theo', aliases: [] },
+  ]
+
+  it('finds a person by name or alias, ignoring case and spacing', () => {
+    expect(personNamed('Isla', people)).toBe(people[0])
+    expect(personNamed('  iSLA ', people)).toBe(people[0])
+    expect(personNamed('izzy', people)).toBe(people[0])
+    expect(personNamed('little isla', people)).toBe(people[0])
+    expect(personNamed('THEO', people)).toBe(people[1])
+  })
+
+  it('matches the whole text only', () => {
+    expect(personNamed('Isla\'s birthday', people)).toBeNull()
+    expect(personNamed('Is', people)).toBeNull()
+    expect(personNamed('Isla and Theo', people)).toBeNull()
+  })
+
+  it('is null for blank or missing text', () => {
+    expect(personNamed('', people)).toBeNull()
+    expect(personNamed('   ', people)).toBeNull()
+    expect(personNamed(null, people)).toBeNull()
+    expect(personNamed(undefined, people)).toBeNull()
   })
 })

@@ -37,7 +37,7 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
 })
 
-const takeover = (greeting: string | null) => ({ tiles: [], takeover: { id: 'halloween', name: 'Halloween', date: '2026-11-11', greeting, palette: 'night', full_art: null, extra_art: null, full_art_portrait: null, extra_art_portrait: null } as never })
+const takeover = (greeting: string | null) => ({ tiles: [], takeover: { id: 'halloween', name: 'Halloween', date: '2026-11-11', greeting, palette: 'night', full_art: null, extra_art: null, full_art_portrait: null, extra_art_portrait: null, person: null } as never })
 
 describe('Classic StarChartView', () => {
   it('says its style and draws a ruled section for each person, with a dot for the initial', async () => {

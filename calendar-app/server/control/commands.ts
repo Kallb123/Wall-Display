@@ -1,5 +1,5 @@
-import { addMonths, addWeeks, currentMonth, currentWeek, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
-import type { CameraSummary, Command, DisplayState, MonthKey, View, WeekKey } from '../../shared/display'
+import { addMonths, addWeeks, currentMonth, currentWeek, DEFAULT_SHARE_MINUTES, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
+import type { CameraSummary, Command, DisplayState, MonitorInput, MonthKey, View, WeekKey } from '../../shared/display'
 import { layoutShowsPhotos, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
 
@@ -12,8 +12,26 @@ export type ScheduleCommand =
   | { type: 'schedule_start', schedule: string, rule: number, view: View, layout?: string, photo_feed?: string }
   | { type: 'schedule_end', schedule: string, rule: number }
 
-/** Every command the control service applies: the public ones, and the schedule policy's. */
-export type ControlCommand = Command | ScheduleCommand
+/**
+ * The command only the MQTT bridge sends: the Pi agent saying which input the
+ * monitor is showing (`pi/screen/input`), or null when it no longer says. `app`
+ * is the monitor's app when the route reports one. Not in `commandSchema`, so
+ * neither the HTTP API nor MQTT commands nor a trigger can send it.
+ */
+export type MonitorCommand = { type: 'monitor_input', input: MonitorInput | null, app?: string | null }
+
+/**
+ * The commands only the server sends while photos are shared to the wall
+ * (PR W.1): `shared_advance` is the photo rotation's tick moving a share on to
+ * its next photo, and `shared_forget` says a shared photo was deleted. Not in
+ * `commandSchema`, so neither the HTTP API nor MQTT nor a trigger can send them.
+ */
+export type SharedCommand =
+  | { type: 'shared_advance' }
+  | { type: 'shared_forget', photo: string }
+
+/** Every command the control service applies: the public ones, the schedule policy's, the monitor's and the sharing ones. */
+export type ControlCommand = Command | ScheduleCommand | MonitorCommand | SharedCommand
 
 // What each command does to a display's state, and the rules that change it
 // with the passing of time (architecture §7.1). Pure: no I/O and no timers.
@@ -34,12 +52,48 @@ export interface ControlContext {
   layouts: readonly LayoutSummary[]
   /** The cameras in the config: what `set_camera` may name. Default: none. */
   cameras?: readonly CameraSummary[]
+  /** `photos.interval_seconds`: a share is held for at least this long for each of its photos. Default: 60. */
+  photoIntervalSeconds?: number
+  /** `share.hold_minutes`: how long a `show_shared` that names no time holds the wall. Default: 5. */
+  shareHoldMinutes?: number
+  /** The length in ms of a shared video, or null for a shared still (or one that isn't there): a video is played to its end in its turn. Default: null for every id. */
+  sharedDurationMs?: (id: string) => number | null
 }
 
 const MINUTE_MS = 60_000
+/** The photo interval when the context doesn't say (`photos.interval_seconds`'s default). */
+const DEFAULT_PHOTO_INTERVAL_SECONDS = 60
 
 export function defaultDisplayState(): DisplayState {
   return displayStateSchema.parse({})
+}
+
+/** What a display's config says it starts with (`initial_state`). Every key is optional. */
+export interface InitialStateConfig {
+  view?: Exclude<View, 'custom'> | undefined
+  photo_source?: DisplayState['photo_source'] | undefined
+  auto_presence?: boolean | undefined
+  auto_brightness?: boolean | undefined
+}
+
+/**
+ * The state of a display that has none stored: the default, with whatever the
+ * config's `initial_state` sets laid over it. A starting view that the display
+ * can return to is also the view `toggle_photo` goes back to. Used only for a
+ * display with no stored state; a stored state always wins.
+ */
+export function initialDisplayState(initial?: InitialStateConfig): DisplayState {
+  const base = defaultDisplayState()
+  if (!initial) return base
+  const view = initial.view ?? base.view
+  return {
+    ...base,
+    view,
+    last_calendar_view: (RETURN_VIEWS as readonly View[]).includes(view) ? view as DisplayState['last_calendar_view'] : base.last_calendar_view,
+    photo_source: initial.photo_source ?? base.photo_source,
+    auto_presence: initial.auto_presence ?? base.auto_presence,
+    auto_brightness: initial.auto_brightness ?? base.auto_brightness,
+  }
 }
 
 /** The layout the display's `layout` field names, if it is still in the library. */
@@ -125,12 +179,13 @@ function setWeek(state: DisplayState, week: Extract<Command, { type: 'set_week' 
 /**
  * The state after `command`. Always finishes with `expireState`, so the rules
  * below hold whatever the command did: leaving the month view, for instance,
- * drops the pinned month. `photo_next`, `refresh` and `set_presence_camera`
- * change nothing here; the service carries them out (the last is the Pi's switch,
- * not a setting of the display).
+ * drops the pinned month. `photo_next`, `refresh`, `set_presence_camera` and
+ * `show_wall` change nothing here; the service carries them out (the last two
+ * are the Pi's switches, not settings of the display).
  */
 export function reduceCommand(state: DisplayState, command: ControlCommand, ctx: ControlContext): DisplayState {
-  return expireState(releaseSchedule(rememberView(state, apply(state, command, ctx))), ctx)
+  const next = apply(state, command, ctx)
+  return expireState(releaseSchedule(rememberView(state, releaseShared(next, command))), ctx)
 }
 
 /** Whether `window` still holds the wall: the view is the one it put there and, for a custom view, so is the layout. */
@@ -210,7 +265,13 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
     case 'set_month': return setMonth(state, command.month, ctx)
     case 'set_week': return setWeek(state, command.week, ctx)
     // Someone (or a policy) choosing the screen takes over from a camera that woke it: the camera going leaves the screen as it is.
-    case 'set_screen': return { ...state, screen: command.screen, camera: state.camera?.restore_screen ? { ...state.camera, restore_screen: false } : state.camera }
+    // The same goes for a share: turning the screen off ends it (it is not turned on again later), and choosing it on keeps the share but leaves the screen as it is when the share ends.
+    case 'set_screen': return {
+      ...state,
+      screen: command.screen,
+      camera: state.camera?.restore_screen ? { ...state.camera, restore_screen: false } : state.camera,
+      shared: state.shared === null || command.screen === 'off' ? null : state.shared.restore_screen ? { ...state.shared, restore_screen: false } : state.shared,
+    }
     case 'set_brightness': return { ...state, brightness: command.brightness }
     case 'set_photo_source': return { ...state, photo_source: command.photo_source }
     case 'set_auto_presence': return { ...state, auto_presence: command.auto_presence }
@@ -233,9 +294,16 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
       // The schema makes sure exactly one of the two is there. A new preview replaces the one running.
       return { ...state, preview: command.id !== undefined ? { special_day: command.id, until } : { scene: command.scene!, until } }
     }
+    // The app is only kept with `other`: a monitor on the wall has no app to name.
+    case 'monitor_input': return { ...state, monitor_input: command.input, monitor_app: command.input === 'other' ? (command.app ?? null) : null }
+    case 'show_shared': return showShared(state, command, ctx)
+    case 'end_shared': return closeShared(state)
+    case 'shared_advance': return state.shared === null ? state : { ...state, shared: { ...state.shared, index: Math.min(state.shared.index + 1, state.shared.photos.length - 1) } }
+    case 'shared_forget': return forgetShared(state, command.photo)
     case 'photo_next':
     case 'refresh':
     case 'set_presence_camera':
+    case 'show_wall':
       return state
   }
 }
@@ -272,6 +340,83 @@ function setCamera(state: DisplayState, command: Extract<Command, { type: 'set_c
 function closeCamera(state: DisplayState): DisplayState {
   if (state.camera === null) return state
   return { ...state, camera: null, screen: state.camera.restore_screen ? 'off' : state.screen }
+}
+
+/**
+ * `show_shared`. The photos go up on the photo frame for the given minutes (the
+ * config's hold when the command names none; null holds until someone changes
+ * the wall), stretched so every item gets its turn (the photo interval, or a video's length when that is longer). A view other than
+ * the photo frame (the week and photo view, a custom layout, night, any calendar
+ * view) is remembered and put back at the end. With `wake` a screen that is off
+ * comes on, even in quiet hours, and goes off again at the end. A share that
+ * replaces a share keeps the first one's view and screen to go back to.
+ */
+function showShared(state: DisplayState, command: Extract<Command, { type: 'show_shared' }>, ctx: ControlContext): DisplayState {
+  const minutes = command.minutes === undefined ? (ctx.shareHoldMinutes ?? DEFAULT_SHARE_MINUTES) : command.minutes
+  // Each item has its turn: the photo interval, or for a video its length (and a second to spare) when that is longer.
+  const interval = ctx.photoIntervalSeconds ?? DEFAULT_PHOTO_INTERVAL_SECONDS
+  const turns = command.photos.reduce((sum, id) => {
+    const duration = ctx.sharedDurationMs?.(id) ?? null
+    return sum + (duration === null ? interval : Math.max(interval, Math.ceil(duration / 1000) + 1))
+  }, 0)
+  const seconds = Math.max((minutes ?? 0) * 60, turns)
+  const wakes = command.wake && state.screen === 'off'
+  const previous = state.shared
+  return {
+    ...state,
+    view: 'photo',
+    screen: wakes ? 'on' : state.screen,
+    shared: {
+      photos: [...command.photos],
+      index: 0,
+      until: minutes === null ? null : new Date(ctx.now.getTime() + seconds * 1000).toISOString(),
+      restore_view: previous ? previous.restore_view : state.view === 'photo' ? null : state.view,
+      // A share that replaces one which woke the screen inherits the job of turning it off again.
+      restore_screen: wakes || (previous?.restore_screen === true && state.screen === 'on'),
+    },
+  }
+}
+
+/**
+ * Ends a share as if its time were up: the view goes back if the share moved it
+ * and the wall is still on the photo frame, and the screen goes off again if the
+ * share turned it on and it is still on. A view or screen someone changed
+ * meanwhile stays as they left it.
+ */
+function closeShared(state: DisplayState): DisplayState {
+  const shared = state.shared
+  if (shared === null) return state
+  return {
+    ...state,
+    shared: null,
+    view: shared.restore_view !== null && state.view === 'photo' ? shared.restore_view : state.view,
+    screen: shared.restore_screen && state.screen === 'on' ? 'off' : state.screen,
+  }
+}
+
+/** `shared_forget`: takes a deleted photo out of the share. The share ends (with its restore) when none are left; otherwise the index follows the photos that moved. */
+function forgetShared(state: DisplayState, photo: string): DisplayState {
+  const shared = state.shared
+  if (shared === null || !shared.photos.includes(photo)) return state
+  const photos = shared.photos.filter(id => id !== photo)
+  if (photos.length === 0) return closeShared(state)
+  const earlier = shared.photos.slice(0, shared.index).filter(id => id === photo).length
+  return { ...state, shared: { ...shared, photos, index: Math.min(shared.index - earlier, photos.length - 1) } }
+}
+
+/** The commands that are someone changing the wall: a share they find in the way ends with no restore, and their choice stands. */
+const CHANGES_THE_WALL: readonly ControlCommand['type'][] = ['set_view', 'next_view', 'toggle_photo', 'set_layout', 'photo_next']
+
+/**
+ * Drops the share, with no restore, when someone changes the wall (a change
+ * command, even to the view that is up) or when the view is no longer the photo
+ * frame whatever moved it (a schedule window starting, the brightness policy's
+ * night view). Done for every command, like `releaseSchedule`. A command that
+ * puts a share up is never undone by its own step.
+ */
+function releaseShared(after: DisplayState, command: ControlCommand): DisplayState {
+  if (after.shared === null || command.type === 'show_shared') return after
+  return CHANGES_THE_WALL.includes(command.type) || after.view !== 'photo' ? { ...after, shared: null } : after
 }
 
 /**
@@ -313,7 +458,8 @@ function weekReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
  *   display's week start changed, it is moved to the first day of its week;
  * - an overlay goes at its `until`;
  * - a special day preview goes at its `until`;
- * - a camera goes at its `until`, turning the screen off again if it turned it on.
+ * - a camera goes at its `until`, turning the screen off again if it turned it on;
+ * - a share goes at its `until`, putting the view back and turning the screen off again if it turned it on.
  *
  * Returns the same object when nothing changed, so a caller can skip a write.
  */
@@ -363,6 +509,10 @@ export function expireState(state: DisplayState, ctx: ControlContext): DisplaySt
     next = closeCamera(next)
   }
 
+  if (state.shared?.until != null && ctx.now.getTime() >= Date.parse(state.shared.until)) {
+    next = closeShared(next)
+  }
+
   return next
 }
 
@@ -380,5 +530,6 @@ export function nextExpiry(state: DisplayState, ctx: ControlContext): Date | nul
   if (state.overlay?.until != null) times.push(Date.parse(state.overlay.until))
   if (state.preview !== null) times.push(Date.parse(state.preview.until))
   if (state.camera !== null) times.push(Date.parse(state.camera.until))
+  if (state.shared?.until != null) times.push(Date.parse(state.shared.until))
   return times.length === 0 ? null : new Date(Math.min(...times))
 }

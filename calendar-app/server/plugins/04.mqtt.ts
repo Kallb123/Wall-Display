@@ -65,7 +65,8 @@ export default defineNitroPlugin(async (nitroApp) => {
     // Looked up each time: the special days plugin starts after this one.
     specialDay: () => {
       const resolution = useSpecialDays()?.get()
-      return resolution === null || resolution === undefined ? undefined : (resolution.current?.name ?? null)
+      if (resolution === null || resolution === undefined) return undefined
+      return { name: resolution.current?.name ?? null, person: resolution.current?.person?.name ?? null }
     },
   })
   setMqttBridge(bridge)

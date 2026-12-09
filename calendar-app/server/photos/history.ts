@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull, lte } from 'drizzle-orm'
 import type { PhotoSource } from '../../shared/display'
 import { PHOTO_HISTORY_KEEP } from '../../shared/photoHistory'
-import type { StageRendition } from '../../shared/photos'
+import type { MediaKind, StageRendition } from '../../shared/photos'
 import type { Db } from '../db/client'
 import { photoHistory } from '../db/schema'
 import type { PhotoAssetRow, PhotoHistoryRow } from '../db/schema'
@@ -22,6 +22,9 @@ export interface ShownRecord {
   source: PhotoSource
   /** The rendered file that was served. */
   cacheFile: string | null
+  /** What it was, and for a video how long it plays (ms). Default: a photo. */
+  kind?: MediaKind
+  durationMs?: number | null
   now: Date
 }
 
@@ -52,6 +55,8 @@ export function recordShown(db: Db, record: ShownRecord, keep = PHOTO_HISTORY_KE
       credit: asset.credit,
       details: asset.details,
       cacheFile: record.cacheFile,
+      kind: record.kind ?? 'photo',
+      durationMs: record.durationMs ?? null,
     }).returning({ id: photoHistory.id }).get()
 
     // Entries are numbered in the order they were made, so "the newest `keep`" is the ones with the largest ids.
@@ -61,6 +66,13 @@ export function recordShown(db: Db, record: ShownRecord, keep = PHOTO_HISTORY_KE
     if (oldest) tx.delete(photoHistory).where(and(eq(photoHistory.displayId, displayId), lte(photoHistory.id, oldest.id))).run()
     return id
   })
+}
+
+/** Whether this photo is already the one on show on the display in this rendition (an entry not yet ended). */
+export function isOnShow(db: Db, displayId: string, rendition: StageRendition, assetId: string): boolean {
+  return db.select({ id: photoHistory.id }).from(photoHistory)
+    .where(and(eq(photoHistory.displayId, displayId), eq(photoHistory.rendition, rendition), eq(photoHistory.assetId, assetId), isNull(photoHistory.endedAt)))
+    .limit(1).get() !== undefined
 }
 
 /** Ends every photo of a display that is still on show, at `now`: its screen went off, or it moved to a view without photos. */

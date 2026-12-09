@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { PhotoDetails } from '../../shared/photoHistory'
-import { PHOTO_STAGE_RENDITIONS, PHOTO_RENDITIONS } from '../../shared/photos'
+import { CACHE_RENDITIONS, MEDIA_KINDS, PHOTO_STAGE_RENDITIONS } from '../../shared/photos'
 import { PHOTO_SOURCES } from '../../shared/display'
 import { STAR_PERIODS } from '../../shared/stars'
 
@@ -121,6 +121,14 @@ export const photoAssets = sqliteTable('photo_assets', {
   credit: text('credit'),
   /** What its source says about it (place, caption, camera, links), as JSON; null when it says nothing. */
   details: text('details', { mode: 'json' }).$type<PhotoDetails>(),
+  /** A still photo, an animation (played as a looping clip) or a video. Rows from before videos are photos. */
+  kind: text('kind', { enum: MEDIA_KINDS }).notNull().default('photo'),
+  /** How long a video plays, in milliseconds: the source's length until it is transcoded, then the played length. Null for a photo or when unknown. */
+  durationMs: integer('duration_ms'),
+  /** What its source says changed it (a size and time, an etag): another value means the original is new. Null when the source doesn't say. */
+  version: text('version'),
+  /** Why it could not be turned into a playable clip. Set means it is left out of the pool until its source changes. */
+  unplayable: text('unplayable'),
   /** When this photo was last on any display, in any rendition. */
   lastShownAt: timestamp('last_shown_at'),
   createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
@@ -136,7 +144,7 @@ export const photoAssets = sqliteTable('photo_assets', {
  */
 export const photoRenditions = sqliteTable('photo_renditions', {
   assetId: text('asset_id').notNull().references(() => photoAssets.id, { onDelete: 'cascade' }),
-  rendition: text('rendition', { enum: PHOTO_RENDITIONS }).notNull(),
+  rendition: text('rendition', { enum: CACHE_RENDITIONS }).notNull(),
   /** File name in the photo cache. */
   cacheFile: text('cache_file').notNull(),
   cacheBytes: integer('cache_bytes').notNull(),
@@ -173,10 +181,46 @@ export const photoHistory = sqliteTable('photo_history', {
   takenAt: timestamp('taken_at'),
   credit: text('credit'),
   details: text('details', { mode: 'json' }).$type<PhotoDetails>(),
+  /** What kind of item it was, and for a video how long it played (milliseconds). */
+  kind: text('kind', { enum: MEDIA_KINDS }).notNull().default('photo'),
+  durationMs: integer('duration_ms'),
   /** The rendered file that was served, for the thumbnail while it is still in the cache. */
   cacheFile: text('cache_file'),
 }, table => [
   index('photo_history_display_idx').on(table.displayId, table.id),
+])
+
+/**
+ * The photos people shared to the wall from a phone (PR W.1, docs/share-to-wall-plan.md):
+ * one row for each stored item, `/data/shared/<id>.webp`. The id is the SHA-256 of
+ * the cleaned WebP, so sharing the same picture twice is one row. A video (PR W.3)
+ * is stored as its silent MP4, `<id>.mp4`, and its poster, `<id>.webp`, and its id
+ * is the SHA-256 of the file that was uploaded, so the same clip shared again is
+ * not transcoded again. Nothing here says who shared it: the display is where it
+ * went, not who sent it.
+ */
+export const sharedPhotos = sqliteTable('shared_photos', {
+  /** The lowercase hex SHA-256 of the stored file (of the uploaded file, for a video). */
+  id: text('id').primaryKey(),
+  /** What the stored files take up: the WebP, or a video's MP4 and poster together. */
+  bytes: integer('bytes').notNull(),
+  width: integer('width').notNull(),
+  height: integer('height').notNull(),
+  orientation: text('orientation', { enum: PHOTO_ORIENTATIONS }).notNull(),
+  /** From the original's EXIF date, which is the only part of its metadata that is kept. */
+  takenAt: timestamp('taken_at'),
+  /** What the sharer typed, up to 120 characters. The photo's credit on the wall. */
+  caption: text('caption'),
+  /** When it was last shared. */
+  sharedAt: timestamp('shared_at').notNull(),
+  /** The display it was last shared to. */
+  displayId: text('display_id').notNull(),
+  /** A still photo, an animated GIF or WebP (stored as an animated WebP), or a video (PR W.3). */
+  kind: text('kind', { enum: MEDIA_KINDS }).notNull().default('photo'),
+  /** A video's length in milliseconds, as stored. Null for a photo or an animation. */
+  durationMs: integer('duration_ms'),
+}, table => [
+  index('shared_photos_shared_at_idx').on(table.sharedAt),
 ])
 
 /**
@@ -240,6 +284,8 @@ export const specialDays = sqliteTable('special_days', {
   sceneId: text('scene_id').references(() => specialDayScenes.id, { onDelete: 'restrict' }),
   /** Who the day is about, for `{who}` in the greeting. */
   who: text('who'),
+  /** The configured person the day is linked to (PR S.5): their colour tints the tile and their name fills `{who}` when `who` is blank. Not a foreign key: people live in the config, and one who leaves it leaves the day unlinked, not broken. */
+  personId: text('person_id'),
   /** The year it first happened, for `{years}` and `{nth}`. Only for a day that repeats. */
   sinceYear: integer('since_year'),
   /** The look fields are null when the day leaves them to its scene (or the default). */
@@ -372,6 +418,8 @@ export type PhotoAssetRow = typeof photoAssets.$inferSelect
 export type NewPhotoAssetRow = typeof photoAssets.$inferInsert
 export type PhotoRenditionRow = typeof photoRenditions.$inferSelect
 export type NewPhotoRenditionRow = typeof photoRenditions.$inferInsert
+export type SharedPhotoRow = typeof sharedPhotos.$inferSelect
+export type NewSharedPhotoRow = typeof sharedPhotos.$inferInsert
 export type PhotoHistoryRow = typeof photoHistory.$inferSelect
 export type NewPhotoHistoryRow = typeof photoHistory.$inferInsert
 export type PhotoPlaylistRow = typeof photoPlaylists.$inferSelect

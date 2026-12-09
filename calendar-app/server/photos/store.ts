@@ -1,5 +1,6 @@
-import { and, eq } from 'drizzle-orm'
-import type { PhotoRendition } from '../../shared/photos'
+import { basename } from 'node:path'
+import { and, eq, isNotNull } from 'drizzle-orm'
+import type { CacheRendition, MediaCounts } from '../../shared/photos'
 import type { Db } from '../db/client'
 import { photoAssets, photoPlaylists, photoRenditions } from '../db/schema'
 import type { PhotoAssetRow, PhotoOrientation, PhotoRenditionRow } from '../db/schema'
@@ -37,6 +38,7 @@ export function syncListing(db: Db, provider: string, listing: readonly PhotoLis
   return db.transaction((tx) => {
     const stored = new Map(tx.select().from(photoAssets).where(eq(photoAssets.provider, provider)).all().map(row => [row.id, row]))
     const listed = new Set<string>()
+    const files: string[] = []
     const inserts: (typeof photoAssets.$inferInsert)[] = []
 
     for (const item of listing) {
@@ -53,6 +55,9 @@ export function syncListing(db: Db, provider: string, listing: readonly PhotoLis
           width: sized ? item.width! : 0,
           height: sized ? item.height! : 0,
           orientation: sized ? orientationOf(item.width!, item.height!) : 'landscape',
+          kind: item.kind ?? 'photo',
+          durationMs: item.durationMs ?? null,
+          version: item.version ?? null,
           takenAt: item.takenAt ?? null,
           credit: item.credit ?? null,
           details: item.details ?? null,
@@ -68,11 +73,22 @@ export function syncListing(db: Db, provider: string, listing: readonly PhotoLis
       if (item.credit !== undefined && item.credit !== row.credit) changes.credit = item.credit
       // Compared as text: the stored object comes back from JSON, so it is never the same instance.
       if (item.details !== undefined && JSON.stringify(item.details) !== JSON.stringify(row.details)) changes.details = item.details
+      // A listing that doesn't say a kind means a photo, so a video that turns into one changes kind too.
+      const kind = item.kind ?? 'photo'
+      if (kind !== row.kind) changes.kind = kind
+      if (item.durationMs !== undefined && item.durationMs !== row.durationMs) changes.durationMs = item.durationMs
+      const newVersion = item.version !== undefined && row.version !== null && item.version !== row.version
+      if (item.version !== undefined && item.version !== row.version) changes.version = item.version
+      // The original is not the file that was transcoded: forget the failure and the renditions made from it.
+      if (newVersion || kind !== row.kind) {
+        changes.unplayable = null
+        for (const rendition of tx.select().from(photoRenditions).where(eq(photoRenditions.assetId, id)).all()) files.push(rendition.cacheFile)
+        tx.delete(photoRenditions).where(eq(photoRenditions.assetId, id)).run()
+      }
       if (Object.keys(changes).length > 0) tx.update(photoAssets).set(changes).where(eq(photoAssets.id, id)).run()
     }
     for (let i = 0; i < inserts.length; i += BATCH) tx.insert(photoAssets).values(inserts.slice(i, i + BATCH)).run()
 
-    const files: string[] = []
     let removed = 0
     for (const row of stored.values()) {
       if (listed.has(row.id)) continue
@@ -91,12 +107,63 @@ export function listPool(db: Db, provider: string): PhotoAssetRow[] {
   return db.select().from(photoAssets).where(eq(photoAssets.provider, provider)).all()
 }
 
+/** Notes that a photo could not be made playable, and why. It is left out of the pool until its source changes. */
+export function markUnplayable(db: Db, id: string, reason: string): void {
+  db.update(photoAssets).set({ unplayable: reason }).where(eq(photoAssets.id, id)).run()
+}
+
+/** Every photo that was marked unplayable, for the settings page. */
+export function listUnplayable(db: Db): PhotoAssetRow[] {
+  return db.select().from(photoAssets).where(isNotNull(photoAssets.unplayable)).all()
+}
+
+/** A photo's kind counted in each kind, for a pool's "how many photos, animations and videos". */
+export function countKinds(rows: readonly Pick<PhotoAssetRow, 'kind'>[]): MediaCounts {
+  const counts: MediaCounts = { photo: 0, animation: 0, video: 0 }
+  for (const row of rows) counts[row.kind]++
+  return counts
+}
+
+/**
+ * The bytes the cache holds of each kind of item. A file is counted once, under
+ * the kind of the first asset that owns it, so a video's poster and its clip
+ * both count as `video` and a file shared by renditions is not added twice.
+ */
+export function cacheBytesByKind(db: Db): MediaCounts {
+  const counts: MediaCounts = { photo: 0, animation: 0, video: 0 }
+  const seen = new Set<string>()
+  const rows = db
+    .select({ cacheFile: photoRenditions.cacheFile, cacheBytes: photoRenditions.cacheBytes, kind: photoAssets.kind })
+    .from(photoRenditions)
+    .innerJoin(photoAssets, eq(photoAssets.id, photoRenditions.assetId))
+    .all()
+  for (const row of rows) {
+    if (seen.has(row.cacheFile)) continue
+    seen.add(row.cacheFile)
+    counts[row.kind] += row.cacheBytes
+  }
+  return counts
+}
+
+/**
+ * What to call an item on the settings page: its file name (the last part of
+ * a path, so no folder shows), else its caption, else its id within the source
+ * (also cut to its last part, since a local folder's ids are paths). Never a URL.
+ */
+export function mediaItemName(row: Pick<PhotoAssetRow, 'details' | 'providerAssetId'>): string {
+  const fileName = row.details?.file_name?.trim()
+  if (fileName) return basename(fileName)
+  const description = row.details?.description?.trim()
+  if (description) return description
+  return basename(row.providerAssetId)
+}
+
 export function getAsset(db: Db, id: string): PhotoAssetRow | undefined {
   return db.select().from(photoAssets).where(eq(photoAssets.id, id)).get()
 }
 
 /** The file a photo has in the cache for a shape of stage, if any. */
-export function getRendition(db: Db, id: string, rendition: PhotoRendition): PhotoRenditionRow | undefined {
+export function getRendition(db: Db, id: string, rendition: CacheRendition): PhotoRenditionRow | undefined {
   return db.select().from(photoRenditions).where(and(eq(photoRenditions.assetId, id), eq(photoRenditions.rendition, rendition))).get()
 }
 
@@ -118,7 +185,7 @@ export interface RenderedRecord {
  * shape its original turned out to have. A rendition stored again keeps when it
  * was last shown.
  */
-export function recordCached(db: Db, id: string, rendition: PhotoRendition, record: RenderedRecord, now: Date): void {
+export function recordCached(db: Db, id: string, rendition: CacheRendition, record: RenderedRecord, now: Date): void {
   const { cacheFile, cacheBytes, ...shape } = record
   db.transaction((tx) => {
     tx.update(photoAssets).set(shape).where(eq(photoAssets.id, id)).run()
@@ -130,12 +197,12 @@ export function recordCached(db: Db, id: string, rendition: PhotoRendition, reco
 }
 
 /** Notes that a photo's file in this rendition is gone from the cache. */
-export function clearCached(db: Db, id: string, rendition: PhotoRendition): void {
+export function clearCached(db: Db, id: string, rendition: CacheRendition): void {
   db.delete(photoRenditions).where(and(eq(photoRenditions.assetId, id), eq(photoRenditions.rendition, rendition))).run()
 }
 
 /** Notes that a display has shown the photo, as the photo and as this rendition of it. */
-export function markShown(db: Db, id: string, rendition: PhotoRendition, now: Date): void {
+export function markShown(db: Db, id: string, rendition: CacheRendition, now: Date): void {
   db.update(photoAssets).set({ lastShownAt: now }).where(eq(photoAssets.id, id)).run()
   db.update(photoRenditions).set({ lastShownAt: now }).where(and(eq(photoRenditions.assetId, id), eq(photoRenditions.rendition, rendition))).run()
 }

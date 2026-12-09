@@ -43,12 +43,12 @@ const daysInMonth = (year: number, month: number): number => new Date(Date.UTC(y
 const isoDate = (year: number, month: number, day: number): string => new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
 
 /** The placeholders a greeting can use (architecture §6.1). */
-export const GREETING_PLACEHOLDERS = ['who', 'years', 'nth'] as const
+export const GREETING_PLACEHOLDERS = ['who', 'years', 'nth', 'initial'] as const
 export type GreetingPlaceholder = (typeof GREETING_PLACEHOLDERS)[number]
 
 // Anything in braces is a placeholder. A lone brace is plain text, so "Hello :}" is fine.
 const PLACEHOLDER = /\{([^{}]*)\}/g
-const PLACEHOLDER_HINT = 'use {who}, {years} or {nth}'
+const PLACEHOLDER_HINT = 'use {who}, {initial}, {years} or {nth}'
 
 /** The known placeholders a greeting uses, each once, in the order they first appear. */
 export function greetingPlaceholders(greeting: string | null | undefined): GreetingPlaceholder[] {
@@ -78,24 +78,55 @@ export function ordinal(n: number): string {
 }
 
 /**
- * The greeting for the occurrence in `year`: `{who}` becomes the day's `who`,
- * `{years}` the years since `since_year` and `{nth}` the same as an ordinal.
- * One that can't be filled (no `who`, no `since_year`) is left as typed, which
- * is why saving refuses it (`unfillablePlaceholders`).
+ * A configured person, as a special day linked to them carries it (PR S.5). Read
+ * from the config when days are resolved, so a rename or a new colour follows at once.
  */
-export function fillGreeting(greeting: string, day: Pick<SpecialDay, 'who' | 'since_year'>, year: number): string {
+export interface SpecialDayPerson {
+  id: string
+  name: string
+  initial: string
+  colour: string
+}
+
+/**
+ * The person a day is linked to, or null if it is linked to nobody or to an id
+ * that is no longer in `people` (a day whose person left the config is drawn unlinked).
+ */
+export function linkedPerson(day: Pick<SpecialDay, 'person_id'>, people: readonly SpecialDayPerson[]): SpecialDayPerson | null {
+  return day.person_id === null ? null : people.find(person => person.id === day.person_id) ?? null
+}
+
+/**
+ * What a greeting is filled from: the day's `who` and `since_year`, and the
+ * person it is linked to, if any (only the name and initial are read).
+ */
+export type GreetingFacts = Pick<SpecialDay, 'who' | 'since_year'> & { person?: Pick<SpecialDayPerson, 'name' | 'initial'> | null }
+
+/**
+ * The greeting for the occurrence in `year`: `{who}` becomes the day's `who`, or
+ * the linked person's name when it has none, `{initial}` the person's initial,
+ * `{years}` the years since `since_year` and `{nth}` the same as an ordinal.
+ * One that can't be filled (no `who` or person, no `since_year`) is left as typed,
+ * which is why saving refuses it (`unfillablePlaceholders`).
+ */
+export function fillGreeting(greeting: string, facts: GreetingFacts, year: number): string {
   return greeting.replace(PLACEHOLDER, (typed, name: string) => {
-    if (name === 'who' && day.who !== null) return day.who
-    if (day.since_year === null) return typed
-    if (name === 'years') return String(year - day.since_year)
-    if (name === 'nth') return ordinal(year - day.since_year)
+    if (name === 'who') return facts.who ?? facts.person?.name ?? typed
+    if (name === 'initial') return facts.person?.initial ?? typed
+    if (facts.since_year === null) return typed
+    if (name === 'years') return String(year - facts.since_year)
+    if (name === 'nth') return ordinal(year - facts.since_year)
     return typed
   })
 }
 
-/** The placeholders in the look's greeting that `day` has nothing to fill: `{who}` needs `who`, and `{years}` and `{nth}` need `since_year`. */
-export function unfillablePlaceholders(day: Pick<SpecialDay, 'who' | 'since_year'>, look: Pick<SpecialDayLook, 'greeting'>): GreetingPlaceholder[] {
-  return greetingPlaceholders(look.greeting).filter(name => (name === 'who' ? day.who === null : day.since_year === null))
+/** The placeholders in the look's greeting that the facts have nothing to fill: `{who}` needs `who` or a person, `{initial}` needs a person, and `{years}` and `{nth}` need `since_year`. */
+export function unfillablePlaceholders(facts: GreetingFacts, look: Pick<SpecialDayLook, 'greeting'>): GreetingPlaceholder[] {
+  return greetingPlaceholders(look.greeting).filter((name) => {
+    if (name === 'who') return facts.who === null && !facts.person
+    if (name === 'initial') return !facts.person
+    return facts.since_year === null
+  })
 }
 
 // The pieces the day and scene input schemas share, so a rule is written once.
@@ -156,6 +187,8 @@ export const specialDayInputSchema = z.strictObject({
   scene_id: z.string('must be a string or null').nullable().default(null),
   /** Fills `{who}`. Blank is stored as null. */
   who: z.string().trim().max(MAX_SPECIAL_DAY_WHO, `must be at most ${MAX_SPECIAL_DAY_WHO} characters`).nullish().transform(value => value || null),
+  /** The configured person it is linked to (PR S.5), or null (or left out) for nobody. Blank is stored as null. Whether the person exists is checked where the config is (the server). */
+  person_id: z.string('must be a string or null').trim().nullish().transform(value => value || null),
   /** Fills `{years}` and `{nth}`, and hides the day in that year and before. Only for a yearly day. */
   since_year: z.number()
     .int('must be a whole number')
@@ -226,7 +259,7 @@ export const specialDaySceneSchema = z.object({
   backdrop_art: z.string().nullable(),
   /** The backdrop for a portrait stage (1440×2560), or null. */
   backdrop_art_portrait: z.string().nullable(),
-  /** May use `{who}`, `{years}` and `{nth}`. */
+  /** May use `{who}`, `{initial}`, `{years}` and `{nth}`. */
   greeting: z.string().nullable(),
   palette: z.enum(SPECIAL_DAY_PALETTES),
   /** When it was last edited, as an ISO 8601 instant. Editing a scene never changes its days' own (architecture §6.3). */
@@ -247,6 +280,8 @@ export const specialDaySchema = z.object({
   scene_id: z.string().nullable(),
   /** Fills `{who}` in the greeting. */
   who: z.string().nullable(),
+  /** The id of the configured person it is linked to, or null. Their colour tints the tile, and their name fills `{who}` when `who` is blank. */
+  person_id: z.string().nullable(),
   /** Fills `{years}` and `{nth}`. The day doesn't show in this year or before it. Yearly days only. */
   since_year: z.number().int().nullable(),
   // From here to `palette`, a null is "use the scene's" (see `effectiveLook`).
@@ -348,6 +383,8 @@ export interface TileDecoration {
   /** The tint comes from this palette's accent. */
   palette: SpecialDayPalette
   tile_art: string | null
+  /** The person it is linked to, whose colour tints the tile instead of the palette's accent, or null. */
+  person: SpecialDayPerson | null
 }
 
 /** The special day taking over the wall today (architecture §6.3). */
@@ -368,6 +405,8 @@ export interface Takeover {
   /** The layer always behind the view, under the full art (a sky), on a landscape and a portrait stage, each null for none. */
   backdrop_art: string | null
   backdrop_art_portrait: string | null
+  /** The person it is linked to, or null. */
+  person: SpecialDayPerson | null
 }
 
 /**
@@ -388,8 +427,8 @@ export interface SpecialDaysResolution {
    * one sets the tint and they are drawn side by side in this order.
    */
   tiles: { date: string, days: TileDecoration[] }[]
-  /** The special day on today's date that comes first by precedence, whether or not it takes over. Its name is what Home Assistant's "Special day" sensor reads. */
-  current: { id: string, name: string } | null
+  /** The special day on today's date that comes first by precedence, whether or not it takes over. Its name, and its person's, are what Home Assistant's "Special day" sensor reads. */
+  current: { id: string, name: string, person: SpecialDayPerson | null } | null
   /** The special day on today's date with `takeover` on that comes first by precedence, or null. Only one takes over. */
   takeover: Takeover | null
   /**
@@ -402,6 +441,7 @@ export interface SpecialDaysResolution {
 }
 
 const paletteSchema = z.enum(SPECIAL_DAY_PALETTES)
+const personSchema = z.object({ id: z.string(), name: z.string(), initial: z.string(), colour: z.string() })
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
 /** A `SpecialDaysResolution` as the display reads it off the socket, the preview route and its cache. Anything else is ignored. */
@@ -411,9 +451,10 @@ export const specialDaysResolutionSchema: z.ZodType<SpecialDaysResolution> = z.o
   to: isoDay,
   tiles: z.array(z.object({
     date: isoDay,
-    days: z.array(z.object({ id: z.string(), name: z.string(), palette: paletteSchema, tile_art: z.string().nullable() })),
+    days: z.array(z.object({ id: z.string(), name: z.string(), palette: paletteSchema, tile_art: z.string().nullable(), person: personSchema.nullable().default(null) })),
   })),
-  current: z.object({ id: z.string(), name: z.string() }).nullable(),
+  // An answer from before PR S.5 has no person.
+  current: z.object({ id: z.string(), name: z.string(), person: personSchema.nullable().default(null) }).nullable(),
   takeover: z.object({
     id: z.string(),
     name: z.string(),
@@ -428,6 +469,7 @@ export const specialDaysResolutionSchema: z.ZodType<SpecialDaysResolution> = z.o
     // An answer from before the backdrops has none.
     backdrop_art: z.string().nullable().default(null),
     backdrop_art_portrait: z.string().nullable().default(null),
+    person: personSchema.nullable().default(null),
   }).nullable(),
   // An answer from before PR S.3 has none.
   tomorrow_art: z.array(z.string()).default([]),
@@ -440,12 +482,15 @@ export interface ResolveOptions {
   to: string
   /** Today on the wall, `YYYY-MM-DD`. A tile's art shows once its lead window has started by this date. */
   today: string
+  /** The configured people, for the days linked to one (PR S.5). A day linked to an id not in it is resolved as unlinked. Default none. */
+  people?: readonly SpecialDayPerson[]
 }
 
-/** A day with the look it really has, which is all the date rules need. */
+/** A day with the look it really has, and the person it is linked to, which is all the date rules need. */
 interface ResolvedDay {
   day: SpecialDay
   look: SpecialDayLook
+  person: SpecialDayPerson | null
 }
 
 /**
@@ -493,7 +538,12 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
   const todayYear = Number(today.slice(0, 4))
 
   const sceneById = new Map(scenes.map(scene => [scene.id, scene]))
-  const resolved: ResolvedDay[] = days.map(day => ({ day, look: effectiveLook(day, day.scene_id === null ? null : sceneById.get(day.scene_id)) }))
+  const people = options.people ?? []
+  const resolved: ResolvedDay[] = days.map(day => ({
+    day,
+    look: effectiveLook(day, day.scene_id === null ? null : sceneById.get(day.scene_id)),
+    person: linkedPerson(day, people),
+  }))
 
   const byDate = new Map<string, ResolvedDay[]>()
   for (const entry of resolved) {
@@ -521,13 +571,13 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
     from,
     to,
     tiles,
-    current: onToday[0] ? { id: onToday[0].day.id, name: onToday[0].day.name } : null,
+    current: onToday[0] ? { id: onToday[0].day.id, name: onToday[0].day.name, person: onToday[0].person } : null,
     takeover: taking
       ? {
           id: taking.day.id,
           name: taking.day.name,
           date: today,
-          greeting: taking.look.greeting === null ? null : fillGreeting(taking.look.greeting, taking.day, todayYear),
+          greeting: taking.look.greeting === null ? null : fillGreeting(taking.look.greeting, { ...taking.day, person: taking.person }, todayYear),
           palette: taking.look.palette,
           full_art: taking.look.full_art,
           extra_art: taking.day.extra_art,
@@ -535,6 +585,7 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
           extra_art_portrait: taking.day.extra_art_portrait,
           backdrop_art: taking.look.backdrop_art,
           backdrop_art_portrait: taking.look.backdrop_art_portrait,
+          person: taking.person,
         }
       : null,
     tomorrow_art: [],
@@ -571,8 +622,8 @@ function byPrecedence(a: ResolvedDay, b: ResolvedDay): number {
   return a.day.id < b.day.id ? -1 : a.day.id > b.day.id ? 1 : 0
 }
 
-function decoration({ day, look }: ResolvedDay): TileDecoration {
-  return { id: day.id, name: day.name, palette: look.palette, tile_art: look.tile_art }
+function decoration({ day, look, person }: ResolvedDay): TileDecoration {
+  return { id: day.id, name: day.name, palette: look.palette, tile_art: look.tile_art, person }
 }
 
 /**
@@ -620,10 +671,10 @@ function previewDate(day: SpecialDay, today: string): string {
  * `today` with no `who` or `since_year`, so a greeting's placeholders stay as typed.
  *
  * The answer covers the month grid of that date, with every day resolved as
- * usual, so the other tiles on it are there. `current` and `takeover` are the
+ * usual, so the other tiles on it are there. `people` is as for `resolveSpecialDays`. `current` and `takeover` are the
  * target's own: another day on the same date can't take the preview.
  */
-export function resolvePreview(days: readonly SpecialDay[], scenes: readonly SpecialDayScene[], target: PreviewTarget, today: string): SpecialDaysResolution | null {
+export function resolvePreview(days: readonly SpecialDay[], scenes: readonly SpecialDayScene[], target: PreviewTarget, today: string, people: readonly SpecialDayPerson[] = []): SpecialDaysResolution | null {
   let shown: SpecialDay | undefined
   let all = days
   if ('special_day' in target) {
@@ -642,6 +693,7 @@ export function resolvePreview(days: readonly SpecialDay[], scenes: readonly Spe
         repeat: 'once',
         scene_id: scene.id,
         who: null,
+        person_id: null,
         since_year: null,
         lead: null,
         lead_days: null,
@@ -666,10 +718,10 @@ export function resolvePreview(days: readonly SpecialDay[], scenes: readonly Spe
   const first = `${date.slice(0, 7)}-01`
   // Day 0 of the month after is the last day of this one.
   const last = isoDate(Number(date.slice(0, 4)), Number(date.slice(5, 7)) + 1, 0)
-  const options = { from: addDays(first, -14), to: addDays(last, 14), today: date }
+  const options = { from: addDays(first, -14), to: addDays(last, 14), today: date, people }
   return {
     ...resolveOn(all, scenes, options),
-    current: { id: shown.id, name: shown.name },
+    current: { id: shown.id, name: shown.name, person: linkedPerson(shown, people) },
     takeover: resolveOn([shown], scenes, options).takeover,
     tomorrow_art: [],
   }

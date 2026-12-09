@@ -13,5 +13,6 @@ export default defineEventHandler((): DisplayStatus[] => {
     getState: id => control.getState(id),
     counts: id => hub.counts(id),
     mqtt: getMqttBridge()?.status(),
+    monitor: useMonitor()?.status(),
   })
 })

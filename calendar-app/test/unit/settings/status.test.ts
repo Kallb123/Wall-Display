@@ -108,14 +108,38 @@ describe('displayStatuses', () => {
 
   it('combines each display\'s config, state, sockets and MQTT link, in config order', () => {
     const mqtt: MqttBridgeStatus[] = [
-      { displayId: 'kitchen', state: 'connecting', lastError: 'connect ECONNREFUSED 10.0.0.2:1883' },
-      { displayId: 'hallway', state: 'connected', lastError: null },
+      { displayId: 'kitchen', state: 'connecting', lastError: 'connect ECONNREFUSED 10.0.0.2:1883', screenBackend: null },
+      { displayId: 'hallway', state: 'connected', lastError: null, screenBackend: 'cec' },
     ]
 
     expect(displayStatuses({ displays, getState, counts, mqtt })).toEqual([
-      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null },
-      { id: 'kitchen', name: 'Kitchen', theme: 'dark', style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' }, state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883' },
+      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null, monitor: null, pi_screen_backend: 'cec' },
+      { id: 'kitchen', name: 'Kitchen', theme: 'dark', style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' }, state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883', monitor: null, pi_screen_backend: null },
     ])
+  })
+
+  it('gives a display with a monitor block its monitor, with the service\'s last error, and one without it null', () => {
+    const result = displayStatuses({
+      displays: [
+        { ...displays[0]!, monitor: { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: true, track_input: false } },
+        displays[1]!,
+      ],
+      getState,
+      counts,
+      mqtt: undefined,
+      monitor: [{ display_id: 'hallway', entity_id: 'media_player.hall_tv', power: null, input: null, app: null, last_success_at: null, last_error: 'Home Assistant refused the access token' }],
+    })
+
+    expect(result.map(display => display.monitor)).toEqual([
+      { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: true, track_input: false, last_error: 'Home Assistant refused the access token' },
+      null,
+    ])
+  })
+
+  it('has no last error for a monitor the service has not started', () => {
+    const [result] = displayStatuses({ displays: [{ ...displays[0]!, monitor: { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: false, track_input: true } }], getState, counts, mqtt: undefined })
+
+    expect(result!.monitor).toMatchObject({ power: false, last_error: null })
   })
 
   it('says off, with no error, when there is no MQTT bridge', () => {
@@ -125,7 +149,7 @@ describe('displayStatuses', () => {
   })
 
   it('says off for a display the bridge has no connection for', () => {
-    const result = displayStatuses({ displays, getState, counts, mqtt: [{ displayId: 'hallway', state: 'disconnected', lastError: 'Connection refused: Not authorized' }] })
+    const result = displayStatuses({ displays, getState, counts, mqtt: [{ displayId: 'hallway', state: 'disconnected', lastError: 'Connection refused: Not authorized', screenBackend: null }] })
 
     expect(result.map(display => display.mqtt)).toEqual(['disconnected', 'off'])
   })
@@ -133,7 +157,7 @@ describe('displayStatuses', () => {
 
 describe('connectionsStatus', () => {
   const CHECKED = new Date('2026-10-28T11:59:30Z')
-  const links = (...states: MqttBridgeStatus['state'][]): MqttBridgeStatus[] => states.map((state, i) => ({ displayId: `display-${i}`, state, lastError: null }))
+  const links = (...states: MqttBridgeStatus['state'][]): MqttBridgeStatus[] => states.map((state, i) => ({ displayId: `display-${i}`, state, lastError: null, screenBackend: null }))
 
   it('reports both as off when neither is set up', () => {
     expect(connectionsStatus({ mqtt: undefined, bridge: undefined, displayCount: 2, homeassistant: undefined })).toEqual({
@@ -201,11 +225,18 @@ describe('photosStatus', () => {
   }
   const running = {
     providers: [
-      { id: 'immich', source: 'immich' as const, name: 'Immich', photos: 120, cached: 40, last_success_at: '2026-10-28T11:55:00.000Z', last_error: null },
-      { id: 'local', source: 'local' as const, name: 'Local folder', photos: 0, cached: 0, last_success_at: null, last_error: 'The folder does not exist' },
+      { id: 'immich', source: 'immich' as const, name: 'Immich', photos: 120, kinds: { photo: 100, animation: 5, video: 15 }, cached: 40, last_success_at: '2026-10-28T11:55:00.000Z', last_error: null },
+      { id: 'local', source: 'local' as const, name: 'Local folder', photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 0, last_success_at: null, last_error: 'The folder does not exist' },
     ],
     cache_bytes: 300 * 1024 * 1024,
+    cache_by_kind: { photo: 200 * 1024 * 1024, animation: 10 * 1024 * 1024, video: 90 * 1024 * 1024 },
+    transcoding: { available: true, waiting: 3, current: { id: 'immich:v1', kind: 'video' as const, name: 'beach.mp4', feed: 'immich', feed_name: 'Immich' } },
+    unplayable: [{ id: 'local:x.mp4', kind: 'video' as const, name: 'x.mp4', feed: 'local', feed_name: 'Local folder', reason: 'could not be read as a video' }],
+    unplayable_count: 4,
   }
+
+  // What the service says besides its providers, for a test that has none to report.
+  const nothingMore = { cache_bytes: 0, cache_by_kind: { photo: 0, animation: 0, video: 0 }, transcoding: { available: false, waiting: 0, current: null }, unplayable: [], unplayable_count: 0 }
 
   it('says there is nothing to show when the config has no photos block', () => {
     expect(photosStatus({ config: undefined, status: undefined })).toEqual({ configured: false })
@@ -226,10 +257,14 @@ describe('photosStatus', () => {
       match_orientation: true,
       cache_bytes: 300 * 1024 * 1024,
       cache_max_bytes: 512 * 1024 * 1024,
+      cache_by_kind: { photo: 200 * 1024 * 1024, animation: 10 * 1024 * 1024, video: 90 * 1024 * 1024 },
+      transcoding: { available: true, waiting: 3, current: { id: 'immich:v1', kind: 'video', name: 'beach.mp4', feed: 'immich', feed_name: 'Immich' } },
+      unplayable: [{ id: 'local:x.mp4', kind: 'video', name: 'x.mp4', feed: 'local', feed_name: 'Local folder', reason: 'could not be read as a video' }],
+      unplayable_count: 4,
       google_ignored: false,
       providers: [
-        { id: 'immich', source: 'immich', name: 'Immich', mode: 'albums', where: 'immich.local:2283', photos: 120, cached: 40, last_success_at: '2026-10-28T11:55:00.000Z', last_error: null },
-        { id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 0, cached: 0, last_success_at: null, last_error: 'The folder does not exist' },
+        { id: 'immich', source: 'immich', name: 'Immich', mode: 'albums', where: 'immich.local:2283', photos: 120, kinds: { photo: 100, animation: 5, video: 15 }, cached: 40, last_success_at: '2026-10-28T11:55:00.000Z', last_error: null },
+        { id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 0, last_success_at: null, last_error: 'The folder does not exist' },
       ],
       feeds: [
         { id: 'immich', name: 'Immich', source: 'immich' },
@@ -241,7 +276,7 @@ describe('photosStatus', () => {
   it('appends the pools to the feeds, and shows no provider that was made for a pool\'s source', () => {
     const status = photosStatus({
       config,
-      status: { providers: [...running.providers, { id: '~0123456789abcdef', source: 'unsplash' as const, name: 'Unsplash "lakes"', photos: 30, cached: 0, last_success_at: null, last_error: null }], cache_bytes: 0 },
+      status: { providers: [...running.providers, { id: '~0123456789abcdef', source: 'unsplash' as const, name: 'Unsplash "lakes"', photos: 30, kinds: { photo: 30, animation: 0, video: 0 }, cached: 0, last_success_at: null, last_error: null }], ...nothingMore },
       pools: [{ id: 'holiday', name: 'Holiday' }, { id: 'pets', name: 'Pets' }],
     })
 
@@ -267,7 +302,7 @@ describe('photosStatus', () => {
     ]
     const status = photosStatus({
       config: { ...config, unsplash, feeds },
-      status: { providers: [{ id: 'mountains', source: 'unsplash' as const, name: 'Mountains', photos: 60, cached: 3, last_success_at: '2026-10-28T11:00:00.000Z', last_error: null }], cache_bytes: 0 },
+      status: { providers: [{ id: 'mountains', source: 'unsplash' as const, name: 'Mountains', photos: 60, kinds: { photo: 60, animation: 0, video: 0 }, cached: 3, last_success_at: '2026-10-28T11:00:00.000Z', last_error: null }], ...nothingMore },
     })
 
     expect(JSON.stringify(status)).not.toContain('unsplash-SECRET-key')
@@ -319,8 +354,21 @@ describe('photosStatus', () => {
 
     expect(status).toMatchObject({
       cache_bytes: 0,
-      providers: [{ id: 'immich', photos: 0, cached: 0, last_success_at: null, last_error: null }],
+      cache_by_kind: { photo: 0, animation: 0, video: 0 },
+      transcoding: { available: false, waiting: 0, current: null },
+      unplayable: [],
+      unplayable_count: 0,
+      providers: [{ id: 'immich', photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 0, last_success_at: null, last_error: null }],
     })
+  })
+
+  it('copies the items out by name: nothing else the service holds reaches the page', () => {
+    const leaky = { id: 'local:x.mp4', kind: 'video' as const, name: 'x.mp4', feed: 'local', feed_name: 'Local folder', reason: 'took too long', path: '/secret/x.mp4', url: 'http://h/?key=K' }
+    const status = photosStatus({ config, status: { ...running, unplayable: [leaky], transcoding: { available: true, waiting: 0, current: { ...leaky } } } })
+
+    expect(JSON.stringify(status)).not.toContain('/secret')
+    expect(JSON.stringify(status)).not.toContain('key=K')
+    expect(status).toMatchObject({ unplayable: [{ reason: 'took too long' }], transcoding: { current: { id: 'local:x.mp4' } } })
   })
 
   it('notes a google block, which is accepted and ignored, without listing it as a source', () => {

@@ -15,9 +15,146 @@ What it does so far:
 
 The agent only talks to the broker. It holds no state of its own, and the app works the same without it. With the default `black` screen back end it does nothing to the panel at all.
 
-## Install on the Pi
+## Run with Docker
 
-You need the kiosk Pi from [`kiosk/README.md`](../kiosk/README.md) (or any Raspberry Pi OS Bookworm or later), and the Wall Display broker reachable from it. Get this folder onto the Pi, the same way as for the kiosk, then:
+Docker is the way to run the agent. It is published as a container image, and the [`pi/`](../pi) folder is a Docker Compose project that runs it with the right device access, so there is no installer, no user to make and no venv to keep up to date. [Install without Docker (systemd)](#install-without-docker-systemd) is the second way, and stays supported.
+
+You need the kiosk Pi from [`kiosk/README.md`](../kiosk/README.md) (the kiosk stays a native install, not a container), and the Wall Display broker reachable from it. If you have no home server, the Pi can run the broker and the app itself: see [A Pi that is its own server](#a-pi-that-is-its-own-server). Install Docker with its own script, and add yourself to its group (log out and in again afterwards):
+
+```sh
+curl -fsSL https://get.docker.com | sh
+sudo usermod -aG docker $USER
+```
+
+Then, on the Pi:
+
+```sh
+git clone --depth 1 https://github.com/kallb123/wall-display.git
+cd wall-display/pi
+cp .env.example .env
+chmod 600 .env        # it holds the MQTT password
+nano .env             # the display id, the broker, which sensors, the screen back end
+docker compose up -d
+```
+
+Use the broker's IP address in `.env`. A name that ends in `.local` doesn't resolve inside a container. Docker starts the agent again after a reboot (`restart: unless-stopped`). If something doesn't work, start with [Troubleshooting](#troubleshooting).
+
+- **Logs:** `docker compose logs -f agent`. They are kept in three files of 10 MB at most, so they can't fill or wear out the SD card.
+- **Health:** `docker compose ps` shows `healthy` or `unhealthy`. A config that is wrong keeps the agent up and unhealthy, and says what is wrong once in the log. It reads the config again every 30 seconds, so fixing the file is enough.
+- **Update:** `git pull && docker compose pull && docker compose up -d`. `latest` follows the main branch. Set `WALLCAL_TAG` in `.env` to a release such as `1.2.3` to hold still.
+- **More settings:** the `.env` covers the display id, the broker and its login, the sensors and the screen back end. For anything else (pins, presence inputs, the LD2420's zones, the light sensor's chip) put an `agent.yaml` in `pi/config/`, in the format of [`config.example.yaml`](config.example.yaml). A variable in `.env` wins over the file. [`pi/config/README.md`](../pi/config/README.md) says how to give the container's user, uid 10001, access to it. Restart the agent after a change: `docker compose restart agent`.
+- **Screen power with `output`:** the agent has to reach the kiosk's Wayland socket. The Compose file shows the host's `/run/user` to the container, read-only, and the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives uid 10001 access to the socket with `setfacl`, as it does the `wallcal-agent` user. `WALLCAL_KIOSK_AGENT_UID` in the kiosk's environment changes the uid, and empty turns it off. Restart the kiosk once after updating it, so the launcher runs again. See [Screen power](#screen-power).
+- **Calibrate the LD2420:** the command needs the serial port, so stop the agent first.
+
+  ```sh
+  docker compose stop agent
+  docker compose run --rm agent wallcal-agent calibrate ld2420
+  docker compose start agent
+  ```
+
+- **Record and replay:** set `WALLCAL_RECORD_PRESENCE=/recordings/evening.jsonl` in `.env` and run `docker compose up -d`. The file is in `pi/recordings/`, which has to be writable by uid 10001. Replay it with `docker compose run --rm agent wallcal-agent replay /recordings/evening.jsonl --config /config/other.yaml`. See [Record and replay](#record-and-replay) and [`pi/recordings/README.md`](../pi/recordings/README.md).
+
+**Device access.** The container sees the host's `/dev`, read-only, and Docker's device rules allow it to open only the kinds of node the agent uses: I²C, the Pi's UART (`ttyAMA*`, and `ttyS0` and `ttyS1`), USB serial, the GPIO chip and CEC. The entrypoint gives the agent the groups of the nodes its config uses, and it runs as uid 10001 with no capabilities. The GPIO chip and CEC numbers are given out by the kernel when it starts, so they can differ from one Pi and release to another. The Compose file assumes 254 for `/dev/gpiochip*` and 239 for `/dev/cec*`, which have not been measured on real hardware yet (see [`docs/hardware-findings.md`](../docs/hardware-findings.md)). If `ls -l /dev/gpiochip* /dev/cec*` shows other numbers (the major is the first of the two before the date), set `WALLCAL_GPIO_MAJOR` or `WALLCAL_CEC_MAJOR` in `.env`. `wallcal-agent doctor` tells you if that is needed, and what to put.
+
+### The camera in Docker
+
+The camera is a second image, `pi-agent-vision`, that Compose only starts when you ask for it. It is several times the size of the agent's, because it carries OpenCV and ONNX Runtime, so a Pi without a webcam never pulls it. In `pi/.env` set `COMPOSE_PROFILES=camera`, add a `camera` input to `pi/config/agent.yaml` as in [Camera](#camera), and run `docker compose up -d`.
+
+- **The model:** put `person.onnx` in `pi/models/` (see [Getting a model](#getting-a-model)), and set no `person.model`, or one under `/models/`. Both containers see that folder, read-only, as `/models`. Without a model the camera does movement alone. See [`pi/models/README.md`](../pi/models/README.md).
+- **The sandbox:** the vision container has no network at all, a read-only root filesystem, no capabilities, uid 10002, and device rules that let it open webcams and nothing else. It talks to the agent only through a Unix socket in a volume they share. This is the container version of the `wallcal-vision` systemd unit, line for line (see the comments in `pi/docker-compose.yml`). It is limited to 0.6 of a core and 450 MB.
+- **Check it:** `docker compose run --rm vision wallcal-vision doctor` looks for the camera, the model, the agent's socket and the network, and says what to change. `wallcal-agent doctor` says whether the agent can see the socket group and the model file.
+- **If the camera can't be opened:** the container is given the host's video group, which is 44 on Raspberry Pi OS. If `wallcal-vision doctor` says another group owns the camera, set `WALLCAL_VIDEO_GID` in `.env` (`getent group video` shows it) and run `docker compose up -d`.
+
+### A Pi that is its own server
+
+A household without a home server can run the whole wall on one Pi: the kiosk, the calendar app, Mosquitto and the agent. Add the `server` profile in `pi/.env`:
+
+```sh
+COMPOSE_PROFILES=server        # or camera,server
+WALLCAL_MQTT_HOST=             # leave it empty, so the agent uses the Mosquitto container
+```
+
+With it, the same `docker compose up -d` also runs two more services next to the agent:
+
+- `calendar-app`: the app, from the same image as on a home server, on port 8080.
+- `mosquitto`: the broker (`eclipse-mosquitto:2`), on port 1883.
+
+They use the repo root's `config/`, `data/` and `mosquitto/` folders, the same as the home server's `docker-compose.yml`, so the set-up in the root README's [Running with Docker](../README.md#running-with-docker) applies as it is. From the repo root (`wall-display/`):
+
+```sh
+mkdir config data
+cp config.example.yaml config/config.yaml        # then edit it
+cp secrets.example.yaml config/secrets.yaml      # then edit it
+sudo chown 1000:1000 data                        # the app runs as uid 1000, not root
+```
+
+Then `docker compose up -d` in `pi/` as before. The example config's `mqtt.url: mqtt://mosquitto:1883` works as it is. The broker allows anonymous connections (see `mosquitto/config/mosquitto.conf`), so keep it on your home network.
+
+- **The agent's broker.** When `server` is in `COMPOSE_PROFILES` and neither `WALLCAL_MQTT_HOST` nor the config file sets `mqtt.host`, the agent connects to `mosquitto`, and the start-up log says the broker came from the server profile. A host set in either place wins. This works only with the profile in `.env`, as above. `docker compose --profile server up -d` on the command line starts the services, but the agent doesn't see the profile, so it would have no broker.
+- **The kiosk's URL** on this Pi is `http://localhost:8080/display?id=hallway`: give it to `kiosk/setup.sh` as `--url`. See [`kiosk/README.md`](../kiosk/README.md).
+- **Phones and Home Assistant** reach the Pi at its address: the remote is `http://<pi>:8080/remote`, and Home Assistant's MQTT integration points at `<pi>:1883`.
+- **Updates** are the same, `git pull && docker compose pull && docker compose up -d`, and cover the app too. Back up `data/` and `config/` as on a home server.
+
+This is a lot for one Pi, because Chromium is already the heaviest thing on it. Use a Raspberry Pi 5 with 4 GB or more, and keep the app's data on a USB SSD and not the SD card, with `WALLCAL_DATA_DIR` in `.env` (it is commented out in `.env.example`; the folder has to be owned by uid 1000, like `data/`):
+
+```sh
+WALLCAL_DATA_DIR=/mnt/ssd/wallcal-data
+```
+
+The render numbers from the kiosk probes in [`docs/hardware-findings.md`](../docs/hardware-findings.md) (H.1) say how much Chromium has left for the rest.
+
+### Doctor
+
+`wallcal-agent doctor` checks that the Pi is ready for the config, and says what to change when it isn't. It looks at:
+
+- the config (and which settings came from the environment);
+- whether the broker's host and port accept a connection (TCP only: it doesn't log in);
+- each device node the config uses: whether it is there, whether the agent can open it, and if not, why. That is I²C switched off in `raspi-config`, the serial port switched off or the serial console still on, a device rule missing (it prints the line to add to `.env`, such as `WALLCAL_GPIO_MAJOR=...`), or the node's group not given to the agent;
+- the tools the screen back end needs: `cec-client` for `cec`, `wlopm` or `wlr-randr` for `output`;
+- with `cec`, whether the app has said that Home Assistant switches the monitor's power too (see [Home Assistant and the monitor's power](#home-assistant-and-the-monitors-power)). That is the one check that speaks to the broker: it logs in as the config says, under its own client id, subscribes to `pi/screen/route` for up to three seconds and publishes nothing. It prints a `warning:` line with what to turn off, and still exits 0;
+- for `output`, whether the kiosk's Wayland socket is shared with the agent;
+- for a `camera` input, that the agent is in the vision socket's group and, with person detection on, that the model file is there. The camera itself is the vision service's to check: see [The camera in Docker](#the-camera-in-docker).
+
+It only reads: it changes nothing and publishes nothing to the broker. It exits 0 when it found no problems, 1 when it found some, and 2 for a config that is wrong. In Docker, run it in a new container (so it sees what the agent sees), and under systemd as the service user:
+
+```sh
+docker compose run --rm agent wallcal-agent doctor
+sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent doctor
+```
+
+### Moving from the systemd install
+
+`sudo ./pi-agent/install.sh --uninstall` stops, disables and removes `wallcal-agent.service` and `wallcal-vision.service` and the venv in `/opt/wallcal-agent`. It keeps `/etc/wallcal-agent`, `/var/lib/wallcal-agent` and the users, and prints the steps below. Then, in `wall-display/pi`:
+
+1. Make the `.env` as above. You can leave the broker lines empty, and the config file's values are used.
+2. Copy the config, readable by uid 10001: `sudo install -o root -g 10001 -m 0640 /etc/wallcal-agent/config.yaml config/agent.yaml`.
+3. For the camera, copy the person-detection model across if you have one (`cp /var/lib/wallcal-agent/models/person.onnx models/`), and set `COMPOSE_PROFILES=camera` in `.env`. If `person.model` in the config names a path, change it to one under `/models/`, or remove it.
+4. `docker compose up -d`.
+5. To keep the camera switch, copy the saved state in and restart: `docker compose cp /var/lib/wallcal-agent/state.json agent:/var/lib/wallcal-agent/`, then `docker compose restart agent`.
+
+## Troubleshooting
+
+Start with `doctor`. It checks the config, the broker, each device the config uses and the screen back end's tools, and says what to change:
+
+```sh
+docker compose run --rm agent wallcal-agent doctor      # under systemd: see Doctor above
+docker compose run --rm vision wallcal-vision doctor    # the camera, with the camera profile
+```
+
+Then:
+
+1. **`docker compose ps`** shows `healthy` or `unhealthy` for each service. An agent with a config that is wrong stays up and unhealthy, and reads the file again every 30 seconds. `docker compose exec agent wallcal-agent health` prints why in one line.
+2. **`docker compose logs agent`** (add `-f` to follow, `--tail 100` for the end). A config error is logged once, naming the key. The agent logs the first failed connection to the broker and then retries quietly, so look at the start of the log.
+3. **Nothing in Home Assistant.** Check that `WALLCAL_MQTT_HOST` is an IP address and not a name ending in `.local` (a container can't resolve those), and that `doctor` says the broker accepts a connection.
+4. **A sensor does nothing.** `doctor` says whether the device is there and why the agent can't open it: I²C or the serial port off in `raspi-config`, the serial console still on, or a device number that differs on your Pi (it prints the `WALLCAL_GPIO_MAJOR` or `WALLCAL_CEC_MAJOR` line to add to `.env`).
+5. **The screen doesn't switch with `output`.** `doctor` says whether the kiosk's Wayland socket is shared with the agent. Restart the kiosk once after updating it (see [`kiosk/README.md`](../kiosk/README.md)).
+6. **Changed `.env`?** Run `docker compose up -d` again, which re-creates what changed. A change to `pi/config/agent.yaml` needs `docker compose restart agent`.
+
+Under systemd the same checks are `sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent doctor`, `systemctl status wallcal-agent` and `journalctl -u wallcal-agent -f`.
+
+## Install without Docker (systemd)
+
+This is the second way to run the agent, and it stays supported. It installs the agent as a systemd service with its own user and venv. You need the kiosk Pi from [`kiosk/README.md`](../kiosk/README.md) (or any Raspberry Pi OS Bookworm or later), and the Wall Display broker reachable from it. Get this folder onto the Pi, the same way as for the kiosk, then:
 
 ```sh
 sudo ./wall-display/pi-agent/install.sh
@@ -35,13 +172,15 @@ sudo systemctl restart wallcal-agent
 
 For a camera as a presence input, run it with `--vision`: `sudo ./wall-display/pi-agent/install.sh --vision`. It then also adds the `[vision]` extra (numpy, OpenCV and onnxruntime, which are large) to the venv, creates a `wallcal-vision` system user (in `video`), adds `wallcal-agent` to the `wallcal-vision` group, makes the folder `/var/lib/wallcal-agent/models` for a person-detection model (none is included: see [Getting a model](#getting-a-model)), and installs, enables and restarts `wallcal-vision.service`. Without `--vision` none of that is touched. See [Camera](#camera).
 
+To move to Docker, or to remove the install, run `sudo ./wall-display/pi-agent/install.sh --uninstall`. It keeps your config and state, and [Moving from the systemd install](#moving-from-the-systemd-install) has the rest.
+
 The first run does not start the service, because the example config doesn't point at your broker. Edit the config, then restart it. Running `install.sh` again is safe: it upgrades the agent, keeps your config and restarts the service. To pick up a new version, pull the repo and run it again.
 
 The service has `Restart=always`, so systemd brings it back (after 5 seconds) if it exits. Even when the broker is down it keeps running and reconnects in the background.
 
 ## Config
 
-The file is `/etc/wallcal-agent/config.yaml`. [`config.example.yaml`](config.example.yaml) is the starting point. A key that isn't listed here is an error, so a typo doesn't go unnoticed.
+Under Docker the file is `pi/config/agent.yaml`, mounted at `/config/agent.yaml` (see [Run with Docker](#run-with-docker)), and under systemd it is `/etc/wallcal-agent/config.yaml`. Both have the same format. [`config.example.yaml`](config.example.yaml) is the starting point. A key that isn't listed here is an error, so a typo doesn't go unnoticed.
 
 | Key | Default | |
 |---|---|---|
@@ -103,6 +242,7 @@ The file is `/etc/wallcal-agent/config.yaml`. [`config.example.yaml`](config.exa
 | `fallback.off_after_minutes` | `10` | With nobody there this long while the agent is in charge, it turns the screen off. 1 to 1440. |
 | `screen.backend` | `black` | How the panel is turned on and off: `black`, `cec` or `output`. See [Screen power](#screen-power). |
 | `screen.cec.device` | `0` | The `cec` back end: the CEC logical address to switch, 0 to 15. 0 is the TV. |
+| `screen.cec.take_input` | `true` | The `cec` back end: after turning the monitor on, also make the Pi the active source with CEC Active Source, so a monitor that had switched to one of its own apps or a cast comes back to the wall. `false` to only switch the power. |
 | `screen.output.tool` | `wlopm` | The `output` back end: `wlopm` or `wlr-randr`. |
 | `screen.output.name` | `HDMI-A-1` | The `output` back end: the output's name, one word such as `HDMI-A-1` or `DP-1`. |
 | `screen.output.wayland_display` | `/run/user/1000/wayland-0` | The `output` back end: the kiosk's Wayland socket, as an absolute path. |
@@ -111,7 +251,38 @@ The file is `/etc/wallcal-agent/config.yaml`. [`config.example.yaml`](config.exa
 
 The settings for a back end you haven't chosen are still checked, and so are the `button`, `presence`, `light` and `fallback` settings while their sensors or the fallback are off, so a mistake in them shows up now and not on the day you switch.
 
-A config that is wrong makes the agent print what is wrong, naming the key (such as `mqtt.port: must be 1 to 65535`), and exit with status 2. systemd then restarts it every 5 seconds until the file is fixed. The password is never logged.
+A config that is wrong makes the agent print what is wrong, naming the key (such as `mqtt.port: must be 1 to 65535`), and exit with status 2. systemd then restarts it every 5 seconds until the file is fixed. In the Docker image the agent instead stays up and unhealthy, logs the problem once and reads the file again every 30 seconds (`WALLCAL_CONFIG_WAIT`, below). The password is never logged.
+
+### Environment variables
+
+Some settings can come from the environment instead of the file, so a container can start with an id, a broker and its login and no file at all. They win over the file. A variable that is unset or empty is ignored, so `WALLCAL_MQTT_USERNAME=` in a `.env` file means "use the file's value".
+
+| Variable | Sets | Notes |
+| --- | --- | --- |
+| `WALLCAL_DISPLAY_ID` | `display_id` | |
+| `WALLCAL_MQTT_HOST` | `mqtt.host` | |
+| `WALLCAL_MQTT_PORT` | `mqtt.port` | A whole number, 1 to 65535. |
+| `WALLCAL_MQTT_USERNAME` | `mqtt.username` | |
+| `WALLCAL_MQTT_PASSWORD` | `mqtt.password` | Always text, so `1234` needs no quotes. Needs a username. |
+| `WALLCAL_MQTT_TLS` | `mqtt.tls` | `true` or `false` (also `1`/`0`, `yes`/`no`, `on`/`off`). |
+| `WALLCAL_SENSORS` | `sensors` | Any of `button`, `presence` and `light`, separated by commas, or `none`. It replaces the file's whole `sensors` section. |
+| `WALLCAL_SCREEN_BACKEND` | `screen.backend` | `black`, `cec` or `output`. |
+
+The settings go through the same checks as the file, and an error names the variable (`mqtt.port: must be 1 to 65535 (set by WALLCAL_MQTT_PORT)`). When there is no file, the variables alone are enough. At start-up the agent logs which keys came from the environment, `Settings from the environment: display_id, mqtt.host`, and never their values. These variables change how the agent runs:
+
+| Variable | What it does |
+| --- | --- |
+| `WALLCAL_CONFIG` | The config file, instead of `/etc/wallcal-agent/config.yaml`. `--config` wins. |
+| `WALLCAL_CONFIG_WAIT` | `1`, `true` or `yes`: a config that is wrong is reported once, and read again every 30 seconds until it is good, instead of the agent exiting with status 2. For a container, where an exit would only mean a restart loop. A stop signal ends the wait. |
+| `WALLCAL_RECORD_PRESENCE` | The file for `--record-presence`. The option wins. |
+| `WALLCAL_HEARTBEAT_FILE` | Where the heartbeat is written, instead of `/run/wallcal-agent/heartbeat`. |
+| `WALLCAL_COMPOSE_PROFILES` | The Compose profiles, as a comma-separated list. Compose sets it from `COMPOSE_PROFILES` in `.env`. With `server` in it, and no `mqtt.host` from `WALLCAL_MQTT_HOST` or the file, the agent uses the broker `mosquitto`. See [A Pi that is its own server](#a-pi-that-is-its-own-server). |
+
+### Health
+
+The agent writes a small heartbeat file every 10 seconds. `wallcal-agent health` reads it, prints one line and exits 0 if the agent is well or 1 if not: a heartbeat more than 30 seconds old, no heartbeat at all, or a config that is waiting to be fixed (the line says what is wrong with it). It is made for a Docker healthcheck, but works anywhere (`--heartbeat PATH` and `--max-age SECONDS` change what it looks at). A broker that can't be reached does not make the agent unhealthy, since it keeps retrying and the fallback keeps the screen going; the line says `MQTT not connected`.
+
+`wallcal-agent devices` prints the device nodes the config makes the agent open (`/dev/gpiochip*`, the serial ports, `/dev/i2c-<bus>`, `/dev/cec*`), one per line, and exits 2 if the config is wrong. A container's entrypoint uses it to give the agent only the groups it needs (see [Run with Docker](#run-with-docker)).
 
 ## Screen power
 
@@ -125,7 +296,7 @@ The app publishes the screen it wants (`on` or `off`) to `pi/screen/set`, retain
 
 Notes for each:
 
-- **`cec`**: `cec.device` is the CEC address of the monitor, 0 for a TV. Some panels ignore `standby` or never wake from it, so try it by hand first (below).
+- **`cec`**: `cec.device` is the CEC address of the monitor, 0 for a TV. Some panels ignore `standby` or never wake from it, so try it by hand first (below). After each `on` the agent also sends CEC Active Source (`as`), which makes the Pi the monitor's active source, so a monitor that had switched to one of its own apps or a cast comes back to the wall. `cec.take_input: false` turns that off. The same thing is what the `WALL` request does (below).
 - **`output`**: the service has no desktop session of its own, so each command is told where to connect with `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`, taken from `output.wayland_display`. The kiosk's user keeps `/run/user/<uid>` private, so the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives the `wallcal-agent` user access to that folder and the socket when it starts the compositor. That is why the unit has `ProtectHome=read-only` and not `yes`, which would hide `/run/user`. The output's name is the one `wlopm` lists. The default `wayland_display` assumes the kiosk user is the first user (uid 1000).
 - **`black`**: there is nothing to set up. Use it until you know the other two work on your monitor.
 
@@ -137,15 +308,17 @@ How it behaves:
 - The commands run on a worker thread, so a slow `cec-client` never stops the agent talking to the broker. If requests arrive faster than the panel can follow, only the newest is applied.
 - After each request the agent reads the panel back and publishes what it says to `pi/screen/state`. If the panel can't be read back but the command worked, it publishes what was asked for. If both fail it publishes nothing, and logs one warning (a repeat of the same failure goes to debug level, so it doesn't fill the journal).
 - The agent also publishes the state when it connects, and every `screen.poll_seconds` it reads the panel again and publishes only a change, which catches someone using the monitor's own remote.
-- A request that isn't exactly `on` or `off` is logged and ignored. An empty one (a cleared retained message) is ignored quietly.
+- A request that isn't exactly `on`, `off` or `WALL` is logged and ignored. An empty one (a cleared retained message) is ignored quietly.
+- `WALL` is the app's Show the wall: it switches the monitor to the Pi's input and changes nothing about the power. Only the `cec` back end can do that (it sends Active Source). The other two log once that they can't, and do nothing. The app sends it without retain, and a retained `WALL` is ignored, because the broker would replay it on every reconnect. While the panel is meant to be off it is skipped, because Active Source wakes some monitors and the next `on` takes the input anyway. It is not a request to turn the screen on: it doesn't count as someone turning it on for the [offline fallback](#offline-fallback), and the hand-back never applies it. A failed Active Source is logged like any other screen failure and leaves the panel's state as it was.
 
-Try a back end by hand on the Pi, as the `wallcal-agent` user, before choosing it:
+Try a back end by hand on the Pi before choosing it. These commands are for the systemd install, where they run as the `wallcal-agent` user. Under Docker, `docker compose run --rm agent wallcal-agent doctor` checks that the tools and the kiosk's socket are there:
 
 ```sh
 # cec: ask the monitor, then switch it
 echo 'pow 0' | sudo -u wallcal-agent cec-client -s -d 1        # "power status: on" or "standby"
 echo 'standby 0' | sudo -u wallcal-agent cec-client -s -d 1
 echo 'on 0' | sudo -u wallcal-agent cec-client -s -d 1
+echo 'as' | sudo -u wallcal-agent cec-client -s -d 1        # make the Pi the active source (what WALL sends)
 
 # output: list the outputs, then switch one
 sudo -u wallcal-agent env WAYLAND_DISPLAY=/run/user/1000/wayland-0 XDG_RUNTIME_DIR=/run/user/1000 wlopm
@@ -158,6 +331,15 @@ Then watch it work by publishing a request:
 ```sh
 mosquitto_pub -h <broker> -t 'wallcal/<display id>/pi/screen/set' -r -q 1 -m off
 ```
+
+### Home Assistant and the monitor's power
+
+A display in the app can have a `monitor` block, and with `monitor.power: true` the app turns the monitor on and off through Home Assistant. If the agent's back end is `cec` it does the same over HDMI, and the two fight over the monitor. The agent and the app tell each other, so someone notices:
+
+- The agent publishes its back end to `pi/screen/backend` (`black`, `cec` or `output`, retained) on every connect. The app's Displays settings warns when it is `cec` and `monitor.power` is on.
+- The app publishes `pi/screen/route` (retained): `homeassistant` when `monitor.power` is on, `agent` otherwise. With the `cec` back end and `homeassistant`, the agent logs one warning each time it changes (a reconnect that replays the same message doesn't repeat it). A payload that is neither is logged and ignored, and clearing the retained message forgets it. The route changes nothing else: the agent keeps following `pi/screen/set`. `doctor` reads the same message and warns too.
+
+Turn one off: set `screen.backend: black` here (the display page still goes black on `off`), or `monitor.power: false` in the app's config.
 
 ## Button
 
@@ -265,23 +447,26 @@ How it works:
 - **Speed.** `baud: auto` (the default) tries 115200, 256000, 57600, 230400, 460800 and 9600 in that order, and stays at the first that the sensor answers at. A number uses that speed only. The sensor is heard when it acknowledges a command or sends a frame or a known text line. The agent logs the result, such as `LD2420 on /dev/serial0 at 115200 baud, firmware v1.5.4` (or `firmware unknown`), and if none answers, a warning that names the speeds tried, and it tries again every few seconds. All of this happens on the sensor's own thread, so a slow or missing sensor never holds up the rest of the agent.
 - **Zones.** The 16 gates are 0.7 m deep each, so gate 0 covers 0 to 0.7 m and gate 15 covers 10.5 to 11.2 m. A gate counts if any part of it overlaps `min_m` to `max_m`. Gates outside the zone are ignored, so a corridor behind a stud wall doesn't wake the screen. The sensor's own distance is only used when it is inside the zone.
 - **Arrive and stay.** Someone arrives when any counted gate is above its `arrive` level, and stays while any counted gate is above its (lower) `stay` level. The gap is what keeps a person sitting still from flickering out. Without `thresholds` the agent uses the maker's factory values (the ones ESPHome lists): `arrive` is 60000, 30000, 400 and then 250 for the rest of the gates, `stay` is 40000, 20000 and then 200. Those are a starting point, not tuned to your room.
-- **Calibrating.** The right levels depend on the room, so measure them with the room empty. Stop the agent (the command needs its serial port), then run it as the service user, which is in `dialout`:
+- **Calibrating.** The right levels depend on the room, so measure them with the room empty. Stop the agent (the command needs its serial port), then run the command in a new container, which has the agent's device access and reads `/config/agent.yaml`:
+
+  ```sh
+  docker compose stop agent
+  docker compose run --rm agent wallcal-agent calibrate ld2420 --input radar
+  ```
+
+  Under systemd, run it as the service user, which is in `dialout`:
 
   ```sh
   sudo systemctl stop wallcal-agent
   sudo -u wallcal-agent /opt/wallcal-agent/venv/bin/wallcal-agent calibrate ld2420 --input radar
   ```
 
-  It finds the sensor and puts it in energy mode as the agent does, waits for the first frame, then asks you to **leave the room** (it waits `--wait` seconds first) and records `--seconds` of the empty room, with a progress line every ten seconds. It then prints a table with one row per gate: its distance, whether it is inside your zone, the median, 95th percentile and peak energy it saw, the `arrive`/`stay` levels in use now (yours, or the factory ones) and the suggested ones. Under the table are notes: how often the sensor's own presence flag was on (someone may have been in view; run it again), zone gates whose empty-room peak is above the `stay` level in use today (an empty room can hold presence there), and gates that were as loud as the sensor can report (65535), which can never make anyone arrive, so narrow `min_m` and `max_m` to leave them out. Each `stay` is the gate's peak times the margin, rounded up to two significant figures, each `arrive` is 1.5 times that, and both are capped at 65535. It ends with a `thresholds:` block. Paste it under the input, in place of any `thresholds:` there, and start the agent again:
-
-  ```sh
-  sudo systemctl start wallcal-agent
-  ```
+  It finds the sensor and puts it in energy mode as the agent does, waits for the first frame, then asks you to **leave the room** (it waits `--wait` seconds first) and records `--seconds` of the empty room, with a progress line every ten seconds. It then prints a table with one row per gate: its distance, whether it is inside your zone, the median, 95th percentile and peak energy it saw, the `arrive`/`stay` levels in use now (yours, or the factory ones) and the suggested ones. Under the table are notes: how often the sensor's own presence flag was on (someone may have been in view; run it again), zone gates whose empty-room peak is above the `stay` level in use today (an empty room can hold presence there), and gates that were as loud as the sensor can report (65535), which can never make anyone arrive, so narrow `min_m` and `max_m` to leave them out. Each `stay` is the gate's peak times the margin, rounded up to two significant figures, each `arrive` is 1.5 times that, and both are capped at 65535. It ends with a `thresholds:` block. Paste it under the input, in place of any `thresholds:` there, and start the agent again (`docker compose start agent`, or `sudo systemctl start wallcal-agent`). After editing `pi/config/agent.yaml`, `docker compose restart agent` does the same.
 
   | Option | Default | |
   |---|---|---|
   | `--input ID` | the only `ld2420_uart` input | Which input to calibrate. Needed when there are several. |
-  | `--config PATH` | `/etc/wallcal-agent/config.yaml` | The config to read. It is never changed. |
+  | `--config PATH` | `/config/agent.yaml` in the image, else `/etc/wallcal-agent/config.yaml` | The config to read. It is never changed. |
   | `--seconds N` | `60` | How long to record the empty room. |
   | `--wait N` | `10` | Seconds to leave the room before recording starts. |
   | `--margin X` | `1.25` | How far above the empty-room peak `stay` goes, as a factor of at least 1. |
@@ -397,7 +582,7 @@ The input's own state is in `pi/presence/<id>` and in the detail, like any input
 
 A USB webcam can be a presence input of type `camera`. It always watches for **movement**, which costs little. With a person-detection model it can also tell a person from a curtain, count the people it sees, and keep presence on for someone who is sitting still. Movement alone is a trigger and a hold, never a confirmation. A person seen is a confirmation too, so with a radar in `confirm` mode the camera's person check is what checks the radar's yes. See [Person detection](#person-detection) below.
 
-Install with `sudo ./install.sh --vision` (see [Install on the Pi](#install-on-the-pi)), then add the input and restart the agent. Only one camera input is allowed. Every key but `id` and `type` is optional, and these are the defaults:
+Install with `sudo ./install.sh --vision` (see [Install without Docker (systemd)](#install-without-docker-systemd); with Docker, use the `camera` profile: [The camera in Docker](#the-camera-in-docker)), then add the input and restart the agent. Only one camera input is allowed. Every key but `id` and `type` is optional, and these are the defaults:
 
 ```yaml
 presence:
@@ -418,7 +603,7 @@ presence:
           - [[0.70, 0.00], [1.00, 0.00], [1.00, 0.45], [0.70, 0.45]]
       person:
         enabled: true          # false: movement only. Without a model file it falls back to that anyway
-        model: /var/lib/wallcal-agent/models/person.onnx   # the ONNX file (see "Getting a model")
+        model: /var/lib/wallcal-agent/models/person.onnx   # the ONNX file (see "Getting a model"). In Docker: /models/person.onnx
         model_format: yolov8   # or yolox; yolov8 is also right for YOLO11
         size: 320              # the model's input size in pixels, a multiple of 32, 128 to 640
         runtime: onnxruntime   # or opencv (OpenCV's own, slower)
@@ -460,7 +645,7 @@ When it runs, the frame is cropped to the area outside the mask, shrunk to `size
 - **Blind is unknown, never nobody.** The camera is blind when the picture is darker than `dark_luma`, or, with `sensors.light` on, when the room's latest reading is under `dark_lux`, and for a while after the lights come on, which fools any motion detector. A blind camera, one that is failing, and one just started that hasn't yet seen long enough of stillness all say nothing: the other inputs decide, and a dark room never turns the screen off by itself.
 - **Switched off is unknown too.** When the camera is off (by its switch or its `off_hours`, see [The camera and privacy](#the-camera-and-privacy)) it says nothing and the others decide, and in `confirm` mode that is `unconfirmable` as for a blind one.
 - It has failed (the same "unknown") if the vision service isn't running, drops off, or sends nothing for 10 seconds. The agent warns once in its log, such as `Camera input camera: the vision service has not connected; is wallcal-vision running? (install.sh --vision)`.
-- **If person detection can't work**, the camera carries on with movement alone and the agent warns once, such as `Camera input camera: person detection is not working: no model at /var/lib/wallcal-agent/models/person.onnx; see 'Getting a model' in the pi-agent README; using motion only`. It says once at info when it works again. The model is loaded again each time the vision service reconnects, so after fixing the file, restart the service (`sudo systemctl restart wallcal-vision`).
+- **If person detection can't work**, the camera carries on with movement alone and the agent warns once, such as `Camera input camera: person detection is not working: no model at /var/lib/wallcal-agent/models/person.onnx; see 'Getting a model' in the pi-agent README; using motion only`. It says once at info when it works again. The model is loaded again each time the vision service reconnects, so after fixing the file, restart the service (`docker compose restart vision`, or `sudo systemctl restart wallcal-vision`).
 
 The detail's entry for the input has `motion`, the share of the picture that is changing (three decimal places, or `null` when it has no reading), `people`, the number of people the last run counted (or `null` when it has no current count: person detection is off or failing, or the last run is too old), and `off`, which is `true` while the camera is switched off or in its `off_hours`.
 
@@ -480,7 +665,7 @@ No model comes with the agent and nothing downloads one: you choose one, get it 
   That gives `yolov8n.onnx`. Use `model_format: yolov8` (the default) and `size: 320` (or whatever `imgsz` you used). **Licence:** Ultralytics' code and weights are AGPL-3.0, or a commercial licence from Ultralytics. The agent never imports `ultralytics`: the export happens once, on a machine of your choosing, and the agent only reads the resulting ONNX file with `onnxruntime`. Whether that use suits you under the AGPL is your call, not something this project can decide for you.
 - **YOLOX-Nano** (Apache-2.0) is a permissively licensed alternative. Use `model_format: yolox`. The official `yolox_nano.onnx` release is 416 x 416, so set `size: 416`. If you export it yourself, don't pass `--decode_in_inference`: the agent expects the raw output and decodes it itself.
 
-Then install the file so that the `wallcal-vision` user can read it. It is not the agent's user, and the service can't read your home folder:
+In Docker, put the file in `pi/models/` as `person.onnx` (readable by everyone: `chmod 0644`), which the containers see as `/models/person.onnx`, then `docker compose restart vision`. Under systemd, install the file so that the `wallcal-vision` user can read it. It is not the agent's user, and the service can't read your home folder:
 
 ```sh
 sudo install -D -m 0644 person.onnx /var/lib/wallcal-agent/models/person.onnx
@@ -489,7 +674,7 @@ sudo systemctl restart wallcal-vision
 
 (`install.sh --vision` makes that folder.) If your file is elsewhere, set `person.model` to its path, which the service must be able to read. A smaller `size` is faster and less accurate: `size: 256` is the usual choice for a Pi 4. The model's input must be `[1, 3, size, size]`, so export it at the size you set.
 
-If the model is missing or doesn't fit, `journalctl -u wallcal-vision` and the agent's log say so, and the camera uses movement alone. The usual messages say which:
+If the model is missing or doesn't fit, `docker compose logs vision` (or `journalctl -u wallcal-vision`) and the agent's log say so, and the camera uses movement alone. The usual messages say which:
 
 - `no model at PATH; see 'Getting a model' in the pi-agent README`: nothing at `person.model`, or the file isn't readable by `wallcal-vision`.
 - A shape message, such as a yolov8 model exported at 640 having an output of `[1, 84, 8400]` where `size: 320` needs 2100 boxes: say what was found and what was expected. Set `size` to the size the model was exported at, or export it again at the size you want. For `yolox`, check that `model_format` is right and that it wasn't exported with `--decode_in_inference`.
@@ -500,6 +685,9 @@ If the model is missing or doesn't fit, `journalctl -u wallcal-vision` and the a
 A change to the config takes effect when the agent restarts. What the camera does and doesn't do with the picture, and how to turn it off, is in [The camera and privacy](#the-camera-and-privacy).
 
 ```sh
+docker compose logs -f vision
+docker compose run --rm vision wallcal-vision doctor
+# without Docker:
 journalctl -u wallcal-vision -f
 systemctl status wallcal-vision
 ```
@@ -555,7 +743,9 @@ Nothing is published while the broker is away. After a reconnect the agent sends
 
 How the readings are combined (each input's hold, roles, `weight`, `decay_s`, `trust_within_m`, `stale_after_s`, and the whole `presence.fusion` block) is easiest to tune from a real evening and not from guessing. The agent can write down what every presence input reported and every change of the answer, and `wallcal-agent replay` plays that through another config on a laptop and says when the answer would have changed.
 
-**Record.** Add `--record-presence FILE` to the agent. To try it once, stop the service and run the agent yourself as the service user, with the file in a folder it can write to (`/var/lib/wallcal-agent` is the service's `StateDirectory`; the service can write nowhere else, because of `ProtectSystem=strict`):
+**Record.** In Docker, set `WALLCAL_RECORD_PRESENCE=/recordings/evening.jsonl` in `pi/.env` and run `docker compose up -d`. The file appears in `pi/recordings/`, which has to be writable by uid 10001 (`sudo chown 10001:10001 recordings`; see [`pi/recordings/README.md`](../pi/recordings/README.md)). Take the line out and run `docker compose up -d` again when you have enough.
+
+Without Docker, add `--record-presence FILE` to the agent. To try it once, stop the service and run the agent yourself as the service user, with the file in a folder it can write to (`/var/lib/wallcal-agent` is the service's `StateDirectory`; the service can write nowhere else, because of `ProtectSystem=strict`):
 
 ```sh
 sudo systemctl stop wallcal-agent
@@ -579,7 +769,13 @@ The file is only added to: every start of the agent adds a new segment to the en
 
 On a Pi without the agent set up, `hw-probe presence --record FILE` (see [tools/hw-probe](../tools/hw-probe/README.md)) makes the same file for the sensors you can name on its command line. The camera isn't one of them, because it needs the vision service, so record the camera with the agent's `--record-presence`.
 
-**Replay.** Copy the file to a computer with Python 3.11 or later, install the agent there (`pip install ./pi-agent`, or in a virtual environment, as for development below), and run:
+**Replay.** On the Pi, in Docker, play it through another config kept in `pi/config/`:
+
+```sh
+docker compose run --rm agent wallcal-agent replay /recordings/evening.jsonl --config /config/other.yaml
+```
+
+Or copy the file to a computer with Python 3.11 or later, install the agent there (`pip install ./pi-agent`, or in a virtual environment, as for development below), and run:
 
 ```sh
 wallcal-agent replay presence.jsonl --config other.yaml
@@ -649,11 +845,11 @@ How it behaves:
 - Taking over is a warning (`The app has been away for 5 minutes; the agent is looking after the screen until it is back`) and handing back is `info`, as are the panel switches it makes (`Offline fallback: nobody for 10 minutes, turning the panel off`).
 - The panel is switched through the same worker as a `pi/screen/set`, so a slow `cec-client` still never holds anything up, and `pi/screen/state` is published as usual.
 
-To try it, stop the app and watch the journal. With the stack from the repo's compose file:
+To try it, stop the app and watch the agent's log. With the stack from the repo's compose file:
 
 ```sh
 docker compose stop calendar-app
-journalctl -u wallcal-agent -f
+docker compose logs -f agent        # or journalctl -u wallcal-agent -f under systemd
 ```
 
 The app's last will puts `availability` to `offline` at once, and after `fallback.timeout_minutes` the agent logs that it is in charge. Walk away from the wall and wait for the screen to go off, then walk up to it. Start the app again to see it hand back. Setting both times to 1 makes this quick.
@@ -661,11 +857,18 @@ The app's last will puts `availability` to `offline` at once, and after `fallbac
 ## Logs
 
 ```sh
+docker compose logs -f agent
+docker compose ps
+```
+
+Docker keeps three files of 10 MB at most for each service. Under systemd:
+
+```sh
 journalctl -u wallcal-agent -f
 systemctl status wallcal-agent
 ```
 
-Add `--log-level debug` to `ExecStart` (with `sudo systemctl edit --full wallcal-agent`) for more detail. The agent logs the first failed connection to the broker, and then keeps retrying quietly, with a wait that grows up to a minute.
+For more detail, add `--log-level debug` to `ExecStart` under systemd (with `sudo systemctl edit --full wallcal-agent`). Under Docker, a `docker-compose.override.yml` in `pi/` with `command: ["wallcal-agent", "--log-level", "debug"]` under the `agent` service does the same. The agent logs the first failed connection to the broker, and then keeps retrying quietly, with a wait that grows up to a minute.
 
 ## What it publishes
 
@@ -677,6 +880,7 @@ Everything is under `wallcal/<display id>/`, as text. The contract has the schem
 | `pi/cpu_temperature` | no | °C to one decimal place, such as `48.3`. Left out when the temperature can't be read. |
 | `pi/uptime` | no | Seconds since the Pi booted, a whole number. |
 | `pi/screen/state` | yes | `on` or `off`: what the panel is doing, as far as the agent can tell. Left out when it can't tell. |
+| `pi/screen/backend` | yes | `black`, `cec` or `output`: the configured `screen.backend`. Published on every connect, so the app can warn when `cec` and its own `monitor.power` would both switch the monitor's power. |
 | `pi/button` | no | `single`, `double` or `long`: one message for each press of the button, only when `sensors.button` is on. Not retained, so a press is never replayed to someone who connects later. |
 | `pi/presence` | yes | `ON` when the mmWave sensor sees someone, `OFF` when it doesn't, only when `sensors.presence` is on. Published on every confirmed change and on every connect, and retained, because it is a state: a subscriber that connects later learns it at once. |
 | `pi/presence/detail` | no | JSON with the fused state, mode, reason, `failed` and each input's `present`, `healthy`, `blind`, `ghosts` and, for some inputs, `distance_m` (LD2420), `motion` (camera), `people` (camera) and `off` (camera), only when `sensors.presence` is on. See [Distance and detail](#distance-and-detail). |
@@ -686,7 +890,7 @@ Everything is under `wallcal/<display id>/`, as text. The contract has the schem
 | `pi/presence/people` | no | The number of people a camera input sees, a whole number such as `2`. Only with a `camera` input that has person detection on, and only once it has counted. Sent when it changes, at most once a second, and again on every connect. See [Distance and detail](#distance-and-detail). |
 | `pi/illuminance` | no | The room's light in lux, at most two decimal places such as `12.5`, only when `sensors.light` is on. Published when it changes meaningfully and at least every `light.report_seconds`. Not retained: a stale reading is worse than none. |
 
-It subscribes to `pi/screen/set` (QoS 1), which the app publishes retained, `on` or `off`. See [Screen power](#screen-power). With a camera input it also subscribes to `pi/camera/set` (QoS 1), `ON` or `OFF` from Home Assistant, not retained. See [The camera and privacy](#the-camera-and-privacy). When the offline fallback is in use it also subscribes to the app's own `availability` (QoS 1), which the app publishes retained, `online` or `offline`, and which the agent only reads. See [Offline fallback](#offline-fallback).
+It subscribes to `pi/screen/set` (QoS 1), which the app publishes retained, `on` or `off`, or `WALL` (not retained). See [Screen power](#screen-power). It also subscribes to `pi/screen/route` (QoS 1), which the app publishes retained, `agent` or `homeassistant`, and which only ever produces a warning. See [Home Assistant and the monitor's power](#home-assistant-and-the-monitors-power). With a camera input it also subscribes to `pi/camera/set` (QoS 1), `ON` or `OFF` from Home Assistant, not retained. See [The camera and privacy](#the-camera-and-privacy). When the offline fallback is in use it also subscribes to the app's own `availability` (QoS 1), which the app publishes retained, `online` or `offline`, and which the agent only reads. See [Offline fallback](#offline-fallback).
 
 The discovery configs go to `<discovery_prefix>/sensor/wallcal_pi_<display id>/<cpu_temperature|uptime>/config`, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/panel_power/config`, `<discovery_prefix>/event/wallcal_pi_<display id>/button/config`, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/presence/config` and `<discovery_prefix>/sensor/wallcal_pi_<display id>/illuminance/config`, retained. With presence on, there are also `<discovery_prefix>/sensor/wallcal_pi_<display id>/presence_detail/config`, `.../presence_distance/config` (with an LD2420 input), a People in view sensor (with a camera input that has person detection on) and, with several inputs, `<discovery_prefix>/binary_sensor/wallcal_pi_<display id>/presence_input_<id>/config` for each input. Home Assistant creates `sensor.wall_calendar_pi_cpu_temperature`, `sensor.wall_calendar_pi_uptime`, `binary_sensor.wall_calendar_pi_panel_power`, `event.wall_calendar_pi_button`, `binary_sensor.wall_calendar_pi_presence` and `sensor.wall_calendar_pi_illuminance`, and for presence `sensor.wall_calendar_pi_presence_detail`, `sensor.wall_calendar_pi_presence_distance` and, for an input with the id `radar`, `binary_sensor.wall_calendar_pi_presence_radar` (the entity ID follows the name "Presence radar", the object ID in the topic follows the id). Detail and the input sensors are diagnostic. Detail is also expired after 90 seconds without a message, because it is sent at least every 30. The distance doesn't expire, because it is only sent when it changes, and the input sensors don't, because they are states that can stay the same for days. Nobody in a zone, and an input with no answer, both show as unknown. Removing an input from the config leaves its sensor in Home Assistant until you delete it there. All of them go unavailable while the agent is offline, and the sensors also if they stop being reported for three intervals (the diagnostics' interval, or `light.report_seconds` for the illuminance; the panel power doesn't expire, because it only changes when someone asks, the button is an event, not a reading, and presence is a retained state that can stay the same for days). The first three are diagnostic entities; the button, presence and illuminance are not, because they are the ones you would put on a dashboard or use in an automation. The button's event types are `single`, `double` and `long`, Presence is an `occupancy` binary sensor (`ON` is detected), and Illuminance is an `illuminance` sensor in `lx`. When `sensors.button`, `sensors.presence` or `sensors.light` is off, the agent publishes an empty retained config to that entity's topic, which removes the entity if it was there from an earlier run. When Home Assistant restarts and announces `online` on `<discovery_prefix>/status`, the agent publishes the configs again. See [docs/home-assistant.md](../docs/home-assistant.md).
 
@@ -717,6 +921,8 @@ The button is tested in layers. `button.py` is the gesture classifier: it has no
 Presence is tested the same way, in layers. `presence.py` is the filter: pure, with no clock of its own, so `tests/test_presence.py` plays readings at exact times (flickers, a late tick, a zero hold). `fusion.py` is pure in the same way, and `tests/test_fusion.py` checks that one input behaves exactly like its filter alone and plays several inputs through scenario tables (a fan, a cat, a still reader, a dark room, a camera unplugged mid-evening, every input failing) for each mode, with their own holds and health. `hardware/ld2410.py` has a pure frame parser, tested in `tests/test_ld2410.py` with byte strings (frames split at every place, garbage, a false header, command replies, a capped buffer), and a reader thread, tested against a fake serial port handed in through a port factory, so no serial device is needed. `hardware/ld2420.py` is built the same way and tested in `tests/test_ld2420.py`: the parser with byte strings, the zone logic as plain tables of energies and the expected answers, and the reader against a scripted fake serial port that answers commands (baud auto-detection, a sensor that ignores commands or refuses energy mode, text-only firmware, silence and recovery, a failing port, and the raw-frame hook `calibrate` listens on). `tests/test_calibrate.py` tests the calibration analysis with plain tables, how an input is chosen, and the whole command against a fake port that keeps streaming frames (a bad port, a silent or text-only sensor, Ctrl-C), and checks that the printed block is accepted by the config parser. The agent tests use a `FakePresence` and `run_presence_work()`, as for the button (with two inputs configured, one `FakePresence` for each, or for an LD2420 a small fake input that hands in evidence directly), and `hardware/gpio.py`'s `GpioPresence` runs on gpiozero's mock pins.
 
 The light sensor is tested the same way. `light.py` is the reporter that decides which readings are published: pure, with no clock of its own, so `tests/test_light.py` plays readings at exact times (changes just under, at and over each threshold, the heartbeat, a reset, a clock that steps back). `hardware/light.py` has the VEML7700's and the BH1750's conversions as pure functions, and the two chips run against a fake I²C bus handed in through a bus factory, so `tests/test_light_hardware.py` checks the registers written, the auto-range up and down, the error messages, and the bus being opened again after a failure with no Pi and no sleeping. The agent tests use a `FakeLight` and `run_light_work()`, as for the others.
+
+To build the agent's image from the checkout, as CI does: `docker build --target agent pi-agent`.
 
 To run the agent against a broker on your machine, without any Pi hardware:
 

@@ -55,6 +55,12 @@ class ScreenControl(Protocol):
         """Whether the panel is on, or None when that can't be told. Raises ScreenError if the check itself failed."""
         ...
 
+    def take_input(self) -> bool:
+        """Switches the monitor to the Pi's input, so it shows the wall again after it had gone to one of its own apps
+        or a cast. Returns False when this back end can't do that (it did nothing), True when it sent the request.
+        Raises ScreenError if it tried and failed. It leaves the panel's power alone."""
+        ...
+
 
 class ButtonInput(Protocol):
     """The button's raw level. It does no debouncing and knows nothing about presses: the agent's gesture detector

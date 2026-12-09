@@ -84,7 +84,7 @@ photos:
     expect(status.providers.map(provider => provider.id)).toEqual(['immich', 'local'])
     const [immich, local] = status.providers
     // The fixtures are four pictures, none of them rendered yet; Immich is not there.
-    expect(local).toMatchObject({ id: 'local', mode: null, where: `${appDir}/test/fixtures/photos`, photos: 4, cached: 0, last_error: null })
+    expect(local).toMatchObject({ id: 'local', mode: null, where: `${appDir}/test/fixtures/photos`, photos: 4, kinds: { photo: 4, animation: 0, video: 0 }, cached: 0, last_error: null })
     expect(new Date(local!.last_success_at!).toISOString()).toBe(local!.last_success_at)
     expect(immich).toMatchObject({ id: 'immich', mode: 'albums', where: `127.0.0.1:${port}`, photos: 0, cached: 0, last_success_at: null })
     expect(immich!.last_error).toMatch(/Immich could not be reached/)
@@ -100,8 +100,13 @@ photos:
       match_orientation: true,
       cache_bytes: 0,
       cache_max_bytes: 64 * 1024 * 1024,
+      cache_by_kind: { photo: 0, animation: 0, video: 0 },
+      unplayable: [],
+      unplayable_count: 0,
       google_ignored: true,
     })
+    // `transcoding.available` depends on whether the machine has ffmpeg; nothing is queued either way.
+    expect(status).toMatchObject({ transcoding: { available: expect.any(Boolean), waiting: 0, current: null } })
   })
 
   it('counts what is cached once photos have been shown', async () => {
@@ -113,6 +118,8 @@ photos:
     const status = await $fetch<PhotosSettingsStatus>('/api/settings/photos')
     if (!status.configured) throw new Error('should be configured')
     expect(status.cache_bytes).toBeGreaterThan(0)
+    // Only stills have been shown, so the whole cache is photos.
+    expect(status.cache_by_kind).toEqual({ photo: status.cache_bytes, animation: 0, video: 0 })
     const local = status.providers.find(provider => provider.id === 'local')!
     expect(local.cached).toBeGreaterThanOrEqual(1)
   })
@@ -124,7 +131,7 @@ photos:
   })
 
   it('includes no API key, secret, Immich address or PIN in any GET response', async () => {
-    for (const path of ['/api/settings/photos', '/api/displays', '/api/remote', '/api/settings/connections']) {
+    for (const path of ['/api/settings/photos', '/api/displays', '/api/remote', '/api/settings/connections', '/api/shared']) {
       const text = await (await fetch(path)).text()
       for (const secret of [API_KEY, GOOGLE_SECRET, URL_PATH, PIN, 'googleusercontent', 'http://127.0.0.1']) {
         expect(text, `${path} holds ${secret}`).not.toContain(secret)

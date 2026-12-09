@@ -18,6 +18,7 @@ import {
   fullDateTime,
   homeAssistantChip,
   lastSyncLabel,
+  mediaCountsLabel,
   listNames,
   mqttChip,
   mqttLinkChip,
@@ -26,6 +27,7 @@ import {
   photoSourceLabel,
   providerChip,
   providerDetail,
+  transcodingLabel,
   pollLabel,
   relativeTime,
   remotesChip,
@@ -328,6 +330,26 @@ describe('cachePercent', () => {
   })
 })
 
+describe('mediaCountsLabel', () => {
+  it('splits by kind and leaves out the kinds with none', () => {
+    expect(mediaCountsLabel({ photo: 1240, animation: 3, video: 12 })).toBe('1,240 photos, 3 animations, 12 videos')
+    expect(mediaCountsLabel({ photo: 1, animation: 0, video: 1 })).toBe('1 photo, 1 video')
+    expect(mediaCountsLabel({ photo: 0, animation: 2, video: 0 })).toBe('2 animations')
+    expect(mediaCountsLabel({ photo: 0, animation: 0, video: 0 })).toBe('0 photos')
+  })
+})
+
+describe('transcodingLabel', () => {
+  const current = { id: 'immich:a', kind: 'video' as const, name: 'IMG_1.mov', feed: 'immich', feed_name: 'Immich' }
+
+  it('says what is being made and how many are waiting', () => {
+    expect(transcodingLabel({ available: true, waiting: 0, current: null })).toBe('Nothing waiting')
+    expect(transcodingLabel({ available: true, waiting: 2, current: null })).toBe('2 waiting')
+    expect(transcodingLabel({ available: true, waiting: 0, current })).toBe('Making a clip of IMG_1.mov (Immich)')
+    expect(transcodingLabel({ available: true, waiting: 1200, current })).toBe('Making a clip of IMG_1.mov (Immich) · 1,200 waiting')
+  })
+})
+
 describe('photoCount', () => {
   it('counts photos', () => {
     expect([photoCount(0), photoCount(1), photoCount(2), photoCount(1240)]).toEqual(['0 photos', '1 photo', '2 photos', '1,240 photos'])
@@ -411,6 +433,7 @@ describe('the Setup tab\'s labels', () => {
 
   it('says what a button gesture does', () => {
     expect(buttonActionLabel('toggle_screen')).toBe('Screen on or off')
+    expect(buttonActionLabel('show_wall')).toBe('Show the wall')
     expect(buttonActionLabel('none')).toBe('Nothing')
   })
 
@@ -433,6 +456,7 @@ describe('the Setup tab\'s labels', () => {
     expect(commandLabel({ type: 'set_camera', camera: null, seconds: 60, wake: true })).toBe('Take the camera down')
     expect(commandLabel({ type: 'set_presence_camera', on: true })).toBe('Switch the presence camera on')
     expect(commandLabel({ type: 'set_presence_camera', on: false })).toBe('Switch the presence camera off')
+    expect(commandLabel({ type: 'show_wall' })).toBe('Show the wall (switch the monitor back to the Pi)')
     expect(commandLabel({ type: 'set_view', view: 'week_parts' })).toBe('Switch to the Week by part of day view')
     expect(commandLabel({ type: 'set_screen', screen: 'on' })).toBe('Turn the screen on')
     expect(commandLabel({ type: 'set_overlay', overlay: null })).toBe('Clear the message')

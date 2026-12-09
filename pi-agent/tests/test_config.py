@@ -71,7 +71,7 @@ def test_minimal_config_gets_the_defaults() -> None:
     assert config.enabled_sensors() == []
     assert config.screen == ScreenConfig(
         backend="black",
-        cec=CecConfig(device=0),
+        cec=CecConfig(device=0, take_input=True),
         output=OutputConfig(tool="wlopm", name="HDMI-A-1", wayland_display="/run/user/1000/wayland-0"),
         command_timeout_seconds=10,
         poll_seconds=60,
@@ -104,7 +104,7 @@ def test_full_config() -> None:
             "sensors": {"button": True, "presence": True, "light": True},
             "screen": {
                 "backend": "output",
-                "cec": {"device": 15},
+                "cec": {"device": 15, "take_input": False},
                 "output": {"tool": "wlr-randr", "name": "DP-2", "wayland_display": "/run/user/1001/wayland-1"},
                 "command_timeout_seconds": 60,
                 "poll_seconds": 5,
@@ -137,7 +137,7 @@ def test_full_config() -> None:
     assert config.enabled_sensors() == ["button", "presence", "light"]
     assert config.screen == ScreenConfig(
         backend="output",
-        cec=CecConfig(device=15),
+        cec=CecConfig(device=15, take_input=False),
         output=OutputConfig(tool="wlr-randr", name="DP-2", wayland_display="/run/user/1001/wayland-1"),
         command_timeout_seconds=60,
         poll_seconds=5,
@@ -507,6 +507,21 @@ def test_screen_sub_blocks_may_be_left_empty() -> None:
     data = with_change(["screen"], {"backend": "cec", "cec": None, "output": None})
 
     assert parse_config(data).screen == ScreenConfig(backend="cec")
+
+
+def test_cec_take_input_is_on_by_default_and_can_be_set_either_way() -> None:
+    assert parse_config(minimal()).screen.cec.take_input is True
+    for value in (True, False):
+        data = with_change(["screen", "cec"], {"take_input": value})
+        assert parse_config(data).screen.cec.take_input is value
+    # An empty value is the default, as with the other settings.
+    assert parse_config(with_change(["screen", "cec"], {"take_input": None})).screen.cec.take_input is True
+
+
+@pytest.mark.parametrize("value", ["false", "yes", 1, 0, 1.5, []])
+def test_cec_take_input_must_be_true_or_false(value: Any) -> None:
+    with pytest.raises(ConfigError, match=r"screen.cec.take_input: must be true or false"):
+        parse_config(with_change(["screen", "cec", "take_input"], value))
 
 
 def test_a_back_end_that_is_not_selected_is_still_checked() -> None:
@@ -2485,6 +2500,15 @@ def test_a_camera_has_the_default_person_detector_unless_it_says_otherwise() -> 
     assert (item.camera.person.active_interval_s, item.camera.person.still_interval_s) == (2.0, 15.0)
     assert _camera_item(person={}).camera.person == CameraPerson()
     assert _camera_item(person=None).camera.person == CameraPerson()
+
+
+def test_a_camera_model_defaults_to_the_models_folder_and_the_config_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WALLCAL_MODELS_DIR", "/models")
+
+    assert _camera_item().camera.person.model == "/models/person.onnx"
+    assert _camera_item(person={}).camera.person.model == "/models/person.onnx"
+    assert _camera_item(person={"model": "/srv/m.onnx"}).camera.person.model == "/srv/m.onnx"
+    assert "such as /models/person.onnx" in _refused(_camera(person={"model": "person.onnx"}))
 
 
 def test_a_camera_reads_every_person_key() -> None:

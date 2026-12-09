@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { ImmichConfig } from '../../../server/config/schema'
+import { photoFeedsOf, resolveImmich } from '../../../server/photos/feeds'
 import { load, loadError, minimalConfig } from './helpers'
 
 const ALBUM = '0b6a1c52-7a3e-4a47-9c1d-1d8d4a8f1a01'
@@ -8,6 +10,12 @@ async function immich(block: Record<string, unknown>) {
   const raw = minimalConfig()
   raw.photos = { immich: { url: 'http://immich.local:2283', api_key: 'k', ...block } }
   return (await load({ config: raw })).config.photos!.immich!
+}
+
+async function feed(block: Record<string, unknown>, own: Record<string, unknown>) {
+  const raw = minimalConfig()
+  raw.photos = { immich: { url: 'http://immich.local:2283', api_key: 'k', ...block }, feeds: [{ id: 'trips', immich: own }] }
+  return (await load({ config: raw })).config.photos!
 }
 
 async function problem(block: Record<string, unknown>): Promise<string> {
@@ -83,6 +91,24 @@ describe('photos.immich', () => {
     })
   })
 
+  describe('videos, live_photos and animations', () => {
+    it('are off, still and on by default', async () => {
+      expect(await immich({})).toMatchObject({ videos: false, live_photos: 'still', animations: true })
+    })
+
+    it('can be set', async () => {
+      expect(await immich({ videos: true, live_photos: 'motion', animations: false })).toMatchObject({ videos: true, live_photos: 'motion', animations: false })
+    })
+
+    it.each([
+      ['a live_photos value that does not exist', { live_photos: 'both' }, 'photos.immich.live_photos'],
+      ['videos that is not a boolean', { videos: 'yes' }, 'photos.immich.videos'],
+      ['animations that is not a boolean', { animations: 1 }, 'photos.immich.animations'],
+    ])('is an error for %s', async (_name, block, expected) => {
+      expect(await problem(block)).toContain(expected)
+    })
+  })
+
   describe('url', () => {
     it('may have a path, for Immich behind a reverse proxy', async () => {
       expect((await immich({ url: 'https://home.example/immich/' })).url).toBe('https://home.example/immich/')
@@ -105,6 +131,40 @@ describe('photos.immich', () => {
     const block = await immich({ album_ids: [ALBUM, 'second-album'] })
 
     expect(block).toMatchObject({ url: 'http://immich.local:2283', api_key: 'k', album_ids: [ALBUM, 'second-album'], mode: 'albums' })
+  })
+
+  describe('in a feed', () => {
+    const pick = async (block: Record<string, unknown>, own: Record<string, unknown>) => {
+      const photos = await feed(block, own)
+      return photoFeedsOf(photos).find(entry => entry.id === 'trips')!.settings as ImmichConfig
+    }
+
+    it('follow the block when the feed leaves them out', async () => {
+      expect(await pick({}, {})).toMatchObject({ videos: false, live_photos: 'still', animations: true })
+      expect(await pick({ videos: true, live_photos: 'motion', animations: false }, {})).toMatchObject({ videos: true, live_photos: 'motion', animations: false })
+    })
+
+    it('are the feed\'s own where it says them, one at a time', async () => {
+      const block = { videos: true, live_photos: 'motion', animations: false }
+
+      expect(await pick(block, { videos: false })).toMatchObject({ videos: false, live_photos: 'motion', animations: false })
+      expect(await pick(block, { live_photos: 'still' })).toMatchObject({ videos: true, live_photos: 'still', animations: false })
+      expect(await pick(block, { animations: true })).toMatchObject({ videos: true, live_photos: 'motion', animations: true })
+      expect(await pick({}, { videos: true, live_photos: 'motion', animations: false })).toMatchObject({ videos: true, live_photos: 'motion', animations: false })
+    })
+
+    it('are inherited by a pool source (an Immich album)', () => {
+      const block = { url: 'http://immich.local', api_key: 'k', mode: 'random' as const, album_ids: [], random: { count: 200, person_ids: [] }, videos: true, live_photos: 'motion' as const, animations: false }
+
+      expect(resolveImmich(block, { mode: 'albums', album_ids: [ALBUM] })).toMatchObject({ videos: true, live_photos: 'motion', animations: false, album_ids: [ALBUM] })
+    })
+
+    it('are an error with a live_photos value that does not exist', async () => {
+      const raw = minimalConfig()
+      raw.photos = { immich: { url: 'http://immich.local:2283', api_key: 'k' }, feeds: [{ id: 'trips', immich: { live_photos: 'both' } }] }
+
+      expect((await loadError({ config: raw })).message).toContain('photos.feeds[0].immich.live_photos')
+    })
   })
 
   it('is an error for an unknown setting', async () => {

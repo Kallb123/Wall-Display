@@ -249,7 +249,9 @@ fi
 compbin=$tmp/compbin
 mkdir -p "$compbin"
 for c in cage labwc; do
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >"%s/%s.args"\n' "$tmp" "$c" >"$compbin/$c"
+  # shellcheck disable=SC2016 # $@ and $XCURSOR_THEME are for the fake to expand
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >"%s/%s.args"\nprintf "%%s\\n" "${XCURSOR_THEME-unset}" >"%s/%s.cursor"\n' \
+    "$tmp" "$c" "$tmp" "$c" >"$compbin/$c"
   chmod 755 "$compbin/$c"
 done
 fake_launcher=/fake/path/wallcal-kiosk
@@ -268,11 +270,13 @@ assert_eq "session: cage is run as 'cage -s -- <launcher>'" "-s
 --
 $fake_launcher" "$(<"$tmp/cage.args")"
 assert_true "session: writes session.log" test -s "$XDG_STATE_HOME/wallcal-kiosk/session.log"
+assert_eq "session: cage gets the blank cursor theme" wallcal-blank "$(<"$tmp/cage.cursor")"
 
 printf 'WALLCAL_COMPOSITOR=labwc\n' >"$tmp/labwc.conf"
 run session_run "$tmp/labwc.conf"
 assert_eq "session: labwc is run as 'labwc -s <launcher>'" "-s
 $fake_launcher" "$(<"$tmp/labwc.args")"
+assert_eq "session: labwc gets the blank cursor theme" wallcal-blank "$(<"$tmp/labwc.cursor")"
 assert_true "session: previous log kept as session.log.1" test -f "$XDG_STATE_HOME/wallcal-kiosk/session.log.1"
 
 rm -f "$tmp/labwc.args"
@@ -440,37 +444,89 @@ acl_case() { # PATH [env assignments...]
   ACL_ERR=$(<"$tmp/acl.err")
 }
 
-acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent
+# The named user alone: the uid is turned off with an empty value.
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent WALLCAL_KIOSK_AGENT_UID=
 assert_eq "agent access: x on the runtime dir, rw on the socket" "-m u:wallcal-agent:x $run_dir
 -m u:wallcal-agent:rw $run_dir/wayland-test" "$(<"$FAKE_SETFACL_LOG")"
 assert_contains "agent access: one log line says so" "$ACL_ERR" \
   "gave wallcal-agent access to the Wayland socket $run_dir/wayland-test"
 assert_eq "agent access: logged once" 1 "$(grep -c 'gave wallcal-agent' <<<"$ACL_ERR")"
+assert_false "agent access: uid turned off, so no uid line" grep -q 'uid' <<<"$ACL_ERR"
 
 acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=pi-agent WALLCAL_KIOSK_AGENT_USER=pi-agent \
-  WAYLAND_DISPLAY=/run/compositor/wl-0
+  WALLCAL_KIOSK_AGENT_UID= WAYLAND_DISPLAY=/run/compositor/wl-0
 assert_eq "agent access: user name overridable, absolute socket path used as given" \
   "-m u:pi-agent:x $run_dir
 -m u:pi-agent:rw /run/compositor/wl-0" "$(<"$FAKE_SETFACL_LOG")"
 
+# The container's uid: on by default, and it needs no account on the host.
 acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=someone-else
-assert_false "no agent user: setfacl not run" test -e "$FAKE_SETFACL_LOG"
-assert_false "no agent user: nothing logged about it" grep -qiE 'wayland socket|setfacl|agent' <<<"$ACL_ERR"
-assert_contains "no agent user: kiosk still logs its start" "$ACL_ERR" "starting $fakebin/chromium"
+assert_eq "container uid: default 10001, x on the runtime dir, rw on the socket" "-m u:10001:x $run_dir
+-m u:10001:rw $run_dir/wayland-test" "$(<"$FAKE_SETFACL_LOG")"
+assert_contains "container uid: one log line says so" "$ACL_ERR" \
+  "gave uid 10001 (the agent's container) access to the Wayland socket $run_dir/wayland-test"
+assert_eq "container uid: logged once" 1 "$(grep -c 'gave uid 10001' <<<"$ACL_ERR")"
+assert_false "container uid: no warning" grep -qi 'warning' <<<"$ACL_ERR"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent
+assert_eq "user and uid: both granted" "-m u:wallcal-agent:x $run_dir
+-m u:wallcal-agent:rw $run_dir/wayland-test
+-m u:10001:x $run_dir
+-m u:10001:rw $run_dir/wayland-test" "$(<"$FAKE_SETFACL_LOG")"
+assert_contains "user and uid: user line" "$ACL_ERR" "gave wallcal-agent access to the Wayland socket"
+assert_contains "user and uid: uid line" "$ACL_ERR" "gave uid 10001 (the agent's container) access"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=someone-else WALLCAL_KIOSK_AGENT_UID=20002
+assert_eq "container uid: overridable" "-m u:20002:x $run_dir
+-m u:20002:rw $run_dir/wayland-test" "$(<"$FAKE_SETFACL_LOG")"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=someone-else WALLCAL_KIOSK_AGENT_UID=
+assert_false "no user, uid off: setfacl not run" test -e "$FAKE_SETFACL_LOG"
+assert_false "no user, uid off: nothing logged about it" grep -qiE 'wayland socket|setfacl|agent|uid' <<<"$ACL_ERR"
+assert_contains "no user, uid off: kiosk still logs its start" "$ACL_ERR" "starting $fakebin/chromium"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=someone-else WALLCAL_KIOSK_AGENT_UID=abc
+assert_false "bad uid: setfacl not run" test -e "$FAKE_SETFACL_LOG"
+assert_contains "bad uid: warns" "$ACL_ERR" "warning: WALLCAL_KIOSK_AGENT_UID is 'abc', not a whole number"
+assert_contains "bad uid: kiosk still starts" "$ACL_ERR" "starting $fakebin/chromium"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent WALLCAL_KIOSK_AGENT_UID=-5
+assert_contains "bad uid, user present: user still granted" "$ACL_ERR" "gave wallcal-agent access"
+assert_contains "bad uid, user present: warns" "$ACL_ERR" "not a whole number"
+
+# kiosk.conf can set it too, and wins over the environment like the other settings.
+cp "$WALLCAL_KIOSK_CONF" "$tmp/kiosk.conf.bak"
+printf 'WALLCAL_KIOSK_AGENT_UID=30003\n' >>"$WALLCAL_KIOSK_CONF"
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=someone-else WALLCAL_KIOSK_AGENT_UID=20002
+assert_eq "container uid: kiosk.conf sets it" "-m u:30003:x $run_dir
+-m u:30003:rw $run_dir/wayland-test" "$(<"$FAKE_SETFACL_LOG")"
+cp "$tmp/kiosk.conf.bak" "$WALLCAL_KIOSK_CONF"
 
 acl_case "$noacl" FAKE_GETENT_USER=wallcal-agent
-assert_contains "setfacl missing: warns" "$ACL_ERR" "warning: cannot give wallcal-agent access to the Wayland socket: setfacl is not installed"
+assert_contains "setfacl missing: warns" "$ACL_ERR" "warning: cannot give the Pi agent access to the Wayland socket: setfacl is not installed"
+assert_eq "setfacl missing: one warning, not two" 1 "$(grep -c 'setfacl is not installed' <<<"$ACL_ERR")"
 
 acl_case "$noacl" FAKE_GETENT_USER=someone-else
-assert_false "setfacl missing and no agent user: no warning" grep -qi 'warning' <<<"$ACL_ERR"
+assert_contains "setfacl missing, uid on by default: warns" "$ACL_ERR" "setfacl is not installed"
 
-acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent FAKE_SETFACL_RC=1
+acl_case "$noacl" FAKE_GETENT_USER=someone-else WALLCAL_KIOSK_AGENT_UID=
+assert_false "setfacl missing, no agent user, uid off: no warning" grep -qi 'warning' <<<"$ACL_ERR"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent WALLCAL_KIOSK_AGENT_UID= FAKE_SETFACL_RC=1
 assert_contains "setfacl fails: warns" "$ACL_ERR" "warning: could not give wallcal-agent access"
 assert_false "setfacl fails: does not claim success" grep -q 'gave wallcal-agent' <<<"$ACL_ERR"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=someone-else FAKE_SETFACL_RC=1
+assert_contains "setfacl fails for the uid: warns" "$ACL_ERR" "warning: could not give uid 10001 (the agent's container) access"
+assert_false "setfacl fails for the uid: does not claim success" grep -q 'gave uid' <<<"$ACL_ERR"
+
+acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent FAKE_SETFACL_RC=1
+assert_eq "setfacl fails for both: each warns on its own" 2 "$(grep -c 'warning: could not give' <<<"$ACL_ERR")"
 
 acl_case "$aclbin:$fakebin:$PATH" FAKE_GETENT_USER=wallcal-agent WAYLAND_DISPLAY=
 assert_false "no socket name: setfacl not run" test -e "$FAKE_SETFACL_LOG"
 assert_contains "no socket name: warns" "$ACL_ERR" "XDG_RUNTIME_DIR or WAYLAND_DISPLAY is not set"
+assert_eq "no socket name: one warning, not two" 1 "$(grep -c 'is not set' <<<"$ACL_ERR")"
 
 rm -f "$FAKE_SETFACL_LOG"
 run env PATH="$aclbin:$fakebin:$PATH" WAYLAND_DISPLAY=wayland-test XDG_RUNTIME_DIR="$run_dir" \

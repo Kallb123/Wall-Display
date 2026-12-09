@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { isSingleEmoji } from '../../shared/emoji'
-import { CAMERA_KINDS, commandSchema, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
+import { CAMERA_KINDS, commandSchema, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO_SOURCES, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
 import type { CameraKind } from '../../shared/display'
 import { photoFeedIdSchema } from '../../shared/photos'
+import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { STYLES } from '../../shared/styles'
 import { isSourceName, photoFeedIdsOf, resolveImmich } from '../photos/feeds'
 
@@ -345,6 +346,34 @@ export const displayFields = {
   show_locations: z.boolean(),
 }
 
+/**
+ * What a display starts with the first time it runs, before it has any stored
+ * state (PR 5.5). Every key is optional: what is left out keeps the usual
+ * default. Once the display has state this is not read again.
+ */
+const initialState = z.strictObject({
+  view: z.enum(VIEWS.filter(view => view !== 'custom') as Exclude<(typeof VIEWS)[number], 'custom'>[], {
+    error: `must be one of ${VIEWS.filter(view => view !== 'custom').join(', ')} (custom is not allowed: a custom layout is kept in the database and may not exist yet)`,
+  }).optional(),
+  photo_source: z.enum(PHOTO_SOURCES, { error: `must be one of ${PHOTO_SOURCES.join(', ')}` }).optional(),
+  auto_presence: z.boolean({ error: 'must be true or false' }).optional(),
+  auto_brightness: z.boolean({ error: 'must be true or false' }).optional(),
+})
+
+// The display's monitor, as a Home Assistant media_player (casting-plan §1.3).
+// `wall_source` is the source that is the Pi, as the entity names it. With
+// `power` the app turns the monitor on and off with the wall's screen, which is
+// a screen route of its own, so the agent should stay on its `black` back end.
+// `track_input` reads the entity's source (and app name) to know when the
+// monitor is showing something else; turn it off for an integration that
+// reports the last source Home Assistant chose rather than the real one.
+const monitor = z.strictObject({
+  entity_id: z.string().regex(/^media_player\.[a-z0-9_]+$/, 'must be a media_player entity id like "media_player.kitchen_monitor"'),
+  wall_source: text,
+  power: z.boolean({ error: 'must be true or false' }).default(false),
+  track_input: z.boolean({ error: 'must be true or false' }).default(true),
+})
+
 const display = z.strictObject({
   id: slug,
   name: text,
@@ -366,6 +395,10 @@ const display = z.strictObject({
   show_locations: displayFields.show_locations.default(true),
   /** Built-in schedules (PR 5.4): rules that change the view at set times. Each can be turned off from Home Assistant. */
   schedules: z.array(schedule).default([]),
+  /** Where the display starts when it has no stored state yet (PR 5.5): its view, photo source and the two policy switches. */
+  initial_state: initialState.optional(),
+  /** The monitor as a Home Assistant media_player (PR C.1a): the app switches it to the wall, and can turn it on and off. Not a setting on the settings page. */
+  monitor: monitor.optional(),
 }).superRefine((value, ctx) => {
   if (value.month_style !== undefined && value.styles.month !== undefined) {
     ctx.addIssue({ code: 'custom', message: 'set styles.month or month_style, not both: month_style is the older name for styles.month', path: ['month_style'] })
@@ -387,6 +420,7 @@ export const BUTTON_ACTIONS = [
   'prev_week',
   'this_week',
   'refresh',
+  'show_wall',
   'ha', // the app ignores the gesture; Home Assistant decides
   'none',
 ] as const
@@ -573,6 +607,11 @@ const immich = z.strictObject({
   mode: z.enum(['albums', 'random', 'memories']).optional(),
   album_ids: z.array(text).default([]),
   random: immichRandom.prefault({}),
+  // Videos are left out unless asked for. A Live Photo is its still unless `live_photos` is `motion`.
+  videos: z.boolean().default(false),
+  live_photos: z.enum(['still', 'motion']).default('still'),
+  // Play animated GIFs; off shows their first frame, as for the local folder.
+  animations: z.boolean().default(true),
 }).superRefine((value, ctx) => {
   if (value.mode === 'albums' && value.album_ids.length === 0) {
     ctx.addIssue({ code: 'custom', message: 'mode "albums" needs at least one album id in album_ids', path: ['album_ids'] })
@@ -633,11 +672,16 @@ const unsplash = z.strictObject({
 const unsplashFeed = z.strictObject(unsplashPool).superRefine(oneUnsplashChoice)
 
 // A feed that uses Immich: the address and key come from `photos.immich`, and
-// what is set here is laid over its `mode`, `album_ids` and `random`.
+// what is set here is laid over its `mode`, `album_ids`, `random`, `videos`,
+// `live_photos` and `animations`.
 const immichFeed = z.strictObject({
   mode: z.enum(['albums', 'random', 'memories']).optional(),
   album_ids: z.array(text).optional(),
   random: immichRandomFeed().optional(),
+  // Left out, they follow `photos.immich`.
+  videos: z.boolean().optional(),
+  live_photos: z.enum(['still', 'motion']).optional(),
+  animations: z.boolean().optional(),
 })
 
 // `photos.feeds`: named pools of photos, each from one source. A layout or a
@@ -650,10 +694,43 @@ const photoFeed = (baseDir: string) => z.strictObject({
   name: text.optional(),
   unsplash: unsplashFeed.optional(),
   immich: immichFeed.optional(),
-  local: z.strictObject({ path: text.transform(value => folderPath(value, baseDir)) }).optional(),
+  // `videos` and `animations` are left out unless the feed differs from `photos.local`.
+  local: z.strictObject({
+    path: text.transform(value => folderPath(value, baseDir)),
+    videos: z.boolean().optional(),
+    animations: z.boolean().optional(),
+  }).optional(),
 }).superRefine((feed, ctx) => {
   const given = (['unsplash', 'immich', 'local'] as const).filter(source => feed[source] !== undefined)
   if (given.length !== 1) ctx.addIssue({ code: 'custom', message: 'needs exactly one of unsplash, immich or local to say where its photos come from', path: [given[1] ?? 'id'] })
+})
+
+// `photos.video`: how a video is made fit to play on a display (see
+// docs/photo-video-plan.md §2). `max_height` is the one that depends on the
+// hardware; it is even, as H.264 in yuv420p needs.
+const photoVideo = z.strictObject({
+  /** A longer clip plays only its first `max_seconds` (or is left out, with `long: skip`). */
+  max_seconds: z.number().int().min(1).max(600).default(60),
+  long: z.enum(['trim', 'skip']).default('trim'),
+  /** A clip shorter than the interval loops until the interval is up. */
+  loop_short: z.boolean().default(false),
+  /** The transcoded height of a landscape clip (the width of a portrait one). */
+  max_height: z.number().int().min(240).max(2160).refine(value => value % 2 === 0, 'must be an even number').default(1080),
+})
+
+// `share` (PR W.1, docs/share-to-wall-plan.md §2.5): photos shared to a wall
+// from a phone. On by default, and needs no `photos` block.
+const share = z.strictObject({
+  /** Turns the share route (and the Shared feed) off when false. */
+  enabled: z.boolean().default(true),
+  /** How long a share holds the wall when the upload doesn't say, in minutes. */
+  hold_minutes: z.number().int('must be a whole number').min(1, 'must be from 1 to 1440').max(1440, 'must be from 1 to 1440').default(5),
+  /** Days shared photos are kept. 0 keeps them for ever. */
+  keep_days: z.number().int('must be a whole number').min(0, 'must be 0 or more').default(90),
+  /** The most the shared photos may take up, in MB. The oldest are deleted first. */
+  max_mb: z.number().int('must be a whole number').min(1, 'must be at least 1').default(2000),
+  /** The longest video that may be shared, in seconds (PR W.3). A longer one is refused. */
+  max_video_seconds: z.number().int('must be a whole number').min(1, 'must be from 1 to 600').max(600, 'must be from 1 to 600').default(DEFAULT_SHARE_VIDEO_SECONDS),
 })
 
 // `local.path` is a folder: absolute, or relative to the config file's folder
@@ -671,8 +748,13 @@ const photos = (baseDir: string) => z.strictObject({
     client_id: text,
     client_secret: text,
   }).optional(),
+  video: photoVideo.prefault({}),
   local: z.strictObject({
     path: text.transform(value => folderPath(value, baseDir)),
+    /** Also show the folder's video files. Off, because they take far more disk space and server work. */
+    videos: z.boolean().default(false),
+    /** Animated GIF, WebP and PNG files move (as looping clips). */
+    animations: z.boolean().default(true),
   }).optional(),
   unsplash: unsplash.optional(),
   feeds: z.array(photoFeed(baseDir)).default([]),
@@ -744,6 +826,14 @@ function pathToFileUrl(path: string, baseDir: string): string {
   return url.href
 }
 
+/**
+ * The `photos` block with every default and no source: what the photo service runs on when the
+ * config has no `photos` block but sharing is on (the Shared feed needs no block).
+ */
+export function defaultPhotosConfig(): z.output<ReturnType<typeof photos>> {
+  return photos('/').parse({})
+}
+
 export function createConfigSchema(baseDir: string) {
   return z.strictObject({
     timezone: timezone.default('Europe/London'),
@@ -763,6 +853,7 @@ export function createConfigSchema(baseDir: string) {
     alarm: alarm.optional(),
     timers: timers.optional(),
     photos: photos(baseDir).optional(),
+    share: share.prefault({}),
     cameras: z.array(camera).default([]),
     triggers: z.array(trigger).default([]),
   }).superRefine(crossChecks)
@@ -772,9 +863,10 @@ type RawConfig = {
   people: { id: string, name: string, aliases: string[] }[]
   groups: { id: string, name: string, aliases: string[], people: string[] }[]
   calendars: { id: string, person: string, rules: { people: string[] }[], source: { type: string } }[]
-  displays: { id: string, night_text: string, schedules: { id: string, rules: { view: string, layout?: string | undefined, photo_feed?: string | undefined }[] }[] }[]
+  displays: { id: string, monitor?: unknown, night_text: string, initial_state?: { view?: string | undefined, photo_source?: string | undefined } | undefined, schedules: { id: string, rules: { view: string, layout?: string | undefined, photo_feed?: string | undefined }[] }[] }[]
   homeassistant?: unknown
   photos?: { immich?: unknown, local?: unknown, unsplash?: unknown, feeds: { id: string }[] } | undefined
+  share: { enabled: boolean }
   weather?: unknown
   alarm?: unknown
   timers?: { entities: { entity_id: string, displays?: string[] | undefined }[] } | undefined
@@ -860,6 +952,11 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
     issue(['alarm'], 'reads a Home Assistant alarm entity, but there is no "homeassistant" block (it needs a url and token)')
   }
   const displayIds = new Set(config.displays.map(display => display.id))
+  config.displays.forEach((display, index) => {
+    if (display.monitor && !config.homeassistant) {
+      issue(['displays', index, 'monitor'], 'controls a Home Assistant media player, but there is no "homeassistant" block (it needs a url and token)')
+    }
+  })
   if (config.timers) {
     if (!config.homeassistant) {
       issue(['timers'], 'reads Home Assistant timer entities, but there is no "homeassistant" block (it needs a url and token)')
@@ -898,6 +995,21 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
     if (display.night_text === 'next_alarm' && !config.alarm) {
       issue(['displays', index, 'night_text'], 'is next_alarm, but there is no "alarm" block (it needs the entity_id of the Home Assistant entity that holds the next alarm)')
     }
+    const initial = display.initial_state
+    if ((initial?.view === 'photo' || initial?.view === 'week_photo') && !config.photos) {
+      issue(['displays', index, 'initial_state', 'view'], `is ${initial.view}, but there is no "photos" block (there would be no photos to show)`)
+    }
+    if (initial?.photo_source !== undefined) {
+      // Google has no block, as it is not built, so it is never set up.
+      const setUp: string[] = (['immich', 'local', 'unsplash'] as const).filter(source => config.photos?.[source] !== undefined)
+      // The Shared feed is a source of its own while sharing is on, with no photos block needed.
+      if (config.share.enabled) setUp.push('shared')
+      if (!setUp.includes(initial.photo_source)) {
+        issue(['displays', index, 'initial_state', 'photo_source'], setUp.length > 0
+          ? `"${initial.photo_source}" is not set up (must be one of ${setUp.join(', ')})`
+          : `"${initial.photo_source}" is not set up (there is no "photos" block with a source)`)
+      }
+    }
     // Schedule ids name MQTT topics and Home Assistant switches, so they must be unique within the display.
     unique(display.schedules, ['displays', index, 'schedules'])
     display.schedules.forEach((schedule, scheduleIndex) => {
@@ -911,11 +1023,11 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
         }
         // A window can only show a feed that is set up (a source's own block, or an entry of photos.feeds).
         if (rule.photo_feed !== undefined) {
-          const feeds = config.photos ? photoFeedIdsOf(config.photos) : []
+          const feeds = photoFeedIdsOf(config.photos, config.share)
           if (!feeds.includes(rule.photo_feed)) {
             ruleIssue('photo_feed', feeds.length > 0
               ? `unknown photo feed "${rule.photo_feed}" (must be one of ${feeds.join(', ')})`
-              : `unknown photo feed "${rule.photo_feed}" (there is no "photos" block with a source or feeds)`)
+              : `unknown photo feed "${rule.photo_feed}" (there is no "photos" block with a source or feeds, and sharing is off)`)
           }
         }
       })
@@ -941,7 +1053,10 @@ export type WeatherConfig = NonNullable<AppConfig['weather']>
 export type AlarmConfig = NonNullable<AppConfig['alarm']>
 export type TimersConfig = NonNullable<AppConfig['timers']>
 export type TimerEntityConfig = TimersConfig['entities'][number]
+export type MonitorConfig = NonNullable<DisplayConfig['monitor']>
+export type ShareConfig = AppConfig['share']
 export type PhotosConfig = NonNullable<AppConfig['photos']>
+export type PhotoVideoConfig = PhotosConfig['video']
 export type ImmichConfig = NonNullable<PhotosConfig['immich']>
 export type UnsplashConfig = NonNullable<PhotosConfig['unsplash']>
 export type PhotoFeedConfig = PhotosConfig['feeds'][number]

@@ -49,6 +49,8 @@ presence message and the person fields of the report.
 
 import json
 import math
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -87,12 +89,30 @@ ACTIVE_INTERVAL_RANGE = (0.5, 60.0)
 STILL_INTERVAL_RANGE = (1.0, 600.0)
 MAX_PER_MINUTE_RANGE = (1, 600)
 MAX_MODEL_PATH_LENGTH = 256
+# Where the model is when the agent is installed with systemd. In Docker the image sets MODELS_DIR_ENV instead.
 DEFAULT_MODEL_PATH = "/var/lib/wallcal-agent/models/person.onnx"
+# The Docker images set this to /models, where Compose mounts pi/models read-only into both containers.
+MODELS_DIR_ENV = "WALLCAL_MODELS_DIR"
+MODEL_FILE_NAME = "person.onnx"
 # The most people a report may count. Far more than a room holds; it only bounds a bad value.
 MAX_PEOPLE = 100
 
 # A polygon to ignore, as (x, y) points in fractions of the frame, (0, 0) at the top left. At least three points.
 Polygon = tuple[tuple[float, float], ...]
+
+
+def default_model_path(environ: Mapping[str, str] | None = None) -> str:
+    """Where the person model is unless the config says otherwise.
+
+    `<WALLCAL_MODELS_DIR>/person.onnx` when that variable names an absolute folder (the Docker images do), else
+    `DEFAULT_MODEL_PATH`. An empty or relative value is ignored, because a relative path would depend on where the
+    process happened to start. `environ` is os.environ when not given, so that a test can pass its own.
+    """
+    values = os.environ if environ is None else environ
+    folder = values.get(MODELS_DIR_ENV, "").strip()
+    if not folder.startswith("/"):
+        return DEFAULT_MODEL_PATH
+    return f"{folder.rstrip('/')}/{MODEL_FILE_NAME}"
 
 
 class ProtocolError(Exception):
@@ -124,7 +144,7 @@ class CameraPerson:
     # False: motion only. The detector is never loaded.
     enabled: bool = True
     # The ONNX model file. Not shipped: the user downloads or exports one (see the README).
-    model: str = DEFAULT_MODEL_PATH
+    model: str = field(default_factory=default_model_path)
     # The layout of the model's output: one of PERSON_FORMATS.
     model_format: str = "yolov8"
     # The model's square input, in pixels: a multiple of 32 within PERSON_SIZE_RANGE.

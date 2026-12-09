@@ -3,6 +3,7 @@ import { getDisplayControl, setDisplayControl } from '../control/state'
 import { createSchedulePolicy } from '../control/schedule'
 import { getSchedulePolicy, setSchedulePolicy } from '../control/schedule-state'
 import { photoSourcesOf } from '../settings/displaySettings'
+import { getShared } from '../sharing/store'
 import { getSocketHub } from '../ws/hub'
 
 // Runs after the sync plugin (the 03 prefix). It starts the display control,
@@ -34,6 +35,16 @@ export default defineNitroPlugin((nitroApp) => {
     cameras: config.cameras,
     // The photo service starts after this plugin, so it is looked up when the command arrives.
     photosConfigured: () => photoSourcesOf(usePhotos()?.configured() ?? []).length > 0,
+    // The photo service starts after this plugin, so the interval is read when a command arrives.
+    photoIntervalSeconds: () => settings.config().photos?.interval_seconds ?? 60,
+    shareHoldMinutes: () => settings.config().share.hold_minutes,
+    // A `show_shared` naming a photo that isn't stored is refused.
+    sharedPhotoExists: id => getShared(useDb(), id) !== undefined,
+    // A shared video's turn in a share lasts as long as the video does.
+    sharedDurationMs: (id) => {
+      const row = getShared(useDb(), id)
+      return row?.kind === 'video' ? row.durationMs : null
+    },
     // The weather, alarm and timers services start after this plugin, so they are looked up when the command arrives.
     refresh: () => Promise.all([useSyncScheduler().refreshAll(), useWeather()?.refresh(), useAlarm()?.refresh(), useTimers()?.refresh()]),
   })

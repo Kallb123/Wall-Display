@@ -101,6 +101,60 @@ def parse_wlr_randr(text: str) -> list[Output]:
     return outputs
 
 
+@dataclass(frozen=True)
+class Mode:
+    """One mode from `wlr-randr`'s list for an output."""
+
+    width: int
+    height: int
+    millihertz: int
+    preferred: bool = False
+    current: bool = False
+
+    @property
+    def size(self) -> str:
+        return f"{self.width}x{self.height}"
+
+    @property
+    def hz(self) -> float:
+        return self.millihertz / 1000
+
+    @property
+    def arg(self) -> str:
+        """For `wlr-randr --mode`. Three decimals is the millihertz wlr-randr matches against."""
+        return f"{self.size}@{self.hz:.3f}"
+
+    def __str__(self) -> str:
+        return f"{self.size} @ {self.hz:.3f} Hz"
+
+
+def parse_wlr_randr_modes(text: str) -> dict[str, list[Mode]]:
+    """Every output's modes from `wlr-randr`, in the order listed (the same blocks as `parse_wlr_randr`)."""
+    modes: dict[str, list[Mode]] = {}
+    current: list[Mode] | None = None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            current = modes.setdefault(line.split()[0], [])
+            continue
+        found = _MODE.match(line)
+        if found is None or current is None:
+            continue
+        width, _, height = found.group(1).partition("x")
+        flags = line[found.end() :]
+        current.append(
+            Mode(
+                int(width),
+                int(height),
+                round(float(found.group(2)) * 1000),
+                preferred="preferred" in flags,
+                current="current" in flags,
+            )
+        )
+    return modes
+
+
 def parse_wlopm(text: str) -> list[Output]:
     """Reads `wlopm` with no arguments: one line per output, such as `HDMI-A-1 on`."""
     outputs: list[Output] = []

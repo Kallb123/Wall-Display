@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Camera, Droplet, ImageOff } from 'lucide-vue-next'
 import { coversBox, photoResponseSchema } from '../../../shared/photos'
-import type { PhotoInfo } from '../../../shared/photos'
+import type { MediaKind, PhotoInfo } from '../../../shared/photos'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { currentWeather, dayForecast, formatRain, formatTemperature, weatherLabel } from '../../../shared/weather'
 import { bleeds } from '~/utils/bleed'
@@ -9,6 +9,7 @@ import { formatFullDate, formatLongDate, formatTime } from '~/utils/format'
 import { eventLabel } from '~/utils/eventLabel'
 import { driftSeconds, photoDrift } from '~/utils/motion'
 import { nextEvent } from '~/utils/nextEvent'
+import { clipRect } from '~/utils/photoClip'
 import { joinedEdges, photoPills } from '~/utils/photoOverlay'
 import type { PillEdge } from '~/utils/photoOverlay'
 import { weatherIcon } from '~/utils/weather'
@@ -118,16 +119,54 @@ import type { ViewProps } from '../../utils/views'
 // their burn-in walking: joining is only how it looks. The bar fades like a pill.
 // Without a ResizeObserver (tests) nothing is measured and nothing is joined.
 //
+// A video or an animation (PR 4.7, docs/photo-video-plan.md §4) is shown as a
+// poster with a silent clip over it. The server answers (to `media=1`, which this
+// view always sends) with `kind`, `video_url` and `loop` as well as `url`, which
+// for such an item is the poster, an image drawn exactly as a photo is. The poster
+// goes on the <img> layer as ever and the clip is a <video> in a `.clip` box of
+// its own, the same box as the layer with the same opacity, fade and stacking, so
+// it fades in and out with its layer and sits just above its own poster. The
+// <video> is sized to where the poster shows the picture (`clipRect`: the whole
+// layer for a poster close to the box's shape, otherwise the fitted or cropped
+// picture inside the stage-shaped composite), so the poster beneath and the
+// first frame of the clip agree to the pixel and the hand-over is not seen. A
+// <video> that has no frame yet paints nothing, so the poster shows through until
+// the clip can play. The clip is made off screen like the photo is: a muted,
+// inline <video> with `preload` set is given its `src` and waited for until it
+// `canplaythrough`, ten seconds at most (`CLIP_READY_MS`), after
+// which the poster is shown anyway and the clip starts when it can. A clip that
+// errors is let go of and its item is shown as the poster alone. A newer request
+// (a skip) abandons a clip still being prepared at once.
+//
+// Decoding is the Pi's dearest work, so only one clip is ever playing: the
+// outgoing layer's clip is paused as the fade begins and let go of (its `src`
+// removed and `load()` called, so the decoder is freed) when the fade ends, and
+// the new clip begins at the moment the fade ends. The first item, with nothing
+// beneath it, starts at once. A video plays once and holds its last frame; an
+// animation, and a short video if the settings say so, `loop`s. If the server
+// hands out the same item again (a pool of one) and its clip has ended, it is
+// played again from the start. Ambient motion is never applied to a video or an
+// animation (they move already), and only the photos drift.
+//
+// Playback is suspended, and every clip let go of so no decoder runs for nobody,
+// while the screen is off or dimmed to nothing (`mediaPlays`, from the page), the
+// page is hidden, or the device asks for reduced motion. When it comes back the
+// clip on top plays again from its start. With reduced motion an item is not even
+// prepared: the poster is all there is, as it is for an answer with no `kind`.
+//
 // A pane on the stage's edge is given a `bleed` while burn-in shifting is on:
 // the photo is drawn that far past the sides on the edge, so the strip the
 // shift uncovers there is photo and not the theme's ground (utils/bleed.ts).
 // Only the photo reaches out: the pills and the empty message keep to the box,
 // and the box is still what the photo is asked for at. The view no longer clips
 // to its box then; the pane it is in clips to the box and the bleed.
-const props = defineProps<ViewProps>()
+// A boolean prop that is left out is false to Vue, but a clip plays when `mediaPlays` is left out (utils/views.ts), so it is given no default instead.
+const props = withDefaults(defineProps<ViewProps>(), { mediaPlays: undefined })
 
 /** The length of the crossfade. */
 const FADE_MS = 1500
+/** The longest to wait for a clip to be able to play through before showing its poster and letting it start when it can. */
+const CLIP_READY_MS = 10_000
 /** How long to wait before asking again when there is nothing on show. */
 const RETRY_MS = 15_000
 /** The longest to wait for the server: the wall must not hang on one bad request. */
@@ -139,6 +178,29 @@ const layers = ref<[string | null, string | null]>([null, null])
 const top = ref<0 | 1 | null>(null)
 /** The layer being faded out beneath it, or null once the fade is over. */
 const under = ref<0 | 1 | null>(null)
+
+/** What is known of the clip on a layer, for the template: the clip itself is a <video> kept in `clipElements`, as the DOM is not reactive. */
+interface ClipState {
+  /** The poster's url, which is unique to the item, so a layer given another item gets a new box. */
+  key: string
+  kind: MediaKind
+  /** The size of the original, to place the clip over the poster. */
+  width: number
+  height: number
+}
+const clips = ref<[ClipState | null, ClipState | null]>([null, null])
+const clipElements: [HTMLVideoElement | null, HTMLVideoElement | null] = [null, null]
+/** Where each clip's file is, kept to give it back when it has been let go of. */
+const clipSources = new WeakMap<HTMLVideoElement, string>()
+/** Called by a new request to abandon the clips still being prepared. */
+const abandoners = new Set<() => void>()
+
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
+const reducedQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(REDUCED_MOTION) : null
+const reducedMotion = ref(reducedQuery?.matches === true)
+const pageHidden = ref(typeof document !== 'undefined' && document.visibilityState === 'hidden')
+/** Whether clips may not play now: the page says so, or it is hidden, or the device wants less motion. */
+const suspended = computed(() => props.mediaPlays === false || pageHidden.value || reducedMotion.value)
 
 let latest = 0
 let inflight = 0
@@ -191,6 +253,99 @@ function driftStyle(layer: 0 | 1) {
   }
 }
 
+/** Whether this item has a clip to play over its poster, here and now. */
+function moves(photo: PhotoInfo): boolean {
+  return (photo.kind === 'video' || photo.kind === 'animation') && typeof photo.video_url === 'string' && !reducedMotion.value
+}
+
+/** Lets go of a clip: stops it and gives its decoder back. Safe to do twice. */
+function release(video: HTMLVideoElement | null) {
+  if (!video) return
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+}
+
+/** Starts a clip playing, ignoring the browser's refusal (the poster stays). */
+function play(video: HTMLVideoElement) {
+  try {
+    void Promise.resolve(video.play()).catch(() => {})
+  } catch {
+    // Nothing to do: the poster is on show.
+  }
+}
+
+/** Starts the clip on `layer` from the beginning, giving it its file again if it was let go of. Nothing while suspended. */
+function startClip(layer: 0 | 1) {
+  const video = clipElements[layer]
+  if (!video || suspended.value) return
+  const source = clipSources.get(video)
+  if (video.getAttribute('src') === null && source) video.src = source
+  play(video)
+}
+
+/**
+ * Makes the clip of `photo` off screen. It resolves with the element once it
+ * can play through, or at `CLIP_READY_MS` anyway, or with null if it failed or
+ * was abandoned (then it has been let go of). While playback is suspended the
+ * element is made without a file, and is ready at once: it is given its file
+ * when playback comes back.
+ */
+function prepareClip(photo: PhotoInfo): { ready: Promise<HTMLVideoElement | null>, abandon: () => void } {
+  const source = photo.video_url!
+  const video = document.createElement('video')
+  video.muted = true
+  video.defaultMuted = true
+  video.setAttribute('muted', '')
+  video.playsInline = true
+  video.setAttribute('playsinline', '')
+  video.setAttribute('disablepictureinpicture', '')
+  video.preload = 'auto'
+  video.loop = photo.loop === true
+  video.setAttribute('data-testid', 'photo-video')
+  clipSources.set(video, source)
+  // One that fails while it is on show leaves the poster in its place. One let go of has no file and so no error to hear.
+  video.addEventListener('error', () => {
+    if (video.getAttribute('src') !== null) release(video)
+  })
+  if (suspended.value) return { ready: Promise.resolve(video), abandon: () => {} }
+  let finish: (clip: HTMLVideoElement | null) => void = () => {}
+  let done = false
+  const ready = new Promise<HTMLVideoElement | null>((resolve) => {
+    const timer = setTimeout(() => finish(video), CLIP_READY_MS)
+    finish = (clip) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      abandoners.delete(abandon)
+      video.removeEventListener('canplaythrough', onReady)
+      video.removeEventListener('error', onError)
+      resolve(clip)
+    }
+    const onReady = () => finish(video)
+    const onError = () => {
+      release(video)
+      finish(null)
+    }
+    video.addEventListener('canplaythrough', onReady)
+    video.addEventListener('error', onError)
+  })
+  function abandon() {
+    if (done) return
+    release(video)
+    finish(null)
+  }
+  abandoners.add(abandon)
+  video.src = source
+  return { ready, abandon }
+}
+
+/** Puts a clip's element in its box once the box is in the DOM. */
+function mountClip(layer: 0 | 1, element: unknown) {
+  const video = clipElements[layer]
+  if (element instanceof HTMLElement && video && video.parentElement !== element) element.appendChild(video)
+}
+
 /** The size of the box to ask for: whole pixels, at least 1 and at most 99999, which the server accepts. */
 function boxOf() {
   const clamp = (value: number) => Math.min(99_999, Math.max(1, Math.round(value) || 1))
@@ -226,14 +381,29 @@ async function preload(url: string): Promise<HTMLImageElement | null> {
 
 /** Puts `photo` on the hidden layer and fades it in. The caller has checked `id` is still the latest. */
 async function show(photo: PhotoInfo, id: number) {
+  // The clip is made while the poster loads, so the two are ready together.
+  const preparing = moves(photo) ? prepareClip(photo) : null
   const image = await preload(photo.url)
-  if (!image || id !== latest || disposed) return
+  if (!image || id !== latest || disposed) {
+    preparing?.abandon()
+    return
+  }
+  const clip = preparing ? await preparing.ready : null
+  if (id !== latest || disposed) {
+    release(clip)
+    return
+  }
   // A fade still under way finishes first, so a quick run of skips shows each change as a fade.
   await fading
-  if (id !== latest || disposed) return
+  if (id !== latest || disposed) {
+    release(clip)
+    return
+  }
 
   const target: 0 | 1 = top.value === 0 ? 1 : 0
   const previous = top.value
+  // The outgoing clip stops as the fade starts; it is let go of when the fade ends.
+  if (previous !== null) clipElements[previous]?.pause()
   layers.value = target === 0 ? [photo.url, layers.value[1]] : [layers.value[0], photo.url]
   under.value = previous
   top.value = target
@@ -242,15 +412,28 @@ async function show(photo: PhotoInfo, id: number) {
   takenAt.value = taken && !Number.isNaN(taken.getTime()) ? taken : null
   held.clear()
   held.add(image)
-  if (props.motion) startDrift(target)
+  clipElements[target] = clip
+  const state: ClipState | null = clip ? { key: photo.url, kind: photo.kind as MediaKind, width: photo.width, height: photo.height } : null
+  clips.value = target === 0 ? [state, clips.value[1]] : [clips.value[0], state]
+  // A clip never drifts: it moves already.
+  if (props.motion && !clip) startDrift(target)
+  // Playback may have been suspended while it was being prepared.
+  if (clip && suspended.value) release(clip)
   // The first photo has nothing beneath it to protect, so a skip straight after it need not wait.
-  if (previous === null) return
+  if (previous === null) {
+    startClip(target)
+    return
+  }
   fading = new Promise<void>((resolve) => {
     fadeTimer = setTimeout(() => {
       under.value = null
-      // Out of sight now, so let go of its picture, and with it its drift.
+      // Out of sight now, so let go of its picture, and with it its drift and its clip.
       setDrift(previous, null)
       layers.value = previous === 0 ? [null, layers.value[1]] : [layers.value[0], null]
+      release(clipElements[previous])
+      clipElements[previous] = null
+      clips.value = previous === 0 ? [null, clips.value[1]] : [clips.value[0], null]
+      startClip(target)
       resolve()
     }, FADE_MS)
   })
@@ -262,6 +445,14 @@ function scheduleRetry() {
   retry = setTimeout(() => void fetchNext(), RETRY_MS)
 }
 
+/** The server handed out the item on show again (a pool of one): a clip that has played to its end plays again. */
+function replay(layer: 0 | 1) {
+  const video = clipElements[layer]
+  if (!video || !video.ended || suspended.value) return
+  video.currentTime = 0
+  play(video)
+}
+
 /** Asks the server for the display's next photo and shows it. A newer request makes an older answer void. */
 async function fetchNext() {
   const display = props.displayId
@@ -270,11 +461,13 @@ async function fetchNext() {
   const orientation = props.stage.orientation
   const box = boxOf()
   const id = ++latest
+  // A clip still being prepared for an older request will never be shown.
+  for (const abandon of [...abandoners]) abandon()
   inflight++
   try {
     let photo: PhotoInfo | null = null
     try {
-      const answer = photoResponseSchema.parse(await $fetch('/api/photos/next', { query: { display, orientation, ...box }, timeout: REQUEST_TIMEOUT_MS }))
+      const answer = photoResponseSchema.parse(await $fetch('/api/photos/next', { query: { display, orientation, ...box, media: 1 }, timeout: REQUEST_TIMEOUT_MS }))
       photo = answer.photo
       intervalSeconds = answer.interval_seconds
     } catch {
@@ -283,6 +476,7 @@ async function fetchNext() {
     if (id !== latest || disposed) return
     // The only photo there is, or the same again: no use fading to itself.
     if (photo && photo.url !== shownUrl.value) await show(photo, id)
+    else if (photo && top.value !== null) replay(top.value)
     if (photo && id === latest && !disposed && photo.url === shownUrl.value) {
       shownFor = { photo, box }
       // The pane may have been resized while this was being asked for or shown.
@@ -301,6 +495,36 @@ onBeforeUnmount(() => {
   clearTimeout(retry)
   clearTimeout(fadeTimer)
   held.clear()
+  for (const abandon of [...abandoners]) abandon()
+  for (const layer of [0, 1] as const) {
+    release(clipElements[layer])
+    clipElements[layer] = null
+  }
+})
+
+function onVisibility() {
+  pageHidden.value = document.visibilityState === 'hidden'
+}
+function onReducedMotion(event: { matches: boolean }) {
+  reducedMotion.value = event.matches
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
+  reducedQuery?.addEventListener?.('change', onReducedMotion)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
+  reducedQuery?.removeEventListener?.('change', onReducedMotion)
+})
+
+// Suspended: every clip is let go of, so no decoder runs while nobody can see. Back again: the clip on top, if its fade is over, plays from its start; one beneath stays let go of and goes with its fade.
+watch(suspended, (now) => {
+  if (now) {
+    release(clipElements[0])
+    release(clipElements[1])
+    return
+  }
+  if (top.value !== null && under.value === null) startClip(top.value)
 })
 
 watch(() => props.displayId, () => void fetchNext())
@@ -324,7 +548,7 @@ watch(() => props.socketOpens, () => {
 
 // Motion coming on with a photo on show that has no drift (it was shown while the screen was off or dimmed, or before the settings arrived): it begins now, from rest.
 watch(() => props.motion, (on) => {
-  if (on && top.value !== null && drifts.value[top.value] === null) startDrift(top.value)
+  if (on && top.value !== null && drifts.value[top.value] === null && clips.value[top.value] === null) startDrift(top.value)
 })
 
 const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
@@ -340,6 +564,24 @@ const bleedStyle = computed(() => {
     '--photo-bleed-left': `${bleed.left}px`,
   }
 })
+
+/** Where a layer's clip lies in the layer, as the <video>'s CSS variables: over where the poster shows the picture (`clipRect`). The layer is the box and the bleed around it. */
+function clipStyle(layer: 0 | 1) {
+  const clip = clips.value[layer]
+  if (!clip) return undefined
+  const box = boxOf()
+  const bleed = bleeds(props.bleed) ? props.bleed : { top: 0, right: 0, bottom: 0, left: 0 }
+  const size = { width: box.width + bleed.left + bleed.right, height: box.height + bleed.top + bleed.bottom }
+  const rect = clipRect({ width: clip.width, height: clip.height }, box, props.stage.orientation, size)
+  // Four decimals of a per cent is far finer than a pixel, and keeps rounding noise out of the style.
+  const percent = (value: number) => `${Math.round(value * 10_000) / 10_000}%`
+  return {
+    '--clip-left': percent(rect.left),
+    '--clip-top': percent(rect.top),
+    '--clip-width': percent(rect.width),
+    '--clip-height': percent(rect.height),
+  }
+}
 
 const time = computed(() => formatTime(props.now, props.timezone))
 const date = computed(() => formatLongDate(props.now, props.timezone))
@@ -457,17 +699,28 @@ function joinedHeight(corner: Corner): number | undefined {
 
 <template>
   <section ref="root" class="view" :class="{ pane, bleeding: !!bleedStyle }" :style="bleedStyle" data-testid="photo-view">
-    <img
-      v-for="(url, index) in layers"
-      :key="index"
-      class="layer"
-      :class="[{ top: top === index, under: under === index }, drifts[index] && `drift-${drifts[index].name}`]"
-      :style="driftStyle(index as 0 | 1)"
-      :src="url ?? undefined"
-      alt=""
-      draggable="false"
-      :data-testid="`photo-layer-${index}`"
-    >
+    <template v-for="(url, index) in layers" :key="index">
+      <img
+        class="layer"
+        :class="[{ top: top === index, under: under === index }, drifts[index] && `drift-${drifts[index].name}`]"
+        :style="driftStyle(index as 0 | 1)"
+        :src="url ?? undefined"
+        alt=""
+        draggable="false"
+        :data-testid="`photo-layer-${index}`"
+      >
+      <!-- The clip of a video or an animation, over its poster; the <video> is put in it by `mountClip`. -->
+      <div
+        v-if="clips[index]"
+        :key="clips[index].key"
+        :ref="(element) => mountClip(index as 0 | 1, element)"
+        class="clip"
+        :class="{ top: top === index, under: under === index }"
+        :style="clipStyle(index as 0 | 1)"
+        :data-kind="clips[index].kind"
+        :data-testid="`photo-clip-${index}`"
+      />
+    </template>
 
     <div v-if="top === null" class="empty" data-testid="photo-empty">
       <AppIcon :icon="ImageOff" :size="pane ? 96 : 140" />
@@ -630,6 +883,41 @@ function joinedHeight(corner: Corner): number | undefined {
   z-index: 1;
   opacity: 1;
   transition: none;
+}
+
+/* The clip of a video or an animation: the layer's box, with its opacity, fade and stacking, so it goes with its layer and sits just above its own poster (the same z-index, later in the page). It clips the <video>, which a poster that is cropped makes larger than the box. */
+.clip {
+  position: absolute;
+  top: calc(-1 * var(--photo-bleed-top, 0px));
+  left: calc(-1 * var(--photo-bleed-left, 0px));
+  width: calc(100% + var(--photo-bleed-left, 0px) + var(--photo-bleed-right, 0px));
+  height: calc(100% + var(--photo-bleed-top, 0px) + var(--photo-bleed-bottom, 0px));
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.5s ease-in-out;
+}
+
+.clip.top {
+  z-index: 2;
+  opacity: 1;
+}
+
+.clip.under {
+  z-index: 1;
+  opacity: 1;
+  transition: none;
+}
+
+/* Where the poster shows the picture, as `clipRect` worked it out. Stretched to that box, which has the picture's own shape, so nothing is squashed. */
+.clip :deep(video) {
+  position: absolute;
+  left: var(--clip-left, 0%);
+  top: var(--clip-top, 0%);
+  width: var(--clip-width, 100%);
+  height: var(--clip-height, 100%);
+  object-fit: fill;
+  pointer-events: none;
 }
 
 .empty {

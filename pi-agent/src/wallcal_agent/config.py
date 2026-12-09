@@ -5,9 +5,11 @@ Anything unknown is an error, which catches typos such as `dicovery`. Every erro
 and no error ever repeats the password.
 """
 
+import copy
 import math
 import re
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -30,7 +32,6 @@ from .vision.protocol import (
     ACTIVE_INTERVAL_RANGE,
     DARK_LUMA_RANGE,
     DARK_LUX_RANGE,
-    DEFAULT_MODEL_PATH,
     FPS_RANGE,
     LEARN_RATE_RANGE,
     LIGHT_JUMP_RANGE,
@@ -53,6 +54,7 @@ from .vision.protocol import (
     Polygon,
     ProtocolError,
     check_settings,
+    default_model_path,
 )
 
 DEFAULT_CONFIG_PATH = Path("/etc/wallcal-agent/config.yaml")
@@ -122,6 +124,8 @@ class MqttConfig:
     tls: bool = False
     discovery: bool = True
     discovery_prefix: str = "homeassistant"
+    # True when the host is the server profile's default and was not set by the file or the environment (for the log).
+    host_from_server_profile: bool = False
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,9 @@ class CecConfig:
 
     # CEC logical address, 0 to 15. 0 is the TV, which is what a wall panel is.
     device: int = 0
+    # After turning the monitor on, also make the Pi the active source (CEC Active Source), so a monitor that had
+    # switched to one of its own apps or a cast comes back to the wall. Off for a monitor that mishandles it.
+    take_input: bool = True
 
 
 @dataclass(frozen=True)
@@ -509,11 +516,11 @@ def _parse_cec(data: Any) -> CecConfig:
     if data is None:
         return CecConfig()
     section = _mapping(data, "screen.cec")
-    _check_keys(section, "screen.cec", ("device",))
+    _check_keys(section, "screen.cec", ("device", "take_input"))
     device = _whole_number(section, "device", "screen.cec.device", 0, "must be a CEC logical address, 0 to 15")
     if not 0 <= device <= 15:
         raise ConfigError("screen.cec.device: must be a CEC logical address, 0 to 15")
-    return CecConfig(device=device)
+    return CecConfig(device=device, take_input=_flag(section, "take_input", "screen.cec.take_input", True))
 
 
 def _parse_output(data: Any) -> OutputConfig:
@@ -869,7 +876,7 @@ def _parse_camera_person(data: Any, path: str) -> CameraPerson:
         or "\n" in model
         or len(model) > MAX_MODEL_PATH_LENGTH
     ):
-        raise ConfigError(f"{path}.model: must be the absolute path of a model file, such as {DEFAULT_MODEL_PATH}")
+        raise ConfigError(f"{path}.model: must be the absolute path of a model file, such as {default_model_path()}")
     model_format = _text(section, "model_format", f"{path}.model_format")
     if model_format is None:
         model_format = defaults.model_format
@@ -1473,12 +1480,145 @@ def parse_config(data: Any) -> Config:
     )
 
 
-def load_config(path: Path | str) -> Config:
-    """Reads and checks the config file. Raises ConfigError, whose message leaves out the path and the file's text."""
+# The settings the environment can give, as environment variable -> config key. They are applied on top of the file, so
+# the common case (an id, a broker and its login) needs no file at all. Everything else stays in the file.
+ENV_SETTINGS = {
+    "WALLCAL_DISPLAY_ID": "display_id",
+    "WALLCAL_MQTT_HOST": "mqtt.host",
+    "WALLCAL_MQTT_PORT": "mqtt.port",
+    "WALLCAL_MQTT_USERNAME": "mqtt.username",
+    "WALLCAL_MQTT_PASSWORD": "mqtt.password",
+    "WALLCAL_MQTT_TLS": "mqtt.tls",
+    "WALLCAL_SENSORS": "sensors",
+    "WALLCAL_SCREEN_BACKEND": "screen.backend",
+}
+
+# The Compose profiles the Pi runs with (Compose passes COMPOSE_PROFILES in as this), a comma-separated list. With the
+# server profile the broker is Mosquitto in the same Compose project, whose service name is the host name.
+PROFILES_VARIABLE = "WALLCAL_COMPOSE_PROFILES"
+SERVER_PROFILE = "server"
+SERVER_PROFILE_BROKER = "mosquitto"
+
+_ENV_FLAGS = {"true": True, "1": True, "yes": True, "on": True, "false": False, "0": False, "no": False, "off": False}
+_SENSOR_NAMES = ("button", "presence", "light")
+
+
+def _env_value(environ: Mapping[str, str], name: str) -> str | None:
+    """What the environment says for `name`, or None when it is unset or empty. An empty value counts as unset because
+    a `.env` file has lines such as `WALLCAL_MQTT_USERNAME=` that mean "use the file's value"."""
+    value = environ.get(name)
+    if value is None or value.strip() == "":
+        return None
+    return value.strip()
+
+
+def env_keys(environ: Mapping[str, str]) -> list[str]:
+    """The config keys the environment sets, in ENV_SETTINGS order. For the start-up log, so it has key names only and
+    never a value."""
+    return [key for name, key in ENV_SETTINGS.items() if _env_value(environ, name) is not None]
+
+
+def _profiles(environ: Mapping[str, str]) -> list[str]:
+    """The words of WALLCAL_COMPOSE_PROFILES, trimmed and in lower case."""
+    value = environ.get(PROFILES_VARIABLE) or ""
+    return [word.strip().lower() for word in value.split(",") if word.strip()]
+
+
+def _uses_server_broker(data: Any, environ: Mapping[str, str]) -> bool:
+    """True when the server profile is on and nothing else (the environment or the file) says where the broker is. A
+    file whose `mqtt` isn't a mapping is left for `parse_config` to report."""
+    if SERVER_PROFILE not in _profiles(environ) or _env_value(environ, "WALLCAL_MQTT_HOST") is not None:
+        return False
+    if data is None:
+        return True
+    if not isinstance(data, dict):
+        return False
+    section = data.get("mqtt")
+    if section is None:
+        return True
+    return isinstance(section, dict) and section.get("host") is None
+
+
+def _env_to_setting(name: str, value: str) -> Any:
+    """One environment value as the YAML value it stands for. Text stays text, so `WALLCAL_MQTT_PASSWORD=1234` is the
+    password "1234", which the file can only say with quotes. The messages name the variable, never the value."""
+    if name == "WALLCAL_MQTT_PORT":
+        if not re.fullmatch(r"[0-9]+", value):
+            raise ConfigError(f"{name}: must be a whole number, 1 to 65535")
+        return int(value)
+    if name == "WALLCAL_MQTT_TLS":
+        flag = _ENV_FLAGS.get(value.lower())
+        if flag is None:
+            raise ConfigError(f"{name}: must be true or false (also 1 or 0, yes or no, on or off)")
+        return flag
+    if name == "WALLCAL_SENSORS":
+        wanted = [] if value.lower() == "none" else [word.strip().lower() for word in value.split(",")]
+        for word in wanted:
+            if word not in _SENSOR_NAMES:
+                raise ConfigError(
+                    f"{name}: unknown sensor '{word}' (use button, presence and light, separated by commas, or none)"
+                )
+        return {sensor: sensor in wanted for sensor in _SENSOR_NAMES}
+    return value
+
+
+def _apply_env(data: Any, environ: Mapping[str, str]) -> Any:
+    """The file's data with the environment's settings on top. The data is copied, not changed. A part that isn't the
+    mapping it should be is left as it is, so `parse_config` reports the file's own mistake."""
+    settings = [
+        (key, _env_to_setting(name, value))
+        for name, key in ENV_SETTINGS.items()
+        if (value := _env_value(environ, name)) is not None
+    ]
+    if _uses_server_broker(data, environ):
+        settings.append(("mqtt.host", SERVER_PROFILE_BROKER))
+    if not settings:
+        return data
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return data
+    data = copy.deepcopy(data)
+    for key, value in settings:
+        section, _, leaf = key.partition(".")
+        if not leaf:
+            data[section] = value
+            continue
+        if data.get(section) is None:
+            data[section] = {}
+        if isinstance(data[section], dict):
+            data[section][leaf] = value
+    return data
+
+
+def _env_hint(message: str, environ: Mapping[str, str]) -> str:
+    """The message with a note on which variable could fix it, when it is about a key the environment can set."""
+    for name, key in ENV_SETTINGS.items():
+        # `mqtt: is required` is the section missing, which the host variable fills in. A section of the wrong kind is
+        # the file's own mistake, so it gets no hint.
+        about = (
+            message.startswith(f"{key}:")
+            or (key == "sensors" and message.startswith("sensors"))
+            or (key == "mqtt.host" and message.startswith("mqtt: is required"))
+        )
+        if about:
+            return f"{message} ({'set by' if _env_value(environ, name) is not None else 'or set'} {name})"
+    return message
+
+
+def load_config(path: Path | str, environ: Mapping[str, str] | None = None) -> Config:
+    """Reads and checks the config file. Raises ConfigError, whose message leaves out the path and the file's text.
+
+    With `environ`, the WALLCAL_* settings in it go on top of the file's data before the checks, so they face every
+    rule the file does, and a missing file is fine when the environment gives something to go on. With the server
+    profile in WALLCAL_COMPOSE_PROFILES the broker defaults to Mosquitto, unless the environment or the file names one.
+    Without `environ` nothing from the environment is read."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise ConfigError("file not found") from None
+        if environ is None or not env_keys(environ):
+            raise ConfigError("file not found") from None
+        text = ""
     except PermissionError:
         raise ConfigError("not readable (is the service user in the file's group?)") from None
     except (OSError, UnicodeDecodeError) as error:
@@ -1493,4 +1633,12 @@ def load_config(path: Path | str) -> Config:
         problem = getattr(error, "problem", None) or "invalid YAML"
         raise ConfigError(f"is not valid YAML{where}: {problem}") from None
 
-    return parse_config(data)
+    if environ is None:
+        return parse_config(data)
+    try:
+        config = parse_config(_apply_env(data, environ))
+        if _uses_server_broker(data, environ):
+            config = replace(config, mqtt=replace(config.mqtt, host_from_server_profile=True))
+        return config
+    except ConfigError as error:
+        raise ConfigError(_env_hint(str(error), environ)) from None

@@ -95,7 +95,7 @@ describe('AgendaView weather on dates', () => {
 })
 
 describe('AgendaView special days', () => {
-  const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null }
+  const takeover: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-28', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null }
 
   it('draws no greeting without a takeover', async () => {
     const wrapper = await mountSuspended(AgendaView, { props: props() })
@@ -113,6 +113,18 @@ describe('AgendaView special days', () => {
     expect(today.element.contains(greetings[0]!.element)).toBe(true)
     expect(today.element.children[0]!.tagName).toBe('HEADER')
     expect(today.element.children[1]).toBe(greetings[0]!.element)
+  })
+
+  it('carries the linked person\'s badge on the greeting, and none when unlinked', async () => {
+    const person = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
+    const linked = await mountSuspended(AgendaView, { props: props({ specialDays: { tiles: [], takeover: { ...takeover, person } } }) })
+    const badge = linked.find('[data-testid="greeting"] [data-testid="special-person"]')
+    expect(badge.text()).toBe('T')
+    expect(badge.attributes('data-person')).toBe('theo')
+    expect(badge.attributes('style')).toContain('background: #4A7FC1')
+
+    const plain = await mountSuspended(AgendaView, { props: props({ specialDays: { tiles: [], takeover } }) })
+    expect(plain.find('[data-testid="special-person"]').exists()).toBe(false)
   })
 
   it('draws no greeting for a takeover without one', async () => {

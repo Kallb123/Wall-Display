@@ -15,7 +15,7 @@ export function photoSourcesOf(configured: readonly string[]): PhotoSource[] {
  * shape is `GET /api/displays`, the `settings.updated` socket message and what
  * a new socket is sent. Throws for an id that is not in the config.
  */
-export function displaySettings(config: Pick<AppConfig, 'timezone' | 'displays' | 'cameras'>, displayId: string, photoSources: PhotoSource[]): DisplaySettings {
+export function displaySettings(config: Pick<AppConfig, 'timezone' | 'displays' | 'cameras' | 'share'>, displayId: string, photoSources: PhotoSource[]): DisplaySettings {
   const display = config.displays.find(candidate => candidate.id === displayId)
   if (!display) throw new Error(`Unknown display "${displayId}"`)
   return {
@@ -37,5 +37,6 @@ export function displaySettings(config: Pick<AppConfig, 'timezone' | 'displays' 
     show_locations: display.show_locations,
     photo_sources: photoSources,
     cameras: config.cameras.map(({ id, name }) => ({ id, name })),
+    share: { enabled: config.share.enabled, hold_minutes: config.share.hold_minutes },
   }
 }

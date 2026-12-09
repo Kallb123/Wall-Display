@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Command, DisplayState } from '../../../shared/display'
 import { defaultDisplayState } from '../../../server/control/commands'
-import { createDisplayControl, UnknownCameraError, UnknownDisplayError, UnknownLayoutError, UnknownScheduleError } from '../../../server/control/service'
+import { createDisplayControl, UnknownCameraError, UnknownDisplayError, UnknownLayoutError, UnknownScheduleError, UnknownSharedPhotoError } from '../../../server/control/service'
 import type { DisplayControl } from '../../../server/control/service'
 import type { LayoutSummary } from '../../../shared/layouts'
 import { loadDisplayState, saveDisplayState } from '../../../server/control/store'
@@ -48,6 +48,44 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('initial_state', () => {
+  const withInitial = (handle: ReturnType<typeof migratedMemoryDb>) => {
+    const control = createDisplayControl({
+      db: handle.db,
+      displays: [
+        { ...DISPLAYS[0], initial_state: { view: 'agenda', auto_presence: false } },
+        DISPLAYS[1],
+      ],
+      timeZone: 'Europe/London',
+      bus: createEventBus(),
+      refresh: () => Promise.resolve([]),
+    })
+    controls.push(control)
+    return control
+  }
+
+  it('starts a display with no stored state from its initial_state, and leaves the others on the default', () => {
+    const control = withInitial(migratedMemoryDb())
+
+    expect(control.getState('hallway')).toMatchObject({ view: 'agenda', last_calendar_view: 'agenda', auto_presence: false, auto_brightness: true })
+    expect(control.getState('kitchen')).toMatchObject({ view: 'month', auto_presence: true })
+  })
+
+  it('ignores it for a display that has a stored state', () => {
+    const handle = migratedMemoryDb()
+    saveDisplayState(handle.db, 'hallway', { ...defaultDisplayState(), view: 'week', auto_presence: true })
+
+    expect(withInitial(handle).getState('hallway')).toMatchObject({ view: 'week', auto_presence: true })
+  })
+
+  it('stores what a command changes, so the initial_state is not used again', () => {
+    const handle = migratedMemoryDb()
+    withInitial(handle).applyCommand('hallway', { type: 'set_view', view: 'week' })
+
+    expect(withInitial(handle).getState('hallway')).toMatchObject({ view: 'week', auto_presence: false })
+  })
+})
+
 describe('next_view', () => {
   it('skips the week and photo view until a photo source is set up', () => {
     const { handle, bus } = setup()
@@ -69,7 +107,7 @@ describe('the state of a display', () => {
     const { control } = setup()
 
     expect(control.getState('hallway')).toEqual({
-      view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, schedules_off: [], schedule: null,
+      view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: [], schedule: null,
     })
   })
 
@@ -189,6 +227,40 @@ describe('applying commands', () => {
 
     expect(switched.mock.calls).toEqual([[{ displayId: 'kitchen', on: false }], [{ displayId: 'hallway', on: true }]])
     expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
+  it('announces show_wall to the bus, without a state change', () => {
+    const { control, bus, stateUpdates } = setup()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    control.applyCommand('kitchen', { type: 'show_wall' })
+    control.applyCommand('hallway', { type: 'show_wall' })
+
+    expect(shown.mock.calls).toEqual([[{ displayId: 'kitchen' }], [{ displayId: 'hallway' }]])
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
+  it('does not announce the screen coming on: on the CEC route the Pi agent takes the input itself', () => {
+    const { control, bus } = setup()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    control.applyCommand('hallway', { type: 'set_screen', screen: 'off' })
+    control.applyCommand('hallway', { type: 'set_screen', screen: 'on' })
+
+    expect(shown).not.toHaveBeenCalled()
+  })
+
+  it('keeps what the monitor shows, from the monitor_input command, and announces nothing on the wall bus', () => {
+    const { control, bus, stateUpdates } = setup()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    expect(control.applyCommand('hallway', { type: 'monitor_input', input: 'other' })).toMatchObject({ monitor_input: 'other', monitor_app: null })
+    expect(control.getState('hallway').monitor_input).toBe('other')
+    expect(stateUpdates).toHaveBeenCalledTimes(1)
+    expect(shown).not.toHaveBeenCalled()
   })
 
   it('toggle_photo flips between the photo frame and the view it replaced, announcing each change', () => {
@@ -507,12 +579,12 @@ describe('the store', () => {
     const old = { view: 'photo', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null }
     handle.db.insert(displayState).values({ displayId: 'hallway', state: old as never, updatedAt: new Date() }).run()
 
-    expect(loadDisplayState(handle.db, 'hallway')).toEqual({ ...old, last_calendar_view: 'month', camera: null, layout: null, schedules_off: [], schedule: null })
+    expect(loadDisplayState(handle.db, 'hallway')).toEqual({ ...old, last_calendar_view: 'month', camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: [], schedule: null })
   })
 
   it('saves and loads a state', () => {
     const handle = migratedMemoryDb()
-    const state = { view: 'week', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'off', photo_source: 'local', last_calendar_view: 'week', brightness: 20, auto_presence: false, auto_brightness: true, overlay: null, preview: null, camera: null, layout: null, schedules_off: ['mornings'], schedule: null } as const
+    const state = { view: 'week', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'off', photo_source: 'local', last_calendar_view: 'week', brightness: 20, auto_presence: false, auto_brightness: true, overlay: null, preview: null, camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: ['mornings'], schedule: null } as const
 
     saveDisplayState(handle.db, 'hallway', state)
 
@@ -759,7 +831,7 @@ describe('cameras', () => {
     bus.on('state.updated', stateUpdates)
     const control = createDisplayControl({ db: handle.db, displays: DISPLAYS, timeZone: 'Europe/London', bus, cameras: [frontDoor], refresh: () => Promise.resolve([]) })
     controls.push(control)
-    return { control, stateUpdates }
+    return { control, stateUpdates, bus }
   }
 
   it('shows a camera from the config, and takes it down on time with the screen it woke', () => {
@@ -776,6 +848,32 @@ describe('cameras', () => {
     expect(stateUpdates).toHaveBeenCalledWith({ displayId: 'hallway', state: expect.objectContaining({ camera: null, screen: 'off' }) })
   })
 
+  it('asks for the wall when a camera goes up, so it shows even if the monitor was on one of its own apps, and not when one comes down', () => {
+    const { control, bus } = withCameras()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    control.applyCommand('hallway', { type: 'set_camera', camera: 'front-door', seconds: 30, wake: true })
+    expect(shown.mock.calls).toEqual([[{ displayId: 'hallway' }]])
+
+    control.applyCommand('hallway', { type: 'set_camera', camera: null, seconds: 30, wake: true })
+    expect(shown).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not ask for the wall for a camera it refuses, or when a camera runs out', () => {
+    const { control, bus } = withCameras()
+    const shown = vi.fn()
+    bus.on('wall.show', shown)
+
+    expect(() => control.applyCommand('hallway', { type: 'set_camera', camera: 'attic', seconds: 60, wake: true })).toThrow(UnknownCameraError)
+    expect(shown).not.toHaveBeenCalled()
+
+    control.applyCommand('hallway', { type: 'set_camera', camera: 'front-door', seconds: 30, wake: true })
+    shown.mockClear()
+    vi.advanceTimersByTime(30_000)
+    expect(shown).not.toHaveBeenCalled()
+  })
+
   it('refuses a camera that is not in the config, and changes nothing', () => {
     const { control } = withCameras()
     const before = control.getState('hallway')
@@ -790,5 +888,218 @@ describe('cameras', () => {
 
     expect(() => control.applyCommand('hallway', { type: 'set_camera', camera: 'front-door', seconds: 60, wake: true })).toThrow(UnknownCameraError)
     expect(control.applyCommand('hallway', { type: 'set_camera', camera: null, seconds: 60, wake: true }).camera).toBeNull()
+  })
+})
+
+describe('shared photos', () => {
+  const A = 'a'.repeat(64)
+  const B = 'b'.repeat(64)
+  const C = 'c'.repeat(64)
+
+  function withSharing(options: { exists?: (id: string) => boolean, durations?: (id: string) => number | null, interval?: number, hold?: number, handle?: ReturnType<typeof migratedMemoryDb> } = {}) {
+    const { handle, bus, stateUpdates, photoNext } = setup(options.handle)
+    const wallShow = vi.fn()
+    bus.on('wall.show', wallShow)
+    const control = createDisplayControl({
+      db: handle.db,
+      displays: DISPLAYS,
+      timeZone: 'Europe/London',
+      bus,
+      refresh: () => Promise.resolve([]),
+      photoIntervalSeconds: () => options.interval ?? 60,
+      shareHoldMinutes: () => options.hold ?? 5,
+      ...(options.exists ? { sharedPhotoExists: options.exists } : {}),
+      ...(options.durations ? { sharedDurationMs: options.durations } : {}),
+    })
+    controls.push(control)
+    return { control, handle, bus, stateUpdates, photoNext, wallShow }
+  }
+
+  it('shows the photos for the config hold, and puts the wall back on time', () => {
+    const { control, stateUpdates } = withSharing()
+    control.applyCommand('hallway', { type: 'set_view', view: 'agenda' })
+    control.applyCommand('hallway', { type: 'set_screen', screen: 'off' })
+
+    const shown = control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })
+    expect(shown).toMatchObject({ view: 'photo', screen: 'on', shared: { photos: [A, B], index: 0, restore_view: 'agenda', restore_screen: true, until: new Date(START.getTime() + 5 * MINUTE).toISOString() } })
+
+    stateUpdates.mockClear()
+    vi.advanceTimersByTime(5 * MINUTE - 1)
+    expect(control.getState('hallway').shared).not.toBeNull()
+    vi.advanceTimersByTime(1)
+
+    expect(control.getState('hallway')).toMatchObject({ view: 'agenda', screen: 'off', shared: null })
+    expect(stateUpdates).toHaveBeenCalledWith({ displayId: 'hallway', state: expect.objectContaining({ shared: null, view: 'agenda' }) })
+  })
+
+  it('uses the config hold and photo interval as they are when the command arrives', () => {
+    const { control } = withSharing({ hold: 15, interval: 600 })
+
+    // Four photos at ten minutes each is longer than the 15 minute hold, so it is stretched.
+    const shown = control.applyCommand('hallway', { type: 'show_shared', photos: [A, B, C, A], wake: true })
+
+    expect(shown.shared!.until).toBe(new Date(START.getTime() + 40 * MINUTE).toISOString())
+  })
+
+  it('asks for the length of a shared video when the command arrives, and stretches the hold by it', () => {
+    const asked: string[] = []
+    const { control } = withSharing({ hold: 1, interval: 60, durations: (id) => { asked.push(id); return id === B ? 3 * MINUTE : null } })
+
+    const shown = control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })
+
+    expect(asked).toEqual([A, B])
+    // A still has the one minute interval, the video its three minutes and a second (rounded up to the second).
+    expect(shown.shared!.until).toBe(new Date(START.getTime() + (60 + 181) * 1000).toISOString())
+  })
+
+  it('holds until someone changes the wall with minutes null, with no timer', () => {
+    const { control } = withSharing()
+    control.applyCommand('hallway', { type: 'show_shared', photos: [A], minutes: null, wake: true })
+
+    vi.advanceTimersByTime(48 * 60 * MINUTE)
+
+    expect(control.getState('hallway').shared).toMatchObject({ photos: [A], until: null })
+  })
+
+  it('refuses a photo that is not stored, naming it, and changes nothing', () => {
+    const { control, wallShow, photoNext } = withSharing({ exists: id => id === A })
+    const before = control.getState('hallway')
+
+    expect(() => control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })).toThrow(UnknownSharedPhotoError)
+    expect(() => control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })).toThrow(`Unknown shared photo "${B}"`)
+    expect(control.getState('hallway')).toEqual(before)
+    expect(wallShow).not.toHaveBeenCalled()
+    expect(photoNext).not.toHaveBeenCalled()
+  })
+
+  it('accepts every id when nothing says which are stored', () => {
+    const { control } = withSharing()
+
+    expect(control.applyCommand('hallway', { type: 'show_shared', photos: [A], wake: true }).shared).not.toBeNull()
+  })
+
+  it('emits photo.next and wall.show when a share goes up, and neither when it ends or moves on', () => {
+    const { control, wallShow, photoNext } = withSharing()
+
+    control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })
+    expect(photoNext.mock.calls).toEqual([[{ displayId: 'hallway' }]])
+    expect(wallShow.mock.calls).toEqual([[{ displayId: 'hallway' }]])
+
+    control.advanceShared('hallway')
+    control.applyCommand('hallway', { type: 'end_shared' })
+    vi.advanceTimersByTime(10 * MINUTE)
+    expect(photoNext).toHaveBeenCalledTimes(1)
+    expect(wallShow).toHaveBeenCalledTimes(1)
+  })
+
+  it('emits photo.next again when a share replaces a share', () => {
+    const { control, photoNext } = withSharing()
+    control.applyCommand('hallway', { type: 'show_shared', photos: [A], wake: true })
+
+    control.applyCommand('hallway', { type: 'show_shared', photos: [B], wake: true })
+
+    expect(photoNext).toHaveBeenCalledTimes(2)
+  })
+
+  it('moves on with advanceShared, stops on the last photo, and emits nothing itself', () => {
+    const { control, photoNext, stateUpdates } = withSharing()
+    control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })
+    photoNext.mockClear()
+
+    control.advanceShared('hallway')
+    expect(control.getState('hallway').shared!.index).toBe(1)
+    control.advanceShared('hallway')
+    expect(control.getState('hallway').shared!.index).toBe(1)
+
+    expect(photoNext).not.toHaveBeenCalled()
+    expect(stateUpdates).toHaveBeenLastCalledWith({ displayId: 'hallway', state: expect.objectContaining({ shared: expect.objectContaining({ index: 1 }) }) })
+  })
+
+  it('does nothing in advanceShared without a share, or for an unknown display, and never throws', () => {
+    const { control, stateUpdates } = withSharing()
+    const before = control.getState('hallway')
+    stateUpdates.mockClear()
+
+    expect(() => control.advanceShared('hallway')).not.toThrow()
+    expect(() => control.advanceShared('attic')).not.toThrow()
+
+    expect(control.getState('hallway')).toEqual(before)
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
+  it('moves the share on when the photo on show is forgotten, and ends it with its restore when none are left', () => {
+    const { control, photoNext } = withSharing()
+    control.applyCommand('hallway', { type: 'set_view', view: 'agenda' })
+    control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })
+    photoNext.mockClear()
+
+    // The one on show goes: the share carries on with the next one, in the same place, and the wall is told to move on.
+    control.applyCommand('hallway', { type: 'shared_forget', photo: A })
+    expect(control.getState('hallway').shared).toMatchObject({ photos: [B], index: 0 })
+    expect(photoNext).toHaveBeenCalledTimes(1)
+
+    // The last one goes: the wall goes back.
+    control.applyCommand('hallway', { type: 'shared_forget', photo: B })
+    expect(control.getState('hallway')).toMatchObject({ shared: null, view: 'agenda' })
+    expect(photoNext).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not emit photo.next when a photo that is not on show is forgotten', () => {
+    const { control, photoNext } = withSharing()
+    control.applyCommand('hallway', { type: 'show_shared', photos: [A, B, C], wake: true })
+    photoNext.mockClear()
+
+    control.applyCommand('hallway', { type: 'shared_forget', photo: C })
+    control.applyCommand('hallway', { type: 'shared_forget', photo: 'd'.repeat(64) })
+
+    expect(control.getState('hallway').shared).toMatchObject({ photos: [A, B], index: 0 })
+    expect(photoNext).not.toHaveBeenCalled()
+  })
+
+  it('stores the share, so a restart keeps it', () => {
+    const first = withSharing()
+    first.control.applyCommand('hallway', { type: 'show_shared', photos: [A, B], wake: true })
+    first.control.stop()
+
+    const again = withSharing({ handle: first.handle })
+
+    expect(again.control.getState('hallway').shared).toMatchObject({ photos: [A, B] })
+  })
+
+  it('ends a share whose time passed while the server was down, as it starts', () => {
+    const handle = migratedMemoryDb()
+    const first = withSharing({ handle })
+    first.control.applyCommand('hallway', { type: 'set_view', view: 'week' })
+    first.control.applyCommand('hallway', { type: 'set_screen', screen: 'off' })
+    first.control.applyCommand('hallway', { type: 'show_shared', photos: [A], minutes: 5, wake: true })
+    first.control.stop()
+
+    vi.setSystemTime(new Date(START.getTime() + 10 * MINUTE))
+    const again = withSharing({ handle })
+
+    expect(again.control.getState('hallway')).toMatchObject({ shared: null, view: 'week', screen: 'off' })
+    expect(loadDisplayState(handle.db, 'hallway')).toMatchObject({ shared: null, view: 'week' })
+  })
+
+  it('re-arms its timer for a share that is still running after a restart', () => {
+    const handle = migratedMemoryDb()
+    const first = withSharing({ handle })
+    first.control.applyCommand('hallway', { type: 'show_shared', photos: [A], minutes: 5, wake: true })
+    first.control.stop()
+
+    vi.setSystemTime(new Date(START.getTime() + 2 * MINUTE))
+    const again = withSharing({ handle })
+    vi.advanceTimersByTime(3 * MINUTE)
+
+    expect(again.control.getState('hallway').shared).toBeNull()
+  })
+
+  it('ends on a change of view, which is stored', () => {
+    const { control, handle } = withSharing()
+    control.applyCommand('hallway', { type: 'show_shared', photos: [A], wake: true })
+
+    control.applyCommand('hallway', { type: 'set_view', view: 'week' })
+
+    expect(loadDisplayState(handle.db, 'hallway')).toMatchObject({ view: 'week', shared: null })
   })
 })

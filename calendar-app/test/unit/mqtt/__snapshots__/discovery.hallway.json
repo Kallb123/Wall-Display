@@ -313,7 +313,8 @@
         "immich",
         "google",
         "local",
-        "unsplash"
+        "unsplash",
+        "shared"
       ],
       "entity_category": "config",
       "availability_topic": "wallcal/hallway/availability",
@@ -508,6 +509,84 @@
     }
   },
   {
+    "topic": "homeassistant/button/wallcal_hallway/show_wall/config",
+    "payload": {
+      "name": "Show the wall",
+      "unique_id": "wallcal_hallway_show_wall",
+      "icon": "mdi:television-play",
+      "command_topic": "wallcal/hallway/show_wall",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
+  },
+  {
+    "topic": "homeassistant/binary_sensor/wallcal_hallway/showing_wall/config",
+    "payload": {
+      "name": "Showing the wall",
+      "unique_id": "wallcal_hallway_showing_wall",
+      "icon": "mdi:television",
+      "state_topic": "wallcal/hallway/monitor_input/state",
+      "value_template": "{{ 'ON' if value == 'wall' else 'OFF' if value == 'other' else None }}",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
+  },
+  {
+    "topic": "homeassistant/binary_sensor/wallcal_hallway/shared_photo/config",
+    "payload": {
+      "name": "Shared photo",
+      "unique_id": "wallcal_hallway_shared_photo",
+      "icon": "mdi:image-multiple",
+      "state_topic": "wallcal/hallway/shared/state",
+      "payload_on": "ON",
+      "payload_off": "OFF",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
+  },
+  {
     "topic": "homeassistant/sensor/wallcal_hallway/last_sync/config",
     "payload": {
       "name": "Last sync",
@@ -540,6 +619,7 @@
       "unique_id": "wallcal_hallway_special_day",
       "icon": "mdi:party-popper",
       "state_topic": "wallcal/hallway/special_day/state",
+      "json_attributes_topic": "wallcal/hallway/special_day/attributes",
       "availability_topic": "wallcal/hallway/availability",
       "payload_available": "online",
       "payload_not_available": "offline",

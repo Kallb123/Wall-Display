@@ -24,7 +24,11 @@ from .test_agent import CameraRig, RadarRig
 
 # Contract topics the agent does not handle yet, with the pull request that will. Listed so that a new pi/ topic in
 # the contract fails these tests until someone decides what the agent does with it.
-FROM_PI_LATER: dict[str, str] = {}
+FROM_PI_LATER: dict[str, str] = {
+    # H.1 has to find out whether the M80F announces on the CEC bus that it switched away from the Pi's input. Without
+    # that there is nothing to publish, and the app reports the input as unknown.
+    "pi/screen/input": "H.1 (does the monitor announce switching away?), then a pull request that publishes it",
+}
 TO_PI_LATER: dict[str, str] = {}
 
 TEMPERATURES = [-20.04, -0.04, 0, 0.05, 48.25, 48.35, 99.99, 105, -5.5, 0.0, 12.0, 1234.56]
@@ -290,11 +294,24 @@ def test_every_valid_screen_request_in_the_contract_is_applied(contract: dict[st
 
     for payload in topic["examples"]:
         rig.screen.set_calls.clear()
+        rig.screen.input_calls = 0
+        if payload == topics.SCREEN_WALL:
+            # The panel has to be meant to be on, or showing the wall is skipped.
+            rig.client.message_arrives(f"wallcal/hallway/{topics.SCREEN_SET}", "on")
+            rig.agent.run_screen_work()
+            rig.screen.set_calls.clear()
         rig.client.message_arrives(f"wallcal/hallway/{topics.SCREEN_SET}", payload)
         rig.agent.run_screen_work()
 
-        assert rig.screen.set_calls == [payload == "on"], payload
-        assert topics.parse_screen_payload(payload) is (payload == "on")
+        if payload == topics.SCREEN_WALL:
+            assert rig.screen.set_calls == [], payload
+            assert rig.screen.input_calls == 1, payload
+            assert topics.is_screen_wall_payload(payload)
+            assert topics.parse_screen_payload(payload) is None
+        else:
+            assert rig.screen.set_calls == [payload == "on"], payload
+            assert topics.parse_screen_payload(payload) is (payload == "on")
+            assert not topics.is_screen_wall_payload(payload)
 
 
 def test_every_invalid_screen_request_in_the_contract_is_ignored(contract: dict[str, Any], rig: AgentRig) -> None:
@@ -307,8 +324,10 @@ def test_every_invalid_screen_request_in_the_contract_is_ignored(contract: dict[
         rig.agent.run_screen_work()
 
         assert topics.parse_screen_payload(payload) is None, payload
+        assert not topics.is_screen_wall_payload(payload), payload
 
     assert rig.screen.set_calls == []
+    assert rig.screen.input_calls == 0
     assert rig.client.publishes == []
 
 
@@ -927,3 +946,18 @@ def test_a_camera_input_in_the_detail_has_off_and_the_schema_takes_it(contract: 
     inputs = json.loads(payload)["inputs"]
     assert inputs["camera"]["off"] is True
     assert "off" not in inputs["pin"]
+
+
+def test_the_screen_backend_and_route_topics_are_described(contract: dict[str, Any]) -> None:
+    backend = contract["topics"][topics.SCREEN_BACKEND]
+    route = contract["topics"][topics.SCREEN_ROUTE]
+
+    assert (backend["direction"], backend["retained"]) == ("from_pi", True)
+    assert (route["direction"], route["retained"]) == ("to_pi", True)
+    assert backend["payload"]["schema"]["enum"] == list(topics.SCREEN_BACKENDS)
+    for payload in backend["examples"]:
+        assert topics.screen_backend_payload(payload) == payload
+    for payload in route["examples"]:
+        assert topics.parse_route_payload(payload) == payload
+    for payload in route["invalid_examples"]:
+        assert topics.parse_route_payload(payload) is None, payload

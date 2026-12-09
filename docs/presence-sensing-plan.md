@@ -429,6 +429,8 @@ Later, distance could drive things on the wall (for example, show the agenda whe
 
 ## 8. Pull requests
 
+**Tracking:** every PR in this track is merged. Checking the exit criteria below on the real wall is tracked in [#143](https://github.com/Kallb123/Wall-Display/issues/143).
+
 A **Presence track** (P), alongside Milestone 3 and the hardware track. Sizes as in the main plan: **S** under a day, **M** 1–3 days, **L** 3–5 days.
 
 | PR | Title | Size | Contents |

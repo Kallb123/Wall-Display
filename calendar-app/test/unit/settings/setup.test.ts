@@ -64,6 +64,12 @@ describe('setupStatus', () => {
     expect(setupStatus(full()).cameras).toEqual([{ id: 'door', name: 'Front door', kind: 'video', where: 'go2rtc.local:1984/api/stream.mp4' }])
   })
 
+  it('shows the photo video settings with their defaults, or what the config sets', () => {
+    expect(setupStatus(parsedConfig({ photos: { interval_seconds: 30 } })).photo_video).toEqual({ max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 })
+    expect(setupStatus(parsedConfig({ photos: { video: { max_seconds: 20, long: 'skip', loop_short: true, max_height: 720 } } })).photo_video)
+      .toEqual({ max_seconds: 20, long: 'skip', loop_short: true, max_height: 720 })
+  })
+
   it('lists the triggers, with the actions\' defaults filled in', () => {
     expect(setupStatus(full()).triggers).toEqual([
       { id: 'doorbell', when: { kind: 'state', entity_ids: ['binary_sensor.doorbell'], from: null, to: ['on'] }, displays: null, actions: [{ type: 'set_camera', camera: 'door', seconds: 60, wake: true }] },
@@ -86,6 +92,7 @@ describe('setupStatus', () => {
     expect(status.weather).toBeNull()
     expect(status.alarm).toBeNull()
     expect(status.timers).toBeNull()
+    expect(status.photo_video).toBeNull()
     expect(status.cameras).toEqual([])
     expect(status.triggers).toEqual([])
   })

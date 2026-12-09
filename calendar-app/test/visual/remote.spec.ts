@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { displayStateSchema } from '../../shared/display'
@@ -16,7 +18,8 @@ test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 })
 // The photo history the server would answer (architecture §7.5), on the frozen
 // Wednesday 28 October, 09:41 in London: the photo on the wall now, an Immich
 // photo with everything Immich knows, an Unsplash one with its photographer, a
-// folder photo with little but its path, and a few older ones for "Show more".
+// folder photo with little but its path, a video and an animation with their
+// marks, and a few older ones for "Show more".
 // The pictures are the little drawings /api/visual-history/*.svg, answered below.
 const at = (time: string, day = '2026-10-28') => `${day}T${time}:00Z`
 const entry = (id: number, changes: Partial<PhotoHistoryEntry>, details: PhotoHistoryEntry['details'] = {}): PhotoHistoryEntry => ({
@@ -54,8 +57,8 @@ const historyEntries: PhotoHistoryEntry[] = [
     source_url: 'https://unsplash.com/photos/abc?utm_source=wall_display',
   }),
   entry(7, { provider: 'local', feed: 'local', image_url: null, shown_at: at('09:29'), ended_at: at('09:34'), taken_at: at('11:02', '2024-12-25') }, { file_name: 'christmas/IMG_9041.jpg' }),
-  entry(6, { shown_at: at('09:24'), ended_at: at('09:29') }, { location: 'Edinburgh, Scotland' }),
-  entry(5, { shown_at: at('09:19'), ended_at: at('09:24') }, { description: 'Isla\'s birthday' }),
+  entry(6, { shown_at: at('09:24'), ended_at: at('09:29'), kind: 'video', duration_ms: 42_000 }, { location: 'Edinburgh, Scotland' }),
+  entry(5, { shown_at: at('09:19'), ended_at: at('09:24'), kind: 'animation', duration_ms: null }, { description: 'Isla\'s birthday' }),
   entry(4, { shown_at: at('23:55', '2026-10-27'), ended_at: at('00:01') }, { description: 'Bonfire night rehearsal' }),
   entry(3, { shown_at: at('22:10', '2026-10-27'), ended_at: at('22:15', '2026-10-27') }, { description: 'The garden in autumn' }),
 ]
@@ -99,6 +102,58 @@ test.describe('light', () => {
     await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(245, 234, 216)')
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(245, 234, 216)')
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+  })
+})
+
+// The header's display name is a switcher while the server has more than one display
+// (the visual config has three: hallway, kitchen and porch).
+test.describe('the display switcher', () => {
+  test('opens a sheet that lists the displays, with this one marked', async ({ page }) => {
+    await openRemote(page)
+
+    await page.getByTestId('display-switcher').click()
+
+    await expect(page.getByTestId('display-choice-hallway')).toHaveAttribute('aria-current', 'true')
+    await expect(page.getByTestId('display-choice-hallway')).toBeFocused()
+    await expect(page).toHaveScreenshot('switcher.png')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('display-sheet')).toHaveCount(0)
+  })
+
+  test('goes to the display that is picked', async ({ page }) => {
+    await openRemote(page)
+
+    await page.getByTestId('display-switcher').click()
+    await page.getByTestId('display-choice-kitchen').click()
+
+    await expect(page).toHaveURL(/\/remote\?id=kitchen$/)
+    await expect(page.getByTestId('display-name')).toHaveText('Kitchen')
+  })
+
+  test('has tap targets of at least 44 pixels', async ({ page }) => {
+    await openRemote(page)
+
+    const box = (await page.getByTestId('display-switcher').boundingBox())!
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    await page.getByTestId('display-switcher').click()
+    for (const testid of ['display-close', 'display-choice-hallway', 'display-choice-porch']) {
+      const target = (await page.getByTestId(testid).boundingBox())!
+      expect(target.height, testid).toBeGreaterThanOrEqual(44)
+      expect(target.width, testid).toBeGreaterThanOrEqual(44)
+    }
+  })
+
+  test.describe('dark', () => {
+    test.use({ colorScheme: 'dark' })
+
+    test('opens a sheet that lists the displays, with this one marked', async ({ page }) => {
+      await openRemote(page)
+
+      await page.getByTestId('display-switcher').click()
+
+      await expect(page.getByTestId('display-choice-hallway')).toHaveAttribute('aria-current', 'true')
+      await expect(page).toHaveScreenshot('switcher-dark.png')
+    })
   })
 })
 
@@ -307,6 +362,117 @@ test.describe('the photo frame', () => {
   })
 })
 
+// Sharing from the phone (PR W.2): the Share a photo button in the Photos from card, the sheet it opens
+// with the photos it was given, and the Shared source that is offered once the server lists it.
+const PHOTOS = join(import.meta.dirname, '../fixtures/photos')
+const SHARED_PHOTOS = [join(PHOTOS, 'sunset-landscape.jpg'), join(PHOTOS, 'tall-portrait.jpg'), join(PHOTOS, 'sunset-landscape.jpg')]
+
+/** Answers /api/displays with `shared` among each display's photo sources, as the server does once something has been shared. */
+async function withSharedSource(page: Page) {
+  await page.route(url => url.pathname === '/api/displays', async (route) => {
+    const response = await route.fetch()
+    const displays = await response.json() as { photo_sources: string[] }[]
+    await route.fulfill({ response, json: displays.map(display => ({ ...display, photo_sources: [...display.photo_sources, 'shared'] })) })
+  })
+}
+
+/** Picks the fixture photos with the Share a photo button's input, and waits for the thumbnails to be drawn. */
+async function openShareSheet(page: Page) {
+  await page.getByTestId('share-photo-input').setInputFiles(SHARED_PHOTOS)
+  await expect(page.getByTestId('share-thumb')).toHaveCount(3)
+  await expect(page.getByTestId('share-send')).toBeFocused()
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('[data-testid="share-thumb"] img')].every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true)
+}
+
+test.describe('sharing', () => {
+  test('puts the Share a photo button below Next photo in the Photos from card', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+
+    await expect(page.getByTestId('photos-from').getByTestId('share-photo')).toHaveText('Share a photo')
+    await expect(page.getByTestId('photos-from')).toHaveScreenshot('share-button.png')
+  })
+
+  test('shows the Shared source, as a second row of segments, once the server lists it', async ({ page }) => {
+    await withSharedSource(page)
+    await openRemote(page, { view: 'photo', photo_source: 'shared', brightness: 80 })
+    await expect(page.getByTestId('photo-source-shared')).toHaveAttribute('aria-pressed', 'true')
+    await fontsReady(page)
+
+    await expect(page.getByTestId('photos-from')).toHaveScreenshot('shared-source.png')
+  })
+
+  test('fits five sources on a phone 360 pixels wide', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 })
+    await withSharedSource(page)
+    await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+    await expect(page.getByTestId('photo-source-shared')).toBeVisible()
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+    for (const source of ['immich', 'google', 'local', 'unsplash', 'shared']) {
+      const segment = page.getByTestId(`photo-source-${source}`)
+      const overflow = await segment.evaluate(element => element.scrollWidth - element.clientWidth)
+      expect(overflow, source).toBeLessThanOrEqual(0)
+      const box = (await segment.boundingBox())!
+      expect(box.height, source).toBeGreaterThanOrEqual(44)
+      expect(box.x + box.width, source).toBeLessThanOrEqual(360)
+    }
+    await expect(page.getByTestId('photos-from')).toHaveScreenshot('shared-source-narrow.png')
+  })
+
+  test('opens the sheet with the photos picked, on the phone\'s width', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+    await openShareSheet(page)
+
+    await expect(page.getByTestId('share-count')).toHaveText('3 photos')
+    await expect(page).toHaveScreenshot('share-sheet.png')
+  })
+
+  test('says what is wrong with a file and holds the button back', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local' })
+    await page.getByTestId('share-photo-input').setInputFiles([
+      { name: 'sunset-landscape.jpg', mimeType: 'image/jpeg', buffer: readFileSync(SHARED_PHOTOS[0]!) },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') },
+    ])
+
+    await expect(page.getByTestId('share-problems')).toHaveText('That file isn\'t a picture or a video')
+    await expect(page.getByTestId('share-send')).toBeDisabled()
+    await expect(page).toHaveScreenshot('share-sheet-problem.png')
+
+    await page.getByTestId('share-remove').nth(1).click()
+    await expect(page.getByTestId('share-problems')).toHaveCount(0)
+    await expect(page.getByTestId('share-send')).toBeEnabled()
+  })
+
+  test('has tap targets of at least 44 pixels', async ({ page }) => {
+    await openRemote(page, { view: 'photo', photo_source: 'local' })
+    const photoBox = (await page.getByTestId('share-photo').boundingBox())!
+    expect(photoBox.height).toBeGreaterThanOrEqual(44)
+    await openShareSheet(page)
+
+    for (const testid of ['share-send', 'share-cancel', 'share-hold-5', 'share-hold-15', 'share-hold-60', 'share-hold-until-changed', 'share-caption']) {
+      const box = (await page.getByTestId(testid).boundingBox())!
+      expect(box.height, testid).toBeGreaterThanOrEqual(44)
+      expect(box.width, testid).toBeGreaterThanOrEqual(44)
+    }
+    for (const remove of await page.getByTestId('share-remove').all()) {
+      const box = (await remove.boundingBox())!
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      expect(box.width).toBeGreaterThanOrEqual(44)
+    }
+  })
+
+  test.describe('dark', () => {
+    test.use({ colorScheme: 'dark' })
+
+    test('opens the sheet with the photos picked', async ({ page }) => {
+      await openRemote(page, { view: 'photo', photo_source: 'local', brightness: 80 })
+      await openShareSheet(page)
+
+      await expect(page).toHaveScreenshot('share-sheet-dark.png')
+    })
+  })
+})
+
 test.describe('the message', () => {
   const bins = { text: 'Bins out tonight', icon: 'trash', until: '2026-10-28T14:30:00.000Z' }
 
@@ -500,6 +666,52 @@ test.describe('the cameras', () => {
     await page.getByRole('button', { name: 'Hide Garden' }).click()
     await expect.poll(() => commands).toEqual([{ type: 'set_camera', camera: 'garden' }, { type: 'set_camera', camera: null }])
     await expect(page.getByTestId('camera-garden').getByTestId('camera-show')).toBeVisible()
+  })
+})
+
+// The screen card when the monitor has switched to something else (a cast, one of
+// its own apps): it says so, with Show the wall beside it.
+test.describe('the monitor on something else', () => {
+  test('looks right, naming the app', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'other', monitor_app: 'Netflix' })
+
+    await expect(page.getByTestId('monitor-state')).toHaveText('The monitor is showing Netflix')
+    await expect(page.getByTestId('screen-card')).toHaveScreenshot('monitor-other.png')
+  })
+
+  test('looks right without an app, in the dark', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await openRemote(page, { view: 'agenda', monitor_input: 'other' })
+
+    await expect(page.getByTestId('monitor-state')).toHaveText('The monitor is showing something else')
+    await expect(page.getByTestId('screen-card')).toHaveScreenshot('monitor-other-dark.png')
+  })
+
+  test('says nothing while the wall is up, and Show the wall is still in More', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'wall' })
+
+    await expect(page.getByTestId('monitor')).toHaveCount(0)
+    await expect(page.getByTestId('show-wall')).toHaveText('Show the wall')
+  })
+
+  test('Show the wall sends the command from the card and from More', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'other' })
+    const commands = await recordCommands(page)
+
+    await page.getByTestId('monitor-show-wall').click()
+    await expect.poll(() => commands).toEqual([{ type: 'show_wall' }])
+
+    await page.getByTestId('show-wall').click()
+    await expect.poll(() => commands).toEqual([{ type: 'show_wall' }, { type: 'show_wall' }])
+  })
+
+  test('has tap targets of at least 44 pixels', async ({ page }) => {
+    await openRemote(page, { view: 'agenda', monitor_input: 'other' })
+
+    for (const testid of ['monitor-show-wall', 'show-wall']) {
+      const box = (await page.getByTestId(testid).boundingBox())!
+      expect(box.height, testid).toBeGreaterThanOrEqual(44)
+    }
   })
 })
 

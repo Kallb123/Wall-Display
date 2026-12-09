@@ -51,11 +51,14 @@ const display = (changes: Partial<DisplayStatus> = {}): DisplayStatus => ({
   sockets: { display: 1, remote: 2 },
   mqtt: 'connected',
   mqtt_error: null,
+  monitor: null,
+  pi_screen_backend: null,
   ...changes,
 })
 
 const MB = 1024 * 1024
 
+/** A provider whose `kinds` are all stills unless given, so a test that only says how many `photos` it has stays short. */
 const provider = (changes: Partial<PhotoProviderSettings> = {}): PhotoProviderSettings => ({
   id: 'immich',
   source: 'immich',
@@ -67,6 +70,7 @@ const provider = (changes: Partial<PhotoProviderSettings> = {}): PhotoProviderSe
   last_success_at: '2026-10-28T09:36:00Z',
   last_error: null,
   ...changes,
+  kinds: changes.kinds ?? { photo: changes.photos ?? 120, animation: 0, video: 0 },
 })
 
 const photosStatus = (changes: Partial<Extract<PhotosSettingsStatus, { configured: true }>> = {}): PhotosSettingsStatus => ({
@@ -75,6 +79,10 @@ const photosStatus = (changes: Partial<Extract<PhotosSettingsStatus, { configure
   match_orientation: false,
   cache_bytes: 512 * MB,
   cache_max_bytes: 2048 * MB,
+  cache_by_kind: { photo: 400 * MB, animation: 12 * MB, video: 100 * MB },
+  transcoding: { available: true, waiting: 0, current: null },
+  unplayable: [],
+  unplayable_count: 0,
   providers: [provider(), provider({ id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 8, cached: 8 })],
   feeds: [{ id: 'immich', name: 'Immich', source: 'immich' }, { id: 'local', name: 'Local folder', source: 'local' }],
   google_ignored: false,
@@ -99,6 +107,7 @@ const setupStatus = (changes: Partial<SetupStatus> = {}): SetupStatus => ({
   weather: { entity_id: 'weather.home', poll_seconds: 600 },
   alarm: null,
   timers: { poll_seconds: 30, done_seconds: 60, entities: [{ entity_id: 'sensor.kitchen_speaker_timers', displays: ['kitchen'] }, { entity_id: 'timer.pasta', displays: null }] },
+  photo_video: { max_seconds: 30, long: 'trim', loop_short: false, max_height: 1080 },
   cameras: [{ id: 'front_door', name: 'Front door', kind: 'video', where: 'go2rtc.local:1984/api/stream.mp4' }],
   triggers: [{
     id: 'doorbell',
@@ -151,7 +160,7 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/connections') return structuredClone(status)
     if (url === '/api/settings/photos') return structuredClone(photos)
     if (url === '/api/settings/setup') return structuredClone(setup)
-    if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
+    if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
     if (url === '/api/special-days' || url === '/api/special-day-scenes') return []
     if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }]
     throw refusal(404, `Not found: ${url}`)
@@ -522,6 +531,59 @@ describe('the Displays tab', () => {
     })
   })
 
+  describe('the Monitor line', () => {
+    const monitor = { entity_id: 'media_player.hall_tv', wall_source: 'HDMI', power: true, track_input: true, last_error: null }
+
+    it('has none for a display without a monitor block', async () => {
+      displays = [display({ pi_screen_backend: 'cec' })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(card(wrapper).find('[data-testid="display-monitor"]').exists()).toBe(false)
+      expect(card(wrapper).find('[data-testid="display-monitor-warning"]').exists()).toBe(false)
+    })
+
+    it('says which entity, which source is the Pi and what the power does', async () => {
+      displays = [display({ monitor })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-line')).toBe('Monitor: media_player.hall_tv through Home Assistant, the Pi is HDMI, power with the screen')
+      expect(card(wrapper).find('[data-testid="display-monitor-error"]').exists()).toBe(false)
+      expect(card(wrapper).find('[data-testid="display-monitor-warning"]').exists()).toBe(false)
+    })
+
+    it('says when the power is left alone and the input is not tracked', async () => {
+      displays = [display({ monitor: { ...monitor, power: false, track_input: false } })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-line')).toBe('Monitor: media_player.hall_tv through Home Assistant, the Pi is HDMI, power left alone, input not tracked')
+    })
+
+    it('shows the last error', async () => {
+      displays = [display({ monitor: { ...monitor, last_error: 'Home Assistant refused the access token' } })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-error')).toBe('Home Assistant refused the access token')
+    })
+
+    it('warns when the agent uses CEC and the monitor power is on', async () => {
+      displays = [display({ monitor, pi_screen_backend: 'cec' })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(text(wrapper, 'display-monitor-warning')).toBe('The Pi agent turns the monitor on and off over CEC, and so does Home Assistant: turn one off.')
+    })
+
+    it.each([
+      ['black with power', { ...monitor }, 'black'],
+      ['cec without power', { ...monitor, power: false }, 'cec'],
+      ['no back end said', { ...monitor }, null],
+    ] as const)('does not warn for %s', async (_name, changed, backend) => {
+      displays = [display({ monitor: changed, pi_screen_backend: backend })]
+      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+
+      expect(card(wrapper).find('[data-testid="display-monitor-warning"]').exists()).toBe(false)
+    })
+  })
+
   it('shows each display\'s connections and what is on the wall', async () => {
     const wrapper = await mountAt(DisplaysPage, '/settings/displays')
 
@@ -655,6 +717,66 @@ describe('the Photos tab', () => {
     expect(text(wrapper, 'provider-name', 'local')).toBe('Local folder')
     expect(text(wrapper, 'provider-detail', 'local')).toBe('/photos')
     expect(find(wrapper, 'provider-error').exists()).toBe(false)
+  })
+
+  it('splits a pool by kind, leaving out the kinds it has none of', async () => {
+    photos = photosStatus({ providers: [provider({ photos: 1255, kinds: { photo: 1240, animation: 3, video: 12 } }), provider({ id: 'local', source: 'local', name: 'Local folder', mode: null, photos: 0, kinds: { photo: 0, animation: 0, video: 0 } })] })
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+    expect(text(wrapper, 'provider-photos', 'immich')).toBe('1,240 photos, 3 animations, 12 videos')
+    expect(text(wrapper, 'provider-photos', 'local')).toBe('0 photos')
+  })
+
+  it('splits the cache by kind', async () => {
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+    const facts = find(wrapper, 'cache-by-kind').findAll('.fact').map(fact => [fact.find('dt').text(), fact.find('dd').text()])
+    expect(facts).toEqual([['Photos', '400 MB'], ['Animations', '12 MB'], ['Videos', '100 MB']])
+  })
+
+  describe('the videos and animations card', () => {
+    const item = (name: string, reason: string, changes = {}) => ({ id: `immich:${name}`, kind: 'video' as const, name, feed: 'immich', feed_name: 'Immich', reason, ...changes })
+
+    it('says nothing is waiting, and that there is nothing to report', async () => {
+      const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+      expect(find(wrapper, 'media-card').exists()).toBe(true)
+      expect(find(wrapper, 'transcoding').text()).toBe('Nothing waiting')
+      expect(find(wrapper, 'no-ffmpeg').exists()).toBe(false)
+      expect(find(wrapper, 'unplayable').exists()).toBe(false)
+      expect(find(wrapper, 'no-unplayable').exists()).toBe(true)
+    })
+
+    it('names the clip being made and how many are waiting', async () => {
+      photos = photosStatus({ transcoding: { available: true, waiting: 3, current: item('IMG_0042.mov', '') } })
+      const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+      expect(find(wrapper, 'transcoding').text()).toBe('Making a clip of IMG_0042.mov (Immich) · 3 waiting')
+    })
+
+    it('says when ffmpeg is missing', async () => {
+      photos = photosStatus({ transcoding: { available: false, waiting: 0, current: null } })
+      const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+      expect(find(wrapper, 'no-ffmpeg').text()).toContain('ffmpeg isn\'t installed, so videos are left out and animations show as stills')
+    })
+
+    it('lists the items that can\'t be played, with how many more there are', async () => {
+      photos = photosStatus({
+        unplayable: [item('IMG_1.mov', 'ffmpeg could not read it'), item('loop.gif', 'it is too large', { kind: 'animation', feed: 'local', feed_name: 'Local folder' })],
+        unplayable_count: 52,
+      })
+      const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+      const rows = wrapper.findAll('[data-testid="unplayable-item"]')
+      expect(rows).toHaveLength(2)
+      expect(rows[0]!.text()).toContain('IMG_1.mov')
+      expect(rows[0]!.text()).toContain('Immich · Video')
+      expect(rows[0]!.text()).toContain('ffmpeg could not read it')
+      expect(rows[1]!.text()).toContain('Local folder · Animation')
+      expect(find(wrapper, 'unplayable-more').text()).toBe('and 50 more')
+      expect(find(wrapper, 'no-unplayable').exists()).toBe(false)
+    })
   })
 
   it('shows a feed by its own name, with its source and what it asks for', async () => {
@@ -1100,6 +1222,30 @@ describe('polling', () => {
 })
 
 describe('the Setup tab', () => {
+  it('shows the photo video settings, and no card without a photos block', async () => {
+    let wrapper = await mountAt(SetupPage, '/settings/setup')
+    const card = wrapper.find('[data-testid="setup-photo-video"]')
+    expect(card.exists()).toBe(true)
+    expect(card.findAll('.row').map(row => [row.find('dt').text(), row.find('dd').text()])).toEqual([
+      ['Longest clip', '30 s'],
+      ['Longer clips', 'Trimmed'],
+      ['Short clips', 'Hold the last frame'],
+      ['Clip size', '1080p'],
+    ])
+
+    wrapper.unmount()
+    setup = setupStatus({ photo_video: { max_seconds: 60, long: 'skip', loop_short: true, max_height: 720 } })
+    wrapper = await mountAt(SetupPage, '/settings/setup')
+    expect(wrapper.find('[data-testid="setup-video-long"]').text()).toBe('Left out')
+    expect(wrapper.find('[data-testid="setup-video-short"]').text()).toBe('Loop until the interval is up')
+    expect(wrapper.find('[data-testid="setup-video-height"]').text()).toBe('720p')
+
+    wrapper.unmount()
+    setup = setupStatus({ photo_video: null })
+    wrapper = await mountAt(SetupPage, '/settings/setup')
+    expect(wrapper.find('[data-testid="setup-photo-video"]').exists()).toBe(false)
+  })
+
   it('shows the general settings, without any secret', async () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
 

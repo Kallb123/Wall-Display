@@ -123,7 +123,7 @@ A share arrives as a navigation POST, which can't carry the PIN header. So it is
 
 The worker does nothing else: no offline caching for the remote, which needs the server to be useful.
 
-W.2 notes. The remote page gets to know whether sharing is on, and the sheet's default hold, from `DisplaySettings.share { enabled, hold_minutes }` in `GET /api/displays`. If a share's POST reaches the server because no worker caught it (an install from before W.2, or a worker that isn't running), `POST /remote/share` answers `303` to `/remote?id=<id>&share=unavailable` without reading the body, and the remote tells the person to open it once and share again. The worker's own failures redirect with `share=none` (no files) and `share=failed` (the form couldn't be read). The upload goes by `XMLHttpRequest`, not `fetch`, because `fetch` has no upload progress.
+W.2 notes. The remote page gets to know whether sharing is on, and the sheet's default hold, from `DisplaySettings.share { enabled, hold_minutes }` in `GET /api/displays`. If a share's POST reaches the server because no worker caught it (an install from before W.2, or a worker that isn't running), `POST /remote/share` answers `303` to `/remote?id=<id>&share=unavailable` without reading the body, and the remote tells the person to open it once and share again. The worker's own failures redirect with `share=none` (no files) and `share=failed` (the form couldn't be read). The upload goes by `XMLHttpRequest`, not `fetch`, because `fetch` has no upload progress. The sheet's checks use the limits in `shared/sharing.ts`, which the server uses too.
 
 ### 3.2 Requirements
 

@@ -214,15 +214,22 @@ describe('effectivePhotoSource', () => {
   it('is null when nothing is set up', () => {
     expect(effectivePhotoSource('immich', [])).toBeNull()
   })
+
+  it('keeps Shared when it is set up and falls back to it when it is all there is', () => {
+    expect(effectivePhotoSource('shared', ['local', 'shared'])).toBe('shared')
+    expect(effectivePhotoSource('immich', ['shared'])).toBe('shared')
+    expect(effectivePhotoSource('shared', ['local'])).toBe('local')
+  })
 })
 
 describe('PHOTO_SOURCE_CHOICES', () => {
-  it('offers Immich, Google, Folder and Unsplash, the folder being local on the wire', () => {
+  it('offers Immich, Google, Folder, Unsplash and Shared, the folder being local on the wire', () => {
     expect(PHOTO_SOURCE_CHOICES).toEqual([
       { source: 'immich', label: 'Immich' },
       { source: 'google', label: 'Google' },
       { source: 'local', label: 'Folder' },
       { source: 'unsplash', label: 'Unsplash' },
+      { source: 'shared', label: 'Shared' },
     ])
   })
 })

@@ -66,6 +66,8 @@ export const PHOTO_SOURCE_CHOICES: { source: PhotoSource, label: string }[] = [
   { source: 'google', label: 'Google' },
   { source: 'local', label: 'Folder' },
   { source: 'unsplash', label: 'Unsplash' },
+  // Photos shared from a phone (PR W.2). The remote only offers it once there are some, or while it is on the wall.
+  { source: 'shared', label: 'Shared' },
 ]
 
 /**

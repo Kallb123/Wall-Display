@@ -12,12 +12,8 @@ export class ShareError extends Error {
   }
 }
 
-/** The most photos in one upload, a file's size and an upload's size, in bytes. */
-export const SHARE_LIMITS = {
-  files: 20,
-  fileBytes: 25 * 1024 * 1024,
-  totalBytes: 100 * 1024 * 1024,
-} as const
+// One source of truth for the limits: the remote's share sheet checks the same numbers.
+export { SHARE_LIMITS } from '../../shared/sharing'
 
 /** The longest side a stored photo has, in pixels. */
 export const SHARE_MAX_SIDE = 4096

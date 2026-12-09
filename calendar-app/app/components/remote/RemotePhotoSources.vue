@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { SkipForward } from 'lucide-vue-next'
+import { ImagePlus, SkipForward } from 'lucide-vue-next'
 import type { CommandInput, PhotoSource } from '../../../shared/display'
 import { PHOTO_SOURCE_CHOICES, SKIPPED_MS } from '~/utils/remote'
 
 // The "Photos from" section: which source the frame draws from, and a button to
 // skip to the next photo. Only shown when the server has a photo source set up.
+// With sharing on it also holds the Share a photo button (PR W.2), and when there
+// is no photo source it is a small "Photos" section with just that button.
 
 const props = defineProps<{
   /** The source the wall really uses. */
@@ -15,13 +17,33 @@ const props = defineProps<{
   photosShown: boolean
   /** Sends a command; true if the wall accepted it. */
   send: (command: CommandInput) => Promise<boolean>
+  /** Sharing is on (`share.enabled`), so the Share a photo button is there. */
+  sharing: boolean
 }>()
 
 const emit = defineEmits<{
   setSource: [source: PhotoSource]
   /** The wall was asked for its next photo, so the history will have a new entry. */
   skipped: []
+  /** Photos were picked to share: the page opens the share sheet with them. */
+  share: [files: File[]]
 }>()
+
+const hasSources = computed(() => props.photoSources.length > 0)
+
+// Shared is only offered once there are shared photos, or while it is what the wall shows, so a wall that has never had one looks as it did.
+const choices = computed(() => PHOTO_SOURCE_CHOICES.filter(choice => choice.source !== 'shared' || props.photoSources.includes('shared') || props.photoSource === 'shared'))
+
+const picker = useTemplateRef<HTMLInputElement>('picker')
+
+function picked() {
+  const input = picker.value
+  if (!input) return
+  const files = [...input.files ?? []]
+  // So picking the same photo again still counts as a change.
+  input.value = ''
+  if (files.length > 0) emit('share', files)
+}
 
 const skipped = ref(false)
 let skippedTimer: ReturnType<typeof setTimeout> | undefined
@@ -41,14 +63,14 @@ async function nextPhoto() {
 </script>
 
 <template>
-  <section aria-labelledby="photos-title" data-testid="photos-from">
+  <section aria-labelledby="photos-title" :data-testid="hasSources ? 'photos-from' : 'photos-share'">
     <h2 id="photos-title" class="label">
-      Photos from
+      {{ hasSources ? 'Photos from' : 'Photos' }}
     </h2>
     <div class="card photos">
-      <div class="segments" role="group" aria-labelledby="photos-title">
+      <div v-if="hasSources" class="segments" :class="{ wrapped: choices.length > 4 }" role="group" aria-labelledby="photos-title">
         <button
-          v-for="choice in PHOTO_SOURCE_CHOICES"
+          v-for="choice in choices"
           :key="choice.source"
           type="button"
           class="segment"
@@ -63,6 +85,7 @@ async function nextPhoto() {
         </button>
       </div>
       <button
+        v-if="hasSources"
         type="button"
         class="button next-photo"
         :disabled="!photosShown"
@@ -74,9 +97,27 @@ async function nextPhoto() {
         <AppIcon :icon="SkipForward" :size="22" />
         {{ skipped ? 'Skipped' : 'Next photo' }}
       </button>
-      <p v-if="!photosShown" id="next-photo-reason" class="hint reason" data-testid="photo-next-reason">
+      <p v-if="hasSources && !photosShown" id="next-photo-reason" class="hint reason" data-testid="photo-next-reason">
         Turn on the photo frame or the week and photo view to skip photos.
       </p>
+      <template v-if="sharing">
+        <button type="button" class="button next-photo" data-testid="share-photo" @click="picker?.click()">
+          <AppIcon :icon="ImagePlus" :size="22" />
+          Share a photo
+        </button>
+        <!-- Any browser's picker; the sheet it opens is the one a share to the installed remote gets. -->
+        <input
+          ref="picker"
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          tabindex="-1"
+          aria-hidden="true"
+          data-testid="share-photo-input"
+          @change="picked"
+        >
+      </template>
     </div>
   </section>
 </template>
@@ -100,6 +141,21 @@ async function nextPhoto() {
   padding: 4px;
   border-radius: 999px;
   background: var(--bg);
+}
+
+/* Five sources don't fit in one row at 360 px, so the pill becomes two rows: three, then two, each filling its row. */
+.segments.wrapped {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(6, 1fr);
+  border-radius: 28px;
+}
+
+.segments.wrapped .segment:nth-child(-n + 3) {
+  grid-column: span 2;
+}
+
+.segments.wrapped .segment:nth-child(n + 4) {
+  grid-column: span 3;
 }
 
 .segment {

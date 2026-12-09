@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_SHARE_MINUTES } from '../../shared/display'
 import type { DisplaySettings, DisplayState, PhotoSource, View } from '../../shared/display'
 import { todayIn } from '../../shared/dates'
 import { layoutShowsPhotos, layoutSummary, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
@@ -10,6 +11,7 @@ import { UNREACHABLE } from '~/composables/useRemoteCommands'
 import { reconnectDelay } from '~/utils/backoff'
 import { cameraRows, isCameraShowing } from '~/utils/camera'
 import { isOverlayShowing, overlayEndLabel } from '~/utils/overlay'
+import { deleteKeptShare, pruneKeptShares, readKeptShare, SHARE_QUERY_MESSAGES } from '~/utils/keptShares'
 import { requestFailure, effectivePhotoSource } from '~/utils/remote'
 import { THEMES, themeStyle } from '~/utils/themes'
 
@@ -70,6 +72,7 @@ onMounted(() => {
   if (!import.meta.dev && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/remote-sw.js', { scope: '/remote' }).catch(() => {})
   }
+  void openShareFromAddress()
   void loadSettings()
   void commands.load()
   void loadLayouts()
@@ -78,6 +81,45 @@ onMounted(() => {
 onScopeDispose(() => {
   clearTimeout(retryTimer)
 })
+
+// A photo shared to the installed remote (PR W.2): the worker kept the files and redirected here
+// with `?share=<key>`, or with a word for why there is nothing to show. Either way the address is
+// cleaned up so a reload doesn't open it again, and a key's files are deleted once the sheet closes.
+const shareNotice = ref<string | null>(null)
+/** The photos the share sheet is open with, and the key of the kept copy to delete after (null for photos picked with the button). */
+const sharing = ref<{ files: File[], key: string | null } | null>(null)
+/** Sharing is on. Read defensively: settings cached before the field existed lack it. */
+const sharingOn = computed(() => settings.value?.share?.enabled === true)
+const shareHold = computed(() => settings.value?.share?.hold_minutes ?? DEFAULT_SHARE_MINUTES)
+/** One notice at a time: a command that failed, else what happened to a share. */
+const notice = computed(() => commands.error.value ?? shareNotice.value)
+
+function dismissNotice() {
+  commands.dismissError()
+  shareNotice.value = null
+}
+
+async function openShareFromAddress() {
+  void pruneKeptShares()
+  const share = [route.query.share].flat()[0]
+  if (!share) return
+  const url = new URL(window.location.href)
+  url.searchParams.delete('share')
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  if (Object.hasOwn(SHARE_QUERY_MESSAGES, share)) {
+    shareNotice.value = SHARE_QUERY_MESSAGES[share as keyof typeof SHARE_QUERY_MESSAGES]
+    return
+  }
+  const files = await readKeptShare(share)
+  if (files && files.length > 0) sharing.value = { files, key: share }
+  else shareNotice.value = SHARE_QUERY_MESSAGES.expired
+}
+
+function closeShare() {
+  const key = sharing.value?.key
+  sharing.value = null
+  if (key) void deleteKeptShare(key)
+}
 
 const ready = computed(() => settings.value !== null && state.value !== null)
 const name = computed(() => settings.value?.name ?? '')
@@ -305,13 +347,15 @@ function hideCamera() {
         />
 
         <RemotePhotoSources
-          v-if="photosConfigured"
+          v-if="photosConfigured || sharingOn"
           :photo-source="photoSource"
           :photo-sources="photoSources"
           :photos-shown="photosShown"
           :send="send"
+          :sharing="sharingOn"
           @set-source="setPhotoSource"
           @skipped="historyRefresh++"
+          @share="sharing = { files: $event, key: null }"
         />
 
         <RemotePhotoHistory
@@ -346,7 +390,18 @@ function hideCamera() {
       @close="editingLayouts = false"
     />
 
-    <RemoteToast v-if="commands.error.value" :message="commands.error.value" @dismiss="commands.dismissError" />
+    <RemoteShareSheet
+      v-if="sharing && settings"
+      :files="sharing.files"
+      :display-id="settings.id"
+      :display-name="settings.name"
+      :hold-minutes="shareHold"
+      :guard="commands.guard"
+      @shown="historyRefresh++"
+      @close="closeShare"
+    />
+
+    <RemoteToast v-if="notice" :message="notice" @dismiss="dismissNotice" />
 
     <RemotePinSheet
       v-if="commands.pinNeeded.value"

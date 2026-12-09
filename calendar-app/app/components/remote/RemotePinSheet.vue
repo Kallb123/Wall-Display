@@ -64,6 +64,11 @@ onMounted(() => pinInput.value?.focus())
 <style scoped src="../../assets/remote-sheet.css"></style>
 
 <style scoped>
+/* Above the other sheets (the share sheet asks for the PIN while it is open). */
+.scrim {
+  z-index: 6;
+}
+
 .sheet .lock {
   align-self: flex-start;
 }

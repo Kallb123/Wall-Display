@@ -68,6 +68,13 @@ export function recordShown(db: Db, record: ShownRecord, keep = PHOTO_HISTORY_KE
   })
 }
 
+/** Whether this photo is already the one on show on the display in this rendition (an entry not yet ended). */
+export function isOnShow(db: Db, displayId: string, rendition: StageRendition, assetId: string): boolean {
+  return db.select({ id: photoHistory.id }).from(photoHistory)
+    .where(and(eq(photoHistory.displayId, displayId), eq(photoHistory.rendition, rendition), eq(photoHistory.assetId, assetId), isNull(photoHistory.endedAt)))
+    .limit(1).get() !== undefined
+}
+
 /** Ends every photo of a display that is still on show, at `now`: its screen went off, or it moved to a view without photos. */
 export function closeOpen(db: Db, displayId: string, now: Date): void {
   db.update(photoHistory).set({ endedAt: now })

@@ -823,6 +823,14 @@ function pathToFileUrl(path: string, baseDir: string): string {
   return url.href
 }
 
+/**
+ * The `photos` block with every default and no source: what the photo service runs on when the
+ * config has no `photos` block but sharing is on (the Shared feed needs no block).
+ */
+export function defaultPhotosConfig(): z.output<ReturnType<typeof photos>> {
+  return photos('/').parse({})
+}
+
 export function createConfigSchema(baseDir: string) {
   return z.strictObject({
     timezone: timezone.default('Europe/London'),

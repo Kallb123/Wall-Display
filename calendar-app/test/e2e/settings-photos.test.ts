@@ -131,7 +131,7 @@ photos:
   })
 
   it('includes no API key, secret, Immich address or PIN in any GET response', async () => {
-    for (const path of ['/api/settings/photos', '/api/displays', '/api/remote', '/api/settings/connections']) {
+    for (const path of ['/api/settings/photos', '/api/displays', '/api/remote', '/api/settings/connections', '/api/shared']) {
       const text = await (await fetch(path)).text()
       for (const secret of [API_KEY, GOOGLE_SECRET, URL_PATH, PIN, 'googleusercontent', 'http://127.0.0.1']) {
         expect(text, `${path} holds ${secret}`).not.toContain(secret)

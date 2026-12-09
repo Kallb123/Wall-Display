@@ -13,7 +13,7 @@ import type { PhotoMediaItem, PhotoTranscodingStatus, PhotoUnplayableItem } from
 import type { PhotoVideoConfig } from '../config/schema'
 import type { PhotoAssetRow, PhotoOrientation } from '../db/schema'
 import { createPhotoCache } from './cache'
-import { listHistory, recordShown } from './history'
+import { isOnShow, listHistory, recordShown } from './history'
 import { peek, take } from './playlist'
 import type { Random } from './playlist'
 import type { PhotoGroup } from './pools'
@@ -128,6 +128,21 @@ export interface PhotoService {
   stop: () => void
   /** The providers that are set up. */
   configured: () => PhotoSource[]
+  /**
+   * Lists one provider now, whatever its interval says, and resolves when its pool
+   * in the database is up to date: the Shared feed after a photo was added or
+   * deleted. An unknown feed does nothing. Never rejects.
+   */
+  refreshFeed: (feedId: string) => Promise<void>
+  /**
+   * Hands a display one named photo (the one a share is on) the way `next` hands
+   * the next one: rendered and cached for the stage's `rendition` (and `box`), noted
+   * in the photo history, and held so it isn't evicted. It touches no playlist. Null
+   * when the photo isn't in the pool (it was deleted) or can't be shown. Asking again
+   * for the photo the display already has on show adds no second history entry.
+   * Never rejects.
+   */
+  showShared: (displayId: string, assetId: string, rendition?: StageRendition, box?: PhotoBox) => Promise<PhotoInfo | null>
   /**
    * Lists the providers that are due now. Never rejects. If a listing is under
    * way it waits for that one. With `force` every provider is listed, whatever
@@ -754,6 +769,28 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     return null
   }
 
+  /** Shows one shared photo: see `PhotoService.showShared`. */
+  async function showOne(displayId: string, id: string, rendition: StageRendition, box: PhotoBox | undefined): Promise<PhotoInfo | null> {
+    const row = getAsset(db, id)
+    const provider = row && providerById(row.provider)
+    if (!row || !provider || provider.source !== 'shared' || broken.has(id)) return null
+    let cached: Cached
+    try {
+      cached = await ensureShown(id, rendition, box)
+    } catch (error) {
+      // Gone from the pool while it was fetched, or can't be drawn (already noted as broken): the caller falls back to the feed.
+      if (error !== LEFT_THE_POOL && !(error instanceof PhotoRenderError)) log.warn(`[photos] ${provider.id}: could not show a shared photo: ${safePhotoError(error)}`)
+      return null
+    }
+    markShown(db, id, cached.rendition, now())
+    const info = toInfo(getAsset(db, id)!, cached.file, provider.source, null)
+    // The wall asks again at every tick while a share rests on its last photo, and may ask twice as a share starts: one entry for as long as it is on show.
+    if (!isOnShow(db, displayId, rendition, id)) noteShown(displayId, rendition, provider.id, cached, provider.source, info)
+    shown.set(`${displayId}:${rendition}`, { id, rendition: cached.rendition, file: cached.file })
+    cache.evict()
+    return info
+  }
+
   /** Runs `job` after the display's earlier requests, so two at once don't both start from the same place in the playlist. */
   function inTurn<T>(displayId: string, job: () => Promise<T>): Promise<T> {
     const run = (queues.get(displayId) ?? Promise.resolve()).then(job, job)
@@ -779,9 +816,25 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       queue.stop()
     },
 
-    configured: () => [...new Set(staticProviders.map(provider => provider.source))],
+    // The Shared feed counts only while it has a photo in it, so a wall with nothing shared shows no photo views.
+    configured: () => [...new Set(staticProviders.filter(provider => provider.source !== 'shared' || listPool(db, provider.id).length > 0).map(provider => provider.source))],
 
     refresh,
+
+    async refreshFeed(feedId) {
+      const provider = providerById(feedId)
+      if (stopped || !provider) return
+      await refreshProvider(provider, true)
+      tidy()
+    },
+
+    showShared(displayId, assetId, rendition = 'landscape', box) {
+      if (stopped) return Promise.resolve(null)
+      return inTurn(displayId, () => showOne(displayId, assetId, rendition, box)).catch((error) => {
+        log.error(`[photos] could not show the shared photo: ${safePhotoError(error)}`)
+        return null
+      })
+    },
 
     next(displayId, preferred, rendition = 'landscape', box) {
       if (stopped) return Promise.resolve(null)

@@ -130,3 +130,16 @@ export function photoFeedsOf(photos: Pick<PhotosConfig, 'immich' | 'local' | 'un
   }
   return feeds
 }
+
+/**
+ * Every feed a layout or a rule can choose, as the settings page lists them: the
+ * sources set up, then the Shared feed while sharing is on, then `photos.feeds`
+ * (the order of `photoFeedIdsOf`). Pools are not in it.
+ */
+export function photoFeedChoices(photos: Pick<PhotosConfig, 'immich' | 'local' | 'unsplash' | 'feeds'>, share?: { enabled: boolean } | undefined): { id: string, name: string, source: PhotoSource }[] {
+  const all = photoFeedsOf(photos).map(({ id, name, source }) => ({ id, name, source }))
+  if (!share?.enabled) return all
+  const shared = { id: 'shared', name: PHOTO_SOURCE_NAMES.shared, source: 'shared' as const }
+  const at = all.findIndex(feed => !isSourceName(feed.id))
+  return at === -1 ? [...all, shared] : [...all.slice(0, at), shared, ...all.slice(at)]
+}

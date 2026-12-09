@@ -191,6 +191,31 @@ export const photoHistory = sqliteTable('photo_history', {
 ])
 
 /**
+ * The photos people shared to the wall from a phone (PR W.1, docs/share-to-wall-plan.md):
+ * one row for each stored file, `/data/shared/<id>.webp`. The id is the SHA-256 of
+ * the cleaned WebP, so sharing the same picture twice is one row. Nothing here says
+ * who shared it: the display is where it went, not who sent it.
+ */
+export const sharedPhotos = sqliteTable('shared_photos', {
+  /** The lowercase hex SHA-256 of the stored file. */
+  id: text('id').primaryKey(),
+  bytes: integer('bytes').notNull(),
+  width: integer('width').notNull(),
+  height: integer('height').notNull(),
+  orientation: text('orientation', { enum: PHOTO_ORIENTATIONS }).notNull(),
+  /** From the original's EXIF date, which is the only part of its metadata that is kept. */
+  takenAt: timestamp('taken_at'),
+  /** What the sharer typed, up to 120 characters. The photo's credit on the wall. */
+  caption: text('caption'),
+  /** When it was last shared. */
+  sharedAt: timestamp('shared_at').notNull(),
+  /** The display it was last shared to. */
+  displayId: text('display_id').notNull(),
+}, table => [
+  index('shared_photos_shared_at_idx').on(table.sharedAt),
+])
+
+/**
  * Where each display is in its shuffled photo playlist (architecture §5.1),
  * per provider, so a restart carries on instead of starting a new round. The
  * order is every asset id in the pool, and the first `position` of them have
@@ -385,6 +410,8 @@ export type PhotoAssetRow = typeof photoAssets.$inferSelect
 export type NewPhotoAssetRow = typeof photoAssets.$inferInsert
 export type PhotoRenditionRow = typeof photoRenditions.$inferSelect
 export type NewPhotoRenditionRow = typeof photoRenditions.$inferInsert
+export type SharedPhotoRow = typeof sharedPhotos.$inferSelect
+export type NewSharedPhotoRow = typeof sharedPhotos.$inferInsert
 export type PhotoHistoryRow = typeof photoHistory.$inferSelect
 export type NewPhotoHistoryRow = typeof photoHistory.$inferInsert
 export type PhotoPlaylistRow = typeof photoPlaylists.$inferSelect

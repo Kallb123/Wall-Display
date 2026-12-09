@@ -10,6 +10,6 @@ import { getPhotoPools } from '../photoPools/state'
  * dropped by the store anyway, so it is not worth refusing.
  */
 export function checkLayoutFeed(input: CustomLayoutInput): void {
-  const refusal = photoFeedRefusal(layoutPhotoFeed(input), useSettings().config().photos, getPhotoPools()?.ids() ?? [])
+  const refusal = photoFeedRefusal(layoutPhotoFeed(input), useSettings().config().photos, getPhotoPools()?.ids() ?? [], useSettings().config().share)
   if (refusal) throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: refusal })
 }

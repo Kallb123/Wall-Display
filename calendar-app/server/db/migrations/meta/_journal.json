@@ -120,6 +120,13 @@
       "when": 1796734197069,
       "tag": "0016_photo_media_kinds",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796785939543,
+      "tag": "0017_shared_photos",
+      "breakpoints": true
     }
   ]
 }

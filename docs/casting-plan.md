@@ -47,7 +47,7 @@ With the `cec` screen back end (if H.1 finds the M80F supports CEC):
 
 - `screen.cec.take_input` (on by default with `cec`) sends CEC **Active Source** after `on`.
 - The `WALL` payload on `pi/screen/set` sends only Active Source, without the power change.
-- **Knowing the wall is hidden.** When a CEC TV switches to one of its own apps, it should announce that on the bus (`Active Source` from the TV itself, or `Routing Change`). H.1 checks whether the M80F does. If it does, the agent publishes `pi/screen/input` (`wall` or `other`, retained). The topic is in the contract and the app reads it since C.1, but the agent only publishes it once H.1 has found that the M80F does.
+- **Knowing the wall is hidden.** When a CEC TV switches to one of its own apps, it should announce that on the bus (`Active Source` from the TV itself, or `Routing Change`). H.1 found that the M80F does, with Active Source, Routing Change and Set Stream Path ([hardware findings](hardware-findings.md#h1-the-monitor-hw-probe-screen)). So the agent can publish `pi/screen/input` (`wall` or `other`, retained). The topic is in the contract and the app reads it since C.1, but the agent doesn't publish it yet.
 - While the panel is meant to be off, `WALL` is skipped, because Active Source wakes some monitors; the next `on` takes the input anyway. With the `black` and `output` back ends it does nothing.
 
 ### 1.3 The Home Assistant route (C.1a)

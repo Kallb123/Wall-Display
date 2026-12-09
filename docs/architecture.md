@@ -829,7 +829,7 @@ The base is `wallcal/<display_id>/`.
 | `…/pi/screen/set` | app → pi | `on` \| `off` (retained): the display's `screen` state, published on every change and every connect. The agent then turns the panel on or off. Or `WALL`, not retained, for Show the wall: the agent sends CEC Active Source, and ignores a retained `WALL` (§8.3). |
 | `…/pi/screen/route` | app → pi | `agent` \| `homeassistant` (retained): who switches the monitor's power. `homeassistant` when the display's `monitor.power` is on, `agent` otherwise, published on every connect. The agent only warns when it gets `homeassistant` with the `cec` back end, and `doctor` reads it too (§8.3). |
 | `…/pi/screen/backend` | pi → | `black` \| `cec` \| `output` (retained): the agent's `screen.backend`, published on every connect. The app keeps it for the settings page's warning, and clears it on an empty message. |
-| `…/pi/screen/input` | pi → | `wall` \| `other` (retained): which input the monitor says on the CEC bus that it is showing. In the contract, and read by the app, but not yet published: only once H.1 finds the M80F announces switching away. |
+| `…/pi/screen/input` | pi → | `wall` \| `other` (retained): which input the monitor says on the CEC bus that it is showing. In the contract, and read by the app, but not yet published. H.1 found that the M80F does announce switching away, so the agent can publish it. |
 | `…/pi/camera/set` | app or HA → pi | `ON` \| `OFF` (not retained): the camera switch, from Home Assistant or the app (the remote's Camera switch, or the `set_presence_camera` command, which a trigger may send too). A retained or empty message is ignored. Off closes the camera device. The agent saves the choice in `/var/lib/wallcal-agent/state.json` and keeps it across restarts. Only with a camera input. |
 | `…/pi/camera/state` | pi → | `ON` \| `OFF` (retained): the switch itself, not the camera's `off_hours`. Published on every connect and every request. |
 | `…/pi/screen/state` | pi → | `on` \| `off` (retained): the actual panel state as far as the back end can tell (see §8.3) |
@@ -1156,7 +1156,7 @@ The display page goes black whenever `screen` is `off`, whatever the back end. T
 - **`cec`** runs `cec-client -s -d 1` with `on 0` or `standby 0` (logical address 0, the display, by default). It needs `cec-utils`, the agent user in the `video` group for `/dev/cec*`, and Anynet+ (HDMI-CEC) turned on in the monitor's settings. After `on` it also sends `as`, CEC **Active Source**, which tells the monitor to show the Pi, so a monitor that switched to one of its own apps or a cast comes back to the wall whenever the screen comes on (`screen.cec.take_input`, on by default). `WALL` on `…/pi/screen/set` (Show the wall) sends Active Source alone, with no power change. It is skipped while the panel is meant to be off, because Active Source wakes some monitors, and the next `on` takes the input anyway; with the `black` and `output` back ends it does nothing.
 - **`output`** runs `wlopm --on|--off HDMI-A-1` (the default, which keeps the output's mode, so Chromium isn't resized) or `wlr-randr --output HDMI-A-1 --on|--off` against the kiosk's compositor. The agent runs as its own user, so the kiosk launcher grants that user access to the Wayland socket with an ACL.
 
-Real backlight control would need **DDC/CI** (`ddcutil`). Support on Samsung smart monitors is uncertain. If it works, `brightness` can drive the actual backlight. If not, it falls back to the CSS overlay.
+Real backlight control would need **DDC/CI** (`ddcutil`). H.1 found that the M80F doesn't answer over DDC/CI ([hardware findings](hardware-findings.md#h1-the-monitor-hw-probe-screen)), so `brightness` stays the CSS overlay.
 
 ## 9. Deployment
 
@@ -1290,9 +1290,9 @@ A **special days** track (model, art uploads, display takeover, admin page) can 
 
 ## 12. Open questions / test early
 
-- Does the M80F respond to HDMI-CEC standby and wake from a Pi? Does it support DDC/CI brightness?
-- Does CEC Active Source bring the M80F back from its own apps and from a cast to it, and does the M80F say on the bus when it switches away? Phones cast to the M80F itself, which is a Google Cast and AirPlay 2 target; the Pi can't be a Google Cast target ([casting-plan.md](casting-plan.md)). H.1 checks it for PR C.1, along with whether Home Assistant's Samsung integrations can switch the M80F's input and power instead (PR C.1a).
-- Pi 4 or Pi 5: is 1440p smooth enough with photo crossfades, or is a Pi 5 needed?
+- ~~Does the M80F respond to HDMI-CEC standby and wake from a Pi? Does it support DDC/CI brightness?~~ CEC standby and wake work. DDC/CI doesn't (H.1, [hardware findings](hardware-findings.md#h1-the-monitor-hw-probe-screen)).
+- Does CEC Active Source bring the M80F back from its own apps and from a cast to it, and does the M80F say on the bus when it switches away? H.1 found yes to both for its own apps; casts are not yet measured. Phones cast to the M80F itself, which is a Google Cast and AirPlay 2 target; the Pi can't be a Google Cast target ([casting-plan.md](casting-plan.md)). H.1 checks it for PR C.1, along with whether Home Assistant's Samsung integrations can switch the M80F's input and power instead (PR C.1a).
+- Pi 4 or Pi 5: is 1440p smooth enough with photo crossfades, or is a Pi 5 needed? A Pi 5 is: 1440p is smooth and 2160p isn't (H.1, [hardware findings](hardware-findings.md#rendering-hw-probe-render)). The Pi 4 is not yet measured.
 - Where should the mmWave sensor go so it covers the area in front of the calendar but not the next room?
 - Where does the MQTT broker live: server container or HA add-on? (See §10.)
 - The home server runs Ubuntu 18.04, which is past standard support. This doesn't block anything, because containers bring their own userland. Plan an OS upgrade at some point anyway.

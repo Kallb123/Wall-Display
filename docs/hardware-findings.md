@@ -87,16 +87,52 @@ With `COMPOSE_PROFILES=server` in `pi/.env`, one Pi runs the kiosk, the calendar
 
 | | M80F |
 |---|---|
-| Does `cec` standby and wake work (`CEC standby`, `CEC wake`)? | not yet measured |
-| Does the power state the monitor reports follow what it did (`CEC power follows`)? | not yet measured |
-| Does Active Source bring the wall back from the monitor's own apps (`CEC switch-back from apps and casts`)? | not yet measured |
+| Does `cec` standby and wake work (`CEC standby`, `CEC wake`)? | **Yes.** It went into standby, and the picture was back 5.3 s after the wake. |
+| Does the power state the monitor reports follow what it did (`CEC power follows`)? | **Yes.** It reported standby while off and on after waking. |
+| Does Active Source bring the wall back from the monitor's own apps (`CEC switch-back from apps and casts`)? | **Yes.** Active Source brought the Pi's picture back. The report doesn't record which app or cast was on screen. |
 | Does Active Source bring the wall back from a Google Cast (YouTube, Chrome, Google Photos)? | not yet measured |
 | Does Active Source bring the wall back from an AirPlay cast? | not yet measured |
-| Does the monitor announce that it switched away from the Pi (`CEC monitor announces switching away`): which opcode (Active Source 0x82, Routing Change 0x80, Set Stream Path 0x86 or Inactive Source 0x9D), or not seen? | not yet measured |
-| Does the `output` back end put the monitor into standby, and how long does the picture take to come back? | not yet measured |
-| Does DDC/CI brightness work? | not yet measured |
+| Does the monitor announce that it switched away from the Pi (`CEC monitor announces switching away`): which opcode (Active Source 0x82, Routing Change 0x80, Set Stream Path 0x86 or Inactive Source 0x9D), or not seen? | **Yes.** Active Source (0x82), Routing Change (0x80) and Set Stream Path (0x86) were all seen from the monitor. |
+| Does the `output` back end put the monitor into standby, and how long does the picture take to come back? | not yet measured: the run had no Wayland session. Run `hw-probe screen` again as the kiosk user with the kiosk up. |
+| Does DDC/CI brightness work? | **No.** Nothing answers at I²C address 0x37. If the monitor's menu has a DDC/CI or PC mode setting, turn it on and run the probe again. |
+
+Measured with `hw-probe screen` on a Raspberry Pi 5 (2 GB) with Debian 13 (Trixie), on 2026-12-09. The monitor answered on CEC as vendor Samsung, name `TV`.
+
+What this means:
+
+- **Screen back end: `cec`.** The probe recommends it, since standby and wake both work. `output` is still to be measured.
+- **Show the wall and `screen.cec.take_input` are useful**, since Active Source brings the wall back from the monitor's own apps.
+- **The agent can publish `pi/screen/input`**, since the monitor announces that it switched away. The contract and the app have the topic, but the agent doesn't publish it yet.
+- **No DDC/CI backlight.** `brightness` stays the page's dimming overlay (architecture §8.3).
 
 The probe asks about one app or cast at a time, so run it once for each of the three switch-back rows and note the answer here.
+
+### Rendering (`hw-probe render`)
+
+`hw-probe render --compositor labwc --resolutions 1080p,1440p,2160p`, run from the console with the kiosk switched off, on a Raspberry Pi 5 (2 GB) with Debian 13 (Trixie), Chromium 156 and the kiosk's flags, on 2026-12-09. WebGL ran on the GPU (ANGLE on V3D 7.1), and the Organic fonts, OKLCH colours and `color-mix()` in OKLCH all drew correctly. Each resolution ran for 20 s on the month grid and 60 s on the photo frame, with 9 crossfades.
+
+| Pi 5 | 1080p (60.000 Hz) | 1440p (59.951 Hz) | 2160p (60.000 Hz) |
+|---|---|---|---|
+| Month grid: refreshes dropped | 0.0% | 0.0% | 0.0% |
+| Month grid: worst frame | 17.3 ms | 16.8 ms | 17.4 ms |
+| Photo frame between fades: mean fps | 59.9 | 59.9 | **43.2** (27.9% of refreshes dropped) |
+| Crossfades: refreshes dropped | 0.0% | 0.1% | **34.4%** |
+| Crossfades: p95 and worst frame | 17.2 and 17.4 ms | 16.8 and 33.3 ms | 34.1 and 50.1 ms |
+| Lowest `MemAvailable` (whole Pi) | 1050 MiB | 1020 MiB | 820 MiB |
+| Result | pass | pass | **fail** |
+
+The runs went one after another, 2160p last. The CPU went from 49.6 to 59.0 °C, and `vcgencmd get_throttled` was `0x0`, so the Pi never slowed down to cool off. The gap at 2160p comes from the resolution, not from heat.
+
+What this means:
+
+- **On a Pi 5, keep the kiosk at 2560x1440** (`setup.sh --mode`, the default). At 1440p the photo crossfades are as smooth as at 1080p. At 2160p they drop a third of their frames, and the Pi has 200 MiB less free memory.
+- The month grid is smooth at every resolution. Only the full-screen photos moving at 2160p are too much.
+
+Not covered by these numbers:
+
+- The screen wasn't rotated, though this kiosk is. Rotation can add work for the GPU.
+- Chromium's own memory wasn't measured. The probe didn't find Chromium's processes under the `labwc` it started, so it reported 0 MiB.
+- The Pi 4 hasn't been measured, and nor has video (`hw-probe render --video`, H.5).
 
 ### Home Assistant, by hand
 

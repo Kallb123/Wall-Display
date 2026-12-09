@@ -8,6 +8,9 @@ With --video the page plays test clips instead (see video.py): the server also s
 requests, and the page posts a mark at the start and end of each measured phase so the CPU and memory of each phase
 can be read from /proc.
 
+With --resolutions it runs the page once per screen resolution, switching the HDMI mode before each (see
+resolution.py), and compares the runs in one report.
+
 The pieces are separate so they can be tested without a Pi: flags lookup, the server, the command that starts
 Chromium, memory sampling, and the pure step from results to checks and tables.
 """
@@ -34,7 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import system, wayland
+from . import resolution, system, wayland
 from .context import Context
 from .report import Section, Status, Table
 from .runner import CommandMissing, CommandTimeout
@@ -117,6 +120,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="STRING",
         help="more Chromium flags, quoted as one string, added after the kiosk's (to try a hardware-decoding flag); "
         "--enable-features= and --disable-features= are merged with the kiosk's",
+    )
+    parser.add_argument(
+        "--resolutions",
+        type=resolution.resolutions_arg,
+        metavar="LIST",
+        help="run once per screen resolution and compare them, such as 1080p,1440p,2160p (also 720p, 4k, "
+        "WIDTHxHEIGHT and @RATE); switches the HDMI mode with wlr-randr and puts it back afterwards",
     )
     parser.add_argument(
         "--video",
@@ -1028,8 +1038,12 @@ def wait_for_results(
     deadline: float,
     proc: subprocess.Popen[bytes] | None = None,
     sample: Callable[[], None] | None = None,
+    abort: Callable[[], str | None] | None = None,
 ) -> Outcome:
-    """Waits for the page's results, sampling memory every 2 s, until the browser exits or `deadline` seconds pass."""
+    """Waits for the page's results, sampling memory every 2 s, until the browser exits or `deadline` seconds pass.
+
+    `abort` is asked after each wait; a message from it ends the wait (the mode switch inside a compositor failed).
+    """
     started = ctx.monotonic()
     while True:
         if server.wait(SAMPLE_INTERVAL):
@@ -1040,6 +1054,8 @@ def wait_for_results(
             sample()
         if proc is not None and proc.poll() is not None and not server.done:
             return Outcome(False, ctx.monotonic() - started, f"exited:{proc.returncode}")
+        if abort is not None and (reason := abort()):
+            return Outcome(False, ctx.monotonic() - started, f"aborted:{reason}")
         if ctx.monotonic() - started > deadline:
             return Outcome(False, ctx.monotonic() - started, "deadline")
 
@@ -1078,68 +1094,191 @@ def _read_proc_text(path: str) -> str | None:
     return system.read_text(path)
 
 
+@dataclass
+class Launch:
+    """The Chromium to run, its flags and where (`plan`). Empty with --no-launch."""
+
+    browser: str = ""
+    flags: list[str] = field(default_factory=list)
+    plan: LaunchPlan | None = None
+
+
+def _load_photos(args: argparse.Namespace, section: Section) -> list[Path] | None:
+    """The --photos to use (none means the page draws its own), or None after a failed check."""
+    if args.photos is None:
+        return []
+    try:
+        photos = list_photos(args.photos)
+    except OSError as error:
+        section.add("Photos", Status.FAIL, f"cannot read {args.photos}: {error.strerror or error}")
+        return None
+    if len(photos) < 2:
+        section.add("Photos", Status.FAIL, f"need at least 2 photos (jpg, jpeg, png, webp) in {args.photos}")
+        return None
+    section.add("Photos", Status.INFO, f"{len(photos)} from {args.photos}")
+    return photos
+
+
+def _prepare_launch(args: argparse.Namespace, ctx: Context, section: Section, extra_flags: list[str]) -> Launch | None:
+    """Finds Chromium, its flags and a compositor, with a check for each; None after a failed one."""
+    if args.no_launch:
+        return Launch()
+    browser = args.browser or ctx.which("chromium") or ctx.which("chromium-browser") or ""
+    if not browser:
+        section.add("Chromium", Status.FAIL, "not installed (sudo apt install chromium)")
+        return None
+    version = _browser_version(browser, ctx)
+    section.add("Chromium", Status.PASS if version else Status.INFO, version or browser)
+    if version:
+        section.fact("Chromium", version)
+    found = find_flags(args.flags)
+    if found is None:
+        where = args.flags or f"{INSTALLED_FLAGS[0]} or {repo_flags_file()}"
+        section.add("Kiosk flags", Status.FAIL, f"cannot read {where}")
+        return None
+    flags, source = found
+    section.add("Kiosk flags", Status.INFO, f"{len(flags)} flags from {source}")
+    if extra_flags:
+        flags = merge_flags(flags, extra_flags)
+    session = None
+    if args.compositor in ("auto", "existing"):
+        session = wayland.find_session(args.wayland_display, os.environ, os.getuid())
+    plan = plan_launch(args.compositor, session, ctx.which, explicit_display=bool(args.wayland_display))
+    if plan is None:
+        if args.compositor in ("auto", "existing"):
+            section.add(
+                "Compositor",
+                Status.FAIL,
+                "no Wayland session and no compositor to start: run this on the Pi's own console, "
+                "or as the kiosk user while the kiosk is running",
+            )
+        else:
+            section.add("Compositor", Status.FAIL, f"{args.compositor} is not installed")
+        return None
+    section.add("Compositor", Status.INFO, plan.description)
+    if plan.kind != "existing" and not on_console_vt():
+        ctx.say("Warning: a compositor normally has to be started from the Pi's own console (a text login).")
+    if other_chromium_running():
+        section.add(
+            "Other Chromium",
+            Status.INFO,
+            "the kiosk's Chromium is running too, so these numbers include its work; "
+            "stop it first for a clean baseline (see the README)",
+        )
+    return Launch(browser, flags, plan)
+
+
+@dataclass
+class PageRun:
+    """One run of the page: its results, if they came, and what Chromium cost meanwhile."""
+
+    outcome: Outcome
+    results: dict[str, Any] | None
+    tracker: MemoryTracker
+    usage: dict[tuple[str, str], PhaseUsage]
+    failure: str = ""  # why there are no results, for "Page ran"
+
+    @property
+    def memory(self) -> MemoryTracker | None:
+        return self.tracker if self.tracker.peak else None
+
+
+def run_page(
+    args: argparse.Namespace,
+    ctx: Context,
+    launch: Launch,
+    config: dict[str, Any],
+    photos: list[Path],
+    deadline: float,
+    videos: list[Path] | None = None,
+    wrap: Callable[[list[str]], list[str]] | None = None,
+    env: Mapping[str, str] | None = None,
+    abort: Callable[[], str | None] | None = None,
+) -> PageRun:
+    """Serves the page, runs Chromium on it (`wrap` may put a command in front) and waits for the results."""
+    tracker = MemoryTracker()
+    meter = PhaseMeter(browser=launch.browser, proc_root=PROC_ROOT, tracker=tracker)
+    server = BenchServer(
+        config,
+        photos,
+        on_progress=lambda phase, msg: ctx.say(f"{phase}: {msg}"),
+        videos=videos,
+        on_mark=meter.mark,
+    )
+    proc: subprocess.Popen[bytes] | None = None
+    profile = log_path = None
+    outcome = Outcome(False, 0.0, "deadline")
+    try:
+        url = server.start()
+        if launch.plan is None:
+            ctx.say(f"Serving the benchmark page at {url} (open it in a browser; waiting up to {deadline:g} s)")
+        else:
+            profile = tempfile.mkdtemp(prefix="hw-probe-chromium-")
+            log_fd, log_path = tempfile.mkstemp(prefix="hw-probe-chromium-", suffix=".log")
+            command = build_command(launch.browser, launch.flags, profile, url)
+            if wrap is not None:
+                command = wrap(command)
+            ctx.say(f"Running Chromium on {url} (about {deadline - EXTRA_WAIT_SECONDS:g} s)")
+            with os.fdopen(log_fd, "wb") as log:
+                proc = subprocess.Popen(
+                    launch.plan.argv(command),
+                    env={**os.environ, **launch.plan.env, **(env or {})},
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            meter.pid = proc.pid
+
+        outcome = wait_for_results(server, ctx, deadline, proc, meter.sample, abort)
+    finally:
+        if proc is not None:
+            stop_process_group(proc, ctx.sleep)
+        server.stop()
+        if profile:
+            shutil.rmtree(profile, ignore_errors=True)
+
+    results = server.results if outcome.results else None
+    failure = ""
+    if results is None:
+        if outcome.message.startswith("exited:"):
+            failure = f"Chromium exited with status {outcome.message.removeprefix('exited:')} before the page finished"
+            if log_path and (tail := _tail(log_path)):
+                failure += f": {tail}"
+        elif outcome.message.startswith("aborted:"):
+            failure = outcome.message.removeprefix("aborted:")
+        else:
+            failure = f"no results after {outcome.seconds:.0f} s"
+    if log_path:
+        with contextlib.suppress(OSError):
+            os.unlink(log_path)
+    return PageRun(outcome, results, tracker, meter.usage, failure)
+
+
 def run(args: argparse.Namespace, ctx: Context) -> Section:
     video_mode = bool(getattr(args, "video", False))
+    wanted: tuple[resolution.Resolution, ...] = tuple(getattr(args, "resolutions", None) or ())
     extra_flags: list[str] = list(getattr(args, "extra_flags", None) or [])
     section = Section("Render probe (video)" if video_mode else "Render probe")
-    photos: list[Path] = []
-    if args.photos is not None:
-        try:
-            photos = list_photos(args.photos)
-        except OSError as error:
-            section.add("Photos", Status.FAIL, f"cannot read {args.photos}: {error.strerror or error}")
+    if wanted:
+        section.title = f"Render probe at {', '.join(want.label for want in wanted)}"
+        if video_mode:
+            section.add("Resolutions", Status.FAIL, "--resolutions works with the month grid and photo frame only")
             return section
-        if len(photos) < 2:
-            section.add("Photos", Status.FAIL, f"need at least 2 photos (jpg, jpeg, png, webp) in {args.photos}")
+        if args.no_launch:
+            section.add("Resolutions", Status.FAIL, "--resolutions needs the probe to start Chromium: not --no-launch")
             return section
-        section.add("Photos", Status.INFO, f"{len(photos)} from {args.photos}")
-
-    command: list[str] | None = None
-    plan: LaunchPlan | None = None
-    browser = ""
-    if not args.no_launch:
-        browser = args.browser or ctx.which("chromium") or ctx.which("chromium-browser") or ""
-        if not browser:
-            section.add("Chromium", Status.FAIL, "not installed (sudo apt install chromium)")
-            return section
-        version = _browser_version(browser, ctx)
-        section.add("Chromium", Status.PASS if version else Status.INFO, version or browser)
-        if version:
-            section.fact("Chromium", version)
-        found = find_flags(args.flags)
-        if found is None:
-            where = args.flags or f"{INSTALLED_FLAGS[0]} or {repo_flags_file()}"
-            section.add("Kiosk flags", Status.FAIL, f"cannot read {where}")
-            return section
-        flags, source = found
-        section.add("Kiosk flags", Status.INFO, f"{len(flags)} flags from {source}")
+    photos = _load_photos(args, section)
+    if photos is None:
+        return section
+    launch = _prepare_launch(args, ctx, section, extra_flags)
+    if launch is None:
+        return section
+    if wanted:
         if extra_flags:
-            flags = merge_flags(flags, extra_flags)
-        session = None
-        if args.compositor in ("auto", "existing"):
-            session = wayland.find_session(args.wayland_display, os.environ, os.getuid())
-        plan = plan_launch(args.compositor, session, ctx.which, explicit_display=bool(args.wayland_display))
-        if plan is None:
-            if args.compositor in ("auto", "existing"):
-                section.add(
-                    "Compositor",
-                    Status.FAIL,
-                    "no Wayland session and no compositor to start: run this on the Pi's own console, "
-                    "or as the kiosk user while the kiosk is running",
-                )
-            else:
-                section.add("Compositor", Status.FAIL, f"{args.compositor} is not installed")
-            return section
-        section.add("Compositor", Status.INFO, plan.description)
-        if plan.kind != "existing" and not on_console_vt():
-            ctx.say("Warning: a compositor normally has to be started from the Pi's own console (a text login).")
-        if other_chromium_running():
-            section.add(
-                "Other Chromium",
-                Status.INFO,
-                "the kiosk's Chromium is running too, so these numbers include its work; "
-                "stop it first for a clean baseline (see the README)",
-            )
+            section.fact("Extra flags", shlex.join(extra_flags))
+        run_resolutions(args, ctx, section, launch, photos, wanted)
+        return section
 
     setup = None
     if video_mode:
@@ -1155,68 +1294,267 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
         if extra_flags:
             section.fact("Extra flags", shlex.join(extra_flags))
     config = build_config(args, photos, setup.config if setup else None)
-    tracker = MemoryTracker()
-    meter = PhaseMeter(browser=browser, proc_root=PROC_ROOT, tracker=tracker)
-    server = BenchServer(
-        config,
-        photos,
-        on_progress=lambda phase, msg: ctx.say(f"{phase}: {msg}"),
-        videos=setup.paths if setup else None,
-        on_mark=meter.mark,
-    )
     temperature_start = system.cpu_temperature()
-    proc: subprocess.Popen[bytes] | None = None
-    profile = log_path = None
-    outcome = Outcome(False, 0.0, "deadline")
-    try:
-        url = server.start()
-        if args.no_launch:
-            ctx.say(f"Serving the benchmark page at {url} (open it in a browser; waiting up to {deadline:g} s)")
-        else:
-            assert plan is not None
-            profile = tempfile.mkdtemp(prefix="hw-probe-chromium-")
-            log_fd, log_path = tempfile.mkstemp(prefix="hw-probe-chromium-", suffix=".log")
-            command = build_command(browser, flags, profile, url)
-            ctx.say(f"Running Chromium on {url} (about {deadline - EXTRA_WAIT_SECONDS:g} s)")
-            with os.fdopen(log_fd, "wb") as log:
-                proc = subprocess.Popen(
-                    plan.argv(command),
-                    env={**os.environ, **plan.env},
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-            meter.pid = proc.pid
-
-        outcome = wait_for_results(server, ctx, deadline, proc, meter.sample)
-    finally:
-        if proc is not None:
-            stop_process_group(proc, ctx.sleep)
-        server.stop()
-        if profile:
-            shutil.rmtree(profile, ignore_errors=True)
+    page = run_page(args, ctx, launch, config, photos, deadline, videos=setup.paths if setup else None)
 
     _temperature_fact(section, temperature_start, system.cpu_temperature())
     if not args.no_launch:
         _throttled(ctx, section)
 
-    if not outcome.results or server.results is None:
-        if outcome.message.startswith("exited:"):
-            detail = f"Chromium exited with status {outcome.message.removeprefix('exited:')} before the page finished"
-            if log_path and (tail := _tail(log_path)):
-                detail += f": {tail}"
-        else:
-            detail = f"no results after {outcome.seconds:.0f} s"
-        section.add("Page ran", Status.FAIL, detail)
+    if page.results is None:
+        section.add("Page ran", Status.FAIL, page.failure)
     else:
-        section.add("Page ran", Status.PASS, f"ran for {outcome.seconds:.0f} s")
-        memory = tracker if tracker.peak else None
+        section.add("Page ran", Status.PASS, f"ran for {page.outcome.seconds:.0f} s")
         if setup is not None:
-            video.evaluate(server.results, meter.usage, memory, section, setup.clips, model, extra_flags)
+            video.evaluate(page.results, page.usage, page.memory, section, setup.clips, model, extra_flags)
         else:
-            evaluate(server.results, memory, section)
-    if log_path:
-        with contextlib.suppress(OSError):
-            os.unlink(log_path)
+            evaluate(page.results, page.memory, section)
     return section
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Several resolutions (--resolutions)
+
+
+@dataclass
+class ResolutionRun:
+    """One resolution: whether its mode was set (`status`, `detail`) and, if it was, the page's run."""
+
+    want: resolution.Resolution
+    status: Status
+    detail: str
+    mode: str = ""  # the mode set, such as "1920x1080 @ 60.000 Hz"
+    page: PageRun | None = None
+    result: str = ""  # pass, fail or skipped, for the comparison table
+
+
+def _run_with_running_compositor(
+    args: argparse.Namespace,
+    ctx: Context,
+    launch: Launch,
+    config: dict[str, Any],
+    photos: list[Path],
+    deadline: float,
+    want: resolution.Resolution,
+    like: wayland.Mode | None,
+) -> ResolutionRun:
+    assert launch.plan is not None
+    try:
+        applied = resolution.apply(want, ctx.runner, launch.plan.env, ctx.sleep, like)
+    except resolution.NotOffered as error:
+        return ResolutionRun(want, Status.SKIP, str(error))
+    except resolution.ModeError as error:
+        return ResolutionRun(want, Status.FAIL, str(error))
+    ctx.say(f"{applied.output} is at {applied.mode}")
+    page = run_page(args, ctx, launch, config, photos, deadline)
+    return ResolutionRun(want, Status.PASS, f"{applied.output} at {applied.mode}", str(applied.mode), page)
+
+
+def _run_in_new_compositor(
+    args: argparse.Namespace,
+    ctx: Context,
+    launch: Launch,
+    config: dict[str, Any],
+    photos: list[Path],
+    deadline: float,
+    want: resolution.Resolution,
+) -> ResolutionRun:
+    """The compositor runs the mode switch (resolution.py's helper) and then Chromium; the helper reports back."""
+    fd, status_path = tempfile.mkstemp(prefix="hw-probe-mode-", suffix=".json")
+    os.close(fd)
+
+    def abort() -> str | None:
+        status = resolution.read_status(status_path)
+        return str(status.get("error")) if status is not None and not status.get("ok") else None
+
+    try:
+        page = run_page(
+            args,
+            ctx,
+            launch,
+            config,
+            photos,
+            deadline,
+            wrap=lambda command: resolution.helper_command(want, status_path, command),
+            env=resolution.helper_env(),
+            abort=abort,
+        )
+        status = resolution.read_status(status_path)
+    finally:
+        for path in (status_path, f"{status_path}.tmp"):
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+    if status is None:
+        return ResolutionRun(want, Status.FAIL, f"the mode was never switched: {page.failure}")
+    if not status.get("ok"):
+        return ResolutionRun(want, Status.SKIP if status.get("not_offered") else Status.FAIL, str(status.get("error")))
+    mode = str(status.get("mode"))
+    return ResolutionRun(want, Status.PASS, f"{status.get('output')} at {mode}", mode, page)
+
+
+def _screen_pixels(results: Mapping[str, Any]) -> tuple[int, int] | None:
+    """The page's window in device pixels."""
+    viewport = results.get("viewport") or {}
+    try:
+        scale = float(viewport.get("devicePixelRatio") or 1)
+        return round(float(viewport["width"]) * scale), round(float(viewport["height"]) * scale)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _fold(part: Section, section: Section, prefix: str) -> None:
+    """Adds one resolution's checks, tables and notes to the report, each named after it."""
+    for item in part.checks:
+        section.add(f"{prefix}: {item.name}", item.status, item.detail)
+    for table in part.tables:
+        section.tables.append(Table(f"{prefix}: {table.title}", table.headers, table.rows))
+    section.notes += [f"{prefix}: {note}" for note in part.notes]
+
+
+def _report_resolution(run: ResolutionRun, section: Section, first: bool) -> None:
+    """The checks for one resolution. `first` adds the page-wide ones (GPU, fonts, colours) too."""
+    part = Section(run.want.label)
+    page = run.page
+    if run.status is not Status.PASS or page is None:
+        part.add("Mode", run.status, run.detail)
+    else:
+        mode_status, mode_detail = Status.PASS, run.detail
+        pixels = _screen_pixels(page.results) if page.results is not None else None
+        if pixels is not None and not resolution.screen_matches(run.want, *pixels):
+            mode_status = Status.FAIL
+            mode_detail += f", but the page saw {pixels[0]}x{pixels[1]} device pixels"
+        part.add("Mode", mode_status, mode_detail)
+        if page.results is None:
+            part.add("Page ran", Status.FAIL, page.failure)
+        else:
+            part.add("Page ran", Status.PASS, f"ran for {page.outcome.seconds:.0f} s")
+            if first:
+                if page.results.get("userAgent"):
+                    section.fact("Browser", str(page.results["userAgent"]))
+                _check_gpu(page.results, section)
+                _check_fonts(page.results, section)
+                _check_colour(page.results, section)
+            _check_smoothness(page.results, part)
+            page_errors(page.results, part)
+            part.tables.append(_frame_table(page.results))
+            memory_notes(page.results, page.memory, part)
+    run.result = "fail" if part.failed else "skipped" if run.status is Status.SKIP else "pass"
+    _fold(part, section, run.want.label)
+
+
+def _comparison_table(runs: list[ResolutionRun]) -> Table:
+    rows = []
+    for run in runs:
+        results = run.page.results if run.page is not None else None
+        cells = ["-"] * 8
+        if results is not None:
+            pixels = _screen_pixels(results)
+            cells[0] = f"{pixels[0]}x{pixels[1]}" if pixels else "-"
+            month, photo, fade = (_phase(results, name) for name in ("month", "photo", "crossfade"))
+            if month and month.get("frames"):
+                cells[1] = f"{_dropped_pct(month):.1f}"
+            if photo and photo.get("frames") and photo.get("seconds"):
+                cells[2] = f"{photo['frames'] / photo['seconds']:.1f}"
+            if fade and fade.get("frames"):
+                frame = fade.get("frameMs") or {}
+                cells[3] = f"{_dropped_pct(fade):.1f}"
+                cells[4] = f"{frame.get('p95', 0):.1f}"
+                cells[5] = f"{frame.get('max', 0):.1f}"
+            memory = run.page.memory if run.page is not None else None
+            if memory is not None and memory.peak is not None:
+                cells[6] = _mib(memory.peak.total_kb)
+            if memory is not None and memory.min_available_kb is not None:
+                cells[7] = _mib(memory.min_available_kb)
+        rows.append([run.want.label, run.mode or "-", *cells, run.result])
+    headers = [
+        "Resolution",
+        "Mode",
+        "Screen px",
+        "Month dropped %",
+        "Photo fps",
+        "Crossfade dropped %",
+        "Crossfade p95 ms",
+        "Crossfade worst ms",
+        "Peak MiB",
+        "Lowest free MiB",
+        "Result",
+    ]
+    return Table("Resolutions compared", headers, rows)
+
+
+def _restore(ctx: Context, original: resolution.OutputModes, env: Mapping[str, str], section: Section) -> None:
+    if original.current is None:
+        section.add("Mode restored", Status.SKIP, f"wlr-randr showed no current mode for {original.name}")
+        return
+    try:
+        resolution.restore(ctx.runner, original, env)
+    except resolution.ModeError as error:
+        section.add(
+            "Mode restored",
+            Status.FAIL,
+            f"could not put {original.name} back to {original.current} ({error}); "
+            f"run: wlr-randr --output {original.name} --mode {original.current.arg}",
+        )
+        return
+    ctx.say(f"Put {original.name} back to {original.current}")
+    section.add("Mode restored", Status.PASS, f"{original.name} back to {original.current}")
+
+
+def run_resolutions(
+    args: argparse.Namespace,
+    ctx: Context,
+    section: Section,
+    launch: Launch,
+    photos: list[Path],
+    wanted: tuple[resolution.Resolution, ...],
+) -> None:
+    """Runs the page once per resolution, switching the screen's mode before each, and compares them."""
+    assert launch.plan is not None
+    plan = launch.plan
+    deadline = args.warmup + args.month_seconds + args.seconds + EXTRA_WAIT_SECONDS
+    config = build_config(args, photos)
+    original: resolution.OutputModes | None = None
+    if plan.kind == "existing":
+        try:
+            original = resolution.find_output(ctx.runner, plan.env)
+        except resolution.ModeError as error:
+            section.add("Resolutions", Status.FAIL, f"cannot read the screen's modes: {error}")
+            return
+        now = f", now at {original.current}" if original.current else ""
+        section.add("Resolutions", Status.INFO, f"switching {original.name} with wlr-randr{now}")
+    elif ctx.which("wlr-randr"):
+        section.add("Resolutions", Status.INFO, f"switched with wlr-randr inside {plan.kind}, before each run")
+    else:
+        section.add("Resolutions", Status.FAIL, "wlr-randr is not installed (sudo apt install wlr-randr)")
+        return
+
+    runs: list[ResolutionRun] = []
+    temperature_start = system.cpu_temperature()
+    try:
+        for index, want in enumerate(wanted, 1):
+            ctx.say(f"Resolution {index} of {len(wanted)}: {want.label}")
+            if original is not None:
+                like = original.current
+                run = _run_with_running_compositor(args, ctx, launch, config, photos, deadline, want, like)
+            else:
+                run = _run_in_new_compositor(args, ctx, launch, config, photos, deadline, want)
+            if run.status is not Status.PASS:
+                ctx.say(f"{want.label}: {run.detail}")
+            first = not any(earlier.page is not None and earlier.page.results is not None for earlier in runs)
+            runs.append(run)
+            _report_resolution(run, section, first)
+    finally:
+        if original is not None:
+            _restore(ctx, original, plan.env, section)
+
+    _temperature_fact(section, temperature_start, system.cpu_temperature())
+    _throttled(ctx, section)
+    section.tables.insert(0, _comparison_table(runs))
+    section.notes.append(
+        "Each resolution ran in a fresh Chromium, one after another, so the Pi was warmer for the later ones. "
+        "If two rows are close, run again with the list in another order."
+    )
+    section.notes.append(
+        "The page draws its 2560x1440 stage scaled to fit each screen, as the display page does, with the same "
+        "photos in every run."
+    )

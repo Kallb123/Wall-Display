@@ -15,7 +15,7 @@ This plan adds the **Share to the wall track** (PRs W.1 to W.3) to the [implemen
 - the photos, as thumbnails;
 - an optional caption (one line, up to 120 characters);
 - **how long** to hold them on the wall: 5 minutes (the default, `share.hold_minutes`), 15 minutes, an hour, or until someone changes the wall;
-- **Show on the wall**, which uploads them and closes the sheet once the wall has them. The sheet shows progress and says plainly if something was refused ("That's a video. Videos can't be shared yet", "That file isn't a picture").
+- **Show on the wall**, which uploads them and closes the sheet once the wall has them. The sheet shows progress and says plainly if something was refused ("That video is too long. The most is 2 minutes", "That file isn't a picture or a video"). Before W.3 a video was refused with "That's a video. Videos can't be shared yet".
 
 **From any phone, iPhones included.** The remote gets a **Share a photo** button in its Photos section, which opens the phone's photo picker and then the same sheet. iOS has no share target for web apps, so this button is the iPhone's way in, along with a Shortcut (§6) that puts **Kitchen wall** in the iOS share sheet.
 
@@ -117,7 +117,7 @@ The remote's manifest (`server/routes/remote.webmanifest.get.ts`) gains:
 }
 ```
 
-Only `image/*` is accepted until W.3 adds `video/*`. Links aren't accepted: sharing a YouTube link to the wall isn't what this is for (cast it to the M80F instead, [casting-plan.md](casting-plan.md)), and offering the wall for links would put it in every app's share sheet.
+Only `image/*` was accepted until W.3 added `video/*`. Links aren't accepted: sharing a YouTube link to the wall isn't what this is for (cast it to the M80F instead, [casting-plan.md](casting-plan.md)), and offering the wall for links would put it in every app's share sheet.
 
 A share arrives as a navigation POST, which can't carry the PIN header. So it is caught on the phone by a **service worker for the remote** (`public/remote-sw.js`, scope `/remote`, registered as the display's is): it takes the files out of the POST, keeps them in the Cache API under a one-time key, and redirects to `/remote?id=kitchen&share=<key>`. The remote page opens the sheet (§1) with those files and uploads them with `fetch`, the PIN header and progress. The kept files are deleted once uploaded or cancelled, and any left over (a closed app) after an hour. Nothing is sent to the server until **Show on the wall** is tapped, so a share made by mistake costs nothing.
 
@@ -137,6 +137,14 @@ W.2 notes. The remote page gets to know whether sharing is on, and the sheet's d
 
 Once the video pipeline is in (PRs 4.6 and 4.7, [photo-video-plan.md](photo-video-plan.md)), a shared video is accepted too: up to 200 MB and 2 minutes (`share.max_video_seconds`), transcoded by the same queue into a silent H.264 MP4 with a poster, stored in `/data/shared/`, and played once in its turn in the share. The sheet says "Getting the video ready" while it transcodes, and the share is shown once the first item is ready. The upload limit for one request rises to 250 MB, for videos only. Shared videos are silent like every other video on the wall.
 
+W.3 notes.
+
+- **Transcoded at upload, on the same queue.** The route transcodes a video while the request is open, through the photo service's one transcoding queue (`runTranscode`), ahead of the clips the rotation is making, so there is still only one transcode at a time on the server. Every file of an upload is checked first (its kind from the bytes, the size limits by kind, every video probed for its length), so a refusal never costs a transcode. A clip longer than `share.max_video_seconds` (default 120, 1 to 600) is refused, not trimmed.
+- **Stored once, never transcoded twice.** `/data/shared/<id>.mp4` is the silent H.264 clip at `photos.video.max_height`, with every tag dropped, location included, and `<id>.webp` its poster, which the settings list shows. The id is the SHA-256 of the uploaded file, so sharing the same clip again finds it and skips the transcode. The Shared provider gives the clip to the photo cache as it is (`fetchClip`), and the poster the wall shows is cut from it as for any video.
+- **Shown once every item is ready, not at the first.** A video's id is not known until it has been looked at, and showing a share whose later items are still being made would mean a feed with items in it that can't be shown yet. A share is a handful of items, so the wall waits for all of them, and the answer comes once they are on the wall, as for photos. A video whose clip can't be made is left out of the share; if that leaves nothing, the upload is refused.
+- **Played once.** In a share a video never loops (whatever `photos.video.loop_short` says), it holds the rotation for its length and a second as a video from a feed does, and the share's hold is stretched to give every item its turn. A share that rests on a video as its last item asks the wall for nothing more at the ticks, so the video isn't started again.
+- **Animations.** An animated GIF or WebP, which W.1 kept as its first frame, is now stored as an animated WebP and loops for its turn, through the photo service's animation pipeline.
+
 ---
 
 ## 5. Security and privacy
@@ -144,8 +152,8 @@ Once the video pipeline is in (PRs 4.6 and 4.7, [photo-video-plan.md](photo-vide
 | Concern | How it is handled |
 |---|---|
 | Anyone on the network can put a picture on the wall | The same as anyone on the network can change its view: the remote is for the local network only, and `remote.pin` guards every write, this one included. The README's sharing section says to set a PIN if guests use the Wi-Fi. `share.enabled: false` turns it off. |
-| A hostile file | The type comes from the bytes, SVG is refused, every picture is decoded and re-encoded by `sharp` before it is stored or served, and the file served is the re-encoded one under a hash name, with `nosniff`. The size limits apply while reading. |
-| Location and other metadata | Stripped before the file is stored (§2.1). Only the date taken is kept. |
+| A hostile file | The type comes from the bytes, SVG is refused, every picture is decoded and re-encoded by `sharp` before it is stored or served, and the file served is the re-encoded one under a hash name, with `nosniff`. A video (W.3) is read by `ffprobe` and `ffmpeg` from a local file only (an argument array, `-protocol_whitelist file`, a time limit, low priority), and only the new clip is kept. The size limits apply while reading. |
+| Location and other metadata | Stripped before the file is stored (§2.1), from a video's container and streams too (§4). Only the date taken is kept. |
 | Who shared what | Not recorded. The settings list and the history show when, not who. |
 | Filling the disk | Per-request limits, `max_mb` with the oldest deleted first, and `keep_days`. |
 | Files left on the phone | The service worker deletes kept shares after upload, on cancel, and after an hour. |
@@ -166,7 +174,7 @@ iOS doesn't offer web apps in its share sheet, but a Shortcut can be: the README
 |---|---|---|---|
 | W.1 | Shared photos on the server | M | `share` in the config schema and settings. `POST /api/displays/:id/share` with the size limits, type check, upright and stripped WebP, and `/data/shared/` storage; the `shared_photos` table (a migration). The `show_shared` and `end_shared` commands and the `shared` state with its hold timer, view and screen restore, presence and night action hold, and ending on a change. `GET /api/photos/next` answering from a share, with the caption as the credit. The `shared` source and provider (`PHOTO_SOURCES`, pools, layouts, schedules), keeping and deleting, `DELETE /api/shared/:id`, and the settings Photos tab's Shared list. MQTT `shared/set` and the HA binary sensor, in the contract. Tests: Vitest for the upload (limits, types, HEIC, SVG, GPS stripped), the command and state rules, the end cases and the feed; e2e for the route, the PIN, and the secrets lists; visual baselines for the settings tab. |
 | W.2 | Sharing from the phone | M | The manifest's `share_target`, `public/remote-sw.js` and its registration, the share sheet on the remote (thumbnails, caption, hold, progress, errors), the **Share a photo** button, and Shared in Photos from. The README's sharing section with the HTTPS requirement and the iPhone Shortcut, and architecture §5 and §7.5. Tests: the worker's handling of a share POST (a Playwright test that posts a multipart form to `/remote/share` with the worker installed), component tests for the sheet, and visual baselines for the remote with the sheet open and the new button (every remote screenshot that includes the Photos section changes). |
-| W.3 | Shared videos | S | After PRs 4.6 and 4.7: `video/*` in the share target, the transcoding of shared videos with their limits, playing them once in a share, and the sheet's "Getting the video ready". |
+| W.3 | Shared videos | S | After PRs 4.6 and 4.7: `video/*` in the share target, the transcoding of shared videos with their limits, playing them once in a share, and the sheet's "Getting the video ready". Animated GIF and WebP shares move. |
 
 **Order.** W.1, then W.2. W.3 once 4.7 is in. The track needs the photo frame (Milestone 4) and the installable remote, which are in, and nothing from the Pi or the casting track, so it can start at once.
 

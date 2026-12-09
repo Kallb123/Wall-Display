@@ -192,13 +192,17 @@ export const photoHistory = sqliteTable('photo_history', {
 
 /**
  * The photos people shared to the wall from a phone (PR W.1, docs/share-to-wall-plan.md):
- * one row for each stored file, `/data/shared/<id>.webp`. The id is the SHA-256 of
- * the cleaned WebP, so sharing the same picture twice is one row. Nothing here says
- * who shared it: the display is where it went, not who sent it.
+ * one row for each stored item, `/data/shared/<id>.webp`. The id is the SHA-256 of
+ * the cleaned WebP, so sharing the same picture twice is one row. A video (PR W.3)
+ * is stored as its silent MP4, `<id>.mp4`, and its poster, `<id>.webp`, and its id
+ * is the SHA-256 of the file that was uploaded, so the same clip shared again is
+ * not transcoded again. Nothing here says who shared it: the display is where it
+ * went, not who sent it.
  */
 export const sharedPhotos = sqliteTable('shared_photos', {
-  /** The lowercase hex SHA-256 of the stored file. */
+  /** The lowercase hex SHA-256 of the stored file (of the uploaded file, for a video). */
   id: text('id').primaryKey(),
+  /** What the stored files take up: the WebP, or a video's MP4 and poster together. */
   bytes: integer('bytes').notNull(),
   width: integer('width').notNull(),
   height: integer('height').notNull(),
@@ -211,6 +215,10 @@ export const sharedPhotos = sqliteTable('shared_photos', {
   sharedAt: timestamp('shared_at').notNull(),
   /** The display it was last shared to. */
   displayId: text('display_id').notNull(),
+  /** A still photo, an animated GIF or WebP (stored as an animated WebP), or a video (PR W.3). */
+  kind: text('kind', { enum: MEDIA_KINDS }).notNull().default('photo'),
+  /** A video's length in milliseconds, as stored. Null for a photo or an animation. */
+  durationMs: integer('duration_ms'),
 }, table => [
   index('shared_photos_shared_at_idx').on(table.sharedAt),
 ])

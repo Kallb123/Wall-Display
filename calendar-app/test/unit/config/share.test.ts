@@ -21,15 +21,15 @@ const withShare = (share: unknown): Raw => ({ ...minimalConfig(), share })
 
 describe('the share block', () => {
   it('is on with the defaults when it is left out', async () => {
-    expect((await load({ config: minimalConfig() })).config.share).toEqual({ enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000 })
+    expect((await load({ config: minimalConfig() })).config.share).toEqual({ enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000, max_video_seconds: 120 })
   })
 
   it('is on with the defaults when it is empty', async () => {
-    expect((await load({ config: withShare({}) })).config.share).toEqual({ enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000 })
+    expect((await load({ config: withShare({}) })).config.share).toEqual({ enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000, max_video_seconds: 120 })
   })
 
   it('takes every key', async () => {
-    const share = { enabled: false, hold_minutes: 1440, keep_days: 0, max_mb: 1 }
+    const share = { enabled: false, hold_minutes: 1440, keep_days: 0, max_mb: 1, max_video_seconds: 600 }
 
     expect((await load({ config: withShare(share) })).config.share).toEqual(share)
   })
@@ -46,6 +46,9 @@ describe('the share block', () => {
     ['a fractional keep_days', { keep_days: 1.5 }, 'share.keep_days'],
     ['max_mb below 1', { max_mb: 0 }, 'share.max_mb'],
     ['a fractional max_mb', { max_mb: 10.5 }, 'share.max_mb'],
+    ['max_video_seconds below 1', { max_video_seconds: 0 }, 'share.max_video_seconds'],
+    ['max_video_seconds over 600', { max_video_seconds: 601 }, 'share.max_video_seconds'],
+    ['a fractional max_video_seconds', { max_video_seconds: 1.5 }, 'share.max_video_seconds'],
     ['enabled that is not a boolean', { enabled: 'yes' }, 'share.enabled'],
     ['a key it does not have', { hold: 5 }, 'share'],
   ])('refuses %s', async (_name, share, where) => {
@@ -53,7 +56,7 @@ describe('the share block', () => {
   })
 
   it('takes the edges of the bounds', async () => {
-    expect((await load({ config: withShare({ hold_minutes: 1, keep_days: 0, max_mb: 1 }) })).config.share).toMatchObject({ hold_minutes: 1, keep_days: 0, max_mb: 1 })
+    expect((await load({ config: withShare({ hold_minutes: 1, keep_days: 0, max_mb: 1, max_video_seconds: 1 }) })).config.share).toMatchObject({ hold_minutes: 1, keep_days: 0, max_mb: 1, max_video_seconds: 1 })
   })
 })
 

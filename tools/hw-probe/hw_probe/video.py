@@ -392,11 +392,13 @@ def prepare(args: argparse.Namespace, ctx: Context, section: Section, model: str
 
 @dataclass(frozen=True)
 class PhaseJudgement:
-    ok: bool
+    ok: bool  # everything within the limits
     detail: str
     dropped_pct: float | None  # decoder dropped, of its frames
     missed_pct: float | None
     page_pct: float | None  # the page's own dropped refreshes (fades for a crossfade)
+    plays: bool = True  # played to the end without stalling: the decoder was not the thing that gave out
+    frames_ok: bool = True  # the video's dropped and missed frames are within the limits
 
 
 def _video_dropped_pct(video: Mapping[str, Any]) -> float | None:
@@ -432,30 +434,28 @@ def judge_phase(phase: Mapping[str, Any], seconds: float | None = None) -> Phase
     missed = _missed_pct(video)
     page = _page_pct(phase)
     stalls = video.get("stalls") or 0
-    problems = []
+    frames_ok = plays = fades_ok = True
     parts = []
     if dropped is not None:
         parts.append(f"{video.get('droppedFrames') or 0} of {video.get('totalFrames')} frames dropped ({dropped:.1f}%)")
-        if dropped > VIDEO_DROPPED_MAX_PCT:
-            problems.append("too many frames dropped")
+        frames_ok = dropped <= VIDEO_DROPPED_MAX_PCT
     if missed is not None:
         parts.append(f"{missed:.1f}% not shown")
-        if missed > VIDEO_MISSED_MAX_PCT:
-            problems.append("frames missed")
+        frames_ok = frames_ok and missed <= VIDEO_MISSED_MAX_PCT
     if phase.get("name") == "crossfade" and page is not None:
         parts.append(f"fade drops {page:.1f}%")
-        if page > render.CROSSFADE_DROPPED_MAX_PCT:
-            problems.append("fades not smooth")
+        fades_ok = page <= render.CROSSFADE_DROPPED_MAX_PCT
     played = video.get("playedSeconds")
     if seconds and played is not None and played < PLAYED_MIN_FRACTION * seconds:
         parts.append(f"played only {played:.1f} of {seconds:g} s")
-        problems.append("stopped early")
+        plays = False
     if stalls:
         parts.append(f"{stalls} stalls")
-        problems.append("stalled")
+        plays = False
     if not parts:
         parts.append("no video numbers")
-    return PhaseJudgement(not problems, ", ".join(parts), dropped, missed, page)
+    ok = frames_ok and plays and fades_ok
+    return PhaseJudgement(ok, ", ".join(parts), dropped, missed, page, plays, frames_ok)
 
 
 def _phase_of(clip_result: Mapping[str, Any], name: str) -> dict[str, Any] | None:
@@ -486,12 +486,19 @@ class ClipVerdict:
     status: Status
     detail: str
     keeps_up: bool = False
+    fade_pct: float | None = None  # the page's dropped refreshes in the fades to and from the clip
 
 
 def judge_clip(
     clip: Clip, result: Mapping[str, Any] | None, usage: Mapping[tuple[str, str], render.PhaseUsage]
 ) -> ClipVerdict:
-    """PASS when the clip played alone and crossfaded within the limits; the HEVC-not-playable case is SKIP."""
+    """PASS when the decoder keeps up; the HEVC-not-playable case is SKIP.
+
+    The decoder keeps up when the clip plays alone within the limits, and plays through its crossfade without
+    stalling. Frames dropped while it crossfades with a photo are the fade's smoothness, not the decoder's: they are
+    in the detail and judged with the other clips' fades by "Fades over video", as the render probe judges the
+    crossfade between photos.
+    """
     if result is None:
         return ClipVerdict(clip, Status.FAIL, "the page did not report this clip")
     error = result.get("error")
@@ -500,16 +507,23 @@ def judge_clip(
             return ClipVerdict(clip, Status.SKIP, "this Chromium can't play HEVC")
         return ClipVerdict(clip, Status.FAIL, f"could not play it: {error}")
     parts = []
-    ok = True
+    keeps_up = True
+    fades_smooth = True
+    fade_pct = None
     used = []
     for name in ("alone", "crossfade"):
         phase = _phase_of(result, name)
         if phase is None:
             parts.append(f"{name}: not reported")
-            ok = False
+            keeps_up = False
             continue
         judged = judge_phase(phase, clip.seconds)
-        ok = ok and judged.ok
+        if name == "alone":
+            keeps_up = keeps_up and judged.ok
+        else:
+            keeps_up = keeps_up and judged.plays
+            fades_smooth = judged.ok
+            fade_pct = judged.page_pct
         parts.append(f"{name}: {judged.detail}")
         if (clip.id, name) in usage:
             used.append(usage[(clip.id, name)])
@@ -517,8 +531,14 @@ def judge_clip(
         parts.append(_usage_text(used))
     if (result.get("decodingInfo") or {}).get("powerEfficient"):
         parts.append("hardware decoding")
-    verb = "keeps up" if ok else "does not keep up"
-    return ClipVerdict(clip, Status.PASS if ok else Status.FAIL, f"{verb} ({'; '.join(parts)})", ok)
+    if not keeps_up:
+        verb = "does not keep up"
+    elif fades_smooth:
+        verb = "keeps up"
+    else:
+        verb = "keeps up, but the fades to and from it are not smooth"
+    status = Status.PASS if keeps_up else Status.FAIL
+    return ClipVerdict(clip, status, f"{verb} ({'; '.join(parts)})", keeps_up, fade_pct)
 
 
 def suggest_max_height(kept: list[int], screen_height: int | None) -> tuple[int, bool] | None:
@@ -532,11 +552,19 @@ def suggest_max_height(kept: list[int], screen_height: int | None) -> tuple[int,
     return (max(fitting) if fitting else min(kept)), True
 
 
-def _screen_height(results: Mapping[str, Any]) -> int | None:
+def _screen_short_side(results: Mapping[str, Any]) -> int | None:
+    """The screen's shorter side in device pixels: its height in landscape, its width in portrait.
+
+    `max_height` is the short side of a clip at the stage's own shape (a landscape clip's height, a portrait one's
+    width), so this is what it is compared with on a screen of either shape.
+    """
     viewport = results.get("viewport") or {}
     try:
-        return round(float(viewport["height"]) * float(viewport.get("devicePixelRatio") or 1))
-    except (KeyError, TypeError, ValueError):
+        sides = [float(viewport[key]) for key in ("width", "height") if viewport.get(key) is not None]
+        if not sides:
+            return None
+        return round(min(sides) * float(viewport.get("devicePixelRatio") or 1))
+    except (TypeError, ValueError):
         return None
 
 
@@ -652,7 +680,7 @@ def _suggestion(verdicts: list[ClipVerdict], results: Mapping[str, Any], section
         section.add("Suggested max_height", Status.SKIP, "no H.264 clip was played")
         return
     kept = [v.clip.height for v in h264 if v.keeps_up]
-    suggestion = suggest_max_height(kept, _screen_height(results))
+    suggestion = suggest_max_height(kept, _screen_short_side(results))
     if suggestion is None:
         section.add("Suggested max_height", Status.FAIL, "no H.264 clip kept up: even the smallest one stutters")
         return
@@ -660,11 +688,32 @@ def _suggestion(verdicts: list[ClipVerdict], results: Mapping[str, Any], section
     section.add("Suggested max_height", Status.INFO, str(height))
     if capped:
         section.notes.append(
-            f"Taller H.264 clips (up to {max(kept)}p) also kept up, but this screen is only "
-            f"{_screen_height(results)} pixels high, so they would only be scaled down."
+            f"Taller H.264 clips (up to {max(kept)}p) also kept up, but this screen's short side is only "
+            f"{_screen_short_side(results)} pixels, so they would only be scaled down."
         )
     section.notes.append(
         f"For PR 4.7's default, or the config once PR 4.6 is in:\n  photos:\n    video:\n      max_height: {height}"
+    )
+
+
+def _fades(verdicts: list[ClipVerdict], section: Section) -> None:
+    """One check for the fades between a photo and the clips that keep up: the GPU's share, not the decoder's."""
+    measured = [v for v in verdicts if v.keeps_up and v.fade_pct is not None]
+    if not measured:
+        return
+    rough = [v for v in measured if v.fade_pct is not None and v.fade_pct > render.CROSSFADE_DROPPED_MAX_PCT]
+    worst = max(measured, key=lambda v: v.fade_pct or 0.0)
+    if not rough:
+        section.add(
+            "Fades over video", Status.PASS, f"worst {worst.fade_pct:.1f}% of refreshes dropped ({worst.clip.label})"
+        )
+        return
+    listed = ", ".join(f"{v.clip.label} {v.fade_pct:.1f}%" for v in rough)
+    section.add(
+        "Fades over video",
+        Status.FAIL,
+        f"refreshes dropped in the fades: {listed}. The decoder kept up, so this is the drawing of the fade itself; "
+        "compare the render probe's Crossfade smoothness, the same fade between photos",
     )
 
 
@@ -692,6 +741,7 @@ def evaluate(
         verdict = judge_clip(clip, results_by_id.get(clip.id), usage)
         verdicts.append(verdict)
         section.add(clip.label, verdict.status, verdict.detail)
+    _fades(verdicts, section)
     _ambient_motion(clips, results_by_id, section)
     played = [v for v in verdicts if v.status is not Status.SKIP]
     if played:

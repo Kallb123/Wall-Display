@@ -146,6 +146,7 @@ Use the same mode on both Pis (the kiosk's `setup.sh --mode`, which a compositor
 | `--wayland-display PATH` | The running compositor's socket. Default: as for `screen`. |
 | `--mode MODE` | The screen mode for a compositor the probe starts: `kiosk` (the default, the kiosk config's `WALLCAL_MODE`), `auto` (the monitor's own), or a resolution such as `1440p` or `2560x1440@60`. |
 | `--rotate DEGREES` | The screen rotation for a compositor the probe starts: `kiosk` (the default, the kiosk config's `WALLCAL_ROTATE`), `0`, `90`, `180` or `270`. |
+| `--rotate-by LIST` | How that rotation is done: `output` (the default, `wlr-randr --transform`, as the kiosk does), `page` (the output left unrotated, and the page turns itself with CSS), or `output,page` to run both and compare them. See [Comparing rotations](#comparing-rotations---rotate-by). |
 | `--extra-flags=STRING` | Extra Chromium flags, as one quoted string, added after the kiosk's. Write it with `=`, as in `--extra-flags='--use-gl=egl'`, because a value that starts with `--` would otherwise be read as an option. Handy for trying a flag before you put it in the kiosk's flags. See [Video playback](#video-playback---video). Works without `--video` too. |
 | `--no-launch` | Don't start Chromium: print the page's URL and wait for any browser to run it. Handy for trying the page on a laptop. |
 | `--resolutions LIST` | Run once per screen resolution and compare them. See [Comparing resolutions](#comparing-resolutions---resolutions). |
@@ -181,6 +182,21 @@ Where the mode is switched depends on the compositor:
 - **Tables and notes**: each resolution's frame time and memory tables, and its heap and photo decode notes, named after it.
 - The runs are one after another, so the Pi is warmer for the later ones. Check the temperature and `Throttled` facts, and if two rows are close, run again with the list in another order.
 - On a Pi 4, 2160p at 60 Hz needs `hdmi_enable_4kp60=1` in `/boot/firmware/config.txt`. Without it the Pi lists 2160p modes up to 30 Hz only, and the probe picks the closest of those.
+
+### Comparing rotations (`--rotate-by`)
+
+```sh
+./hw-probe render --compositor labwc --rotate-by output,page
+```
+
+A portrait wall can be turned two ways. The kiosk turns the output with `wlr-randr --transform`, so the compositor has to turn every frame before it goes to the screen, because the Pi's display hardware can't rotate by 90 or 270 degrees. Or the output can stay unrotated, and the page turns its portrait stage with a CSS transform, so Chromium turns it while it draws anyway. This runs the benchmark once each way, at the same mode, and compares them, to see whether the second is cheaper.
+
+- **`output`**: the compositor gets the kiosk's rotation (or `--rotate`), as in any run.
+- **`page`**: the compositor's output is made sure to be unrotated. The page gets the rotation in its config and draws the 1440×2560 stage turned onto the landscape screen: `rotate(90deg)` for a `--transform` of 270, and `rotate(270deg)` for 90. That is the same picture on the panel, checked against `labwc`. If it shows upside down on your monitor, the cost is the same; tell us and use the other `--rotate`.
+
+Both need a compositor the probe starts (from the Pi's console), and a rotation of 90 or 270 from the kiosk config or `--rotate`: the kiosk's own compositor keeps its rotation, so `--rotate-by page` is refused there. Combine it with `--resolutions` to compare both ways at each resolution, as in `--resolutions 1080p,1440p --rotate-by output,page` (four runs). The report is as for `--resolutions`, with a "Runs compared" table and each run's checks named after it, such as `1440p, page rotation: Crossfade smoothness`.
+
+`--rotate-by page` alone also works for a single run, and with `--video`, so the video probe can be run once each way. Comparing both in one run is for the month grid and photo frame only.
 
 ### Video playback (`--video`)
 

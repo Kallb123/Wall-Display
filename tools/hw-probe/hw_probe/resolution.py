@@ -54,6 +54,9 @@ KIOSK_CONF = "/etc/wallcal-kiosk/kiosk.conf"
 ROTATIONS = (0, 90, 180, 270)
 # What --mode and --rotate take to mean "as the kiosk has it" (their default).
 FROM_KIOSK = "kiosk"
+# How a portrait screen is turned (--rotate-by): by the compositor (wlr-randr --transform, as the kiosk does), or by
+# the page, which turns its portrait stage with a CSS transform on an output left unrotated.
+ROTATE_BY = ("output", "page")
 
 
 @dataclass(frozen=True)
@@ -353,6 +356,32 @@ def rotate_arg(text: str) -> str | int:
 def kiosk_conf_path(environ: Mapping[str, str] | None = None) -> str:
     """The kiosk's config: WALLCAL_KIOSK_CONF if set, as the launcher reads it, else /etc/wallcal-kiosk/kiosk.conf."""
     return (os.environ if environ is None else environ).get("WALLCAL_KIOSK_CONF") or KIOSK_CONF
+
+
+def rotate_by_arg(text: str) -> tuple[str, ...]:
+    """The argparse type of --rotate-by: output, page, or both comma-separated to compare them."""
+    found: list[str] = []
+    for part in text.split(","):
+        word = part.strip().lower()
+        if not word:
+            continue
+        if word not in ROTATE_BY:
+            raise argparse.ArgumentTypeError(f"{part.strip()!r} is not a way to rotate: use output, page or both")
+        if word in found:
+            raise argparse.ArgumentTypeError(f"{word} is listed twice")
+        found.append(word)
+    if not found:
+        raise argparse.ArgumentTypeError("give output, page or both")
+    return tuple(found)
+
+
+def page_angle(rotate: int) -> int:
+    """The CSS rotate() angle (clockwise) that turns the page as `wlr-randr --transform <rotate>` turns the output.
+
+    A wl_output transform of 90 is "90 degrees counter-clockwise": the compositor turns what it draws that way. So the
+    page turns its stage the other way round from the number: 270 is rotate(90deg).
+    """
+    return (360 - rotate) % 360
 
 
 def read_kiosk_conf(path: str) -> dict[str, str] | None:

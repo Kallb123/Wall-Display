@@ -909,3 +909,140 @@ def test_a_kiosk_rotation_needs_wlr_randr(
         "wlr-randr is not installed (sudo apt install wlr-randr), so the screen can't be set to "
         "the monitor's own mode, rotated 90"
     )
+
+
+# -- turning the page instead of the output (--rotate-by)
+
+
+def test_rotate_by_option_and_page_angle():
+    assert parse().rotate_by == ("output",)
+    assert parse("--rotate-by", "output,page").rotate_by == ("output", "page")
+    assert parse("--rotate-by", " PAGE ").rotate_by == ("page",)
+    for value in ("sideways", "page,page", ","):
+        with pytest.raises(SystemExit):
+            parse("--rotate-by", value)
+    # wlr-randr's --transform 270 shows the same picture as the page turned 90 degrees clockwise (checked on labwc).
+    assert [resolution.page_angle(r) for r in (0, 90, 180, 270)] == [0, 270, 180, 90]
+
+
+@pytest.fixture
+def served_configs(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """The config each run's page was given."""
+    configs: list[dict] = []
+    real = render.BenchServer
+
+    def recording(config, *args, **kwargs):
+        configs.append(config)
+        return real(config, *args, **kwargs)
+
+    monkeypatch.setattr(render, "BenchServer", recording)
+    return configs
+
+
+def test_rotate_by_page_leaves_the_output_unrotated_and_turns_the_page(
+    browser: str,
+    fake_wlr_randr: Path,
+    ctx: Context,
+    runner: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_kiosk_conf: Path,
+    served_configs: list[dict],
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    write_conf(no_kiosk_conf, mode="1920x1080", rotate="270")
+    section = render.run(resolution_args(browser, tmp_path, "--compositor", "cage", "--rotate-by", "page"), ctx)
+    assert check(section, "Mode and rotation").status is Status.PASS
+    assert check(section, "Mode and rotation").detail == (
+        "HDMI-A-1 at 1920x1080 @ 60.000 Hz, unrotated, and the page turned 90° with CSS (--rotate-by page) "
+        f"(the kiosk's mode and rotation in {no_kiosk_conf})"
+    )
+    assert not Path(f"{fake_wlr_randr}.transform").exists()  # it was unrotated already: nothing to set
+    assert served_configs[0]["rotate"] == 90
+    assert check(section, "Page ran").status is Status.PASS
+
+
+def test_rotate_by_output_and_page_compares_them(
+    browser: str,
+    fake_wlr_randr: Path,
+    ctx: Context,
+    runner: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_kiosk_conf: Path,
+    served_configs: list[dict],
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    write_conf(no_kiosk_conf, mode="2560x1440", rotate="270")
+    args = resolution_args(browser, tmp_path, "--compositor", "cage", "--rotate-by", "output,page")
+    section = render.run(args, ctx)
+    assert section.title == "Render probe: output rotation against page rotation"
+    assert check(section, "Rotations").detail == (
+        "switched with wlr-randr inside cage, before each run, rotated 270 or unrotated with the page turned 90° "
+        f"(the kiosk's mode and rotation in {no_kiosk_conf})"
+    )
+    assert check(section, "output rotation: Mode").detail == "HDMI-A-1 at 2560x1440 @ 59.951 Hz, rotated 270"
+    assert check(section, "page rotation: Mode").detail == (
+        "HDMI-A-1 at 2560x1440 @ 59.951 Hz, unrotated, and the page turned 90° with CSS (--rotate-by page)"
+    )
+    assert check(section, "page rotation: Mode").status is Status.PASS
+    assert Path(f"{fake_wlr_randr}.transform").read_text() == "normal"  # the page run put the output back upright
+    assert [config.get("rotate") for config in served_configs] == [None, 90]
+    table = section.tables[0]
+    assert table.title == "Runs compared"
+    assert table.headers[0] == "Run"
+    assert [row[0] for row in table.rows] == ["output rotation", "page rotation"]
+    assert any("Page rotation leaves the output unrotated" in note for note in section.notes)
+    assert not section.failed
+
+
+def test_rotate_by_with_resolutions_runs_each_pair(
+    browser: str,
+    fake_wlr_randr: Path,
+    ctx: Context,
+    runner: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_kiosk_conf: Path,
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    write_conf(no_kiosk_conf, mode="2560x1440", rotate="90")
+    args = resolution_args(
+        browser, tmp_path, "--compositor", "cage", "--resolutions", "1080p,1440p", "--rotate-by", "output,page"
+    )
+    section = render.run(args, ctx)
+    assert section.title == "Render probe at 1080p, 1440p; output rotation against page rotation"
+    assert [row[0] for row in section.tables[0].rows] == [
+        "1080p, output rotation",
+        "1080p, page rotation",
+        "1440p, output rotation",
+        "1440p, page rotation",
+    ]
+    detail = check(section, "1080p, page rotation: Mode").detail
+    assert detail.endswith("the page turned 270° with CSS (--rotate-by page)")
+
+
+def test_rotate_by_page_needs_a_rotation_and_a_compositor_the_probe_starts(
+    browser: str, fake_wlr_randr: Path, ctx: Context, runner: FakeRunner, tmp_path: Path, monkeypatch
+):
+    started_cage(fake_wlr_randr, ctx, runner, browser, monkeypatch)
+    section = render.run(resolution_args(browser, tmp_path, "--compositor", "cage", "--rotate-by", "page"), ctx)
+    assert check(section, "Mode and rotation").detail.startswith(
+        "--rotate-by page turns the page by the screen's rotation, which is 0 here"
+    )
+    assert "Page ran" not in [c.name for c in section.checks]
+
+
+def test_rotate_by_page_is_refused_in_a_running_compositor(
+    browser: str, running_compositor, ctx: Context, runner: FakeRunner, tmp_path: Path
+):
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    section = render.run(resolution_args(browser, tmp_path, "--rotate-by", "page"), ctx)
+    assert check(section, "Mode and rotation").detail.startswith("--rotate-by page set the screen of a compositor")
+
+
+def test_comparing_rotations_is_not_for_video(ctx: Context, isolated):
+    section = render.run(parse("--rotate-by", "output,page", "--video"), ctx)
+    assert check(section, "Rotations").detail == (
+        "--rotate-by with more than one works with the month grid and photo frame only"
+    )

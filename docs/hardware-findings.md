@@ -143,7 +143,7 @@ Against the unrotated runs, the page draws the same number of pixels at each res
 What this means:
 
 - **Unrotated, a Pi 5 is smooth at 2560x1440** (`setup.sh --mode`, the default). At 1440p the photo crossfades are as smooth as at 1080p. At 2160p they drop a third of their frames, and the Pi has 200 MiB less free memory.
-- **Rotated to portrait, only 1080p is smooth.** For this wall, which hangs portrait, run the kiosk at `setup.sh --mode 1920x1080` (with `--rotate 270`), or find a cheaper way to rotate: for example leaving the output unrotated and turning the page in CSS, which the probe would have to learn to measure.
+- **Rotated to portrait, only 1080p is smooth.** For this wall, which hangs portrait, run the kiosk at `setup.sh --mode 1920x1080` (with `--rotate 270`), or find a cheaper way to rotate. One is to leave the output unrotated and turn the page in CSS, so Chromium turns the stage as it draws it; `hw-probe render --compositor labwc --resolutions 1080p,1440p --rotate-by output,page` compares the two.
 - The month grid is smooth at every resolution and rotation. Only the full-screen photos moving are too much.
 
 Not covered by these numbers:

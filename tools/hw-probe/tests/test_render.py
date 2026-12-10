@@ -651,16 +651,23 @@ def find_chromium() -> str | None:
     return None
 
 
-@pytest.mark.parametrize(("window", "stage"), [("1280,720", "2560x1440"), ("720,1280", "1440x2560")])
-def test_page_in_headless_chromium(window: str, stage: str, tmp_path: Path):
-    """A landscape window gets the landscape stage; a portrait one (a rotated screen) the portrait stage."""
+@pytest.mark.parametrize(
+    ("window", "rotate", "stage"),
+    [("1280,720", 0, "2560x1440"), ("720,1280", 0, "1440x2560"), ("1280,720", 90, "1440x2560")],
+)
+def test_page_in_headless_chromium(window: str, rotate: int, stage: str, tmp_path: Path):
+    """A landscape window gets the landscape stage; a portrait one (a rotated screen) the portrait stage; and a
+    landscape one with the page turned a quarter (--rotate-by page) the portrait stage too."""
     browser = find_chromium()
     if browser is None:
         pytest.skip("no Chromium to run the page in")
     args = parse(
         "--warmup", "1", "--month-seconds", "2", "--seconds", "4", "--photo-interval", "2", "--fade-seconds", "0.5"
     )
-    server = render.BenchServer(render.build_config(args, []))
+    config = render.build_config(args, [])
+    if rotate:
+        config["rotate"] = rotate
+    server = render.BenchServer(config)
     url = server.start()
     proc = subprocess.Popen(
         [
@@ -685,6 +692,7 @@ def test_page_in_headless_chromium(window: str, stage: str, tmp_path: Path):
     results = server.results
     assert results["version"] == 1
     assert results["viewport"]["stage"] == stage
+    assert results["viewport"]["rotation"] == rotate
     phases = {p["name"]: p for p in results["phases"]}
     assert set(phases) == {"month", "photo", "crossfade"}
     assert all(p["frames"] > 0 for p in phases.values())

@@ -15,6 +15,9 @@ const LANDSCAPE = { width: 2560, height: 1440 }
 const PORTRAIT = { width: 1440, height: 2560 }
 let STAGE_WIDTH = LANDSCAPE.width
 let STAGE_HEIGHT = LANDSCAPE.height
+// Degrees clockwise to turn the stage (the config's "rotate", from hw-probe render --rotate-by page): the screen is
+// left unrotated and the page turns itself, so a 90 or 270 puts the portrait stage on a landscape window.
+let pageRotation = 0
 
 /** The faces the display bundles; the page checks each one really loaded. */
 const FONT_FACES = [
@@ -99,12 +102,25 @@ function showMessage(title, detail) {
  * display page, leaving black bars if the shape differs.
  */
 function fitStage() {
-  const portrait = window.innerHeight > window.innerWidth
+  // Turned a quarter, the stage fits the window the other way round.
+  const turned = pageRotation % 180 !== 0
+  const width = turned ? window.innerHeight : window.innerWidth
+  const height = turned ? window.innerWidth : window.innerHeight
+  const portrait = height > width
   const size = portrait ? PORTRAIT : LANDSCAPE
   STAGE_WIDTH = size.width
   STAGE_HEIGHT = size.height
   stage.classList.toggle('portrait', portrait)
-  stageScale = Math.min(window.innerWidth / STAGE_WIDTH, window.innerHeight / STAGE_HEIGHT)
+  stageScale = Math.min(width / STAGE_WIDTH, height / STAGE_HEIGHT)
+  if (pageRotation) {
+    // About the window's centre: move the stage's centre there, turn, scale.
+    const cx = window.innerWidth / 2
+    const cy = window.innerHeight / 2
+    stage.style.transform =
+      `translate(${cx}px, ${cy}px) rotate(${pageRotation}deg) scale(${stageScale}) ` +
+      `translate(${-STAGE_WIDTH / 2}px, ${-STAGE_HEIGHT / 2}px)`
+    return
+  }
   const x = (window.innerWidth - STAGE_WIDTH * stageScale) / 2
   const y = (window.innerHeight - STAGE_HEIGHT * stageScale) / 2
   stage.style.transform = `translate(${x}px, ${y}px) scale(${stageScale})`
@@ -1164,7 +1180,7 @@ async function main() {
     version: 1,
     mode: 'render',
     userAgent: navigator.userAgent,
-    viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio, stageScale: 1, stage: '' },
+    viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio, stageScale: 1, stage: '', rotation: 0 },
     refreshIntervalMs: 0,
     gpu: { webgl: false, vendor: '', renderer: '' },
     fonts: [],
@@ -1187,6 +1203,10 @@ async function main() {
   }
 
   results.mode = config.mode === 'video' ? 'video' : 'render'
+  if ([90, 180, 270].includes(config.rotate)) {
+    pageRotation = config.rotate
+    fitStage()
+  }
   try {
     await run(config, results)
   } catch (error) {
@@ -1195,6 +1215,7 @@ async function main() {
 
   results.viewport.stageScale = round(stageScale, 4)
   results.viewport.stage = `${STAGE_WIDTH}x${STAGE_HEIGHT}`
+  results.viewport.rotation = pageRotation
   results.viewport.width = window.innerWidth
   results.viewport.height = window.innerHeight
   if (performance.memory) {

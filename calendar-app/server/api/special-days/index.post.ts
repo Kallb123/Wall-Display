@@ -12,7 +12,7 @@ export default defineEventHandler(async (event): Promise<SpecialDay> => {
   const input = await readValidatedBody(event, parseSpecialDayBody)
   const db = useDb()
   const created = answeringSpecialDayErrors(() => {
-    checkDayInput(db, input, specialDayPeople(useConfig()))
+    checkDayInput(db, input, specialDayPeople(useSettings().config()))
     return createSpecialDay(db, input, new Date())
   })
   useSpecialDays()?.refresh()

@@ -7,5 +7,5 @@ import { canSyncCalendar } from '../../sources/sync'
 // /api/events. Feed addresses and tokens never appear: the shaping copies out
 // named fields only.
 export default defineEventHandler((): CalendarStatus[] => {
-  return calendarStatuses({ db: useDb(), config: useConfig(), now: new Date(), canSync: canSyncCalendar })
+  return calendarStatuses({ db: useDb(), config: useSettings().config(), now: new Date(), canSync: canSyncCalendar })
 })

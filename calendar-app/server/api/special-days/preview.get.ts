@@ -17,7 +17,7 @@ export default defineEventHandler((event): SpecialDaysResponse => {
   }
 
   const db = useDb()
-  const config = useConfig()
+  const config = useSettings().config()
   const today = todayIn(new Date(), config.timezone)
   const resolution = resolvePreview(listSpecialDays(db), listScenes(db), typeof day === 'string' ? { special_day: day } : { scene: scene as string }, today, specialDayPeople(config))
   if (!resolution) {

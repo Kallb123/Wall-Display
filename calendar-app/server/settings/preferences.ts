@@ -1,9 +1,9 @@
 import type { z } from 'zod'
-import { DISPLAY_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
+import { DISPLAY_PREFERENCE_KEYS, PERSON_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
 import { STYLES } from '../../shared/styles'
-import type { DisplayPreferenceKey, DisplayPreferences, SharedPreferenceKey, SharedPreferences } from '../../shared/settings'
-import { displayFields, sharedFields } from '../config/schema'
-import type { AppConfig, DisplayConfig } from '../config/schema'
+import type { DisplayPreferenceKey, DisplayPreferences, PersonPreferenceKey, PersonPreferences, SharedPreferenceKey, SharedPreferences } from '../../shared/settings'
+import { displayFields, personFields, sharedFields } from '../config/schema'
+import type { AppConfig, DisplayConfig, Person } from '../config/schema'
 
 // The preferences the settings page can change (PR 5.6), kept apart from the
 // store so every rule is testable on its own. Pure: nothing here reads a file
@@ -15,11 +15,13 @@ import type { AppConfig, DisplayConfig } from '../config/schema'
 /** What a save changed, key by key. Every key is optional: a display or the shared set only holds the ones it has overridden. */
 export type DisplayOverrides = Partial<DisplayPreferences>
 export type SharedOverrides = Partial<SharedPreferences>
+export type PersonOverrides = Partial<PersonPreferences>
 
-/** Every saved change: per display id, and the shared ones. */
+/** Every saved change: per display id, the shared ones, and per person id. */
 export interface Overrides {
   displays: Readonly<Record<string, DisplayOverrides>>
   shared: SharedOverrides
+  people?: Readonly<Record<string, PersonOverrides>>
 }
 
 /** A message per key that is refused. `_` stands for a problem with the body as a whole. */
@@ -63,6 +65,10 @@ export function readSharedPreferences(config: AppConfig): SharedPreferences {
   }
 }
 
+export function readPersonPreferences(person: Pick<Person, 'colour' | 'initial'>): PersonPreferences {
+  return { colour: person.colour, initial: person.initial }
+}
+
 // Checking one key ------------------------------------------------------------
 
 // A key can also be set to null where the config can leave it out: no quiet hours, no threshold.
@@ -92,6 +98,11 @@ const sharedSchemas: Record<SharedPreferenceKey, z.ZodType> = {
   night_above_lux: sharedFields.night_above_lux.nullable(),
   min_step: sharedFields.min_step,
   smoothing_seconds: sharedFields.smoothing_seconds,
+}
+
+const personSchemas: Record<PersonPreferenceKey, z.ZodType> = {
+  colour: personFields.colour,
+  initial: personFields.initial,
 }
 
 /** The first problem zod found, in a short phrase that reads after the key's name: "must be ...". */
@@ -175,6 +186,10 @@ export function parseDisplayUpdate(update: unknown): ParsedUpdate<DisplayPrefere
 
 export function parseSharedUpdate(update: unknown): ParsedUpdate<SharedPreferences> {
   return parseUpdate<SharedPreferences>(update, SHARED_PREFERENCE_KEYS, sharedSchemas)
+}
+
+export function parsePersonUpdate(update: unknown): ParsedUpdate<PersonPreferences> {
+  return parseUpdate<PersonPreferences>(update, PERSON_PREFERENCE_KEYS, personSchemas)
 }
 
 // Rules across keys -----------------------------------------------------------
@@ -319,6 +334,11 @@ export function keepSharedOverridesThatFit(stored: Record<string, unknown>, conf
   return keepWhatFits<SharedPreferences>(stored, SHARED_PREFERENCE_KEYS, sharedSchemas, accepted => validateSharedOverrides(config, accepted))
 }
 
+/** A person's two keys don't depend on each other or on the rest of the config, so only each value is checked. */
+export function keepPersonOverridesThatFit(stored: Record<string, unknown>) {
+  return keepWhatFits<PersonPreferences>(stored, PERSON_PREFERENCE_KEYS, personSchemas, () => ({}))
+}
+
 // Merging ---------------------------------------------------------------------
 
 /**
@@ -327,6 +347,19 @@ export function keepSharedOverridesThatFit(stored: Record<string, unknown>, conf
  * already), and `config` itself is left alone.
  */
 export function mergeOverrides(config: AppConfig, overrides: Overrides): AppConfig {
+  const merged = mergeDisplayAndShared(config, overrides)
+  const people = overrides.people ?? {}
+  if (!Object.values(people).some(own => Object.keys(own).length > 0)) return merged
+  return Object.freeze({
+    ...merged,
+    people: Object.freeze(merged.people.map((person) => {
+      const own = people[person.id]
+      return own && Object.keys(own).length > 0 ? Object.freeze({ ...person, ...own }) : person
+    })) as Person[],
+  })
+}
+
+function mergeDisplayAndShared(config: AppConfig, overrides: Overrides): AppConfig {
   const displays = config.displays.map((display) => {
     const own = overrides.displays[display.id]
     if (!own || Object.keys(own).length === 0) return display

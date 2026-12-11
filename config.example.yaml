@@ -18,7 +18,10 @@
 timezone: Europe/London
 
 # Who events are shown for. Each person has a name, a colour and a one-letter
-# initial (default: the first letter of the name).
+# initial (default: the first letter of the name). The colour and initial can
+# also be changed on the settings page (Setup tab), with a preview; a change
+# made there is saved on top of this file, and "Back to the config's colour"
+# returns to what is here.
 # "aliases" are other names an event may use for the person.
 # Names and aliases must be unique across people, ignoring case.
 people:

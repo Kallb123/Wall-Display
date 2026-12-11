@@ -7,7 +7,7 @@ import { saveStarSettings, starSettingsEntries } from '../../../stars/store'
 // person who is not in the config, and a bad body is a 400 that names the field.
 export default defineEventHandler(async (event): Promise<StarSettingsEntry> => {
   const personId = getRouterParam(event, 'personId') ?? ''
-  const people = useConfig().people
+  const people = useSettings().config().people
   if (!people.some(person => person.id === personId)) {
     throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown person "${personId}"` })
   }

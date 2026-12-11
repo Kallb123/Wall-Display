@@ -15,7 +15,7 @@ export default defineEventHandler(async (event): Promise<SpecialDayScene> => {
 
   const input = await readValidatedBody(event, parseSpecialDaySceneBody)
   const updated = answeringSpecialDayErrors(() => {
-    checkSceneInput(db, id, input, specialDayPeople(useConfig()))
+    checkSceneInput(db, id, input, specialDayPeople(useSettings().config()))
     return updateScene(db, id, input, new Date())
   })
   if (!updated) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown scene "${id}"` })

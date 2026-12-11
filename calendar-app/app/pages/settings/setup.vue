@@ -16,9 +16,9 @@ import {
 
 // The Setup tab: everything else config.yaml sets up that the other tabs don't
 // show (schedules, the button, kitchen timers, cameras, triggers, the
-// connections and the rest), so the settings page lists every option. None of
-// it can be changed here yet: it is read once from the config, and each card
-// names the block to edit.
+// connections and the rest), so the settings page lists every option. Only the
+// people's colours and letters can be changed here (SettingsPeopleEditor); the
+// rest is read once from the config, and each card names the block to edit.
 
 useHead({ title: 'Setup · Settings' })
 
@@ -36,6 +36,7 @@ onMounted(async () => {
 const displayName = (id: string) => setup.value?.displays.find(display => display.id === id)?.name ?? id
 const cameraName = (id: string) => setup.value?.cameras.find(camera => camera.id === id)?.name ?? id
 const personName = (id: string) => setup.value?.people.find(person => person.id === id)?.name ?? id
+const aliasesById = computed(() => Object.fromEntries((setup.value?.people ?? []).map(person => [person.id, person.aliases])))
 
 const schedulesByDisplay = computed(() => (setup.value?.schedules ?? []).filter(entry => entry.schedules.length > 0))
 
@@ -50,11 +51,11 @@ const GESTURES = [
   <div class="setup">
     <div class="toolbar">
       <p class="intro">
-        The rest of what <code>config.yaml</code> sets up. These can only be changed in the config for now; each card names the block to edit.
+        The rest of what <code>config.yaml</code> sets up. Each person's colour and letter can be changed here; the rest only in the config, and each card names the block to edit.
       </p>
       <p class="readonly">
         <AppIcon :icon="Lock" :size="18" />
-        Read only
+        Read only, except colours
       </p>
     </div>
 
@@ -125,17 +126,11 @@ const GESTURES = [
             People and groups
           </h2>
           <p class="where">
-            <code>people</code> and <code>groups</code>
+            <code>people</code> and <code>groups</code>. Pick a colour to see it on the wall before you save it; names and aliases stay in the config.
           </p>
         </header>
-        <ul class="list">
-          <li v-for="person in setup.people" :key="person.id" class="item" data-testid="setup-person">
-            <SettingsPersonBadge :person="person" :size="36" />
-            <div class="item-text">
-              <span class="item-title">{{ person.name }} <code class="id">{{ person.id }}</code></span>
-              <span v-if="person.aliases.length" class="sub">Also {{ person.aliases.join(', ') }}</span>
-            </div>
-          </li>
+        <SettingsPeopleEditor :aliases="aliasesById" />
+        <ul v-if="setup.groups.length" class="list">
           <li v-for="group in setup.groups" :key="group.id" class="item" data-testid="setup-group">
             <div class="item-text">
               <span class="item-title">{{ group.name }} <code class="id">{{ group.id }}</code></span>

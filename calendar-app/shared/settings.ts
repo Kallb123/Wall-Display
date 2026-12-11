@@ -335,9 +335,35 @@ export interface PreferencesStatus {
 }
 
 /**
+ * What the settings page can change about a person: the colour their events
+ * and circle are tinted with, and the letter in the circle. Their name and
+ * aliases stay in config.yaml, as changing them changes who events are for.
+ */
+export interface PersonPreferences {
+  /** `#RRGGBB`. */
+  colour: string
+  /** One character. */
+  initial: string
+}
+
+export const PERSON_PREFERENCE_KEYS = ['colour', 'initial'] as const satisfies readonly (keyof PersonPreferences)[]
+export type PersonPreferenceKey = (typeof PERSON_PREFERENCE_KEYS)[number]
+
+export interface PersonPreferencesEntry extends PreferencesEntry<PersonPreferences> {
+  id: string
+  name: string
+}
+
+/** `GET /api/settings/people`, and the answer to `PUT /api/settings/people/:id`. One entry per person in the config, in config order. */
+export interface PeopleStatus {
+  people: PersonPreferencesEntry[]
+}
+
+/**
  * The body of `PUT /api/settings/preferences/displays/:id` (with
  * `DisplayPreferences`) and `PUT /api/settings/preferences/shared` (with
- * `SharedPreferences`). `set` saves values; `reset` drops the saved change for
+ * `SharedPreferences`), and of `PUT /api/settings/people/:id` (with
+ * `PersonPreferences`). `set` saves values; `reset` drops the saved change for
  * each key, so it goes back to the config's. A key may not be in both. Keys
  * left out of both keep what they have.
  */

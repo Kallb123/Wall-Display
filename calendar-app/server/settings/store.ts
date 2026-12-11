@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
-import { DISPLAY_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
-import type { DisplayPreferences, PreferencesStatus, SharedPreferences } from '../../shared/settings'
+import { DISPLAY_PREFERENCE_KEYS, PERSON_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
+import type { DisplayPreferences, PeopleStatus, PersonPreferences, PreferencesStatus, SharedPreferences } from '../../shared/settings'
 import type { AppConfig } from '../config/schema'
 import type { Db } from '../db/client'
 import { preferenceOverrides } from '../db/schema'
@@ -11,29 +11,33 @@ import {
   capabilitiesOf,
   inKeyOrder,
   keepDisplayOverridesThatFit,
+  keepPersonOverridesThatFit,
   keepSharedOverridesThatFit,
   mergeOverrides,
   parseDisplayUpdate,
+  parsePersonUpdate,
   parseSharedUpdate,
   readDisplayPreferences,
+  readPersonPreferences,
   readSharedPreferences,
   refusalMessage,
   sameValues,
   validateDisplayOverrides,
   validateSharedOverrides,
 } from './preferences'
-import type { DisplayOverrides, Fields, Overrides, SharedOverrides } from './preferences'
+import type { DisplayOverrides, Fields, Overrides, PersonOverrides, SharedOverrides } from './preferences'
 
 // The saved preferences (PR 5.6): changes made on the settings page, kept in
 // SQLite on top of config.yaml, which is never written. The store holds the
 // effective config (the YAML with those changes merged in) and hands it out
 // through `config()`, so the services that care read it again when the bus says
-// `settings.updated`. Everything it knows is in memory after the first read,
+// `settings.updated` (or, for a person's colour or initial, `people.updated`). Everything it knows is in memory after the first read,
 // and each save writes the one row it changes before the memory is touched, so
 // a failed write changes nothing.
 
 const SHARED_SCOPE = 'shared'
 const displayScope = (id: string) => `display:${id}`
+const personScope = (id: string) => `person:${id}`
 
 /** A save the preferences' rules refuse. Nothing was saved. The route answers 400 with `fields` as `data`. */
 export class PreferencesRefusedError extends Error {
@@ -43,6 +47,17 @@ export class PreferencesRefusedError extends Error {
     super(refusalMessage(fields))
     this.name = 'PreferencesRefusedError'
     this.fields = fields
+  }
+}
+
+/** A save for a person who is not in the config. The route answers 404. */
+export class UnknownPersonError extends Error {
+  readonly personId: string
+
+  constructor(personId: string) {
+    super(`Unknown person "${personId}"`)
+    this.name = 'UnknownPersonError'
+    this.personId = personId
   }
 }
 
@@ -68,6 +83,10 @@ export interface SettingsStore {
   updateDisplay: (displayId: string, update: unknown) => PreferencesStatus
   /** The same for the preferences every display shares. */
   updateShared: (update: unknown) => PreferencesStatus
+  /** Each person's colour and initial: what is in force, what the YAML says and which have a saved change. */
+  peopleStatus: () => PeopleStatus
+  /** Saves or resets a person's colour or initial. Throws `UnknownPersonError` or `PreferencesRefusedError`. */
+  updatePerson: (personId: string, update: unknown) => PeopleStatus
 }
 
 export interface SettingsStoreOptions {
@@ -83,6 +102,9 @@ export function createSettingsStore({ db, config: yaml, bus, log = console }: Se
   const yamlDisplays = new Map(yaml.displays.map(display => [display.id, display]))
   const yamlDisplayValues = new Map(yaml.displays.map(display => [display.id, readDisplayPreferences(display)]))
   const yamlShared = readSharedPreferences(yaml)
+  const yamlPeopleValues = new Map(yaml.people.map(person => [person.id, readPersonPreferences(person)]))
+
+  const personOverrides = new Map<string, PersonOverrides>()
 
   const displayOverrides = new Map<string, DisplayOverrides>()
   let sharedOverrides: SharedOverrides = {}
@@ -93,6 +115,10 @@ export function createSettingsStore({ db, config: yaml, bus, log = console }: Se
   /** Reads the saved rows, keeping each key that still fits the config. A row for a display that is no longer there is left alone. */
   function load(): void {
     for (const row of db.select().from(preferenceOverrides).all()) {
+      if (row.scope.startsWith('person:')) {
+        loadPerson(row.scope, row.values)
+        continue
+      }
       const isShared = row.scope === SHARED_SCOPE
       const displayId = row.scope.startsWith('display:') ? row.scope.slice('display:'.length) : undefined
       if (!isShared && (displayId === undefined || !yamlDisplays.has(displayId))) continue
@@ -113,8 +139,39 @@ export function createSettingsStore({ db, config: yaml, bus, log = console }: Se
     }
   }
 
+  /** A person's row: kept for someone still in the config, key by key, like a display's. */
+  function loadPerson(scope: string, stored: unknown): void {
+    const personId = scope.slice('person:'.length)
+    if (!yamlPeopleValues.has(personId)) return
+    if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) {
+      log.warn(`[settings] ignoring the saved preferences for ${scope}: they are not an object`)
+      return
+    }
+    const { kept, ignored } = keepPersonOverridesThatFit(stored as Record<string, unknown>)
+    for (const { key, reason } of ignored) {
+      log.warn(`[settings] ignoring the saved ${key} of ${scope} (${reason})`)
+    }
+    if (Object.keys(kept).length > 0) personOverrides.set(personId, kept as PersonOverrides)
+  }
+
   function build(): AppConfig {
-    return mergeOverrides(yaml, { displays: Object.fromEntries(displayOverrides), shared: sharedOverrides } satisfies Overrides)
+    return mergeOverrides(yaml, { displays: Object.fromEntries(displayOverrides), shared: sharedOverrides, people: Object.fromEntries(personOverrides) } satisfies Overrides)
+  }
+
+  function valuesOfPerson(id: string): PersonPreferences {
+    return { ...yamlPeopleValues.get(id)!, ...personOverrides.get(id) }
+  }
+
+  function peopleStatus(): PeopleStatus {
+    return {
+      people: yaml.people.map(person => ({
+        id: person.id,
+        name: person.name,
+        values: valuesOfPerson(person.id),
+        config: yamlPeopleValues.get(person.id)!,
+        changed: PERSON_PREFERENCE_KEYS.filter(key => key in (personOverrides.get(person.id) ?? {})),
+      })),
+    }
   }
 
   /** Writes a scope's row, or removes it when nothing is overridden. */
@@ -171,7 +228,26 @@ export function createSettingsStore({ db, config: yaml, bus, log = console }: Se
   return {
     config: () => effective,
     status,
+    peopleStatus,
     yamlConfig: () => yaml,
+
+    updatePerson(personId, update) {
+      if (!yamlPeopleValues.has(personId)) throw new UnknownPersonError(personId)
+
+      const parsed = parsePersonUpdate(update)
+      if (!parsed.ok) throw new PreferencesRefusedError(parsed.fields)
+
+      const next = { ...personOverrides.get(personId), ...parsed.set }
+      const overrides = inKeyOrder(next, PERSON_PREFERENCE_KEYS.filter(key => !parsed.reset.includes(key)))
+
+      const before = valuesOfPerson(personId)
+      save(personScope(personId), overrides)
+      if (Object.keys(overrides).length === 0) personOverrides.delete(personId)
+      else personOverrides.set(personId, overrides)
+      effective = build()
+      if (!sameValues(before, valuesOfPerson(personId))) bus.emit('people.updated', { personIds: [personId] })
+      return peopleStatus()
+    },
 
     updateDisplay(displayId, update) {
       const display = yamlDisplays.get(displayId)

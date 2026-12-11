@@ -81,3 +81,39 @@ export function orientationQuery(value: unknown): Orientation | null {
   const first: unknown = Array.isArray(value) ? value[0] : value
   return first === 'auto' || first === 'landscape' || first === 'portrait' ? first : null
 }
+
+/**
+ * Degrees clockwise that the page turns its stage, from `?rotate=` on `/display`.
+ * For a panel hung on its side whose output is left unrotated: the Pi's display
+ * hardware can't turn a picture a quarter, so turning the output makes the
+ * compositor draw every frame again, which a Pi 5 can't keep up with at 1440p
+ * (docs/hardware-findings.md). Turning the page costs Chromium nothing extra.
+ * Use `rotate=90` where the kiosk would have had `--rotate 270`, and the other
+ * way round (a wl_output transform turns counter-clockwise).
+ */
+export type PageRotation = 0 | 90 | 180 | 270
+
+/** The rotation named by `?rotate=` (the first, if given more than once), or 0 for none or one that is not a rotation. */
+export function rotationQuery(value: unknown): PageRotation {
+  const first: unknown = Array.isArray(value) ? value[0] : value
+  return first === '90' || first === '180' || first === '270' ? Number(first) as PageRotation : 0
+}
+
+/** The window as the turned page sees it: its sides swapped when turned a quarter. */
+export function turnedViewport(width: number, height: number, rotation: PageRotation): { width: number, height: number } {
+  return rotation % 180 === 0 ? { width, height } : { width: height, height: width }
+}
+
+/**
+ * The stage's CSS transform (with `transform-origin: top left`) in a
+ * `viewportWidth` × `viewportHeight` window: `fit` places it in the turned
+ * window (`turnedViewport`), and the turned window is then turned by
+ * `rotation` about the window's centre. With no rotation it is just `fit`.
+ */
+export function stageTransform(fit: StageFit, rotation: PageRotation, viewportWidth: number, viewportHeight: number): string {
+  const placed = `translate(${fit.x}px, ${fit.y}px) scale(${fit.scaleX}, ${fit.scaleY})`
+  if (rotation === 0) return placed
+  const turned = turnedViewport(viewportWidth, viewportHeight, rotation)
+  return `translate(${viewportWidth / 2}px, ${viewportHeight / 2}px) rotate(${rotation}deg) `
+    + `translate(${-turned.width / 2}px, ${-turned.height / 2}px) ${placed}`
+}

@@ -318,7 +318,7 @@ The wall display runs on a Raspberry Pi with Raspberry Pi OS Lite, showing the `
 sudo ./kiosk/setup.sh --url 'http://<server>:8080/display?id=hallway'
 ```
 
-For a panel hung in portrait, add `--rotate 90` (or `270`) so the Pi turns its output and the display page lays itself out portrait.
+For a panel hung in portrait, add `--rotate 90` (or `270`) so the Pi turns its output and the display page lays itself out portrait. On a Pi, leave the output unrotated and add `&rotate=90` (or `270`) to the URL instead, so the page turns itself: a Pi 5 can't turn the output smoothly at 2560×1440 ([kiosk README](kiosk/README.md#on-a-pi-turn-the-page-instead)).
 
 The kiosk is the one part of the Pi that stays native, not in Docker: it needs the console's auto-login, the GPU and a real Wayland session on the Pi's own screen. On a Pi that is its own server (see [Pi agent](#pi-agent)) the URL is `http://localhost:8080/display?id=hallway`.
 

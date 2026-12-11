@@ -97,6 +97,17 @@ sudo ./wall-display/kiosk/setup.sh --rotate 90
 
 The launcher passes `--transform` to `wlr-randr` along with the mode. The display page's `auto` orientation then sees a portrait window and lays out portrait. Leave `--mode` at the panel's native mode (such as `2560x1440`): the transform turns it. With `--rotate 0` (the default) and `--mode auto`, the launcher doesn't call `wlr-randr` at all.
 
+### On a Pi, turn the page instead
+
+The Pi's display hardware can't turn a picture a quarter, so with `--rotate 90` or `270` the compositor draws every frame a second time, turned. A Pi 5 can't keep up with that at 2560×1440: photo crossfades drop a fifth of their frames (see [hardware findings](../docs/hardware-findings.md)). Leave the output unrotated and let the display page turn itself with `rotate=` in its URL instead, which is as smooth as a landscape screen:
+
+```sh
+sudo ./wall-display/kiosk/setup.sh --rotate 0 --mode 2560x1440 \
+  --url 'http://homeserver:8080/display?id=kitchen&rotate=90'
+```
+
+`rotate=90` turns the page clockwise, as `--rotate 270` would have turned the output, and `rotate=270` matches `--rotate 90`. If the picture comes out upside down, swap them.
+
 ## Changing settings later
 
 Run `setup.sh` again with only the option you want to change. Options you leave out keep their current values. Re-running is safe: with the same options it rewrites the same files.

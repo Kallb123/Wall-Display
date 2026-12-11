@@ -169,8 +169,8 @@ The month grid dropped nothing in any run, and Chromium peaked at about 560 MiB 
 What this means:
 
 - **Turn the page, not the output.** At 1440p, turning the page is as smooth as an unrotated screen, where turning the output drops a fifth of the crossfade's refreshes. The display page takes `?rotate=90` (or `270`) for this, and the kiosk runs with `--rotate 0` ([kiosk README](../kiosk/README.md#on-a-pi-turn-the-page-instead)).
-- **This wall: `--mode 2560x1440 --rotate 0`** with `&rotate=90` on the display URL.
-- 2160p is still too much for a Pi 5 either way.
+- **This wall: `--rotate 0` with `&rotate=90` on the display URL**, at `--mode 2560x1440` for perfectly smooth fades, or `--mode 3840x2160` for native-resolution text. The M80F scales 1440p up by 1.5× to its 4K panel, which softens text a little.
+- **At 2160p, turning the page halves the cost of turning the output, but the fades still drop about a third of their refreshes**, as they do unrotated. With the display's `motion` off (the default) photos are still between fades, so only the fades pay. The 4K runs of 2026-12-09 looked smooth by eye on the real screen. Worth trying for a day before settling on 1440p.
 
 ### Video playback (`hw-probe render --video`, H.5)
 

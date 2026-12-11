@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deviceOrientation, orientationQuery, STAGE_HEIGHT, STAGE_WIDTH, stageFit, stageScale, stageSize } from '../../../app/utils/stage'
+import { deviceOrientation, orientationQuery, rotationQuery, STAGE_HEIGHT, STAGE_WIDTH, stageFit, stageScale, stageSize, stageTransform, turnedViewport } from '../../../app/utils/stage'
 
 describe('stageScale', () => {
   it('is 1 at the stage size', () => {
@@ -103,5 +103,65 @@ describe('orientationQuery', () => {
     expect(orientationQuery('sideways')).toBeNull()
     expect(orientationQuery(['sideways', 'portrait'])).toBeNull()
     expect(orientationQuery(null)).toBeNull()
+  })
+})
+
+describe('rotationQuery', () => {
+  it('reads 90, 180 and 270, the first if given more than once', () => {
+    expect(rotationQuery('90')).toBe(90)
+    expect(rotationQuery('180')).toBe(180)
+    expect(rotationQuery(['270', '90'])).toBe(270)
+  })
+
+  it('is 0 for none or anything else', () => {
+    expect(rotationQuery(undefined)).toBe(0)
+    expect(rotationQuery('0')).toBe(0)
+    expect(rotationQuery('45')).toBe(0)
+    expect(rotationQuery('left')).toBe(0)
+  })
+})
+
+describe('turnedViewport', () => {
+  it('swaps the sides for a quarter turn only', () => {
+    expect(turnedViewport(2560, 1440, 0)).toEqual({ width: 2560, height: 1440 })
+    expect(turnedViewport(2560, 1440, 180)).toEqual({ width: 2560, height: 1440 })
+    expect(turnedViewport(2560, 1440, 90)).toEqual({ width: 1440, height: 2560 })
+    expect(turnedViewport(2560, 1440, 270)).toEqual({ width: 1440, height: 2560 })
+  })
+})
+
+describe('stageTransform', () => {
+  /** Where the transform (with a top left origin) puts a point of the stage, by applying its parts right to left. */
+  function apply(transform: string, x: number, y: number): [number, number] {
+    const parts = [...transform.matchAll(/(translate|rotate|scale)\(([^)]*)\)/g)].map(m => [m[1], m[2]!.split(',').map(v => Number.parseFloat(v))] as const)
+    let [px, py] = [x, y]
+    for (const [kind, args] of parts.reverse()) {
+      if (kind === 'translate') [px, py] = [px + args[0]!, py + args[1]!]
+      else if (kind === 'scale') [px, py] = [px * args[0]!, py * (args[1] ?? args[0]!)]
+      else {
+        const a = args[0]! * Math.PI / 180
+        ;[px, py] = [px * Math.cos(a) - py * Math.sin(a), px * Math.sin(a) + py * Math.cos(a)]
+      }
+    }
+    return [Math.round(px) + 0, Math.round(py) + 0]
+  }
+
+  it('is the fit alone with no rotation, as before', () => {
+    expect(stageTransform(stageFit(1280, 720), 0, 1280, 720)).toBe('translate(0px, 0px) scale(0.5, 0.5)')
+  })
+
+  it('turns the portrait stage clockwise onto a landscape window for 90', () => {
+    const turned = turnedViewport(2560, 1440, 90)
+    const transform = stageTransform(stageFit(turned.width, turned.height, 'portrait'), 90, 2560, 1440)
+    // The stage's top left goes to the window's top right, and its bottom right to the bottom left.
+    expect(apply(transform, 0, 0)).toEqual([2560, 0])
+    expect(apply(transform, 1440, 2560)).toEqual([0, 1440])
+  })
+
+  it('turns it the other way for 270, and scales it to a 1080p window', () => {
+    const turned = turnedViewport(1920, 1080, 270)
+    const transform = stageTransform(stageFit(turned.width, turned.height, 'portrait'), 270, 1920, 1080)
+    expect(apply(transform, 0, 0)).toEqual([0, 1080])
+    expect(apply(transform, 1440, 2560)).toEqual([1920, 0])
   })
 })

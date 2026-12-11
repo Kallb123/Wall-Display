@@ -28,7 +28,7 @@ import { layoutPanes, photoPillAtTopRight } from '~/utils/layouts'
 import { mediaPlays as mediaMayPlay, motionRuns } from '~/utils/motion'
 import { isOverlayShowing } from '~/utils/overlay'
 import { photoPills } from '~/utils/photoOverlay'
-import { deviceOrientation, orientationQuery, stageFit } from '~/utils/stage'
+import { deviceOrientation, orientationQuery, rotationQuery, stageFit, stageTransform, turnedViewport } from '~/utils/stage'
 import { activePreview, isEvening, takeoverArt, takeoverArtOver, takeoverInForce } from '~/utils/specialDays'
 import { themeStyle, themeTokens } from '~/utils/themes'
 import { NO_SPECIAL_DAYS, stageFor, styleOf } from '~/utils/views'
@@ -138,11 +138,14 @@ async function loadSettings() {
 
 // The query is for one device and wins over the display's setting. Settings cached before PR 5.10 have no word on it, and the default is auto.
 const orientation = computed(() => orientationQuery(route.query.orientation) ?? settings.value?.orientation ?? 'auto')
-const device = computed(() => deviceOrientation(orientation.value, viewport.value.width, viewport.value.height))
+// `?rotate=` turns the stage for a panel on its side whose output is left unrotated (see `rotationQuery`): the page then lays out for the window turned.
+const rotation = computed(() => rotationQuery(route.query.rotate))
+const turnedWindow = computed(() => turnedViewport(viewport.value.width, viewport.value.height, rotation.value))
+const device = computed(() => deviceOrientation(orientation.value, turnedWindow.value.width, turnedWindow.value.height))
 const stage = computed(() => stageFor(state.value.view, device.value))
 /** The layout the custom view shows, or null for none: not chosen, deleted, or not heard of yet. */
 const currentLayout = computed(() => layouts.value.find(layout => layout.id === state.value.layout) ?? null)
-const fit = computed(() => stageFit(viewport.value.width, viewport.value.height, stage.value.orientation))
+const fit = computed(() => stageFit(turnedWindow.value.width, turnedWindow.value.height, stage.value.orientation))
 
 // Installable (PR 5.8): the manifest names this display, so "Install" or "Add to
 // Home Screen" opens it, fullscreen where the platform allows. iOS ignores the
@@ -390,7 +393,7 @@ const stageStyle = computed(() => ({
   ...themeStyle(tokens.value),
   width: `${stage.value.width}px`,
   height: `${stage.value.height}px`,
-  transform: `translate(${fit.value.x}px, ${fit.value.y}px) scale(${fit.value.scaleX}, ${fit.value.scaleY})`,
+  transform: stageTransform(fit.value, rotation.value, viewport.value.width, viewport.value.height),
 }))
 
 // 100 is full brightness and 0 is as dark as the overlay can make it; "off" is black.

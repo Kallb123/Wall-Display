@@ -995,6 +995,14 @@ describe('orientation', () => {
     expect(wall.stage().attributes('style')).toContain(`translate(656px, 0px) scale(${608 / 1440}, ${1080 / 2560})`)
   })
 
+  it('turns the portrait stage onto an unrotated landscape window with ?rotate=90, filling it', async () => {
+    resizeWindow(2560, 1440)
+    const wall = await openWall({ state: night(), query: '&rotate=90' })
+
+    expect(stageSize(wall)).toEqual([1440, 2560])
+    expect(wall.stage().attributes('style')).toContain('translate(1280px, 720px) rotate(90deg) translate(-720px, -1280px) translate(0px, 0px) scale(1, 1)')
+  })
+
   it('takes the display\'s setting, and a change to it at once', async () => {
     resizeWindow(1920, 1080)
     settingsExtra = { orientation: 'portrait' }

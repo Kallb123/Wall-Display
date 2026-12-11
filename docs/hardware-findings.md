@@ -143,13 +143,34 @@ Against the unrotated runs, the page draws the same number of pixels at each res
 What this means:
 
 - **Unrotated, a Pi 5 is smooth at 2560x1440** (`setup.sh --mode`, the default). At 1440p the photo crossfades are as smooth as at 1080p. At 2160p they drop a third of their frames, and the Pi has 200 MiB less free memory.
-- **Rotated to portrait, only 1080p is smooth.** For this wall, which hangs portrait, run the kiosk at `setup.sh --mode 1920x1080` (with `--rotate 270`), or find a cheaper way to rotate. One is to leave the output unrotated and turn the page in CSS, so Chromium turns the stage as it draws it; `hw-probe render --compositor labwc --resolutions 1080p,1440p --rotate-by output,page` compares the two.
+- **Rotated to portrait by the output, only 1080p is smooth.** Turning the page instead is smooth at 1440p too: see the next section.
 - The month grid is smooth at every resolution and rotation. Only the full-screen photos moving are too much.
 
 Not covered by these numbers:
 
 - Chromium's own memory wasn't measured in either run: the probe didn't find Chromium's processes under the `labwc` it started, so it reported 0 MiB. The probe now looks for Chromium's profile in its whole command line, and says what it saw if it still finds nothing.
 - The Pi 4 hasn't been measured.
+
+#### Output rotation against page rotation
+
+`hw-probe render --compositor labwc --resolutions 1080p,1440p,2160p --rotate-by output,page`, on the same Pi 5 on 2026-12-11 at 12:37, with the kiosk's rotation (270). "Output" turns the screen with `wlr-randr --transform`, as the kiosk did; "page" leaves the output unrotated and turns the portrait stage 90° with CSS. The CPU went from 50.1 to 57.3 °C, and `throttled` was `0x0`. The full report is [at the end](#render-probe-at-1080p-1440p-2160p-output-rotation-against-page-rotation-raspberry-pi-5-model-b-rev-11-2026-12-11-1237).
+
+| Pi 5, portrait | Photo fps | Crossfades: refreshes dropped | Crossfades: p95 and worst | Result |
+|---|---|---|---|---|
+| 1080p, output | 59.9 | 0.1% | 17.3 and 34.1 ms | pass |
+| 1080p, page | 59.8 | 0.0% | 16.8 and 17.4 ms | pass |
+| 1440p, output | 49.5 | **21.8%** | 33.4 and 33.5 ms | **fail** |
+| 1440p, page | 59.9 | 0.0% | 16.8 and 17.2 ms | pass |
+| 2160p, output | 22.0 | **64.9%** | 50.1 and 66.5 ms | **fail** |
+| 2160p, page | 43.0 | **35.0%** | 34.1 and 50.0 ms | **fail** |
+
+The month grid dropped nothing in any run, and Chromium peaked at about 560 MiB in each.
+
+What this means:
+
+- **Turn the page, not the output.** At 1440p, turning the page is as smooth as an unrotated screen, where turning the output drops a fifth of the crossfade's refreshes. The display page takes `?rotate=90` (or `270`) for this, and the kiosk runs with `--rotate 0` ([kiosk README](../kiosk/README.md#on-a-pi-turn-the-page-instead)).
+- **This wall: `--mode 2560x1440 --rotate 0`** with `&rotate=90` on the display URL.
+- 2160p is still too much for a Pi 5 either way.
 
 ### Video playback (`hw-probe render --video`, H.5)
 
@@ -455,3 +476,181 @@ What this means:
 - DDC/CI brightness does not work on this monitor: the backlog's DDC/CI backlight item is not possible.
 - The monitor didn't go into standby with no signal within 15 seconds, but it did turn off after about 60 seconds.
 
+## Render probe at 1080p, 1440p, 2160p; output rotation against page rotation: Raspberry Pi 5 Model B Rev 1.1, 2026-12-11 12:37
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| Chromium | Chromium 156.0.8078.129 built on Debian GNU/Linux 13 (trixie) |
+| Browser | Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 |
+| CPU temperature | 50.1 → 57.3 °C |
+| Throttled | throttled=0x0 |
+
+| Check | Result | Detail |
+|---|---|---|
+| Chromium | pass | Chromium 156.0.8078.129 built on Debian GNU/Linux 13 (trixie) |
+| Kiosk flags | info | 13 flags from /etc/wallcal-kiosk/chromium-flags.conf |
+| Compositor | info | started labwc |
+| Rotations | info | switched with wlr-randr inside labwc, before each run, rotated 270 or unrotated with the page turned 90° (the kiosk's mode and rotation in /etc/wallcal-kiosk/kiosk.conf) |
+| GPU | pass | WebGL on ANGLE (Broadcom, V3D 7.1.10.2, OpenGL ES 3.1) |
+| Fonts | pass | Caprasimo 400, Figtree 400/500/600/700 loaded |
+| OKLCH colours | pass | oklch(62.8% 0.2577 29.23) drew rgb(255, 0, 0) |
+| color-mix() in OKLCH | pass | color-mix(in oklch, white 50%, black) drew rgb(99, 99, 99) |
+| 1080p, output rotation: Mode | pass | HDMI-A-1 at 1920x1080 @ 60.000 Hz, rotated 270 |
+| 1080p, output rotation: Page ran | pass | ran for 92 s |
+| 1080p, output rotation: Month grid smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.4 ms |
+| 1080p, output rotation: Crossfade smoothness | pass | 1 frames dropped, 0.1% of refreshes, worst 34.1 ms, across 9 fades |
+| 1080p, output rotation: Memory | info | peak 559 MiB across 10 Chromium processes |
+| 1080p, page rotation: Mode | pass | HDMI-A-1 at 1920x1080 @ 60.000 Hz, unrotated, and the page turned 90° with CSS (--rotate-by page) |
+| 1080p, page rotation: Page ran | pass | ran for 92 s |
+| 1080p, page rotation: Month grid smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 16.8 ms |
+| 1080p, page rotation: Crossfade smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.4 ms, across 9 fades |
+| 1080p, page rotation: Memory | info | peak 564 MiB across 10 Chromium processes |
+| 1440p, output rotation: Mode | pass | HDMI-A-1 at 2560x1440 @ 59.951 Hz, rotated 270 |
+| 1440p, output rotation: Page ran | pass | ran for 92 s |
+| 1440p, output rotation: Month grid smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.2 ms |
+| 1440p, output rotation: Crossfade smoothness | fail | 176 frames dropped, 21.8% of refreshes, worst 33.5 ms, across 9 fades |
+| 1440p, output rotation: Memory | info | peak 554 MiB across 10 Chromium processes |
+| 1440p, page rotation: Mode | pass | HDMI-A-1 at 2560x1440 @ 59.951 Hz, unrotated, and the page turned 90° with CSS (--rotate-by page) |
+| 1440p, page rotation: Page ran | pass | ran for 92 s |
+| 1440p, page rotation: Month grid smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.2 ms |
+| 1440p, page rotation: Crossfade smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.2 ms, across 9 fades |
+| 1440p, page rotation: Memory | info | peak 567 MiB across 10 Chromium processes |
+| 2160p, output rotation: Mode | pass | HDMI-A-1 at 3840x2160 @ 60.000 Hz, rotated 270 |
+| 2160p, output rotation: Page ran | pass | ran for 92 s |
+| 2160p, output rotation: Month grid smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.4 ms |
+| 2160p, output rotation: Crossfade smoothness | fail | 526 frames dropped, 64.9% of refreshes, worst 66.5 ms, across 9 fades |
+| 2160p, output rotation: Memory | info | peak 556 MiB across 11 Chromium processes |
+| 2160p, page rotation: Mode | pass | HDMI-A-1 at 3840x2160 @ 60.000 Hz, unrotated, and the page turned 90° with CSS (--rotate-by page) |
+| 2160p, page rotation: Page ran | pass | ran for 89 s |
+| 2160p, page rotation: Month grid smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.4 ms |
+| 2160p, page rotation: Crossfade smoothness | fail | 283 frames dropped, 35.0% of refreshes, worst 50 ms, across 9 fades |
+| 2160p, page rotation: Memory | info | peak 554 MiB across 10 Chromium processes |
+
+#### Runs compared
+
+| Run | Mode | Screen px | Month dropped % | Photo fps | Crossfade dropped % | Crossfade p95 ms | Crossfade worst ms | Peak MiB | Lowest free MiB | Result |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1080p, output rotation | 1920x1080 @ 60.000 Hz | 1080x1920 | 0.0 | 59.9 | 0.1 | 17.3 | 34.1 | 559 | 1006 | pass |
+| 1080p, page rotation | 1920x1080 @ 60.000 Hz | 1920x1080 | 0.0 | 59.8 | 0.0 | 16.8 | 17.4 | 564 | 1027 | pass |
+| 1440p, output rotation | 2560x1440 @ 59.951 Hz | 1440x2560 | 0.0 | 49.5 | 21.8 | 33.4 | 33.5 | 554 | 1167 | fail |
+| 1440p, page rotation | 2560x1440 @ 59.951 Hz | 2560x1440 | 0.0 | 59.9 | 0.0 | 16.8 | 17.2 | 567 | 978 | pass |
+| 2160p, output rotation | 3840x2160 @ 60.000 Hz | 2160x3840 | 0.0 | 22.0 | 64.9 | 50.1 | 66.5 | 556 | 856 | fail |
+| 2160p, page rotation | 3840x2160 @ 60.000 Hz | 3840x2160 | 0.0 | 43.0 | 35.0 | 34.1 | 50.0 | 554 | 970 | fail |
+
+#### 1080p, output rotation: Frame times
+
+| Phase | Frames | Seconds | Mean fps | Median ms | p95 ms | p99 ms | Worst ms | Dropped | % of refreshes |
+|---|---|---|---|---|---|---|---|---|---|
+| month grid | 1201 | 20.0 | 60.0 | 16.7 | 16.7 | 16.8 | 17.4 | 0 | 0.0 |
+| photo (between fades) | 2786 | 46.5 | 59.9 | 16.7 | 17.3 | 17.4 | 66.7 | 5 | 0.2 |
+| crossfade | 809 | 13.5 | 59.9 | 16.7 | 17.3 | 17.4 | 34.1 | 1 | 0.1 |
+
+#### 1080p, output rotation: Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| browser | 559 | 550 |
+| Total | 559 | 550 |
+
+#### 1080p, page rotation: Frame times
+
+| Phase | Frames | Seconds | Mean fps | Median ms | p95 ms | p99 ms | Worst ms | Dropped | % of refreshes |
+|---|---|---|---|---|---|---|---|---|---|
+| month grid | 1201 | 20.0 | 60.0 | 16.7 | 16.7 | 16.8 | 16.8 | 0 | 0.0 |
+| photo (between fades) | 2783 | 46.5 | 59.8 | 16.7 | 17.2 | 17.4 | 66.7 | 8 | 0.3 |
+| crossfade | 810 | 13.5 | 60.0 | 16.7 | 16.8 | 17.3 | 17.4 | 0 | 0.0 |
+
+#### 1080p, page rotation: Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| browser | 564 | 551 |
+| Total | 564 | 551 |
+
+#### 1440p, output rotation: Frame times
+
+| Phase | Frames | Seconds | Mean fps | Median ms | p95 ms | p99 ms | Worst ms | Dropped | % of refreshes |
+|---|---|---|---|---|---|---|---|---|---|
+| month grid | 1200 | 20.0 | 60.0 | 16.7 | 16.8 | 16.8 | 17.2 | 0 | 0.0 |
+| photo (between fades) | 2301 | 46.5 | 49.5 | 16.7 | 33.4 | 33.4 | 66.6 | 489 | 17.5 |
+| crossfade | 632 | 13.5 | 46.8 | 17.1 | 33.4 | 33.4 | 33.5 | 176 | 21.8 |
+
+#### 1440p, output rotation: Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| browser | 554 | 508 |
+| Total | 554 | 508 |
+
+#### 1440p, page rotation: Frame times
+
+| Phase | Frames | Seconds | Mean fps | Median ms | p95 ms | p99 ms | Worst ms | Dropped | % of refreshes |
+|---|---|---|---|---|---|---|---|---|---|
+| month grid | 1200 | 20.0 | 60.0 | 16.7 | 16.8 | 16.8 | 17.2 | 0 | 0.0 |
+| photo (between fades) | 2784 | 46.5 | 59.9 | 16.7 | 16.8 | 16.8 | 66.7 | 5 | 0.2 |
+| crossfade | 809 | 13.5 | 59.9 | 16.7 | 16.8 | 16.8 | 17.2 | 0 | 0.0 |
+
+#### 1440p, page rotation: Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| browser | 567 | 552 |
+| Total | 567 | 552 |
+
+#### 2160p, output rotation: Frame times
+
+| Phase | Frames | Seconds | Mean fps | Median ms | p95 ms | p99 ms | Worst ms | Dropped | % of refreshes |
+|---|---|---|---|---|---|---|---|---|---|
+| month grid | 1200 | 20.0 | 60.0 | 16.7 | 16.8 | 16.8 | 17.4 | 0 | 0.0 |
+| photo (between fades) | 1023 | 46.5 | 22.0 | 50.0 | 50.6 | 66.1 | 99.4 | 1770 | 63.4 |
+| crossfade | 284 | 13.5 | 21.0 | 50.0 | 50.1 | 66.0 | 66.5 | 526 | 64.9 |
+
+#### 2160p, output rotation: Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| browser | 556 | 509 |
+| Total | 556 | 509 |
+
+#### 2160p, page rotation: Frame times
+
+| Phase | Frames | Seconds | Mean fps | Median ms | p95 ms | p99 ms | Worst ms | Dropped | % of refreshes |
+|---|---|---|---|---|---|---|---|---|---|
+| month grid | 1201 | 20.0 | 60.0 | 16.7 | 16.7 | 16.8 | 17.4 | 0 | 0.0 |
+| photo (between fades) | 2000 | 46.5 | 43.0 | 16.7 | 50.0 | 50.1 | 116.1 | 792 | 28.4 |
+| crossfade | 526 | 13.5 | 39.0 | 32.6 | 34.1 | 50.0 | 50.0 | 283 | 35.0 |
+
+#### 2160p, page rotation: Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| browser | 554 | 518 |
+| Total | 554 | 518 |
+
+- 1080p, output rotation: JS heap: 1.1 MB used of 2.1 MB.
+- 1080p, output rotation: Lowest MemAvailable: 1006 MiB.
+- 1080p, output rotation: Photo decode (generated, 10 decodes): median 43.3 ms, worst 59.6 ms.
+- 1080p, page rotation: JS heap: 1.1 MB used of 2.4 MB.
+- 1080p, page rotation: Lowest MemAvailable: 1027 MiB.
+- 1080p, page rotation: Photo decode (generated, 10 decodes): median 42.4 ms, worst 59.0 ms.
+- 1440p, output rotation: JS heap: 1.1 MB used of 2.4 MB.
+- 1440p, output rotation: Lowest MemAvailable: 1167 MiB.
+- 1440p, output rotation: Photo decode (generated, 10 decodes): median 45.6 ms, worst 59.8 ms.
+- 1440p, page rotation: JS heap: 1.1 MB used of 2.4 MB.
+- 1440p, page rotation: Lowest MemAvailable: 978 MiB.
+- 1440p, page rotation: Photo decode (generated, 10 decodes): median 43.9 ms, worst 60.1 ms.
+- 2160p, output rotation: JS heap: 1.2 MB used of 1.7 MB.
+- 2160p, output rotation: Lowest MemAvailable: 856 MiB.
+- 2160p, output rotation: Photo decode (generated, 10 decodes): median 46.5 ms, worst 58.9 ms.
+- 2160p, page rotation: JS heap: 1 MB used of 1.9 MB.
+- 2160p, page rotation: Lowest MemAvailable: 970 MiB.
+- 2160p, page rotation: Photo decode (generated, 10 decodes): median 44.6 ms, worst 57.0 ms.
+- Each run was in a fresh Chromium, one after another, so the Pi was warmer for the later ones. If two rows are close, run again with the list in another order.
+- Output rotation turns the screen with wlr-randr --transform, as the kiosk does, so the compositor turns every frame. Page rotation leaves the output unrotated, and the page turns its portrait stage with a CSS transform, so Chromium turns it as it draws.
+- The page draws its 1440x2560 stage scaled to fit each screen, as the display page does, with the same photos in every run.

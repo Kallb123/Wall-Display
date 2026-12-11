@@ -295,6 +295,11 @@ describe('the preferences API', async () => {
   })
 
   it('PUT /api/settings/people/:id saves a colour, the events carry it at once and every wall is told to reload them', async () => {
+    // The first sync of the ICS fixtures may still be going when the tests start, so wait for Theo's events.
+    const theosEvents = async () => (await $fetch<EventsResponse>('/api/events', { query: { from: '2026-10-01', to: '2026-11-30' } })).events.flatMap(event => event.people).filter(person => person.id === 'theo')
+    const synced = Date.now() + 20_000
+    while ((await theosEvents()).length === 0 && Date.now() < synced) await new Promise(resolve => setTimeout(resolve, 100))
+
     const messages: ServerMessage[] = []
     const socket = new WebSocket(url('/_ws?display=hallway&role=display').replace(/^http/, 'ws'))
     socket.addEventListener('message', event => messages.push(JSON.parse(String(event.data)) as ServerMessage))
@@ -309,14 +314,12 @@ describe('the preferences API', async () => {
     expect(messages.find(message => message.type === 'events.updated')).toMatchObject({ calendar_ids: ['family', 'dad-work'] })
     socket.close()
 
-    const { events } = await $fetch<EventsResponse>('/api/events', { query: { from: '2026-10-01', to: '2026-11-30' } })
-    const theos = events.flatMap(event => event.people).filter(person => person.id === 'theo')
+    const theos = await theosEvents()
     expect(theos.length).toBeGreaterThan(0)
     for (const person of theos) expect(person).toMatchObject({ colour: '#4F9D96', initial: 'Θ' })
     expect((await $fetch<{ people: { id: string, colour: string }[] }>('/api/settings/setup')).people.find(person => person.id === 'theo')!.colour).toBe('#4F9D96')
 
     await $fetch('/api/settings/people/theo', { method: 'PUT', headers: right, body: { reset: ['colour', 'initial'] } })
-    const after = await $fetch<EventsResponse>('/api/events', { query: { from: '2026-10-01', to: '2026-11-30' } })
-    expect(after.events.flatMap(event => event.people).find(person => person.id === 'theo')).toMatchObject({ colour: '#5F94C4', initial: 'T' })
+    expect((await theosEvents())[0]).toMatchObject({ colour: '#5F94C4', initial: 'T' })
   })
 })

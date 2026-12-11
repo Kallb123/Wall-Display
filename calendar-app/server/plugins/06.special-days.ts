@@ -19,20 +19,24 @@ export default defineNitroPlugin((nitroApp) => {
   const service = createSpecialDaysService({
     load: () => {
       const db = useDb()
-      return { days: listSpecialDays(db), scenes: listScenes(db), people: specialDayPeople(useConfig()) }
+      return { days: listSpecialDays(db), scenes: listScenes(db), people: specialDayPeople(useSettings().config()) }
     },
     timeZone: config.timezone,
     onChange: specialDays => bus.emit('special_days.updated', { specialDays }),
   })
   setSpecialDays(service)
 
-  const unsubscribe = bus.on('special_days.updated', ({ specialDays }) => {
-    getSocketHub().sendToAll({ type: 'special_days.updated', special_days: specialDays })
-  })
+  const unsubscribe = [
+    bus.on('special_days.updated', ({ specialDays }) => {
+      getSocketHub().sendToAll({ type: 'special_days.updated', special_days: specialDays })
+    }),
+    // A day linked to a person is tinted with their colour and can show their initial.
+    bus.on('people.updated', () => service.refresh()),
+  ]
   service.start()
 
   nitroApp.hooks.hook('close', () => {
-    unsubscribe()
+    for (const off of unsubscribe) off()
     service.stop()
     if (getSpecialDays() === service) setSpecialDays(undefined)
   })

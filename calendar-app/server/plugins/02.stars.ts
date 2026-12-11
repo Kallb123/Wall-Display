@@ -15,21 +15,25 @@ export default defineNitroPlugin((nitroApp) => {
   const bus = useEventBus()
   const service = createStarsService({
     load: () => {
-      const config = useConfig()
+      // The people as the settings page left them: their colours can be changed there.
+      const config = useSettings().config()
       return buildStarChart(useDb(), config.people, todayIn(new Date(), config.timezone))
     },
     onChange: stars => bus.emit('stars.updated', { stars }),
   })
   setStars(service)
 
-  const unsubscribe = bus.on('stars.updated', ({ stars }) => {
-    getSocketHub().sendToAll({ type: 'stars.updated', stars })
-  })
+  const unsubscribe = [
+    bus.on('stars.updated', ({ stars }) => {
+      getSocketHub().sendToAll({ type: 'stars.updated', stars })
+    }),
+    bus.on('people.updated', () => service.changed()),
+  ]
   service.start()
   console.info(`[stars] ${service.get().people.length} ${service.get().people.length === 1 ? 'person has' : 'people have'} a star chart`)
 
   nitroApp.hooks.hook('close', () => {
-    unsubscribe()
+    for (const off of unsubscribe) off()
     setStars(undefined)
   })
 })

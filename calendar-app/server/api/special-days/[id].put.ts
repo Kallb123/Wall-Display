@@ -15,7 +15,7 @@ export default defineEventHandler(async (event): Promise<SpecialDay> => {
 
   const input = await readValidatedBody(event, parseSpecialDayBody)
   const updated = answeringSpecialDayErrors(() => {
-    checkDayInput(db, input, specialDayPeople(useConfig()), id)
+    checkDayInput(db, input, specialDayPeople(useSettings().config()), id)
     return updateSpecialDay(db, id, input, new Date())
   })
   if (!updated) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown special day "${id}"` })

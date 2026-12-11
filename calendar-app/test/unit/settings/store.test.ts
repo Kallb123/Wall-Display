@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createEventBus } from '../../../server/events/bus'
 import type { BusEvents } from '../../../server/events/bus'
 import { preferenceOverrides } from '../../../server/db/schema'
-import { createSettingsStore, PreferencesRefusedError, UnknownDisplayError } from '../../../server/settings/store'
+import { createSettingsStore, PreferencesRefusedError, UnknownDisplayError, UnknownPersonError } from '../../../server/settings/store'
 import { migratedMemoryDb } from '../db/helpers'
 import { ALARM, parsedConfig, PHOTOS } from './helpers'
 
@@ -263,5 +263,87 @@ describe('the settings store', () => {
     store.updateShared({ set: { photo_interval_seconds: 99 } })
 
     expect(JSON.stringify(config)).toBe(before)
+  })
+})
+
+describe('a person\'s colour and initial in the settings store', () => {
+  const twoPeople = () => parsedConfig({ ...PHOTOS, people: [{ id: 'mum', name: 'Mum', colour: '#C67139' }, { id: 'theo', name: 'Theo', colour: '#5F94C4', initial: 'T', aliases: ['Teddy'] }] })
+
+  function people() {
+    const context = setup(twoPeople())
+    const peopleEvents: BusEvents['people.updated'][] = []
+    context.bus.on('people.updated', payload => peopleEvents.push(payload))
+    return { ...context, peopleEvents }
+  }
+
+  it('starts with each person as the YAML has them', () => {
+    const { store } = people()
+
+    expect(store.peopleStatus()).toEqual({ people: [
+      { id: 'mum', name: 'Mum', values: { colour: '#C67139', initial: 'M' }, config: { colour: '#C67139', initial: 'M' }, changed: [] },
+      { id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' }, config: { colour: '#5F94C4', initial: 'T' }, changed: [] },
+    ] })
+  })
+
+  it('saves a colour, puts it in force on the person (and nothing else about them) and says so on the bus', () => {
+    const { store, peopleEvents, events, config } = people()
+
+    const status = store.updatePerson('theo', { set: { colour: '#4F9D96' } })
+
+    expect(status.people[1]).toMatchObject({ values: { colour: '#4F9D96', initial: 'T' }, changed: ['colour'] })
+    expect(store.config().people[1]).toEqual({ ...config.people[1], colour: '#4F9D96' })
+    expect(store.config().people[0]).toBe(config.people[0])
+    expect(store.config().displays).toEqual(config.displays)
+    expect(store.yamlConfig().people[1]!.colour).toBe('#5F94C4')
+    expect(peopleEvents).toEqual([{ personIds: ['theo'] }])
+    expect(events).toEqual([])
+  })
+
+  it('keeps it when a new store is made on the same database, and drops the row once it is reset', () => {
+    const { store, open, db } = people()
+    store.updatePerson('mum', { set: { colour: '#9A7BC4', initial: 'S' } })
+
+    const again = open()
+    expect(again.config().people[0]).toMatchObject({ colour: '#9A7BC4', initial: 'S' })
+
+    again.updatePerson('mum', { reset: ['colour', 'initial'] })
+    expect(again.config().people[0]).toMatchObject({ colour: '#C67139', initial: 'M' })
+    expect(db.select().from(preferenceOverrides).all()).toEqual([])
+  })
+
+  it('refuses a colour or initial the config would refuse, and saves nothing', () => {
+    const { store, peopleEvents, db } = people()
+
+    expect(refused(() => store.updatePerson('mum', { set: { colour: 'teal', initial: 'MM' } }))).toEqual({ colour: expect.stringContaining('#C67139'), initial: 'must be a single character' })
+    expect(refused(() => store.updatePerson('mum', { set: { name: 'Sarah' } }))).toEqual({ name: 'is not a preference that can be changed here' })
+    expect(db.select().from(preferenceOverrides).all()).toEqual([])
+    expect(peopleEvents).toEqual([])
+  })
+
+  it('does not emit when the colour saved is the one in force', () => {
+    const { store, peopleEvents } = people()
+
+    store.updatePerson('mum', { set: { colour: '#C67139' } })
+
+    expect(store.peopleStatus().people[0]!.changed).toEqual(['colour'])
+    expect(peopleEvents).toEqual([])
+  })
+
+  it('throws UnknownPersonError for someone who is not in the config', () => {
+    const { store } = people()
+
+    expect(() => store.updatePerson('nan', { set: { colour: '#C67139' } })).toThrow(UnknownPersonError)
+  })
+
+  it('ignores a stored value that no longer fits and a row for someone who is gone', () => {
+    const { db, open, log } = people()
+    db.insert(preferenceOverrides).values({ scope: 'person:mum', values: { colour: 'nope', initial: 'S' } }).run()
+    db.insert(preferenceOverrides).values({ scope: 'person:gran', values: { colour: '#9A7BC4' } }).run()
+
+    const store = open()
+
+    expect(store.config().people[0]).toMatchObject({ colour: '#C67139', initial: 'S' })
+    expect(log.warn).toHaveBeenCalledTimes(1)
+    expect(log.warn.mock.calls[0]![0]).toContain('colour of person:mum')
   })
 })

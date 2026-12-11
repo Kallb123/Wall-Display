@@ -45,6 +45,12 @@ export interface BusEvents {
    * policies) did. Read the new values from `useSettings().config()`.
    */
   'settings.updated': { displayIds: string[], shared: boolean }
+  /**
+   * A person's colour or initial was changed on the settings page. Whatever
+   * draws people (events, the star chart, special days) reads them again from
+   * `useSettings().config()`. Who an event is for doesn't change.
+   */
+  'people.updated': { personIds: string[] }
 }
 
 export type BusHandler<Name extends keyof BusEvents> = (payload: BusEvents[Name]) => void

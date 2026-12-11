@@ -8,7 +8,8 @@ import { getSocketHub } from '../ws/hub'
 // them on top of the config, and from then on `useSettings().config()` is the
 // config in force. When a save changes a display's settings, the new ones go
 // to that display's sockets, wall and remote alike, so the page re-themes
-// without a reload. The services that care (control, photos, policies) hear
+// without a reload. A person's colour or initial (also saved here) makes every
+// wall reload its events. The services that care (control, photos, policies) hear
 // the same bus event and read the config again themselves.
 export default defineNitroPlugin((nitroApp) => {
   // A hot reload runs this again in the same process, so drop the old store first.
@@ -17,6 +18,11 @@ export default defineNitroPlugin((nitroApp) => {
   const bus = useEventBus()
   const store = createSettingsStore({ db: useDb(), config: useConfig(), bus })
   setSettings(store)
+
+  // A person's new colour or initial is drawn on their events, so every wall loads its events again.
+  const offPeople = bus.on('people.updated', () => {
+    bus.emit('events.updated', { calendarIds: store.config().calendars.map(calendar => calendar.id) })
+  })
 
   const unsubscribe = bus.on('settings.updated', ({ displayIds }) => {
     const config = store.config()
@@ -28,6 +34,7 @@ export default defineNitroPlugin((nitroApp) => {
 
   nitroApp.hooks.hook('close', () => {
     unsubscribe()
+    offPeople()
     if (getSettings() === store) setSettings(undefined)
   })
 })

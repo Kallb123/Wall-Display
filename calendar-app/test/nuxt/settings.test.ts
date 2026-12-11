@@ -9,7 +9,7 @@ import SetupPage from '~/pages/settings/setup.vue'
 import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
-import type { CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, PhotoProviderSettings, PhotosSettingsStatus, SetupStatus } from '../../shared/settings'
+import type { CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, PeopleStatus, PersonPreferences, PhotoProviderSettings, PhotosSettingsStatus, PreferencesUpdate, SetupStatus } from '../../shared/settings'
 
 // The settings pages against a pretend server: `$fetch` is replaced by one
 // that answers as the real routes do (architecture §7.6, shared/settings.ts),
@@ -129,6 +129,7 @@ let displays: DisplayStatus[]
 let status: ConnectionsStatus
 let photos: PhotosSettingsStatus
 let setup: SetupStatus
+let people: PeopleStatus
 let pin: string | null
 let lockedOut: boolean
 let unreachable: boolean
@@ -145,7 +146,25 @@ function refusal(code: number, message: string) {
   return Object.assign(new Error(`${code}`), { statusCode: code, data: { statusCode: code, message } })
 }
 
-interface Options { method?: string, headers?: Record<string, string> }
+interface Options { method?: string, headers?: Record<string, string>, body?: unknown }
+
+/** The pretend server's save of a person's colour or initial, as the real route does it (keys only, no checks beyond the colour's form). */
+function savePerson(id: string, body: PreferencesUpdate<PersonPreferences>): PeopleStatus {
+  const entry = people.people.find(person => person.id === id)
+  if (!entry) throw refusal(404, `Unknown person "${id}"`)
+  if (body.set?.colour !== undefined && !/^#[0-9a-fA-F]{6}$/.test(body.set.colour)) {
+    throw Object.assign(refusal(400, 'Preferences not saved: colour must be a colour like "#C67139"'), { data: { statusCode: 400, message: 'Preferences not saved', data: { fields: { colour: 'must be a colour like "#C67139"' } } } })
+  }
+  for (const key of body.reset ?? []) {
+    entry.values[key] = entry.config[key]
+    entry.changed = entry.changed.filter(changed => changed !== key)
+  }
+  for (const [key, value] of Object.entries(body.set ?? {}) as [keyof PersonPreferences, string][]) {
+    entry.values[key] = value
+    if (!entry.changed.includes(key)) entry.changed = (['colour', 'initial'] as const).filter(name => name === key || entry.changed.includes(name))
+  }
+  return structuredClone(people)
+}
 
 async function server(url: string, options: Options = {}) {
   const method = options.method ?? 'GET'
@@ -160,6 +179,7 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/connections') return structuredClone(status)
     if (url === '/api/settings/photos') return structuredClone(photos)
     if (url === '/api/settings/setup') return structuredClone(setup)
+    if (url === '/api/settings/people') return structuredClone(people)
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
     if (url === '/api/special-days' || url === '/api/special-day-scenes') return []
     if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }]
@@ -179,6 +199,7 @@ async function server(url: string, options: Options = {}) {
     return { calendars: [] }
   }
   if (url === '/api/settings/discovery') return discovery()
+  if (method === 'PUT' && url.startsWith('/api/settings/people/')) return savePerson(decodeURIComponent(url.slice('/api/settings/people/'.length)), options.body as PreferencesUpdate<PersonPreferences>)
   if (url === '/api/settings/photos/refresh') {
     if (!photos.configured) throw refusal(409, 'Photos are not set up: add a photos block to the config')
     await holdPhotosRefresh
@@ -210,6 +231,10 @@ beforeEach(() => {
   status = connections()
   photos = photosStatus()
   setup = setupStatus()
+  people = { people: [
+    { id: 'mum', name: 'Mum', values: { colour: '#C67139', initial: 'M' }, config: { colour: '#C67139', initial: 'M' }, changed: [] },
+    { id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' }, config: { colour: '#5F94C4', initial: 'T' }, changed: [] },
+  ] }
   pin = null
   lockedOut = false
   unreachable = false
@@ -1263,6 +1288,84 @@ describe('the Setup tab', () => {
 
     expect(wrapper.find('[data-testid="setup-person"]').text()).toContain('Also Mummy')
     expect(wrapper.find('[data-testid="setup-group"]').text()).toContain('Group of Mum')
+  })
+
+  it('changes a person\'s colour from the palette, with a live preview, and saves it', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const row = () => wrapper.find('[data-person="mum"]')
+
+    expect(row().find('[data-testid="person-editor"]').exists()).toBe(false)
+    await row().find('[data-testid="person-edit"]').trigger('click')
+    const editor = () => row().find('[data-testid="person-editor"]')
+    expect(editor().exists()).toBe(true)
+    // Mum's own colour is the one ticked, and Theo's swatch says it is his.
+    expect(editor().find('[data-colour="#C67139"]').attributes('aria-checked')).toBe('true')
+    expect(editor().find('[data-colour="#5F94C4"]').attributes('aria-label')).toBe('Sky (Theo\'s)')
+    expect(wrapper.find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+
+    await editor().find('[data-colour="#4F9D96"]').trigger('click')
+    // The preview and the circle in the list follow the pick before anything is saved.
+    expect(editor().find('[data-testid="preview-bar"] .bar-badge').attributes('style')).toMatch(/#4F9D96|rgb\(79, 157, 150\)/i)
+    expect(row().find('.badge').attributes('style')).toMatch(/#4F9D96|rgb\(79, 157, 150\)/i)
+    expect(editor().find('[data-testid="hex-input"]').element).toHaveProperty('value', '#4F9D96')
+    expect(wrapper.find('[data-testid="unsaved"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    expect(requests.filter(request => request.method === 'PUT')).toEqual([{ method: 'PUT', url: '/api/settings/people/mum', pin: null }])
+    expect(people.people[0]!.values.colour).toBe('#4F9D96')
+    expect(row().find('[data-testid="person-changed"]').exists()).toBe(true)
+    expect(editor().find('[data-testid="person-outcome"]').text()).toContain('Saved')
+  })
+
+  it('takes any colour typed, and warns when it is too dark or too like someone else\'s', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-person="mum"] [data-testid="person-edit"]').trigger('click')
+    const editor = () => wrapper.find('[data-testid="person-editor"]')
+
+    await editor().find('[data-testid="hex-input"]').setValue('#zz')
+    expect(editor().find('[data-testid="field-error"]').text()).toContain('#C67139')
+
+    await editor().find('[data-testid="hex-input"]').setValue('1f2a44')
+    expect(editor().find('[data-testid="warn-unreadable"]').exists()).toBe(true)
+
+    await editor().find('[data-testid="hex-input"]').setValue('#6097C6')
+    expect(editor().find('[data-testid="warn-unreadable"]').exists()).toBe(false)
+    expect(editor().find('[data-testid="warn-lookalike"]').text()).toContain('Theo')
+  })
+
+  it('changes the letter, and goes back to the config\'s colour', async () => {
+    people.people[0] = { ...people.people[0]!, values: { colour: '#4F9D96', initial: 'M' }, changed: ['colour'] }
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-person="mum"] [data-testid="person-edit"]').trigger('click')
+    const editor = () => wrapper.find('[data-testid="person-editor"]')
+
+    await editor().find('[data-testid="initial-input"]').setValue('MM')
+    expect(editor().find('[data-testid="field-error"]').text()).toBe('One character')
+    await editor().find('[data-testid="initial-input"]').setValue('S')
+    expect(editor().find('[data-testid="preview-bar"]').text()).toContain('S')
+
+    await editor().find('[data-testid="person-reset"]').trigger('click')
+    await flushPromises()
+    expect(people.people[0]!.values).toEqual({ colour: '#C67139', initial: 'M' })
+    expect(wrapper.find('[data-person="mum"] [data-testid="person-changed"]').exists()).toBe(false)
+  })
+
+  it('asks for the PIN before saving a colour, then saves it', async () => {
+    pin = '4821'
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-person="theo"] [data-testid="person-edit"]').trigger('click')
+    await wrapper.find('[data-testid="person-editor"] [data-colour="#9A7BC4"]').trigger('click')
+    await wrapper.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="pin-dialog"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="pin-input"]').setValue('4821')
+    await wrapper.find('[data-testid="pin-dialog"] form').trigger('submit')
+    await flushPromises()
+
+    expect(requests.filter(request => request.method === 'PUT').map(request => request.pin)).toEqual([null, '4821'])
+    expect(people.people[1]!.values.colour).toBe('#9A7BC4')
   })
 
   it('shows each display\'s schedules, and says so when none has one', async () => {

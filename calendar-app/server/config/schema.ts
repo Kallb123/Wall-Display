@@ -79,11 +79,19 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+// The fields of a person that can also be changed on the settings page (their
+// tint and the letter in their circle), without `optional`. The page checks a
+// saved change with these same schemas, so the rules and messages are the config's.
+export const personFields = {
+  colour,
+  initial: z.string().refine(value => [...value].length === 1, 'must be a single character'),
+}
+
 const person = z.strictObject({
   id: slug,
   name: text,
-  colour,
-  initial: z.string().refine(value => [...value].length === 1, 'must be a single character').optional(),
+  colour: personFields.colour,
+  initial: personFields.initial.optional(),
   aliases: z.array(text).default([]),
 }).transform(value => ({
   ...value,

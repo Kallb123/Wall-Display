@@ -6,7 +6,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, fetch, setup, url } from '@nuxt/test-utils/e2e'
 import type { DisplaySettings, ServerMessage } from '../../shared/display'
 import { PIN_HEADER } from '../../shared/remote'
-import type { PhotosSettingsStatus, PreferencesStatus } from '../../shared/settings'
+import type { PeopleStatus, PhotosSettingsStatus, PreferencesStatus } from '../../shared/settings'
+import type { EventsResponse } from '../../shared/types/events'
 import { builtApp } from '../helpers/builtApp'
 
 const appDir = fileURLToPath(new URL('../..', import.meta.url))
@@ -232,7 +233,7 @@ describe('the preferences API', async () => {
   })
 
   it('keeps no secret and no PIN in any preferences response', async () => {
-    for (const path of ['/api/settings/preferences', '/api/displays']) {
+    for (const path of ['/api/settings/preferences', '/api/settings/people', '/api/displays']) {
       const text = await (await fetch(path)).text()
       for (const secret of [PIN, 'file:', '.ics', appDir]) expect(text, `${path} holds ${secret}`).not.toContain(secret)
     }
@@ -273,5 +274,52 @@ describe('the preferences API', async () => {
 
     await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['theme'] } })
     expect(await $fetch('/display.webmanifest?id=hallway')).toMatchObject({ background_color: '#f5ead8', theme_color: '#f5ead8' })
+  })
+
+  it('GET /api/settings/people gives each person\'s colour and initial, and nothing changed, without a PIN', async () => {
+    const status = await $fetch<PeopleStatus>('/api/settings/people')
+
+    expect(status.people.map(person => person.id)).toEqual(['mum', 'dad', 'isla', 'theo', 'poppy', 'home'])
+    expect(status.people[3]).toEqual({ id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' }, config: { colour: '#5F94C4', initial: 'T' }, changed: [] })
+    // Only the name and the two keys: no aliases.
+    expect(JSON.stringify(status)).not.toContain('Mummy')
+  })
+
+  it('PUT /api/settings/people/:id answers 401 without the PIN, 404 for someone unknown and 400 for a bad colour', async () => {
+    await expect($fetch('/api/settings/people/theo', { method: 'PUT', body: { set: { colour: '#4F9D96' } } })).rejects.toMatchObject(reason(401, 'PIN required'))
+    await expect($fetch('/api/settings/people/gran', { method: 'PUT', headers: right, body: { set: { colour: '#4F9D96' } } })).rejects.toMatchObject({ statusCode: 404 })
+    const error = await $fetch('/api/settings/people/theo', { method: 'PUT', headers: right, body: { set: { colour: 'teal' } } }).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ statusCode: 400, data: { data: { fields: { colour: expect.stringContaining('#C67139') } } } })
+
+    expect((await $fetch<PeopleStatus>('/api/settings/people')).people[3]!.changed).toEqual([])
+  })
+
+  it('PUT /api/settings/people/:id saves a colour, the events carry it at once and every wall is told to reload them', async () => {
+    // The first sync of the ICS fixtures may still be going when the tests start, so wait for Theo's events.
+    const theosEvents = async () => (await $fetch<EventsResponse>('/api/events', { query: { from: '2026-10-01', to: '2026-11-30' } })).events.flatMap(event => event.people).filter(person => person.id === 'theo')
+    const synced = Date.now() + 20_000
+    while ((await theosEvents()).length === 0 && Date.now() < synced) await new Promise(resolve => setTimeout(resolve, 100))
+
+    const messages: ServerMessage[] = []
+    const socket = new WebSocket(url('/_ws?display=hallway&role=display').replace(/^http/, 'ws'))
+    socket.addEventListener('message', event => messages.push(JSON.parse(String(event.data)) as ServerMessage))
+    await new Promise(resolve => socket.addEventListener('open', resolve))
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    const status = await $fetch<PeopleStatus>('/api/settings/people/theo', { method: 'PUT', headers: right, body: { set: { colour: '#4F9D96', initial: 'Θ' } } })
+    expect(status.people[3]).toMatchObject({ values: { colour: '#4F9D96', initial: 'Θ' }, config: { colour: '#5F94C4', initial: 'T' }, changed: ['colour', 'initial'] })
+
+    const deadline = Date.now() + 10_000
+    while (!messages.some(message => message.type === 'events.updated') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+    expect(messages.find(message => message.type === 'events.updated')).toMatchObject({ calendar_ids: ['family', 'dad-work'] })
+    socket.close()
+
+    const theos = await theosEvents()
+    expect(theos.length).toBeGreaterThan(0)
+    for (const person of theos) expect(person).toMatchObject({ colour: '#4F9D96', initial: 'Θ' })
+    expect((await $fetch<{ people: { id: string, colour: string }[] }>('/api/settings/setup')).people.find(person => person.id === 'theo')!.colour).toBe('#4F9D96')
+
+    await $fetch('/api/settings/people/theo', { method: 'PUT', headers: right, body: { reset: ['colour', 'initial'] } })
+    expect((await theosEvents())[0]).toMatchObject({ colour: '#5F94C4', initial: 'T' })
   })
 })

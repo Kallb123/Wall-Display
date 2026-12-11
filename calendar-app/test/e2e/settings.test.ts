@@ -128,7 +128,7 @@ describe('the settings API, with nothing else set up', async () => {
   })
 
   it('includes no feed address in any response', async () => {
-    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/setup', '/api/shared']) {
+    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/setup', '/api/settings/people', '/api/shared']) {
       const text = await (await fetch(path)).text()
       expect(text, path).not.toContain('file:')
       expect(text, path).not.toContain('.ics')
@@ -209,7 +209,7 @@ describe('the settings API, with Home Assistant and a broker that are not there,
   })
 
   it('includes no token, password, PIN or feed address in any GET response', async () => {
-    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/setup', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/shared', '/api/events?from=2026-10-01&to=2026-11-30']
+    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/setup', '/api/settings/people', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/shared', '/api/events?from=2026-10-01&to=2026-11-30']
     for (const path of paths) {
       const response = await fetch(path)
       expect(response.status, path).toBe(200)

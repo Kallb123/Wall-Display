@@ -334,7 +334,7 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 - **Photo behind the calendar (opt-in).** Per-view setting, a heavily blurred and darkened layer, and an automatic contrast check that falls back to the plain background. See architecture §4.5.
 - **Auto photo frame when idle.** Switch to photo frame when nothing is on for the next few hours, and switch back on presence.
 - **Google Calendar API with `syncToken`.** Only worth it if ICS freshness turns out not to be good enough.
-- **DDC/CI backlight.** If H.1 finds the M80F supports it, drive the real backlight from `brightness`.
+- **DDC/CI backlight.** Drive the real backlight from `brightness`. Not possible with the M80F: H.1 found that it doesn't answer over DDC/CI.
 - **ESP32 / ESPHome sensors.** The alternative to the Pi agent's sensors. The app already accepts presence and lux over MQTT, so this is mostly docs.
 - **Event detail on the remote.** Tap an event on the phone to see its location and description. (The wall itself now shows the location under an event's title where there is room, issue 74; the remote still has none.)
 - **Special days from a calendar.** Create special days from a birthdays calendar or an HA holidays integration, so they don't have to be entered by hand. Each source would pick a scene (for example, every birthday from the calendar uses the Birthday scene). With PR S.5 in, a birthday from a calendar can be linked to its person by the same name matching.
@@ -351,7 +351,7 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 | Risk | Mitigation |
 |---|---|
-| The M80F doesn't support CEC or DDC/CI | The H.1 probe tests this on the real hardware without the app. PR 3.2 has three back ends, and `black` always works. |
+| The M80F doesn't support CEC or DDC/CI | The H.1 probe tested this on the real hardware without the app: CEC standby, wake and Active Source work, and DDC/CI doesn't. PR 3.2 has three back ends, and `black` always works. |
 | Nitro WebSocket (`crossws`) quirks | All socket use goes through one hub module (PR 1.3). If it causes problems, it can be swapped for SSE plus POST without touching the views. |
 | Background services misbehaving under Nuxt dev hot-reload | Plugins are idempotent and stop on the `close` hook (see Conventions). |
 | Native modules (`sharp`, `better-sqlite3`) in Docker | A glibc base image with the build in the same image family. CI runs a Docker build so breakage shows up early. |

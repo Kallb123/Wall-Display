@@ -166,7 +166,7 @@ Like the rest of the hardware track, nothing waits on H.5: PRs 4.6 and 4.7 are b
 ## 9. Open questions
 
 - ~~Should the Immich search ask for photos and videos in one request with no type filter, or two typed requests?~~ Settled in PR 4.8: with `videos: true` one request with no type filter, keeping only `IMAGE` and `VIDEO`; with `videos: false` `type: 'IMAGE'` as before, so existing requests don't change.
-- Is 1080p the right default on a Pi 5, which decodes H.264 in software? (H.5 answers this.)
+- ~~Is 1080p the right default on a Pi 5, which decodes H.264 in software?~~ Yes: H.5 found a Pi 5 plays 1080p H.264 alone without dropping a frame, at about a quarter of the CPU, and 2160p not at all. Its Chromium can't play HEVC, so H.264 stays the only codec. The Pi 4 is still to be measured ([hardware-findings.md](hardware-findings.md#video-playback-hw-probe-render---video-h5)).
 - Should a pool be able to ask for videos only, for a "clips" layout?
 
 ---

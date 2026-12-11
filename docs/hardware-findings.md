@@ -87,16 +87,93 @@ With `COMPOSE_PROFILES=server` in `pi/.env`, one Pi runs the kiosk, the calendar
 
 | | M80F |
 |---|---|
-| Does `cec` standby and wake work (`CEC standby`, `CEC wake`)? | not yet measured |
-| Does the power state the monitor reports follow what it did (`CEC power follows`)? | not yet measured |
-| Does Active Source bring the wall back from the monitor's own apps (`CEC switch-back from apps and casts`)? | not yet measured |
-| Does Active Source bring the wall back from a Google Cast (YouTube, Chrome, Google Photos)? | not yet measured |
-| Does Active Source bring the wall back from an AirPlay cast? | not yet measured |
-| Does the monitor announce that it switched away from the Pi (`CEC monitor announces switching away`): which opcode (Active Source 0x82, Routing Change 0x80, Set Stream Path 0x86 or Inactive Source 0x9D), or not seen? | not yet measured |
-| Does the `output` back end put the monitor into standby, and how long does the picture take to come back? | not yet measured |
-| Does DDC/CI brightness work? | not yet measured |
+| Does `cec` standby and wake work (`CEC standby`, `CEC wake`)? | **Yes.** It went into standby, and the picture was back 5.3 s after the wake. |
+| Does the power state the monitor reports follow what it did (`CEC power follows`)? | **Not reliably.** One run reported standby while off and on after waking. The 12:58 run reported on while on but unknown in standby, so the agent fell back to the state it last asked for and couldn't tell when someone switched the monitor with its own remote. |
+| Does Active Source bring the wall back from the monitor's own apps (`CEC switch-back from apps and casts`)? | **Yes.** Active Source brought the Pi's picture back. The report doesn't record which app or cast was on screen. |
+| Does Active Source bring the wall back from a Google Cast (YouTube, Chrome, Google Photos)? | **Yes.** Checked by hand with the `cec` back end: Active Source brought the Pi's picture back from a Google Cast. |
+| Does Active Source bring the wall back from an AirPlay cast? | not yet measured. Expected to work the same, since it does from the monitor's apps and from Google Cast. |
+| Does the monitor announce that it switched away from the Pi (`CEC monitor announces switching away`): which opcode (Active Source 0x82, Routing Change 0x80, Set Stream Path 0x86 or Inactive Source 0x9D), or not seen? | **Yes.** Active Source (0x82) in both runs; one run also saw Routing Change (0x80) and Set Stream Path (0x86). |
+| Does the `output` back end put the monitor into standby, and how long does the picture take to come back? | **Partly**, and not needed for the M80F, since `cec` works. In the 12:58 run (with a Wayland session) the picture went and was back 3.8 s after the output was switched on, but the monitor stayed lit with no signal for about 60 s before it slept (seen by eye; the probe waits 15 s). |
+| Does DDC/CI brightness work? | **No.** Nothing answers at I²C address 0x37. If the monitor's menu has a DDC/CI or PC mode setting, turn it on and run the probe again. |
 
-The probe asks about one app or cast at a time, so run it once for each of the three switch-back rows and note the answer here.
+Measured with `hw-probe screen` on a Raspberry Pi 5 (2 GB) with Debian 13 (Trixie), on 2026-12-09. The monitor answered on CEC as vendor Samsung, name `TV`.
+
+What this means:
+
+- **Screen back end: `cec`.** The probe recommends it, since standby and wake both work.
+- **Show the wall and `screen.cec.take_input` are useful**, since Active Source brings the wall back from the monitor's own apps and from a Google Cast.
+- **The agent can publish `pi/screen/input`**, since the monitor announces that it switched away. The contract and the app have the topic, but the agent doesn't publish it yet.
+- **No DDC/CI backlight.** `brightness` stays the page's dimming overlay (architecture §8.3).
+
+The probe asks about one app or cast at a time. The apps and Google Cast rows are answered; for AirPlay, cast from an iPhone, run the probe (or Show the wall) and note the answer here.
+
+### Rendering (`hw-probe render`)
+
+`hw-probe render --compositor labwc --resolutions 1080p,1440p,2160p`, run from the console with the kiosk switched off, on a Raspberry Pi 5 (2 GB) with Debian 13 (Trixie), Chromium 156 and the kiosk's flags, on 2026-12-09. WebGL ran on the GPU (ANGLE on V3D 7.1), and the Organic fonts, OKLCH colours and `color-mix()` in OKLCH all drew correctly. Each resolution ran for 20 s on the month grid and 60 s on the photo frame, with 9 crossfades.
+
+| Pi 5 | 1080p (60.000 Hz) | 1440p (59.951 Hz) | 2160p (60.000 Hz) |
+|---|---|---|---|
+| Month grid: refreshes dropped | 0.0% | 0.0% | 0.0% |
+| Month grid: worst frame | 17.3 ms | 16.8 ms | 17.4 ms |
+| Photo frame between fades: mean fps | 59.9 | 59.9 | **43.2** (27.9% of refreshes dropped) |
+| Crossfades: refreshes dropped | 0.0% | 0.1% | **34.4%** |
+| Crossfades: p95 and worst frame | 17.2 and 17.4 ms | 16.8 and 33.3 ms | 34.1 and 50.1 ms |
+| Lowest `MemAvailable` (whole Pi) | 1050 MiB | 1020 MiB | 820 MiB |
+| Result | pass | pass | **fail** |
+
+The runs went one after another, 2160p last. The CPU went from 49.6 to 59.0 °C, and `vcgencmd get_throttled` was `0x0`, so the Pi never slowed down to cool off. The gap at 2160p comes from the resolution, not from heat.
+
+#### Rotated to portrait
+
+The same command again at 23:15, with the probe now giving `labwc` the kiosk's rotation (`WALLCAL_ROTATE=270`, from `/etc/wallcal-kiosk/kiosk.conf`). The page drew the display's portrait stage, 1440×2560, with the month in one column. The CPU went from 48.5 to 57.3 °C, and `throttled` was `0x0`.
+
+| Pi 5, rotated 270 | 1080p (60.000 Hz) | 1440p (59.951 Hz) | 2160p (60.000 Hz) |
+|---|---|---|---|
+| Screen the page saw | 1080×1920 | 1440×2560 | 2160×3840 |
+| Month grid: refreshes dropped | 0.0% | 0.0% | 0.0% |
+| Month grid: worst frame | 16.8 ms | 16.8 ms | 17.4 ms |
+| Photo frame between fades: mean fps | 59.9 | **49.3** (17.9% of refreshes dropped) | **21.9** (63.5% dropped) |
+| Crossfades: refreshes dropped | 0.1% | **22.5%** | **65.1%** |
+| Crossfades: p95 and worst frame | 17.3 and 34.0 ms | 33.4 and 33.5 ms | 50.6 and 82.7 ms |
+| Lowest `MemAvailable` (whole Pi) | 1027 MiB | 1075 MiB | 691 MiB |
+| Result | pass | **fail** | **fail** |
+
+Against the unrotated runs, the page draws the same number of pixels at each resolution; only the rotation differs. Rotated, 1440p goes from smooth (0.1% of crossfade refreshes dropped) to a fifth dropped, and 2160p from a third to two thirds. The likely reason is that the Pi's display hardware can't rotate by 90 or 270 degrees, so `labwc` has to draw every frame again, turned, before it goes to the screen. 1080p has room for that; 1440p doesn't.
+
+What this means:
+
+- **Unrotated, a Pi 5 is smooth at 2560x1440** (`setup.sh --mode`, the default). At 1440p the photo crossfades are as smooth as at 1080p. At 2160p they drop a third of their frames, and the Pi has 200 MiB less free memory.
+- **Rotated to portrait, only 1080p is smooth.** For this wall, which hangs portrait, run the kiosk at `setup.sh --mode 1920x1080` (with `--rotate 270`), or find a cheaper way to rotate. One is to leave the output unrotated and turn the page in CSS, so Chromium turns the stage as it draws it; `hw-probe render --compositor labwc --resolutions 1080p,1440p --rotate-by output,page` compares the two.
+- The month grid is smooth at every resolution and rotation. Only the full-screen photos moving are too much.
+
+Not covered by these numbers:
+
+- Chromium's own memory wasn't measured in either run: the probe didn't find Chromium's processes under the `labwc` it started, so it reported 0 MiB. The probe now looks for Chromium's profile in its whole command line, and says what it saw if it still finds nothing.
+- The Pi 4 hasn't been measured.
+
+### Video playback (`hw-probe render --video`, H.5)
+
+`hw-probe render --video`, run from the console with the kiosk switched off, on the same Pi 5 at 23:17, at the kiosk's mode and rotation: 2560x1440 at 59.951 Hz, rotated 270, so the page drew the portrait stage. Each clip is a 12-second moving test pattern at 30 fps (356 frames), silent H.264 High in an MP4, filling the stage (`object-fit: cover`). It played alone, then fading in over a photo under the overlay pill and back out. The CPU went from 52.9 to 59.0 °C, and `throttled` was `0x0`.
+
+| Pi 5, rotated 270 at 1440p | Bitrate | Alone: video frames dropped | Alone: page refreshes dropped | Crossfade: video frames dropped | Crossfade: page refreshes dropped | System CPU |
+|---|---|---|---|---|---|---|
+| H.264 720p | 3.2 Mbps | 0 (0.0%) | 5.0% | 0 (0.0%) | **22.9%** | 14% |
+| H.264 1080p | 7.0 Mbps | 0 (0.0%) | 0.0% | 0 (0.0%) | **32.4%** | 23% |
+| H.264 1440p | 11.6 Mbps | 3 (0.8%) | 0.7% | 2 (0.6%) | **48.6%** | 37% |
+| H.264 2160p | 27.1 Mbps | **150 (42.1%)** | **41.5%** | **151 (42.4%)** | **68.7%** | 73% |
+| H.264 1080p with the slow drift | 7.0 Mbps | 4 (1.1%) | **32.8%** | | | 27% |
+
+- **No hardware decoding:** Chromium reported none for H.264, as expected (the Pi 5 has no H.264 decoder), so it decodes in software. It still plays 1080p alone without dropping a frame, at about a quarter of the CPU.
+- **No HEVC:** this Chromium can't play HEVC at all, though the Pi 5 has an HEVC decoder, so all four HEVC clips were skipped.
+- The lowest `MemAvailable` was 594 MiB. Chromium's own CPU and memory weren't measured, as above (the table's "Chromium 0%" was that same bug).
+- The probe's own verdict was "no H.264 clip kept up", because it fails a clip whose crossfade drops more than 2% of refreshes. That is the rotated 1440p screen, not the video: the photo crossfades alone dropped 22.5% at this mode.
+
+What this means:
+
+- **`photos.video.max_height: 1080` holds for a Pi 5**, H.264 only. 1080p plays alone without a dropped frame, and 1440p drops under 1%. 2160p is out.
+- **Keep the slow drift off videos** (photo-video-plan §4): with it, even 1080p drops video frames.
+- **Crossfades to and from a video aren't smooth at the rotated 1440p mode**, at any height, as the photo crossfades aren't. Run it again at the mode the wall should use: `hw-probe render --video --compositor labwc --mode 1080p`.
+- The probe scales each clip to cover the portrait stage, which enlarges a landscape clip far more than the app does (it shows a landscape clip whole on a portrait display, photo-video-plan §3.3), so these numbers are on the hard side.
 
 ### Home Assistant, by hand
 
@@ -112,3 +189,269 @@ The probe asks about one app or cast at a time, so run it once for each of the t
 - [ ] The M80F's network menu has Wake-on-LAN (or "Power on with mobile").
 - [ ] Wake-on-LAN (or "Power on with mobile") turns the M80F on from standby over Ethernet.
 - [ ] Wake-on-LAN (or "Power on with mobile") turns the M80F on from standby over Wi-Fi.
+
+## Notes on the Pi 5 runs of 2026-12-09
+
+- **The render and video runs below are at 3840×2160, not the kiosk's mode.** The probe started its own labwc, which left the monitor in its native 4K mode. The kiosk on this Pi runs at 2560×1440 rotated 270 (portrait), which has 44% of the pixels to draw. The probe now sets the kiosk's mode and rotation from `/etc/wallcal-kiosk/kiosk.conf` when it starts a compositor (see [the probe's README](../tools/hw-probe/README.md#render-probe)). The later runs at the kiosk's mode and rotation are in [Rendering](#rendering-hw-probe-render) and [Video playback](#video-playback-hw-probe-render---video-h5) above, and supersede these crossfade numbers.
+- **On the real display, the photo frame's fades looked smooth by eye.**
+- **Video:** played alone, H.264 kept up to 1440p (at most 0.6% of frames dropped) and not at 2160p (49% dropped, 77% CPU). The "does not keep up" results up to 1440p came from the fades over the clip, not the decoder: the probe judged them together then, and now judges them apart (`Fades over video`). The 1080p default for `photos.video.max_height` stands.
+- **Memory:** "peak 0 MiB across 0 Chromium processes" was a probe bug, not a measurement. labwc starts its command with a double fork, so the probe didn't find Chromium under the labwc it started. It now finds Chromium by its throwaway profile. The lowest MemAvailable, 602 MiB on this 2 GB Pi during the video run, is real.
+- **Camera:** the empty-view result (every frame counted as motion) is from a test position. The camera will be calibrated where it is finally mounted.
+
+## Render probe: Raspberry Pi 5 Model B Rev 1.1, 2026-12-09 12:26
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| Chromium | Chromium 156.0.8078.129 built on Debian GNU/Linux 13 (trixie) |
+| CPU temperature | 50.1 → 56.8 °C |
+| Throttled | throttled=0x0 |
+| Browser | Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 |
+| Refresh | 59.88 Hz (16.7 ms) |
+
+| Check | Result | Detail |
+|---|---|---|
+| Chromium | pass | Chromium 156.0.8078.129 built on Debian GNU/Linux 13 (trixie) |
+| Kiosk flags | info | 13 flags from /home/pi/wall-display/kiosk/chromium-flags.conf |
+| Compositor | info | started labwc |
+| Page ran | pass | ran for 93 s |
+| GPU | pass | WebGL on ANGLE (Broadcom, V3D 7.1.10.2, OpenGL ES 3.1) |
+| Screen | info | 3840×2160 at DPR 1, stage at 150% |
+| Fonts | pass | Caprasimo 400, Figtree 400/500/600/700 loaded |
+| OKLCH colours | pass | oklch(62.8% 0.2577 29.23) drew rgb(255, 0, 0) |
+| color-mix() in OKLCH | pass | color-mix(in oklch, white 50%, black) drew rgb(99, 99, 99) |
+| Month grid smoothness | pass | 0 frames dropped, 0.0% of refreshes, worst 17.4 ms |
+| Crossfade smoothness | fail | 281 frames dropped, 34.8% of refreshes, worst 50 ms, across 9 fades |
+| Memory | info | peak 0 MiB across 0 Chromium processes |
+
+#### Frame times
+
+| Phase | Frames | Seconds | Mean fps | Median ms | p95 ms | p99 ms | Worst ms | Dropped | % of refreshes |
+|---|---|---|---|---|---|---|---|---|---|
+| month grid | 1200 | 20.0 | 60.0 | 16.7 | 16.8 | 16.8 | 17.4 | 0 | 0.0 |
+| photo (between fades) | 2025 | 46.6 | 43.5 | 16.7 | 50.0 | 50.0 | 116.6 | 769 | 27.5 |
+| crossfade | 526 | 13.4 | 39.3 | 32.7 | 34.0 | 34.1 | 50.0 | 281 | 34.8 |
+
+#### Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| Total | 0 | 0 |
+
+- JS heap: 1 MB used of 2.2 MB.
+- Lowest MemAvailable: 869 MiB.
+- Photo decode (generated, 10 decodes): median 47.1 ms, worst 61.8 ms.
+- Compare these numbers on the Pi 4 and the Pi 5 in the same mode; PR 4.2 checks the photo frame against the crossfade row.
+
+## Render probe (video): Raspberry Pi 5 Model B Rev 1.1, 2026-12-09 12:33
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| Chromium | Chromium 156.0.8078.129 built on Debian GNU/Linux 13 (trixie) |
+| CPU temperature | 65.0 → 58.4 °C |
+| Throttled | throttled=0x0 |
+| Browser | Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 |
+| Refresh | 59.88 Hz (16.7 ms) |
+| CPU cores | 4 |
+
+| Check | Result | Detail |
+|---|---|---|
+| Chromium | pass | Chromium 156.0.8078.129 built on Debian GNU/Linux 13 (trixie) |
+| Kiosk flags | info | 13 flags from /home/pi/wall-display/kiosk/chromium-flags.conf |
+| Compositor | info | started labwc |
+| ffmpeg | pass | ffmpeg version 7.1.6-0+deb13u1+rpt1 Copyright (c) 2000-2026 the FFmpeg developers |
+| Clips | info | 8 generated, 0 reused, in /home/pi/.cache/hw-probe/clips |
+| Page ran | pass | ran for 132 s |
+| GPU | pass | WebGL on ANGLE (Broadcom, V3D 7.1.10.2, OpenGL ES 3.1) |
+| Screen | info | 3840×2160 at DPR 1, stage at 150% |
+| Fonts | pass | Caprasimo 400, Figtree 400/500/600/700 loaded |
+| OKLCH colours | pass | oklch(62.8% 0.2577 29.23) drew rgb(255, 0, 0) |
+| color-mix() in OKLCH | pass | color-mix(in oklch, white 50%, black) drew rgb(99, 99, 99) |
+| H.264 720p | fail | does not keep up (alone: 2 of 356 frames dropped (0.6%), 0.0% not shown; crossfade: 4 of 356 frames dropped (1.1%), 0.8% not shown, fade drops 36.5%; system CPU 15%, Chromium 0% of a core) |
+| H.264 1080p | fail | does not keep up (alone: 0 of 356 frames dropped (0.0%), 0.3% not shown; crossfade: 9 of 356 frames dropped (2.5%), 1.9% not shown, fade drops 42.5%; system CPU 23%, Chromium 0% of a core) |
+| H.264 1440p | fail | does not keep up (alone: 2 of 356 frames dropped (0.6%), 0.3% not shown; crossfade: 8 of 356 frames dropped (2.2%), 1.9% not shown, fade drops 50.6%; system CPU 33%, Chromium 0% of a core) |
+| H.264 2160p | fail | does not keep up (alone: 175 of 356 frames dropped (49.2%), 44.7% not shown, 1 stalls; crossfade: 183 of 356 frames dropped (51.4%), 44.4% not shown, fade drops 73.7%, 1 stalls; system CPU 77%, Chromium 0% of a core) |
+| HEVC 720p | skipped | this Chromium can't play HEVC |
+| HEVC 1080p | skipped | this Chromium can't play HEVC |
+| HEVC 1440p | skipped | this Chromium can't play HEVC |
+| HEVC 2160p | skipped | this Chromium can't play HEVC |
+| Ambient motion on video | fail | H.264 1080p with the slow pan and zoom: 7 of 356 frames dropped (2.0%), 0.3% not shown |
+| Suggested max_height | fail | no H.264 clip kept up: even the smallest one stutters |
+| Memory | info | peak 0 MiB across 0 Chromium processes |
+
+#### Video playback
+
+| Clip | Phase | Mbps | Video frames | Dropped | Missed % | Page dropped % | Worst ms | Start ms | System CPU % | Chromium CPU % | Peak MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| H.264 720p | alone | 3.2 | 356 | 2 | 0.0 | 5.1 | 50.1 | 6 | 14 | 0 | 0 |
+| H.264 720p | crossfade | 3.2 | 356 | 4 | 0.8 | 36.5 | 50.1 | 38 | 15 | 0 | 0 |
+| H.264 1080p | alone | 7.0 | 356 | 0 | 0.3 | 0.0 | 17.4 | 30 | 22 | 0 | 0 |
+| H.264 1080p | crossfade | 7.0 | 356 | 9 | 1.9 | 42.5 | 50.1 | 36 | 23 | 0 | 0 |
+| H.264 1080p | drift | 7.0 | 356 | 7 | 0.3 | 32.8 | 50.0 | 44 | 27 | 0 | 0 |
+| H.264 1440p | alone | 11.6 | 356 | 2 | 0.3 | 0.7 | 66.7 | 43 | 31 | 0 | 0 |
+| H.264 1440p | crossfade | 11.6 | 356 | 8 | 1.9 | 50.6 | 50.1 | 72 | 33 | 0 | 0 |
+| H.264 2160p | alone | 27.1 | 356 | 175 | 44.7 | 47.9 | 133.4 | 66 | 77 | 0 | 0 |
+| H.264 2160p | crossfade | 27.1 | 356 | 183 | 44.4 | 73.7 | 116.6 | 51 | 75 | 0 | 0 |
+| HEVC 720p | not played | - | - | - | - | - | - | - | - | - | - |
+| HEVC 1080p | not played | - | - | - | - | - | - | - | - | - | - |
+| HEVC 1440p | not played | - | - | - | - | - | - | - | - | - | - |
+| HEVC 2160p | not played | - | - | - | - | - | - | - | - | - | - |
+
+#### Chromium memory (PSS)
+
+| Process | Peak MiB | End MiB |
+|---|---|---|
+| Total | 0 | 0 |
+
+- H.264: Chromium did not report hardware decoding for any height.
+- The Pi 5 has no H.264 hardware decoder, so H.264 is decoded in software (the CPU columns show the cost); the table says whether that keeps up.
+- JS heap: 1.2 MB used of 2 MB.
+- Lowest MemAvailable: 602 MiB.
+- Compare these numbers on the Pi 4 and the Pi 5 in the same mode.
+
+## Camera probe: Raspberry Pi 5 Model B Rev 1.1, 2026-12-09 12:47
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| Camera device | /dev/video0 |
+| Camera name | Samsung SlimFit Cam |
+| OpenCV | 4.10.0, numpy 2.2.4 |
+| CPU busy (idle) | 2 % |
+
+| Check | Result | Detail |
+|---|---|---|
+| Camera | pass | Samsung SlimFit Cam at /dev/video0 |
+| Capture YUYV 320x240@30 | pass | 320x240 at 28.0 fps |
+| Capture YUYV 640x480@30 | pass | 640x480 at 17.1 fps |
+| Capture MJPG 640x480@30 | pass | 640x480 at 26.5 fps |
+| Capture MJPG 1280x720@30 | pass | 1280x720 at 27.4 fps |
+| Empty view | fail | 35 of 35 frames counted as motion with nobody there (peak 0.104): find what moves (a window, a screen, a curtain, a fan) and hide it with --mask |
+| Walk past | pass | motion seen after 0.0 s (peak 0.219) |
+| Light | pass | the light guard fired 1 time |
+| Cover | pass | reported blind after 4.6 s (mean luma 7) |
+| Motion watch | info | 300 frames, 227 counted as motion, the light guard fired 2 times, 41 blind |
+| Person detector | skipped | no --model given |
+
+#### Camera modes
+
+| Format | Size | Frame rates |
+|---|---|---|
+| YUYV | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x600 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 1024x576 | 15, 10, 7.5, 5 fps |
+| YUYV | 1280x720 | 10, 7.5, 5 fps |
+| YUYV | 1600x896 | 7.5, 5 fps |
+| YUYV | 1920x1080 | 5 fps |
+| YUYV | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 864x480 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 960x720 | 15, 10, 7.5, 5 fps |
+| YUYV | 2304x1296 | 2 fps |
+| YUYV | 2304x1536 | 2 fps |
+| MJPG | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x600 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1024x576 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1280x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1600x896 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1920x1080 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 864x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x540 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 480x270 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+
+#### Capture
+
+| Mode | Got size | FPS | Read ms | Capture CPU % | Motion ms/frame | CPU % at 5 fps |
+|---|---|---|---|---|---|---|
+| YUYV 320x240@30 | 320x240 | 28.0 | 35.7 | 1 | 0.59 | 0.3 |
+| YUYV 640x480@30 | 640x480 | 17.1 | 58.5 | 2 | 1.44 | 0.7 |
+| MJPG 640x480@30 | 640x480 | 26.5 | 37.7 | 7 | 1.41 | 0.7 |
+| MJPG 1280x720@30 | 1280x720 | 27.4 | 36.5 | 19 | 3.11 | 1.6 |
+
+#### Motion
+
+| Step | Frames | Peak motion | Moving frames | Light-guard frames | Blind frames | Mean luma |
+|---|---|---|---|---|---|---|
+| Empty view | 35 | 0.104 | 35 | 0 (0 changes) | 0 | 120 |
+| Walk past | 50 | 0.219 | 48 | 0 (0 changes) | 0 | 122 |
+| Light | 50 | 0.253 | 42 | 5 (1 change) | 0 | 84 |
+| Cover | 50 | 0.206 | 7 | 9 (1 change) | 27 | 7 |
+| Free watch | 300 | 0.292 | 227 | 14 (2 changes) | 41 | 72 |
+
+- Idle: motion at 5 fps on YUYV 320x240@30 costs about 0.3 % of one core, within the plan's 5 % (capture itself 1 %).
+- No person detector model was given, so none was timed. The repo ships none: export YOLOv8n or YOLO11n to ONNX at 320 (Ultralytics, AGPL-3.0: whether that suits you is your call), or use YOLOX-Nano (Apache-2.0), and pass the file with --model. The probe never downloads a model.
+- For the agent's config (P.7), once it reads these: motion: {fps: 5}
+
+## Screen probe: Raspberry Pi 5 Model B Rev 1.1, 2026-12-09 12:58
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| CEC vendor | Samsung |
+| CEC name | TV |
+| Output mode | 3840x2160 @ 60.000 Hz |
+
+| Check | Result | Detail |
+|---|---|---|
+| CEC adapter | pass | /dev/cec0, /dev/cec1 |
+| CEC monitor | pass | TV: vendor Samsung, name 'TV' |
+| CEC power report | pass | reports on |
+| CEC standby | pass | the monitor went to standby; reported: unknown |
+| CEC wake | pass | picture back after 5.3 s |
+| CEC power follows | fail | reported unknown while off and on after waking |
+| CEC monitor announces switching away | pass | seen from the monitor: Active Source (0x82) |
+| CEC switch-back from apps and casts | pass | Active Source brought the Pi's picture back |
+| Wayland session | pass | /run/user/1000/wayland-0 |
+| HDMI outputs | pass | HDMI-A-1, 3840x2160 @ 60.000 Hz |
+| Output off | pass | the picture went when the output was switched off |
+| Monitor sleeps without signal | fail | still lit after 15 s: the output back end would not save power |
+| Output wake | pass | picture back after 3.8 s |
+| I2C buses | pass | 2 found |
+| DDC/CI monitor | fail | no display answered over DDC/CI (This monitor does not support DDC/CI. (I2C slave address x37 is unresponsive.)); turn on DDC/CI or 'PC mode' in the monitor's menu if it has one |
+| DDC brightness read | skipped | needs a monitor that answers over DDC/CI |
+| DDC brightness write | skipped | needs a monitor that answers over DDC/CI |
+| Recommended back end | info | cec: CEC put the monitor in standby and woke it again. |
+
+- Active Source brings the wall back from the monitor's own apps and casts: the agent's screen.cec.take_input (on by default) is useful, and so is Show the wall.
+- The monitor announces on the CEC bus that it switched away, so the agent can publish pi/screen/input.
+- DDC/CI brightness does not work on this monitor: the backlog's DDC/CI backlight item is not possible.
+- The monitor didn't go into standby with no signal within 15 seconds, but it did turn off after about 60 seconds.
+

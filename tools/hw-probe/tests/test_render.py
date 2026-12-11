@@ -341,6 +341,45 @@ def test_sample_memory_matches_by_argv0_when_comm_differs(proc_root: Path):
     assert "utility" in kinds
 
 
+def test_sample_memory_finds_a_detached_chromium_by_its_profile(proc_root: Path):
+    """labwc starts its command detached: Chromium's parent is init, not the compositor."""
+    write_proc(proc_root, 300, "labwc", 1, ["labwc", "-s", "chromium ..."], 5000)
+    write_proc(proc_root, 301, "chromium", 1, ["/usr/bin/chromium", "--user-data-dir=/tmp/p1", "http://x/"], 1000)
+    write_proc(proc_root, 302, "chromium", 301, ["/usr/bin/chromium", "--type=renderer"], 2000)
+    write_proc(proc_root, 303, "chromium", 1, ["/usr/bin/chromium", "--user-data-dir=/tmp/other"], 4000)
+    assert render.sample_memory(300, "chromium", str(proc_root)).processes == ()
+    found = render.sample_memory(300, "chromium", str(proc_root), profile="/tmp/p1")
+    assert {(p.pid, p.kind) for p in found.processes} == {(301, "browser"), (302, "renderer")}
+    (proc_root / "301" / "stat").write_text("301 (chromium) S 1 301 301 0 -1 0 0 0 0 0 70 30 0 0\n")
+    assert render.chromium_cpu_ticks(300, "chromium", str(proc_root), profile="/tmp/p1") == 100
+    assert render.chromium_cpu_ticks(300, "chromium", str(proc_root)) is None  # none found: not 0% of a core
+
+
+def test_a_chromium_whose_title_joins_its_arguments_is_found_by_its_profile(proc_root: Path):
+    """Chromium rewrites its title, so /proc's cmdline can be one string with the arguments inside it."""
+    write_proc(proc_root, 300, "labwc", 1, ["labwc"], 5000)
+    title = "/usr/lib/chromium/chromium --kiosk --user-data-dir=/tmp/p1 http://x/"
+    write_proc(proc_root, 301, "chromium", 1, [title], 1)
+    write_proc(proc_root, 302, "chromium", 1, ["/usr/lib/chromium/chromium --user-data-dir=/tmp/p10"], 2)
+    found = render.sample_memory(300, "/usr/bin/chromium", str(proc_root), profile="/tmp/p1")
+    assert [p.pid for p in found.processes] == [301]
+
+
+def test_the_report_says_why_chromiums_memory_is_missing(proc_root: Path):
+    meter = render.PhaseMeter(pid=999, browser="chromium", proc_root=str(proc_root), profile="/tmp/gone")
+    meter.sample()
+    assert meter.tracker.missing.startswith(
+        "5 Chromium processes were running, the first (pid 101) as: /usr/bin/chromium --kiosk"
+    )
+    section = Section("Render probe")
+    render.memory_notes({}, meter.tracker, section)
+    assert check(section, "Memory").detail.startswith(
+        "not measured: the probe found none of its Chromium's processes (5 Chromium processes were running"
+    )
+    assert not section.tables
+    assert render.describe_chromium(str(proc_root / "missing")) == "no Chromium process was running"
+
+
 def test_sample_memory_empty_for_unknown_root(proc_root: Path):
     assert render.sample_memory(999, "chromium", str(proc_root)).processes == ()
     assert render.sample_memory(1, "chromium", str(proc_root / "missing")).processes == ()
@@ -612,14 +651,23 @@ def find_chromium() -> str | None:
     return None
 
 
-def test_page_in_headless_chromium(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("window", "rotate", "stage"),
+    [("1280,720", 0, "2560x1440"), ("720,1280", 0, "1440x2560"), ("1280,720", 90, "1440x2560")],
+)
+def test_page_in_headless_chromium(window: str, rotate: int, stage: str, tmp_path: Path):
+    """A landscape window gets the landscape stage; a portrait one (a rotated screen) the portrait stage; and a
+    landscape one with the page turned a quarter (--rotate-by page) the portrait stage too."""
     browser = find_chromium()
     if browser is None:
         pytest.skip("no Chromium to run the page in")
     args = parse(
         "--warmup", "1", "--month-seconds", "2", "--seconds", "4", "--photo-interval", "2", "--fade-seconds", "0.5"
     )
-    server = render.BenchServer(render.build_config(args, []))
+    config = render.build_config(args, [])
+    if rotate:
+        config["rotate"] = rotate
+    server = render.BenchServer(config)
     url = server.start()
     proc = subprocess.Popen(
         [
@@ -627,7 +675,7 @@ def test_page_in_headless_chromium(tmp_path: Path):
             "--headless=new",
             "--no-sandbox",
             "--disable-gpu-sandbox",
-            "--window-size=1280,720",
+            f"--window-size={window}",
             f"--user-data-dir={tmp_path / 'profile'}",
             url,
         ],
@@ -643,6 +691,8 @@ def test_page_in_headless_chromium(tmp_path: Path):
     assert arrived, "the page posted no results within 90 s"
     results = server.results
     assert results["version"] == 1
+    assert results["viewport"]["stage"] == stage
+    assert results["viewport"]["rotation"] == rotate
     phases = {p["name"]: p for p in results["phases"]}
     assert set(phases) == {"month", "photo", "crossfade"}
     assert all(p["frames"] > 0 for p in phases.values())
@@ -654,3 +704,71 @@ def test_page_in_headless_chromium(tmp_path: Path):
     section = Section("Render probe")
     render.evaluate(results, None, section)
     assert check(section, "Fonts").status is Status.PASS
+
+
+# -- a kiosk launcher left over from the kiosk's last session
+
+
+def test_kiosk_launchers_found_by_their_arguments(proc_root: Path):
+    write_proc(proc_root, 300, "bash", 1, ["bash", "/usr/local/bin/wallcal-kiosk"], 100)
+    write_proc(proc_root, 301, "wallcal-kiosk", 1, ["/usr/local/bin/wallcal-kiosk"], 100)
+    write_proc(proc_root, 302, "bash", 1, ["bash", "/home/pi/wallcal-kiosk-notes.sh"], 100)
+    write_proc(proc_root, 303, "python3", 1, ["python3", "./hw-probe", "render"], 100)
+    assert render.kiosk_launchers(str(proc_root)) == [300, 301]
+
+
+def test_a_leftover_launcher_stops_a_run_in_a_new_compositor(
+    ctx: Context, runner, isolated, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    runner.on(["/usr/bin/chromium", "--version"], "Chromium 130.0\n")
+    flags = tmp_path / "flags.conf"
+    flags.write_text("--kiosk\n")
+    monkeypatch.setattr(render, "kiosk_launchers", lambda: [4321])
+    ctx.which = lambda name: f"/usr/bin/{name}" if name in ("chromium", "labwc") else None
+    section = render.run(fast_args("--flags", str(flags), "--compositor", "labwc"), ctx)
+    got = check(section, "Kiosk launcher")
+    assert got.status is Status.FAIL
+    assert got.detail.endswith("stop it with: kill 4321")
+    assert "Page ran" not in [c.name for c in section.checks]
+
+
+def test_a_running_kiosk_is_fine_in_its_own_compositor(
+    ctx: Context, runner, isolated, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    browser = make_fake_browser(tmp_path, "ok", monkeypatch)
+    runner.on([browser, "--version"], "Fake Chromium 1\n")
+    flags = tmp_path / "flags.conf"
+    flags.write_text("--kiosk\n")
+    monkeypatch.setattr(render, "kiosk_launchers", lambda: [4321])
+    monkeypatch.setattr(wayland, "find_session", lambda *a, **k: wayland.Session("/run/user/1/wayland-0"))
+    ctx.which = lambda name: None
+    section = render.run(fast_args("--browser", browser, "--flags", str(flags)), ctx)
+    assert "Kiosk launcher" not in [c.name for c in section.checks]
+    assert check(section, "Page ran").status is Status.PASS
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_a_started_compositor_hides_the_cursor_as_the_kiosk_does(
+    installed: bool, ctx: Context, runner, isolated, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    theme = tmp_path / "wallcal-blank"
+    if installed:
+        theme.mkdir()
+    monkeypatch.setattr(render, "BLANK_CURSOR_DIR", str(theme))
+    runner.on(["/usr/bin/chromium", "--version"], "Chromium 130.0\n")
+    flags = tmp_path / "flags.conf"
+    flags.write_text("--kiosk\n")
+    ctx.which = lambda name: f"/usr/bin/{name}" if name in ("chromium", "labwc") else None
+    seen: list[dict[str, str]] = []
+
+    class Stop(Exception):
+        pass
+
+    def capture(args, ctx, launch, *rest, **kwargs):
+        seen.append(launch.plan.env)
+        raise Stop
+
+    monkeypatch.setattr(render, "run_page", capture)
+    with pytest.raises(Stop):
+        render.run(fast_args("--flags", str(flags), "--compositor", "labwc"), ctx)
+    assert seen == [{"XCURSOR_THEME": "wallcal-blank"} if installed else {}]

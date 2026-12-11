@@ -67,6 +67,7 @@ class Output:
     name: str
     enabled: bool | None
     mode: str | None  # such as "2560x1440 @ 59.951 Hz", from the mode marked current
+    transform: str | None = None  # wlr-randr's Transform: normal, 90, 180, 270 or flipped(-...)
 
 
 _MODE = re.compile(r"^\s*(\d+x\d+)\s*(?:px)?,?\s*([\d.]+)\s*Hz")
@@ -78,21 +79,24 @@ def parse_wlr_randr(text: str) -> list[Output]:
     name: str | None = None
     enabled: bool | None = None
     mode: str | None = None
+    transform: str | None = None
 
     def finish() -> None:
         if name is not None:
-            outputs.append(Output(name, enabled, mode))
+            outputs.append(Output(name, enabled, mode, transform))
 
     for line in text.splitlines():
         if not line.strip():
             continue
         if not line[0].isspace():
             finish()
-            name, enabled, mode = line.split()[0], None, None
+            name, enabled, mode, transform = line.split()[0], None, None, None
             continue
         key, _, value = line.partition(":")
         if key.strip() == "Enabled":
             enabled = {"yes": True, "no": False}.get(value.strip().lower())
+        elif key.strip() == "Transform":
+            transform = value.strip() or None
         elif "current" in line:
             found = _MODE.match(line)
             if found:

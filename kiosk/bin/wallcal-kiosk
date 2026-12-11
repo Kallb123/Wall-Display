@@ -86,7 +86,7 @@ bg() {
 nap() { bg sleep "$1" || true; }
 
 stop() {
-  trap - TERM INT
+  trap - TERM INT HUP
   log "stop signal received; shutting down"
   if ((BG_PID > 0)); then
     kill "$BG_PID" 2>/dev/null || true
@@ -205,6 +205,34 @@ clear_crash_flags() {
   fi
 }
 
+# The compositor's Wayland socket, as a path, or nothing if WAYLAND_DISPLAY doesn't name one.
+wayland_socket() {
+  local sock=${WAYLAND_DISPLAY:-}
+  if [[ -n $sock && $sock != /* ]]; then
+    sock=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/$sock}
+  fi
+  printf '%s' "$sock"
+}
+
+# The socket's device and inode. A new compositor makes a new socket, even under the same name.
+socket_id() { stat -Lc '%d:%i' "$1" 2>/dev/null || true; }
+
+# The compositor this launcher was started in has gone: its socket is missing or is a new
+# one. Logout leaves user processes running on Raspberry Pi OS, so without this check the
+# loop would keep restarting Chromium and open the display in whatever compositor takes
+# the socket next, such as the one `hw-probe render` starts. Only checked when the socket
+# could be read at start.
+compositor_gone() {
+  [[ -n $COMPOSITOR_ID && $(socket_id "$COMPOSITOR_SOCKET") != "$COMPOSITOR_ID" ]]
+}
+
+stop_if_compositor_gone() {
+  if compositor_gone; then
+    log "the compositor's socket $COMPOSITOR_SOCKET has gone or changed; exiting, so Chromium can't open in another session"
+    exit 0
+  fi
+}
+
 # Don't start Chromium until the server answers: on a cold boot with the server
 # down this shows black rather than Chromium's error page. Any HTTP response counts.
 wait_for_server() {
@@ -219,6 +247,7 @@ wait_for_server() {
       last_logged=$SECONDS
     fi
     nap "$WAIT_INTERVAL"
+    stop_if_compositor_gone
   done
   if ((failing)); then
     log "server reachable"
@@ -273,7 +302,13 @@ mkdir -p "$STATE_DIR"
 CHROMIUM_LOG=$STATE_DIR/chromium.log
 rotate_log "$CHROMIUM_LOG"
 
-trap stop TERM INT
+trap stop TERM INT HUP
+
+COMPOSITOR_SOCKET=$(wayland_socket)
+COMPOSITOR_ID=
+if [[ -n $COMPOSITOR_SOCKET ]]; then
+  COMPOSITOR_ID=$(socket_id "$COMPOSITOR_SOCKET")
+fi
 
 log "kiosk starting for $WALLCAL_URL"
 grant_agent_access
@@ -281,6 +316,7 @@ set_mode
 
 backoff=$BACKOFF_START
 while true; do
+  stop_if_compositor_gone
   wait_for_server
   clear_crash_flags
   started=$SECONDS
@@ -289,6 +325,7 @@ while true; do
   bg "${cmd[@]}" >>"$CHROMIUM_LOG" 2>&1 || status=$?
   ran=$((SECONDS - started))
   log "chromium exited with status $status after ${ran}s"
+  stop_if_compositor_gone
   # A long run means it was healthy, so the next failure starts from the short delay.
   if ((ran >= STABLE_AFTER)); then
     backoff=$BACKOFF_START

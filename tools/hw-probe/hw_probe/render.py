@@ -17,6 +17,7 @@ Chromium, memory sampling, and the pure step from results to checks and tables.
 
 import argparse
 import contextlib
+import dataclasses
 import json
 import mimetypes
 import os
@@ -52,11 +53,20 @@ EXTRA_WAIT_SECONDS = 120
 SAMPLE_INTERVAL = 2.0
 STOP_GRACE_SECONDS = 10
 MAX_POST_BYTES = 8 * 1024 * 1024
+# How much of the end of Chromium's log goes into a "no results" check.
+LOG_TAIL_CHARS = 600
 
 INSTALLED_FLAGS = ("/etc/wallcal-kiosk/chromium-flags.conf", "/etc/wallcal-kiosk/chromium-flags.local.conf")
 PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 CHROMIUM_NAMES = ("chromium", "chromium-browse", "chrome")
+KIOSK_LAUNCHER = "wallcal-kiosk"
 PROC_ROOT = "/proc"
+# How much of a stray Chromium's command line the report quotes when the probe's own wasn't found.
+MISSING_COMMAND_CHARS = 300
+NO_CHROMIUM = "no Chromium process was running"
+# The kiosk's invisible cursor theme (kiosk/setup.sh), which its session selects with XCURSOR_THEME.
+BLANK_CURSOR_THEME = "wallcal-blank"
+BLANK_CURSOR_DIR = f"/usr/share/icons/{BLANK_CURSOR_THEME}"
 STATIC_ROOT = Path(__file__).with_name("render")
 
 CONTENT_TYPES = {
@@ -127,6 +137,31 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="LIST",
         help="run once per screen resolution and compare them, such as 1080p,1440p,2160p (also 720p, 4k, "
         "WIDTHxHEIGHT and @RATE); switches the HDMI mode with wlr-randr and puts it back afterwards",
+    )
+    parser.add_argument(
+        "--mode",
+        type=resolution.mode_arg,
+        default=resolution.FROM_KIOSK,
+        metavar="MODE",
+        help="the screen mode when the probe starts its own compositor: kiosk (default: WALLCAL_MODE in "
+        f"{resolution.KIOSK_CONF}), auto (the monitor's own) or a resolution such as 1440p or 2560x1440@60",
+    )
+    parser.add_argument(
+        "--rotate",
+        type=resolution.rotate_arg,
+        default=resolution.FROM_KIOSK,
+        metavar="DEGREES",
+        help="the screen rotation when the probe starts its own compositor: kiosk (default: WALLCAL_ROTATE in "
+        f"{resolution.KIOSK_CONF}), 0, 90, 180 or 270",
+    )
+    parser.add_argument(
+        "--rotate-by",
+        type=resolution.rotate_by_arg,
+        default=("output",),
+        metavar="LIST",
+        help="how a rotated screen is turned when the probe starts its own compositor: output (wlr-randr, as the "
+        "kiosk does; the default), page (the output left unrotated and the page turned with CSS), or output,page to "
+        "run both and compare them",
     )
     parser.add_argument(
         "--video",
@@ -578,6 +613,7 @@ class MemoryTracker:
     peak: MemorySample | None = None
     last: MemorySample | None = None
     min_available_kb: int | None = None
+    missing: str = ""  # what was running when a sample found none of the probe's Chromium, for the report
 
     def add(self, sample: MemorySample, available_kb: int | None = None) -> None:
         self.last = sample
@@ -631,8 +667,16 @@ def _process_kb(proc_root: str, pid: int) -> int | None:
     return None
 
 
-def chromium_processes(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> list[tuple[int, list[str]]]:
-    """(pid, command line) of Chromium's processes among `root_pid` and its descendants."""
+def chromium_processes(
+    root_pid: int, browser: str, proc_root: str = PROC_ROOT, profile: str | None = None
+) -> list[tuple[int, list[str]]]:
+    """(pid, command line) of Chromium's processes among `root_pid` and its descendants.
+
+    With `profile`, also the processes started with `--user-data-dir=<profile>` and their descendants: a
+    compositor such as labwc starts its command detached, so Chromium is no descendant of the compositor's pid.
+    Chromium rewrites its processes' titles, which can join the arguments into one string, so the flag is looked
+    for in the whole command line, not as an argument of its own.
+    """
     processes = list_processes(proc_root)
     children: dict[int, list[int]] = defaultdict(list)
     for pid, (ppid, _comm) in processes.items():
@@ -640,6 +684,9 @@ def chromium_processes(root_pid: int, browser: str, proc_root: str = PROC_ROOT) 
     wanted = os.path.basename(browser)
     found: list[tuple[int, list[str]]] = []
     queue = [root_pid]
+    if profile:
+        marker = re.compile(rf"(?:^|\s)--user-data-dir={re.escape(profile)}(?:\s|$)")
+        queue += [pid for pid in processes if pid != root_pid and marker.search(" ".join(_cmdline(proc_root, pid)))]
     seen = set()
     while queue:
         pid = queue.pop()
@@ -655,10 +702,10 @@ def chromium_processes(root_pid: int, browser: str, proc_root: str = PROC_ROOT) 
     return found
 
 
-def sample_memory(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> MemorySample:
-    """Memory of Chromium's processes among `root_pid` and its descendants."""
+def sample_memory(root_pid: int, browser: str, proc_root: str = PROC_ROOT, profile: str | None = None) -> MemorySample:
+    """Memory of Chromium's processes (see `chromium_processes`)."""
     found: list[ProcessMemory] = []
-    for pid, argv in chromium_processes(root_pid, browser, proc_root):
+    for pid, argv in chromium_processes(root_pid, browser, proc_root, profile):
         kb = _process_kb(proc_root, pid)
         if kb is None:
             continue
@@ -677,17 +724,40 @@ def _process_ticks(proc_root: str, pid: int) -> int | None:
         return None
 
 
-def chromium_cpu_ticks(root_pid: int, browser: str, proc_root: str = PROC_ROOT) -> int:
-    """CPU ticks used so far by Chromium's processes (see `chromium_processes`)."""
-    total = 0
-    for pid, _argv in chromium_processes(root_pid, browser, proc_root):
-        total += _process_ticks(proc_root, pid) or 0
-    return total
+def chromium_cpu_ticks(
+    root_pid: int, browser: str, proc_root: str = PROC_ROOT, profile: str | None = None
+) -> int | None:
+    """CPU ticks used so far by Chromium's processes (see `chromium_processes`), or None when none were found."""
+    found = chromium_processes(root_pid, browser, proc_root, profile)
+    if not found:
+        return None
+    return sum(_process_ticks(proc_root, pid) or 0 for pid, _argv in found)
+
+
+def describe_chromium(proc_root: str = PROC_ROOT) -> str:
+    """For the report when a sample found none of the probe's Chromium: the Chromium processes there were, if any."""
+    seen = sorted(pid for pid, (_ppid, comm) in list_processes(proc_root).items() if comm.startswith("chrom"))
+    if not seen:
+        return NO_CHROMIUM
+    command = " ".join(_cmdline(proc_root, seen[0]))
+    if len(command) > MISSING_COMMAND_CHARS:
+        command = command[:MISSING_COMMAND_CHARS] + "…"
+    return f"{len(seen)} Chromium processes were running, the first (pid {seen[0]}) as: {command}"
 
 
 def mem_available_kb(proc_root: str = PROC_ROOT) -> int | None:
     match = re.search(r"^MemAvailable:\s*(\d+)\s*kB", _read(Path(proc_root, "meminfo")) or "", re.MULTILINE)
     return int(match.group(1)) if match else None
+
+
+def kiosk_launchers(proc_root: str | None = None) -> list[int]:
+    """The pids of running kiosk launchers (`wallcal-kiosk`, a bash script, so look at the arguments)."""
+    root = PROC_ROOT if proc_root is None else proc_root
+    return sorted(
+        pid
+        for pid in list_processes(root)
+        if any(os.path.basename(arg) == KIOSK_LAUNCHER for arg in _cmdline(root, pid)[:3])
+    )
 
 
 def other_chromium_running(proc_root: str = PROC_ROOT) -> bool:
@@ -729,9 +799,11 @@ class PhaseMeter:
         monotonic: Callable[[], float] = time.monotonic,
         tracker: MemoryTracker | None = None,
         ticks_per_second: float | None = None,
+        profile: str | None = None,
     ) -> None:
         self.pid = pid
         self.browser = browser
+        self.profile = profile  # Chromium's --user-data-dir, to find it wherever the compositor started it
         self.proc_root = proc_root
         self.tracker = tracker if tracker is not None else MemoryTracker()
         self.usage: dict[tuple[str, str], PhaseUsage] = {}
@@ -747,7 +819,10 @@ class PhaseMeter:
     def _sample(self) -> None:
         if self.pid is None:
             return
-        memory = sample_memory(self.pid, self.browser, self.proc_root)
+        memory = sample_memory(self.pid, self.browser, self.proc_root, self.profile)
+        # Keep the first sighting of a Chromium that wasn't the probe's: that says most about why.
+        if not memory.processes and self.tracker.missing in ("", NO_CHROMIUM):
+            self.tracker.missing = describe_chromium(self.proc_root)
         available = mem_available_kb(self.proc_root)
         self.tracker.add(memory, available)
         for phase in self._open.values():
@@ -759,7 +834,7 @@ class PhaseMeter:
     def _ticks(self) -> int | None:
         if self.pid is None:
             return None
-        return chromium_cpu_ticks(self.pid, self.browser, self.proc_root)
+        return chromium_cpu_ticks(self.pid, self.browser, self.proc_root, self.profile)
 
     def mark(self, clip: str, phase: str, event: str) -> None:
         """A start or end mark. An end with no start is ignored; a second start restarts the phase."""
@@ -788,7 +863,7 @@ class PhaseMeter:
                     seconds,
                     system.cpu_busy(opened.stat, self._stat()),
                     chromium,
-                    peak.total_kb if peak else None,
+                    peak.total_kb if peak and peak.processes else None,
                 )
 
 
@@ -847,11 +922,12 @@ def _check_screen(results: Mapping[str, Any], section: Section) -> None:
     viewport = results.get("viewport") or {}
     if viewport:
         scale = round(100 * float(viewport.get("stageScale") or 1))
+        turned = f", turned {viewport['rotation']}° by the page" if viewport.get("rotation") else ""
         section.add(
             "Screen",
             Status.INFO,
             f"{viewport.get('width')}×{viewport.get('height')} at DPR {viewport.get('devicePixelRatio')}, "  # noqa: RUF001
-            f"stage at {scale}%",
+            f"stage at {scale}%{turned}",
         )
     interval = results.get("refreshIntervalMs")
     if interval:
@@ -944,6 +1020,10 @@ def _memory_parts(memory: MemoryTracker | None, section: Section) -> None:
     if memory is None or memory.peak is None:
         return
     peak = memory.peak
+    if not peak.processes:
+        seen = f" ({memory.missing})" if memory.missing else ""
+        section.add("Memory", Status.INFO, f"not measured: the probe found none of its Chromium's processes{seen}")
+        return
     section.add(
         "Memory", Status.INFO, f"peak {_mib(peak.total_kb)} MiB across {len(peak.processes)} Chromium processes"
     )
@@ -1155,7 +1235,21 @@ def _prepare_launch(args: argparse.Namespace, ctx: Context, section: Section, ex
         else:
             section.add("Compositor", Status.FAIL, f"{args.compositor} is not installed")
         return None
+    if plan.kind != "existing" and os.path.isdir(BLANK_CURSOR_DIR):
+        # As the kiosk's session does, so no pointer is drawn over the benchmark.
+        plan = dataclasses.replace(plan, env={**plan.env, "XCURSOR_THEME": BLANK_CURSOR_THEME})
     section.add("Compositor", Status.INFO, plan.description)
+    if plan.kind != "existing" and (launchers := kiosk_launchers()):
+        # Left over from the kiosk's last session (logout doesn't stop it): it keeps restarting Chromium, which
+        # opens the real display over the benchmark as soon as the new compositor takes the Wayland socket.
+        pids = " ".join(str(pid) for pid in launchers)
+        section.add(
+            "Kiosk launcher",
+            Status.FAIL,
+            f"the kiosk's launcher is still running (pid {pids}) and would open the real display over the "
+            f"benchmark; stop it with: kill {pids}",
+        )
+        return None
     if plan.kind != "existing" and not on_console_vt():
         ctx.say("Warning: a compositor normally has to be started from the Pi's own console (a text login).")
     if other_chromium_running():
@@ -1198,10 +1292,16 @@ def run_page(
     """Serves the page, runs Chromium on it (`wrap` may put a command in front) and waits for the results."""
     tracker = MemoryTracker()
     meter = PhaseMeter(browser=launch.browser, proc_root=PROC_ROOT, tracker=tracker)
+    last_progress: list[str] = []
+
+    def on_progress(phase: str, message: str) -> None:
+        last_progress[:] = [f"{phase}: {message}"]
+        ctx.say(f"{phase}: {message}")
+
     server = BenchServer(
         config,
         photos,
-        on_progress=lambda phase, msg: ctx.say(f"{phase}: {msg}"),
+        on_progress=on_progress,
         videos=videos,
         on_mark=meter.mark,
     )
@@ -1228,6 +1328,7 @@ def run_page(
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
+            meter.profile = profile
             meter.pid = proc.pid
 
         outcome = wait_for_results(server, ctx, deadline, proc, meter.sample, abort)
@@ -1249,6 +1350,12 @@ def run_page(
             failure = outcome.message.removeprefix("aborted:")
         else:
             failure = f"no results after {outcome.seconds:.0f} s"
+            if launch.plan is not None:
+                failure += (
+                    f"; the page last said {last_progress[0]!r}" if last_progress else "; the page never reported in"
+                )
+                if log_path and (tail := _tail(log_path)):
+                    failure += f"; Chromium's log ends: {tail[-LOG_TAIL_CHARS:]}"
     if log_path:
         with contextlib.suppress(OSError):
             os.unlink(log_path)
@@ -1258,15 +1365,22 @@ def run_page(
 def run(args: argparse.Namespace, ctx: Context) -> Section:
     video_mode = bool(getattr(args, "video", False))
     wanted: tuple[resolution.Resolution, ...] = tuple(getattr(args, "resolutions", None) or ())
+    methods: tuple[str, ...] = tuple(getattr(args, "rotate_by", None) or ("output",))
     extra_flags: list[str] = list(getattr(args, "extra_flags", None) or [])
     section = Section("Render probe (video)" if video_mode else "Render probe")
-    if wanted:
-        section.title = f"Render probe at {', '.join(want.label for want in wanted)}"
+    several = bool(wanted) or len(methods) > 1
+    if several:
+        parts = [", ".join(want.label for want in wanted)] if wanted else []
+        if len(methods) > 1:
+            parts.append(" against ".join(f"{method} rotation" for method in methods))
+        section.title = f"Render probe at {'; '.join(parts)}" if wanted else f"Render probe: {parts[0]}"
+        option = "--resolutions" if wanted else "--rotate-by with more than one"
+        check_name = "Resolutions" if wanted else "Rotations"
         if video_mode:
-            section.add("Resolutions", Status.FAIL, "--resolutions works with the month grid and photo frame only")
+            section.add(check_name, Status.FAIL, f"{option} works with the month grid and photo frame only")
             return section
         if args.no_launch:
-            section.add("Resolutions", Status.FAIL, "--resolutions needs the probe to start Chromium: not --no-launch")
+            section.add(check_name, Status.FAIL, f"{option} needs the probe to start Chromium: not --no-launch")
             return section
     photos = _load_photos(args, section)
     if photos is None:
@@ -1274,10 +1388,19 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
     launch = _prepare_launch(args, ctx, section, extra_flags)
     if launch is None:
         return section
-    if wanted:
+    ok, screen = _choose_screen(args, ctx, launch, section, bool(wanted), methods)
+    if not ok:
+        return section
+    if several:
         if extra_flags:
             section.fact("Extra flags", shlex.join(extra_flags))
-        run_resolutions(args, ctx, section, launch, photos, wanted)
+        wants: tuple[resolution.Resolution | None, ...] = wanted or (screen.mode if screen is not None else None,)
+        variants = [
+            Variant(want, method, _variant_label(want if wanted else None, method if len(methods) > 1 else ""))
+            for want in wants
+            for method in methods
+        ]
+        run_resolutions(args, ctx, section, launch, photos, variants, screen)
         return section
 
     setup = None
@@ -1295,7 +1418,18 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
             section.fact("Extra flags", shlex.join(extra_flags))
     config = build_config(args, photos, setup.config if setup else None)
     temperature_start = system.cpu_temperature()
-    page = run_page(args, ctx, launch, config, photos, deadline, videos=setup.paths if setup else None)
+    videos = setup.paths if setup else None
+    output_rotate, angle = _rotation(screen, methods[0])
+    if angle:
+        config["rotate"] = angle
+    if screen is not None and (screen.needed or output_rotate is not None):
+        ctx.say(f"Setting the screen to {_screen_text(screen, methods[0])} ({screen.source})")
+        page, status = _page_with_helper(
+            args, ctx, launch, config, photos, deadline, screen.mode, output_rotate, videos
+        )
+        _report_screen(screen, status, page, section, _page_turn_text(angle))
+    else:
+        page = run_page(args, ctx, launch, config, photos, deadline, videos=videos)
 
     _temperature_fact(section, temperature_start, system.cpu_temperature())
     if not args.no_launch:
@@ -1313,19 +1447,153 @@ def run(args: argparse.Namespace, ctx: Context) -> Section:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# The screen's mode and rotation (--mode, --rotate)
+
+SCREEN_CHECK = "Mode and rotation"
+
+
+def _choose_screen(
+    args: argparse.Namespace,
+    ctx: Context,
+    launch: Launch,
+    section: Section,
+    several: bool,
+    methods: tuple[str, ...] = ("output",),
+) -> tuple[bool, resolution.Screen | None]:
+    """The mode and rotation to give a compositor the probe starts (None: there is none to give), or False.
+
+    A running compositor (the kiosk's own) keeps the mode and rotation it has, so --mode, --rotate and
+    --rotate-by page are refused there, and with --no-launch. With --resolutions (`several`) the list gives the
+    modes, so only the rotation is used.
+    """
+    mode = getattr(args, "mode", resolution.FROM_KIOSK)
+    rotate = getattr(args, "rotate", resolution.FROM_KIOSK)
+    plan = launch.plan
+    if plan is None or plan.kind == "existing":
+        given = [name for name, value in (("--mode", mode), ("--rotate", rotate)) if value != resolution.FROM_KIOSK]
+        if "page" in methods:
+            given.append("--rotate-by page")
+        if given:
+            where = "with --no-launch" if plan is None else "in the running compositor, which keeps its own"
+            section.add(
+                SCREEN_CHECK,
+                Status.FAIL,
+                f"{' and '.join(given)} set the screen of a compositor the probe starts, so not {where} "
+                "(stop the kiosk to have the probe start one; see the README)",
+            )
+            return False, None
+        return True, None
+    if several and mode != resolution.FROM_KIOSK:
+        section.add(SCREEN_CHECK, Status.FAIL, "--mode and --resolutions both choose the mode: give one of them")
+        return False, None
+    screen, problems = resolution.kiosk_screen(mode, rotate)
+    for problem in problems:
+        section.add("Kiosk config", Status.INFO, problem)
+    if several:
+        screen = resolution.Screen(None, screen.rotate, screen.source)
+    if "page" in methods and screen.rotate == 0:
+        section.add(
+            SCREEN_CHECK,
+            Status.FAIL,
+            f"--rotate-by page turns the page by the screen's rotation, which is 0 here ({screen.source}): "
+            "give --rotate 90 or 270",
+        )
+        return False, None
+    if (screen.needed or "page" in methods) and not ctx.which("wlr-randr"):
+        section.add(
+            SCREEN_CHECK,
+            Status.FAIL,
+            f"wlr-randr is not installed (sudo apt install wlr-randr), so the screen can't be set to "
+            f"{screen.describe()} ({screen.source})",
+        )
+        return False, None
+    if not screen.needed and not several:
+        section.add(SCREEN_CHECK, Status.INFO, f"{screen.describe()} ({screen.source})")
+    return True, screen
+
+
+def _rotation(screen: resolution.Screen | None, method: str) -> tuple[int | None, int]:
+    """For one way of rotating: the output's rotation to set (None: leave it) and the page's CSS angle (0: none)."""
+    if screen is None:
+        return None, 0
+    if method == "page":
+        # The output is made sure to be unrotated, and the page turns itself instead.
+        return 0, resolution.page_angle(screen.rotate)
+    return screen.rotate or None, 0
+
+
+def _screen_text(screen: resolution.Screen, method: str) -> str:
+    if method == "page" and screen.rotate:
+        mode = screen.mode.label if screen.mode is not None else "the monitor's own mode"
+        return f"{mode}, unrotated, with the page turned {resolution.page_angle(screen.rotate)}°"
+    return screen.describe()
+
+
+def _page_turn_text(angle: int) -> str:
+    return f", and the page turned {angle}° with CSS (--rotate-by page)" if angle else ""
+
+
+def _report_screen(
+    screen: resolution.Screen,
+    status: Mapping[str, Any] | None,
+    page: PageRun,
+    section: Section,
+    suffix: str = "",
+) -> None:
+    """The check for the mode and rotation the helper set before Chromium started. `suffix` says how the page turned."""
+    if status is None:
+        section.add(SCREEN_CHECK, Status.FAIL, f"the screen was never set to {screen.describe()}: {page.failure}")
+        return
+    if not status.get("ok"):
+        section.add(SCREEN_CHECK, Status.FAIL, f"{status.get('error')} ({screen.source})")
+        return
+    detail = str(status.get("detail") or screen.describe())
+    landed = bool(status.get("landed", True))
+    pixels = _screen_pixels(page.results) if page.results is not None else None
+    wrong_size = pixels is not None and screen.mode is not None and not resolution.screen_matches(screen.mode, *pixels)
+    if landed and wrong_size and pixels is not None:
+        landed = False
+        detail += f", but the page saw {pixels[0]}x{pixels[1]} device pixels"
+    section.add(SCREEN_CHECK, Status.PASS if landed else Status.FAIL, f"{detail}{suffix} ({screen.source})")
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Several resolutions (--resolutions)
+
+
+@dataclass(frozen=True)
+class Variant:
+    """One run of several: a resolution (None: the screen's mode as set for a single run) and how it is rotated."""
+
+    want: resolution.Resolution | None
+    rotate_by: str  # "output" or "page"
+    label: str  # how the report names it, such as "1440p", "page rotation" or "1440p, page rotation"
+
+
+def _variant_label(want: resolution.Resolution | None, method: str) -> str:
+    """`want` and `method` are given only when they vary between the runs."""
+    parts = [want.label] if want is not None else []
+    if method:
+        parts.append(f"{method} rotation")
+    return ", ".join(parts)
 
 
 @dataclass
 class ResolutionRun:
-    """One resolution: whether its mode was set (`status`, `detail`) and, if it was, the page's run."""
+    """One run of several: whether its mode was set (`status`, `detail`) and, if it was, the page's run."""
 
-    want: resolution.Resolution
+    want: resolution.Resolution | None
     status: Status
     detail: str
     mode: str = ""  # the mode set, such as "1920x1080 @ 60.000 Hz"
     page: PageRun | None = None
+    landed: bool = True  # False when wlr-randr did not show the output in the mode asked for
     result: str = ""  # pass, fail or skipped, for the comparison table
+    label: str = ""  # the variant's, when set; else the resolution's
+
+    @property
+    def name(self) -> str:
+        return self.label or (self.want.label if self.want is not None else "the screen's mode")
 
 
 def _run_with_running_compositor(
@@ -1345,21 +1613,27 @@ def _run_with_running_compositor(
         return ResolutionRun(want, Status.SKIP, str(error))
     except resolution.ModeError as error:
         return ResolutionRun(want, Status.FAIL, str(error))
-    ctx.say(f"{applied.output} is at {applied.mode}")
+    ctx.say(applied.describe())
     page = run_page(args, ctx, launch, config, photos, deadline)
-    return ResolutionRun(want, Status.PASS, f"{applied.output} at {applied.mode}", str(applied.mode), page)
+    status = Status.PASS if applied.landed else Status.FAIL
+    return ResolutionRun(want, status, applied.describe(), str(applied.mode), page, landed=applied.landed)
 
 
-def _run_in_new_compositor(
+def _page_with_helper(
     args: argparse.Namespace,
     ctx: Context,
     launch: Launch,
     config: dict[str, Any],
     photos: list[Path],
     deadline: float,
-    want: resolution.Resolution,
-) -> ResolutionRun:
-    """The compositor runs the mode switch (resolution.py's helper) and then Chromium; the helper reports back."""
+    want: resolution.Resolution | None,
+    rotate: int | None,
+    videos: list[Path] | None = None,
+) -> tuple[PageRun, dict[str, Any] | None]:
+    """The compositor runs the mode switch (resolution.py's helper) and then Chromium; the helper reports back.
+
+    Returns the page's run and the helper's status (None if it never wrote one).
+    """
     fd, status_path = tempfile.mkstemp(prefix="hw-probe-mode-", suffix=".json")
     os.close(fd)
 
@@ -1375,21 +1649,37 @@ def _run_in_new_compositor(
             config,
             photos,
             deadline,
-            wrap=lambda command: resolution.helper_command(want, status_path, command),
+            videos=videos,
+            wrap=lambda command: resolution.helper_command(want, status_path, command, rotate),
             env=resolution.helper_env(),
             abort=abort,
         )
-        status = resolution.read_status(status_path)
+        return page, resolution.read_status(status_path)
     finally:
         for path in (status_path, f"{status_path}.tmp"):
             with contextlib.suppress(OSError):
                 os.unlink(path)
+
+
+def _run_in_new_compositor(
+    args: argparse.Namespace,
+    ctx: Context,
+    launch: Launch,
+    config: dict[str, Any],
+    photos: list[Path],
+    deadline: float,
+    want: resolution.Resolution | None,
+    rotate: int | None = None,
+) -> ResolutionRun:
+    page, status = _page_with_helper(args, ctx, launch, config, photos, deadline, want, rotate)
     if status is None:
         return ResolutionRun(want, Status.FAIL, f"the mode was never switched: {page.failure}")
     if not status.get("ok"):
         return ResolutionRun(want, Status.SKIP if status.get("not_offered") else Status.FAIL, str(status.get("error")))
     mode = str(status.get("mode"))
-    return ResolutionRun(want, Status.PASS, f"{status.get('output')} at {mode}", mode, page)
+    landed = bool(status.get("landed", True))
+    detail = str(status.get("detail") or f"{status.get('output')} at {mode}")
+    return ResolutionRun(want, Status.PASS if landed else Status.FAIL, detail, mode, page, landed=landed)
 
 
 def _screen_pixels(results: Mapping[str, Any]) -> tuple[int, int] | None:
@@ -1413,14 +1703,14 @@ def _fold(part: Section, section: Section, prefix: str) -> None:
 
 def _report_resolution(run: ResolutionRun, section: Section, first: bool) -> None:
     """The checks for one resolution. `first` adds the page-wide ones (GPU, fonts, colours) too."""
-    part = Section(run.want.label)
+    part = Section(run.name)
     page = run.page
-    if run.status is not Status.PASS or page is None:
+    if page is None:
         part.add("Mode", run.status, run.detail)
     else:
-        mode_status, mode_detail = Status.PASS, run.detail
+        mode_status, mode_detail = run.status, run.detail
         pixels = _screen_pixels(page.results) if page.results is not None else None
-        if pixels is not None and not resolution.screen_matches(run.want, *pixels):
+        if pixels is not None and run.want is not None and not resolution.screen_matches(run.want, *pixels):
             mode_status = Status.FAIL
             mode_detail += f", but the page saw {pixels[0]}x{pixels[1]} device pixels"
         part.add("Mode", mode_status, mode_detail)
@@ -1439,10 +1729,12 @@ def _report_resolution(run: ResolutionRun, section: Section, first: bool) -> Non
             part.tables.append(_frame_table(page.results))
             memory_notes(page.results, page.memory, part)
     run.result = "fail" if part.failed else "skipped" if run.status is Status.SKIP else "pass"
-    _fold(part, section, run.want.label)
+    _fold(part, section, run.name)
 
 
 def _comparison_table(runs: list[ResolutionRun]) -> Table:
+    # Only resolutions vary (--resolutions alone): the table and its first column are named after them.
+    plain = all(run.want is not None and run.name == run.want.label for run in runs)
     rows = []
     for run in runs:
         results = run.page.results if run.page is not None else None
@@ -1461,13 +1753,13 @@ def _comparison_table(runs: list[ResolutionRun]) -> Table:
                 cells[4] = f"{frame.get('p95', 0):.1f}"
                 cells[5] = f"{frame.get('max', 0):.1f}"
             memory = run.page.memory if run.page is not None else None
-            if memory is not None and memory.peak is not None:
+            if memory is not None and memory.peak is not None and memory.peak.processes:
                 cells[6] = _mib(memory.peak.total_kb)
             if memory is not None and memory.min_available_kb is not None:
                 cells[7] = _mib(memory.min_available_kb)
-        rows.append([run.want.label, run.mode or "-", *cells, run.result])
+        rows.append([run.name, run.mode or "-", *cells, run.result])
     headers = [
-        "Resolution",
+        "Resolution" if plain else "Run",
         "Mode",
         "Screen px",
         "Month dropped %",
@@ -1479,7 +1771,7 @@ def _comparison_table(runs: list[ResolutionRun]) -> Table:
         "Lowest free MiB",
         "Result",
     ]
-    return Table("Resolutions compared", headers, rows)
+    return Table("Resolutions compared" if plain else "Runs compared", headers, rows)
 
 
 def _restore(ctx: Context, original: resolution.OutputModes, env: Mapping[str, str], section: Section) -> None:
@@ -1506,9 +1798,16 @@ def run_resolutions(
     section: Section,
     launch: Launch,
     photos: list[Path],
-    wanted: tuple[resolution.Resolution, ...],
+    wanted: "tuple[resolution.Resolution, ...] | list[Variant]",
+    screen: resolution.Screen | None = None,
 ) -> None:
-    """Runs the page once per resolution, switching the screen's mode before each, and compares them."""
+    """Runs the page once per resolution (or variant), switching the screen's mode before each, and compares them.
+
+    `screen` gives the rotation, when the probe starts the compositor; a running one keeps its own. A variant
+    rotated by the page leaves the output unrotated and has the page turn its stage with CSS instead.
+    """
+    variants = [w if isinstance(w, Variant) else Variant(w, "output", w.label) for w in wanted]
+    name = "Resolutions" if all(v.want is not None and v.label == v.want.label for v in variants) else "Rotations"
     assert launch.plan is not None
     plan = launch.plan
     deadline = args.warmup + args.month_seconds + args.seconds + EXTRA_WAIT_SECONDS
@@ -1518,28 +1817,42 @@ def run_resolutions(
         try:
             original = resolution.find_output(ctx.runner, plan.env)
         except resolution.ModeError as error:
-            section.add("Resolutions", Status.FAIL, f"cannot read the screen's modes: {error}")
+            section.add(name, Status.FAIL, f"cannot read the screen's modes: {error}")
             return
         now = f", now at {original.current}" if original.current else ""
-        section.add("Resolutions", Status.INFO, f"switching {original.name} with wlr-randr{now}")
+        section.add(name, Status.INFO, f"switching {original.name} with wlr-randr{now}")
     elif ctx.which("wlr-randr"):
-        section.add("Resolutions", Status.INFO, f"switched with wlr-randr inside {plan.kind}, before each run")
+        rotated = ""
+        if screen is not None:
+            ways = sorted({v.rotate_by for v in variants}, key=resolution.ROTATE_BY.index)
+            how = {
+                "output": resolution.rotation_text(screen.rotate),
+                "page": f"unrotated with the page turned {resolution.page_angle(screen.rotate)}°",
+            }
+            rotated = f", {' or '.join(how[way] for way in ways)} ({screen.source})"
+        section.add(name, Status.INFO, f"switched with wlr-randr inside {plan.kind}, before each run{rotated}")
     else:
-        section.add("Resolutions", Status.FAIL, "wlr-randr is not installed (sudo apt install wlr-randr)")
+        section.add(name, Status.FAIL, "wlr-randr is not installed (sudo apt install wlr-randr)")
         return
 
     runs: list[ResolutionRun] = []
     temperature_start = system.cpu_temperature()
     try:
-        for index, want in enumerate(wanted, 1):
-            ctx.say(f"Resolution {index} of {len(wanted)}: {want.label}")
+        for index, variant in enumerate(variants, 1):
+            ctx.say(f"Run {index} of {len(variants)}: {variant.label}")
             if original is not None:
+                assert variant.want is not None  # page rotation and a running compositor are refused together
                 like = original.current
-                run = _run_with_running_compositor(args, ctx, launch, config, photos, deadline, want, like)
+                run = _run_with_running_compositor(args, ctx, launch, config, photos, deadline, variant.want, like)
             else:
-                run = _run_in_new_compositor(args, ctx, launch, config, photos, deadline, want)
+                rotate, angle = _rotation(screen, variant.rotate_by)
+                own = {**config, "rotate": angle} if angle else config
+                run = _run_in_new_compositor(args, ctx, launch, own, photos, deadline, variant.want, rotate)
+                if angle and run.page is not None:
+                    run.detail += _page_turn_text(angle)
+            run.label = variant.label
             if run.status is not Status.PASS:
-                ctx.say(f"{want.label}: {run.detail}")
+                ctx.say(f"{variant.label}: {run.detail}")
             first = not any(earlier.page is not None and earlier.page.results is not None for earlier in runs)
             runs.append(run)
             _report_resolution(run, section, first)
@@ -1551,10 +1864,25 @@ def run_resolutions(
     _throttled(ctx, section)
     section.tables.insert(0, _comparison_table(runs))
     section.notes.append(
-        "Each resolution ran in a fresh Chromium, one after another, so the Pi was warmer for the later ones. "
+        "Each run was in a fresh Chromium, one after another, so the Pi was warmer for the later ones. "
         "If two rows are close, run again with the list in another order."
     )
+    if any(v.rotate_by == "page" for v in variants):
+        section.notes.append(
+            "Output rotation turns the screen with wlr-randr --transform, as the kiosk does, so the compositor turns "
+            "every frame. Page rotation leaves the output unrotated, and the page turns its portrait stage with a "
+            "CSS transform, so Chromium turns it as it draws."
+        )
     section.notes.append(
-        "The page draws its 2560x1440 stage scaled to fit each screen, as the display page does, with the same "
-        "photos in every run."
+        f"The page draws its {_stage_text(runs)} stage scaled to fit each screen, as the display page does, with the "
+        "same photos in every run."
     )
+
+
+def _stage_text(runs: list[ResolutionRun]) -> str:
+    stages = {
+        str((run.page.results.get("viewport") or {}).get("stage") or "")
+        for run in runs
+        if run.page is not None and run.page.results is not None
+    } - {""}
+    return " and ".join(sorted(stages)) if stages else "2560x1440"

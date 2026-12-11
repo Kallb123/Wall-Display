@@ -277,7 +277,7 @@ The M80F is a Google Cast and AirPlay 2 target itself, so YouTube, Google Photos
 
 It works over HDMI-CEC, so it needs the Pi agent with the `cec` screen back end and Anynet+ (HDMI-CEC) turned on in the monitor's settings. The app sends `WALL` on `pi/screen/set`, and the agent sends CEC Active Source, which tells the monitor to show the Pi. The agent also does that every time it turns the screen on (`screen.cec.take_input`, on by default), so a cast is over by itself the next time the wall's screen comes back on: when the room empties, auto presence turns the screen off, and when someone comes in, the wall comes back on the Pi's input. Nothing switches back while the screen is on, because someone may be watching.
 
-If the monitor says on the CEC bus that it switched away, the remote can say "The monitor is showing something else" with Show the wall beside it, and Home Assistant's "Showing the wall" sensor follows it. Whether the M80F does is one of the checks `hw-probe screen` makes (H.1); until it is known, the sensor is unknown. Without CEC, use the monitor's remote, or the Home Assistant route below.
+If the monitor says on the CEC bus that it switched away, the remote can say "The monitor is showing something else" with Show the wall beside it, and Home Assistant's "Showing the wall" sensor follows it. The M80F does ([H.1](docs/hardware-findings.md#h1-the-monitor-hw-probe-screen)), but the Pi agent doesn't publish it yet, so for now the sensor is unknown. Without CEC, use the monitor's remote, or the Home Assistant route below.
 
 ### Through Home Assistant
 

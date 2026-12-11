@@ -124,6 +124,8 @@ sudo systemctl restart getty@tty1
 
 Delete that file and restart `getty@tty1` again to bring the kiosk back.
 
+Raspberry Pi OS leaves a user's processes running when they log out, so the launcher can outlive its compositor. It exits once its compositor's Wayland socket is gone or has been replaced by a new compositor's, and doesn't start Chromium again. Launchers from before this check kept restarting Chromium and opened the display in the next compositor to start, such as the one `hw-probe render` starts. Re-run `setup.sh` to install the new launcher. Until then, check for a leftover launcher with `pgrep -af wallcal-kiosk` and stop it with `kill <pid>`.
+
 ## Logs
 
 | Log | Where |

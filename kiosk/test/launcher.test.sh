@@ -399,6 +399,60 @@ for case in '2560x1440 270 --output HDMI-A-1 --mode 2560x1440 --transform 270' \
   assert_eq "rotate [$c_mode $c_rot]: wlr-randr arguments" "${c_want:-none}" "$got"
 done
 
+# Compositor gone: logout leaves the launcher running, so once its compositor's socket is
+# removed, or replaced by another compositor's, it must exit rather than start Chromium there.
+# While the socket is unchanged it keeps restarting Chromium as usual.
+wait_gone() { # pid seconds
+  local i
+  for ((i = 0; i < $2 * 10; i++)); do
+    alive "$1" || return 0
+    sleep 0.1
+  done
+  return 1
+}
+printf 'WALLCAL_URL=%q\nWALLCAL_MODE=auto\n' "$url" >"$WALLCAL_KIOSK_CONF"
+sock_dir=$tmp/sockrun
+mkdir -p "$sock_dir"
+for how in replaced removed; do
+  rm -f "$FAKE_STARTS"
+  : >"$sock_dir/wayland-k"
+  env PATH="$fakebin:$PATH" WAYLAND_DISPLAY=wayland-k XDG_RUNTIME_DIR="$sock_dir" FAKE_TAG=gone \
+    WALLCAL_KIOSK_BACKOFF_START=1 WALLCAL_KIOSK_WAIT_INTERVAL=0 \
+    "$BASH" "$launcher" 2>"$tmp/gone.err" &
+  pid=$!
+  bg_pids+=("$pid")
+  assert_true "compositor $how: chromium restarted while the socket stayed" wait_for_lines "$FAKE_STARTS" 2 10
+  if [[ $how == replaced ]]; then
+    # Made beside it, then moved over it, so it is surely a different inode.
+    : >"$sock_dir/wayland-new"
+    mv -f "$sock_dir/wayland-new" "$sock_dir/wayland-k"
+  else
+    rm -f "$sock_dir/wayland-k"
+  fi
+  assert_true "compositor $how: the launcher exits" wait_gone "$pid" 10
+  gone_rc=0
+  alive "$pid" && kill -KILL "$pid" 2>/dev/null # still running: stop it, so the wait below can't hang
+  wait "$pid" 2>/dev/null || gone_rc=$?
+  assert_eq "compositor $how: exit status 0" 0 "$gone_rc"
+  assert_contains "compositor $how: says why" "$(<"$tmp/gone.err")" "socket $sock_dir/wayland-k has gone or changed"
+  starts=$(wc -l <"$FAKE_STARTS")
+  sleep 1.5
+  assert_eq "compositor $how: no Chromium started after it" "$starts" "$(wc -l <"$FAKE_STARTS")"
+done
+
+# HUP (the console's hangup) stops the launcher and its Chromium, like TERM.
+rm -f "$FAKE_PID_FILE"
+env PATH="$fakebin:$PATH" WAYLAND_DISPLAY=wayland-test FAKE_TAG=hup FAKE_LINGER=1 WALLCAL_KIOSK_WAIT_INTERVAL=0 \
+  "$BASH" "$launcher" 2>"$tmp/hup.err" &
+pid=$!
+bg_pids+=("$pid")
+assert_true "hup: chromium started" wait_for_lines "$FAKE_PID_FILE" 1 10
+chromium_pid=$(<"$FAKE_PID_FILE")
+kill -HUP "$pid"
+assert_true "hup: the launcher exits" wait_gone "$pid" 10
+assert_false "hup: chromium was stopped with it" alive "$chromium_pid"
+stop_launcher "$pid"
+
 # --- 9. launcher: access for the Pi agent -----------------------------------
 
 # The agent's account is looked up with getent; the fake knows one user name only.

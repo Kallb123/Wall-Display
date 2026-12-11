@@ -103,16 +103,16 @@ If DDC/CI brightness works, so does the backlog's DDC/CI backlight item.
 ./hw-probe render
 ```
 
-It serves a static benchmark page from this folder on `127.0.0.1` and opens it in Chromium with exactly the kiosk's flags. The flags come from `--flags`, else the installed `/etc/wallcal-kiosk/chromium-flags.conf` (plus your `.local.conf`), else the repo's `kiosk/chromium-flags.conf`. It also uses a throwaway profile. The page has a 2560×1440 stage, scaled to fit the screen like the display page. It:
+It serves a static benchmark page from this folder on `127.0.0.1` and opens it in Chromium with exactly the kiosk's flags. The flags come from `--flags`, else the installed `/etc/wallcal-kiosk/chromium-flags.conf` (plus your `.local.conf`), else the repo's `kiosk/chromium-flags.conf`. It also uses a throwaway profile. The page has a 2560×1440 stage, scaled to fit the screen like the display page. On a portrait screen (one rotated 90 or 270) it uses the display's portrait stage, 1440×2560, with the month in one column as the display draws it. It:
 
 1. Loads the bundled Caprasimo and Figtree fonts and checks that each one loaded.
 2. Draws an OKLCH colour and a `color-mix(in oklch, …)` onto a canvas and checks the pixels. An sRGB mix would give a different grey, so this proves the mix happens in OKLCH.
 3. Reads which GPU WebGL is using.
-4. Draws four photo-like 2560×1440 JPEGs, or uses yours with `--photos DIR`.
+4. Draws four photo-like JPEGs the size of the stage, or uses yours with `--photos DIR`.
 5. Shows a dense October 2026 month in the Soft style for `--month-seconds`: side panel, ticking clock, 35 tiles of bars and timed rows, colour mixes, soft shadows and a veil.
 6. Runs the photo frame for `--seconds`, as the app's photo view does: the next photo is decoded off screen, then faded in over the old one, with the slow drift on.
 
-Throughout, it counts the frame time of every `requestAnimationFrame` and works out how many frames were dropped. While it runs, `hw-probe` samples the memory (PSS) of every Chromium process it started. The whole run takes about a minute and a half with the defaults.
+Throughout, it counts the frame time of every `requestAnimationFrame` and works out how many frames were dropped. While it runs, `hw-probe` samples the memory (PSS) of every Chromium process it started, found by their throwaway profile, since a compositor such as `labwc` starts Chromium apart from itself. If it finds none, the `Memory` check says so and names the Chromium processes it did see. The whole run takes about a minute and a half with the defaults.
 
 For a clean baseline, nothing else should be drawing. On a kiosk Pi, switch the kiosk off and log in on the Pi's own keyboard:
 
@@ -123,11 +123,13 @@ sudo systemctl restart getty@tty1
 cd wall-display/tools/hw-probe && ./hw-probe render
 ```
 
-With no compositor running, `render` starts its own: `cage` if it is installed, otherwise `labwc`. A compositor can only start from the Pi's console, not over SSH. Afterwards, bring the kiosk back with `sudo rm /etc/wallcal-kiosk/disabled && sudo systemctl restart getty@tty1`.
+With no compositor running, `render` starts its own: `cage` if it is installed, otherwise `labwc`. A compositor can only start from the Pi's console, not over SSH. Before it does, it checks that no kiosk launcher (`wallcal-kiosk`) is still running from the kiosk's last session. A leftover one would open the real display over the benchmark as soon as the new compositor starts, so the probe stops and gives the `kill` command. Run that, then run the probe again. Afterwards, bring the kiosk back with `sudo rm /etc/wallcal-kiosk/disabled && sudo systemctl restart getty@tty1`.
+
+A compositor the probe starts gets the kiosk's mode and rotation, as the kiosk's launcher gives its own. The probe reads them from `WALLCAL_MODE` and `WALLCAL_ROTATE` in `/etc/wallcal-kiosk/kiosk.conf` (or the file named by `WALLCAL_KIOSK_CONF`). Without this, the run would be at the monitor's preferred mode, often 2160p, and unrotated, which is not what the wall shows. As in the launcher, the compositor first runs a small helper (`python3 -m hw_probe.resolution`) that sets both in one `wlr-randr` call and then starts Chromium. It also selects the kiosk's invisible cursor theme (`XCURSOR_THEME=wallcal-blank`, if `setup.sh` installed it), so no pointer is drawn over the benchmark. The `Mode and rotation` check says what was set and where it came from. It fails if the monitor doesn't list the mode, or `wlr-randr` showed something else afterwards. `--mode` and `--rotate` override the config, for example `--mode auto --rotate 0` for the monitor's own mode, unrotated. With no kiosk config and no options, the screen is left as the compositor starts it.
 
 You can also run it over SSH as the kiosk user while the kiosk is up: it then opens in the kiosk's compositor. The kiosk's own Chromium keeps running alongside it, though, and the report says so (`Other Chromium`), so treat those numbers as worse than a clean run.
 
-Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the probe leaves alone), and run each one a few times: the first run after a boot is often slower.
+Use the same mode on both Pis (the kiosk's `setup.sh --mode`, which a compositor the probe starts takes too, or the probe's own `--mode`), and run each one a few times: the first run after a boot is often slower. A compositor that is already running (the kiosk's) keeps the mode and rotation it has, so `--mode` and `--rotate` are refused there.
 
 | Option | Meaning |
 |---|---|
@@ -142,6 +144,9 @@ Use the same `--mode` on both Pis (the kiosk's `setup.sh` option, which the prob
 | `--flags FILE` | The Chromium flags file. Default: the kiosk's, as above. |
 | `--compositor auto\|existing\|cage\|labwc` | `existing` uses a running compositor only. `cage` and `labwc` always start that one. `auto` (the default) uses a running one if there is one, otherwise starts one. |
 | `--wayland-display PATH` | The running compositor's socket. Default: as for `screen`. |
+| `--mode MODE` | The screen mode for a compositor the probe starts: `kiosk` (the default, the kiosk config's `WALLCAL_MODE`), `auto` (the monitor's own), or a resolution such as `1440p` or `2560x1440@60`. |
+| `--rotate DEGREES` | The screen rotation for a compositor the probe starts: `kiosk` (the default, the kiosk config's `WALLCAL_ROTATE`), `0`, `90`, `180` or `270`. |
+| `--rotate-by LIST` | How that rotation is done: `output` (the default, `wlr-randr --transform`, as the kiosk does), `page` (the output left unrotated, and the page turns itself with CSS), or `output,page` to run both and compare them. See [Comparing rotations](#comparing-rotations---rotate-by). |
 | `--extra-flags=STRING` | Extra Chromium flags, as one quoted string, added after the kiosk's. Write it with `=`, as in `--extra-flags='--use-gl=egl'`, because a value that starts with `--` would otherwise be read as an option. Handy for trying a flag before you put it in the kiosk's flags. See [Video playback](#video-playback---video). Works without `--video` too. |
 | `--no-launch` | Don't start Chromium: print the page's URL and wait for any browser to run it. Handy for trying the page on a laptop. |
 | `--resolutions LIST` | Run once per screen resolution and compare them. See [Comparing resolutions](#comparing-resolutions---resolutions). |
@@ -166,7 +171,7 @@ Each item in the list is `720p`, `1080p`, `1440p`, `2160p` (or `4k`), or `WIDTHx
 Where the mode is switched depends on the compositor:
 
 - **A running compositor** (SSH in as the kiosk user while the kiosk is up): the probe switches the output itself and puts the original mode back at the end, even if you press Ctrl-C. If that fails, the `Mode restored` check gives the `wlr-randr` command to run. The kiosk's own Chromium is redrawn at each resolution too, and its work counts against the numbers, as in any run alongside the kiosk.
-- **A compositor the probe starts** (`cage` or `labwc`, from the Pi's console): `wlr-randr` can only reach it from inside, so the compositor first runs a small helper (`python3 -m hw_probe.resolution`) that switches the mode and then starts Chromium. The compositor stops after each run, so there is nothing to put back. `cage` may not let `wlr-randr` change the mode (see the kiosk README), in which case use `labwc`.
+- **A compositor the probe starts** (`cage` or `labwc`, from the Pi's console): `wlr-randr` can only reach it from inside, so the compositor first runs a small helper (`python3 -m hw_probe.resolution`) that switches the mode and then starts Chromium. It also sets the kiosk's rotation (or `--rotate`), so a portrait wall is measured portrait. The list gives the modes, so `--mode` is refused here. The compositor stops after each run, so there is nothing to put back. `cage` may not let `wlr-randr` change the mode (see the kiosk README), in which case use `labwc`.
 
 `wlr-randr` must be installed (`sudo apt install wlr-randr`; the kiosk's `setup.sh` installs it). `--resolutions` works with the month grid and photo frame only, not with `--video` or `--no-launch`. Every other render option applies to each run.
 
@@ -177,6 +182,21 @@ Where the mode is switched depends on the compositor:
 - **Tables and notes**: each resolution's frame time and memory tables, and its heap and photo decode notes, named after it.
 - The runs are one after another, so the Pi is warmer for the later ones. Check the temperature and `Throttled` facts, and if two rows are close, run again with the list in another order.
 - On a Pi 4, 2160p at 60 Hz needs `hdmi_enable_4kp60=1` in `/boot/firmware/config.txt`. Without it the Pi lists 2160p modes up to 30 Hz only, and the probe picks the closest of those.
+
+### Comparing rotations (`--rotate-by`)
+
+```sh
+./hw-probe render --compositor labwc --rotate-by output,page
+```
+
+A portrait wall can be turned two ways. The kiosk turns the output with `wlr-randr --transform`, so the compositor has to turn every frame before it goes to the screen, because the Pi's display hardware can't rotate by 90 or 270 degrees. Or the output can stay unrotated, and the page turns its portrait stage with a CSS transform, so Chromium turns it while it draws anyway. This runs the benchmark once each way, at the same mode, and compares them, to see whether the second is cheaper.
+
+- **`output`**: the compositor gets the kiosk's rotation (or `--rotate`), as in any run.
+- **`page`**: the compositor's output is made sure to be unrotated. The page gets the rotation in its config and draws the 1440×2560 stage turned onto the landscape screen: `rotate(90deg)` for a `--transform` of 270, and `rotate(270deg)` for 90. That is the same picture on the panel, checked against `labwc`. If it shows upside down on your monitor, the cost is the same; tell us and use the other `--rotate`.
+
+Both need a compositor the probe starts (from the Pi's console), and a rotation of 90 or 270 from the kiosk config or `--rotate`: the kiosk's own compositor keeps its rotation, so `--rotate-by page` is refused there. Combine it with `--resolutions` to compare both ways at each resolution, as in `--resolutions 1080p,1440p --rotate-by output,page` (four runs). The report is as for `--resolutions`, with a "Runs compared" table and each run's checks named after it, such as `1440p, page rotation: Crossfade smoothness`.
+
+`--rotate-by page` alone also works for a single run, and with `--video`, so the video probe can be run once each way. Comparing both in one run is for the month grid and photo frame only.
 
 ### Video playback (`--video`)
 
@@ -194,7 +214,7 @@ This answers how tall a video the Pi's Chromium can play, for the app's `photos.
    - Then the video is released, and the page rests for a second before the next clip.
 4. **Drift.** For one clip (the H.264 one at 1080p, or the nearest below), it plays again alone with the slow photo drift on the video. This answers whether ambient motion is cheap enough to keep on a video. `--no-drift` skips it.
 
-By default it makes clips at 720p, 1080p, 1440p and 2160p, in H.264, and adds HEVC on a Pi 5. The stage is 2560×1440, so 2160p is more than the screen can show. It is there to see how far the Pi can go.
+By default it makes clips at 720p, 1080p, 1440p and 2160p, in H.264, and adds HEVC on a Pi 5. The stage is 2560×1440 (1440×2560 on a portrait screen), so 2160p is more than the stage can show. It is there to see how far the Pi can go.
 
 **How long it takes.** The first run makes the clips, which takes minutes on a Pi, and 2160p is the slowest (it says so before each one). Later runs reuse them. Then each clip is played about twice (alone and crossfade) plus a few seconds to load, so a full run is several minutes. Without `--video`, nothing here applies and `ffmpeg` isn't needed.
 
@@ -212,10 +232,11 @@ By default it makes clips at 720p, 1080p, 1440p and 2160p, in H.264, and adds HE
 
 #### Reading the results
 
-- **One check per clip**, named like `H.264 1080p`. It passes if the clip keeps up: both the alone and the crossfade play with at most 1% of frames dropped by the decoder, at most 3% of the frames that should have shown missed, no stalls, and at most 2% of refreshes dropped during the page's own fades. The detail gives the numbers, the system and Chromium CPU, and "hardware decoding" if Chromium says it is using it. A H.264 clip that can't play fails. An HEVC clip that can't play is skipped ("this Chromium can't play HEVC"), since the app only needs H.264.
+- **One check per clip**, named like `H.264 1080p`. It passes if the decoder keeps up: played alone, the clip has at most 1% of its frames dropped, at most 3% of the frames that should have shown missed, and no stalls; and it plays through its crossfade to the end without stalling. Frames dropped while the clip fades in and out over a photo are not held against the decoder, since the same fade between two photos drops frames with no video at all; the detail then says "keeps up, but the fades to and from it are not smooth".
+- **Fades over video**: the refreshes dropped during the fades to and from the clips that keep up. It passes with at most 2% for every clip, as the render probe's crossfade check does. The detail gives the numbers, the system and Chromium CPU, and "hardware decoding" if Chromium says it is using it. A H.264 clip that can't play fails. An HEVC clip that can't play is skipped ("this Chromium can't play HEVC"), since the app only needs H.264.
 - **Video playback** table, one row for each clip and phase: the bitrate (Mbps), the video's frames and how many the decoder dropped, "Missed %" (frames that should have shown and didn't), the page's dropped % (for a crossfade, during the fades), the worst frame time, how long the first frame took to start, the system's CPU %, Chromium's CPU % (of one core, so it can pass 100) and its peak memory. A "-" means it couldn't be measured. A clip that failed to load gets one row with the error.
 - **Ambient motion on video**: the drift run judged like the alone run. It is skipped if there was none.
-- **Suggested max_height**: the tallest H.264 clip that kept up, and the `photos.video.max_height` to use. It is capped at the screen's height in device pixels (the viewport height times its pixel ratio), because a taller clip would only be scaled down. If taller clips also kept up, a note says so. If no H.264 clip kept up, the check fails. A note gives the YAML to use once the app reads it:
+- **Suggested max_height**: the tallest H.264 clip that kept up, and the `photos.video.max_height` to use. It is capped at the screen's short side in device pixels (its height in landscape, its width in portrait, times its pixel ratio), because `max_height` is a clip's short side and a taller clip would only be scaled down. If taller clips also kept up, a note says so. If no H.264 clip kept up, the check fails. A note gives the YAML to use once the app reads it:
 
   ```yaml
   photos:

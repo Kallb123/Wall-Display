@@ -389,6 +389,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   // The photo frame if it isn't on, otherwise the view it replaced (`last_calendar_view`). The button's double press, not an MQTT topic.
   z.strictObject({ type: z.literal('toggle_photo') }),
   z.strictObject({ type: z.literal('refresh') }),
+  // Makes the wall's browser load the page again from the server, past every cache, so it picks up a new version of the app. Nothing in the display's state changes; the server sends it down the display's socket, so a wall that isn't connected can't take it.
+  z.strictObject({ type: z.literal('reload') }),
   // Puts shared photos (by id, in order) on the wall for `minutes`, or with `minutes: null` until someone changes the wall; left out, the config's `share.hold_minutes`. The time is stretched so every photo gets the photo interval. `wake` (on unless set to false) turns a screen that is off on, and off again when the share ends. An id that isn't a stored shared photo is refused by the control service.
   z.strictObject({
     type: z.literal('show_shared'),
@@ -414,7 +416,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .max(MAX_PREVIEW_SECONDS, `must be from ${MIN_PREVIEW_SECONDS} to ${MAX_PREVIEW_SECONDS}`)
       .default(DEFAULT_PREVIEW_SECONDS),
   }).refine(command => (command.id === undefined) !== (command.scene === undefined), { message: 'needs exactly one of id and scene' }),
-], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, show_wall, photo_next, toggle_photo, refresh, show_shared, end_shared or preview_special_day' })
+], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, show_wall, photo_next, toggle_photo, refresh, reload, show_shared, end_shared or preview_special_day' })
 
 export type Command = z.output<typeof commandSchema>
 /** A command as it is sent, before the schema fills in the defaults (`set_camera`'s `seconds` and `wake`, say). */
@@ -522,6 +524,8 @@ export type ServerMessage =
   | { type: 'state.updated', display_id: string, state: DisplayState }
   | { type: 'events.updated', calendar_ids: string[] }
   | { type: 'photo.next', display_id: string }
+  /** To the display's wall sockets (not its remotes) when someone asks for a hard reload: the page clears its caches and loads itself again. */
+  | { type: 'display.reload', display_id: string }
   /** To every socket when the weather changes, and to a new socket on connect. Null when there is none (no weather entity, or no successful fetch yet). */
   | { type: 'weather.updated', weather: WeatherSnapshot | null }
   /** To every socket when the special days change or the date does, and to a new socket on connect. Null only before the special days service has started. */

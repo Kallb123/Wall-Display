@@ -4,7 +4,7 @@ import type { CommandInput } from '../../../shared/display'
 
 // The "More" section: the panel's brightness, a refresh of the calendars, Show
 // the wall (which works whatever the monitor says it is showing, as not every
-// monitor says) and the way to the settings page.
+// monitor says), a hard reload of the wall's page and the way to the settings page.
 
 const props = defineProps<{
   /** The brightness the wall is at, in per cent. */
@@ -26,45 +26,44 @@ async function sendBrightness(event: Event) {
   draftBrightness.value = null
 }
 
-const refresh = ref<'idle' | 'sending' | 'asked'>('idle')
+/**
+ * A button that asks the wall for something it does in its own time: it says
+ * so while the command is on its way, then "Asked" for a moment, then goes
+ * back. A command the wall turned away goes straight back (the page shows why).
+ */
+function askButton(command: CommandInput) {
+  const phase = ref<'idle' | 'sending' | 'asked'>('idle')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onScopeDispose(() => clearTimeout(timer))
+
+  async function ask() {
+    phase.value = 'sending'
+    const sent = await props.send(command)
+    clearTimeout(timer)
+    if (!sent) {
+      phase.value = 'idle'
+      return
+    }
+    phase.value = 'asked'
+    timer = setTimeout(() => {
+      phase.value = 'idle'
+    }, 2500)
+  }
+
+  return { phase, ask }
+}
+
+// The sync runs on the server and takes as long as it takes.
+const refresh = askButton({ type: 'refresh' })
 const REFRESH_LABELS = { idle: 'Refresh calendars', sending: 'Refreshing…', asked: 'Asked' } as const
-let refreshTimer: ReturnType<typeof setTimeout> | undefined
-onScopeDispose(() => clearTimeout(refreshTimer))
 
-async function refreshCalendars() {
-  refresh.value = 'sending'
-  const sent = await props.send({ type: 'refresh' })
-  clearTimeout(refreshTimer)
-  if (!sent) {
-    refresh.value = 'idle'
-    return
-  }
-  // The sync runs on the server and takes as long as it takes: say it was asked, then go back.
-  refresh.value = 'asked'
-  refreshTimer = setTimeout(() => {
-    refresh.value = 'idle'
-  }, 2500)
-}
-
-const wall = ref<'idle' | 'sending' | 'asked'>('idle')
+// The monitor takes a moment to switch, and may not say that it has.
+const wall = askButton({ type: 'show_wall' })
 const WALL_LABELS = { idle: 'Show the wall', sending: 'Showing…', asked: 'Asked' } as const
-let wallTimer: ReturnType<typeof setTimeout> | undefined
-onScopeDispose(() => clearTimeout(wallTimer))
 
-async function showWall() {
-  wall.value = 'sending'
-  const sent = await props.send({ type: 'show_wall' })
-  clearTimeout(wallTimer)
-  if (!sent) {
-    wall.value = 'idle'
-    return
-  }
-  // The monitor takes a moment to switch, and may not say that it has: say it was asked, then go back.
-  wall.value = 'asked'
-  wallTimer = setTimeout(() => {
-    wall.value = 'idle'
-  }, 2500)
-}
+// The wall's page loads again past its caches, to pick up a new version of the app. It is gone from the socket for a few seconds while it does.
+const reload = askButton({ type: 'reload' })
+const RELOAD_LABELS = { idle: 'Hard reload the wall', sending: 'Reloading…', asked: 'Asked' } as const
 </script>
 
 <template>
@@ -91,20 +90,29 @@ async function showWall() {
       <button
         type="button"
         class="button"
-        :disabled="refresh === 'sending'"
+        :disabled="refresh.phase.value === 'sending'"
         data-testid="refresh"
-        @click="refreshCalendars"
+        @click="refresh.ask"
       >
-        {{ REFRESH_LABELS[refresh] }}
+        {{ REFRESH_LABELS[refresh.phase.value] }}
       </button>
       <button
         type="button"
         class="button"
-        :disabled="wall === 'sending'"
+        :disabled="wall.phase.value === 'sending'"
         data-testid="show-wall"
-        @click="showWall"
+        @click="wall.ask"
       >
-        {{ WALL_LABELS[wall] }}
+        {{ WALL_LABELS[wall.phase.value] }}
+      </button>
+      <button
+        type="button"
+        class="button"
+        :disabled="reload.phase.value === 'sending'"
+        data-testid="hard-reload"
+        @click="reload.ask"
+      >
+        {{ RELOAD_LABELS[reload.phase.value] }}
       </button>
       <NuxtLink to="/settings" class="button settings-link" data-testid="settings-link">
         <AppIcon :icon="Settings" :size="22" />

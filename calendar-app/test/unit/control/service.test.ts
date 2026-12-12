@@ -217,6 +217,17 @@ describe('applying commands', () => {
     expect(stateUpdates).not.toHaveBeenCalled()
   })
 
+  it('announces reload to the bus, without a state change', () => {
+    const { control, bus, stateUpdates } = setup()
+    const reloaded = vi.fn()
+    bus.on('display.reload', reloaded)
+
+    control.applyCommand('kitchen', { type: 'reload' })
+
+    expect(reloaded).toHaveBeenCalledWith({ displayId: 'kitchen' })
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
   it('announces set_presence_camera to the bus, without a state change', () => {
     const { control, bus, stateUpdates } = setup()
     const switched = vi.fn()

@@ -1195,6 +1195,34 @@ describe('the remote page', () => {
       await vi.advanceTimersByTimeAsync(3000)
       expect(button.text()).toBe('Refresh calendars')
     })
+
+    it('sends reload for a hard reload of the wall, and says what it is doing', async () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW })
+      const { wrapper } = await mountRemote()
+      const button = wrapper.find('[data-testid="hard-reload"]')
+      expect(button.text()).toBe('Hard reload the wall')
+
+      await button.trigger('click')
+      await flushPromises()
+
+      expect(sent()).toEqual([{ type: 'reload' }])
+      expect(button.text()).toBe('Asked')
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(button.text()).toBe('Hard reload the wall')
+    })
+
+    it('says so when the wall is not connected to take a hard reload', async () => {
+      const { wrapper } = await mountRemote()
+      fetchMock.mockRejectedValue(refusal(409, 'The wall isn\'t connected, so it can\'t be reloaded'))
+
+      const button = wrapper.find('[data-testid="hard-reload"]')
+      await button.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="error"]').exists()).toBe(true)
+      expect(button.text()).toBe('Hard reload the wall')
+    })
   })
 
   describe('when a command fails', () => {

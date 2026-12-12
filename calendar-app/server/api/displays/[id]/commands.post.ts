@@ -4,6 +4,7 @@ import { UnknownCameraError, UnknownLayoutError, UnknownSharedPhotoError } from 
 import { getMqttBridge } from '../../../mqtt/state'
 import { getScene } from '../../../special-days/scenes'
 import { getSpecialDay } from '../../../special-days/store'
+import { getSocketHub } from '../../../ws/hub'
 
 // Applies one command to a display, such as `{ "type": "set_view", "view": "agenda" }`,
 // and answers with the new state. A bad command is a 400 with a short reason.
@@ -40,6 +41,11 @@ export default defineEventHandler(async (event): Promise<DisplayState> => {
   // Switching the monitor to the wall is the Pi agent's too, unless the display's monitor is switched through Home Assistant, which needs no broker.
   if (command.type === 'show_wall' && !useConfig().displays.find(display => display.id === id)?.monitor && !getMqttBridge()?.isConnected(id)) {
     throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'MQTT isn\'t connected, so the monitor can\'t be switched to the wall' })
+  }
+
+  // The reload goes down the wall's own socket, so with no wall connected nothing would happen. Better to say so than to look as if it worked.
+  if (command.type === 'reload' && getSocketHub().counts(id).display === 0) {
+    throw createError({ statusCode: 409, statusMessage: 'Conflict', message: 'The wall isn\'t connected, so it can\'t be reloaded' })
   }
 
   try {

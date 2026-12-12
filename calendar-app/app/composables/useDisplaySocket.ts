@@ -19,6 +19,8 @@ export interface DisplaySocketOptions {
   onOpen?: () => void
   /** The server has synced calendars. The page decides whether it cares. */
   onEventsUpdated?: () => void
+  /** Someone asked for this display's page to be loaded again past every cache (`display.reload`, the remote's Hard reload). Only the wall's socket is sent it. */
+  onReload?: () => void
 }
 
 /**
@@ -145,6 +147,8 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       if (parsed.success) timers.value = parsed.data
     } else if (type === 'photo.next' && from === id) {
       photoNext.value++
+    } else if (type === 'display.reload' && from === id) {
+      options.onReload?.()
     }
   }
 

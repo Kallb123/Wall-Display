@@ -486,3 +486,29 @@ describe('useDisplaySocket timers', () => {
     scope.stop()
   })
 })
+
+describe('useDisplaySocket display.reload', () => {
+  beforeEach(() => {
+    FakeSocket.all = []
+    vi.stubGlobal('WebSocket', FakeSocket)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('calls onReload for its own display, and for nothing else', () => {
+    const onReload = vi.fn()
+    const scope = effectScope()
+    scope.run(() => useDisplaySocket('hallway', { onReload }))
+    const fake = FakeSocket.all.at(-1)!
+
+    fake.push({ type: 'display.reload', display_id: 'kitchen' })
+    fake.push({ type: 'display.reload' })
+    expect(onReload).not.toHaveBeenCalled()
+
+    fake.push({ type: 'display.reload', display_id: 'hallway' })
+    expect(onReload).toHaveBeenCalledOnce()
+    scope.stop()
+  })
+})

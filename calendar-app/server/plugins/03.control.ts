@@ -78,6 +78,10 @@ export default defineNitroPlugin((nitroApp) => {
     bus.on('photo.next', ({ displayId }) => {
       hub.sendToDisplay(displayId, { type: 'photo.next', display_id: displayId }, ['display'])
     }),
+    // The wall reloads; a remote of the same display stays where it is.
+    bus.on('display.reload', ({ displayId }) => {
+      hub.sendToDisplay(displayId, { type: 'display.reload', display_id: displayId }, ['display'])
+    }),
   ]
 
   // Nitro runs close hooks in the order they were registered, so the database

@@ -20,6 +20,8 @@ export interface BusEvents {
   'state.updated': { displayId: string, state: DisplayState }
   /** Someone asked the display to show the next photo. */
   'photo.next': { displayId: string }
+  /** Someone asked the wall to load the page again past its caches (the remote's Hard reload). The WebSocket hub sends it to the display's wall sockets. */
+  'display.reload': { displayId: string }
   /** Someone asked for the Pi agent's camera (presence sensing) to be switched on or off: the remote's Camera switch, or a trigger's `set_presence_camera`. The MQTT bridge sends it to the Pi on `pi/camera/set`. */
   'presence_camera.set': { displayId: string, on: boolean }
   /** Someone asked for the monitor to be switched back to the Pi's input: the remote's Show the wall, Home Assistant's button, a trigger's `show_wall`, or a camera going up (so it shows even if the monitor was on one of its own apps). The MQTT bridge sends it to the Pi as `WALL` on `pi/screen/set`, unless the display has a `monitor` block, when the monitor plugin switches it through Home Assistant. */

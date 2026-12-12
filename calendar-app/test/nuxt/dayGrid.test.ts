@@ -166,6 +166,22 @@ describe('DayGridView', () => {
     expect(tile(wrapper, '2026-10-30').attributes('data-special')).toBeUndefined()
   })
 
+  it('grows a special day\'s art to fill a tile with no events, and keeps it small beside the date on a busy one', async () => {
+    const day = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: 'pumpkin.png', person: null } as never
+    const busy = event(1, { start: '2026-10-31T14:00:00Z', end: '2026-10-31T15:00:00Z' })
+    const tiles = [{ date: '2026-10-30', days: [day] }, { date: '2026-10-31', days: [day] }]
+    const wrapper = await open({ events: [busy], specialDays: { tiles, takeover: null } })
+
+    const empty = tile(wrapper, '2026-10-30')
+    expect(empty.find('[data-testid="tile-art-fill"]').exists()).toBe(true)
+    expect(empty.findAll('[data-testid="tile-art"]').map(image => image.attributes('src'))).toEqual(['/special-days/pumpkin.png'])
+    expect(empty.find('.tile-art').exists()).toBe(false)
+
+    const full = tile(wrapper, '2026-10-31')
+    expect(full.find('[data-testid="tile-art-fill"]').exists()).toBe(false)
+    expect(full.find('.tile-art [data-testid="tile-art"]').exists()).toBe(true)
+  })
+
   it('draws a linked day\'s person as a badge in the tile, and nothing on an unlinked one', async () => {
     const theo = { id: 'theo', name: 'Theo', initial: 'T', colour: '#4A7FC1' }
     const linked = { id: 'bday', name: 'Birthday', palette: 'warm', tile_art: null, person: theo } as never

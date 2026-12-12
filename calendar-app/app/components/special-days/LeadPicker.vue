@@ -7,7 +7,7 @@ import '~/assets/special-days-form.css'
 // before, or a number of days of its own. Four radio pills and, for the last,
 // a number. `leadDays` stays text, as in the editor's draft, so a half-typed
 // number is kept as typed.
-defineProps<{
+const props = defineProps<{
   disabled?: boolean
   /** Names the group for a screen reader. */
   label?: string
@@ -15,6 +15,8 @@ defineProps<{
   inputId?: string
   invalid?: boolean
   describedby?: string
+  /** Starts the test ids, so a form with two pickers can tell them apart. Default `lead`. */
+  testid?: string
 }>()
 
 const lead = defineModel<SpecialDayLead>({ required: true })
@@ -27,7 +29,7 @@ const name = useId()
   <div class="picker">
     <div class="sd-pills" role="radiogroup" :aria-label="label ?? 'Show on the calendar from'">
       <label v-for="option in LEAD_OPTIONS" :key="option.value" class="sd-pill">
-        <input v-model="lead" type="radio" :name="name" :value="option.value" :disabled="disabled" :data-testid="`lead-${option.value}`">
+        <input v-model="lead" type="radio" :name="name" :value="option.value" :disabled="disabled" :data-testid="`${props.testid ?? 'lead'}-${option.value}`">
         <span class="face">{{ option.label }}</span>
       </label>
     </div>
@@ -42,7 +44,7 @@ const name = useId()
         :disabled="disabled"
         :aria-invalid="invalid ? 'true' : undefined"
         :aria-describedby="describedby"
-        data-testid="lead-days"
+        :data-testid="`${props.testid ?? 'lead'}-days`"
       >
       <span class="unit">days before</span>
     </label>

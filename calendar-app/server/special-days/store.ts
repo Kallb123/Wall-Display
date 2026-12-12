@@ -31,6 +31,8 @@ function editableColumns(input: SpecialDayInput) {
     // The table insists on a lead in days exactly when the lead is `days`.
     leadDays: input.lead === 'days' ? input.lead_days : null,
     takeover: input.takeover,
+    takeoverLead: input.takeover_lead,
+    takeoverLeadDays: input.takeover_lead === 'days' ? input.takeover_lead_days : null,
     greeting: input.greeting,
     palette: input.palette,
   }
@@ -133,6 +135,8 @@ export function saveDayAsScene(db: Db, id: string, name: string | undefined, now
       leadDays: look.lead_days,
       tileArt: look.tile_art,
       takeover: look.takeover,
+      takeoverLead: look.takeover_lead,
+      takeoverLeadDays: look.takeover_lead_days,
       fullArt: look.full_art,
       fullArtPortrait: look.full_art_portrait,
       backdropArt: look.backdrop_art,
@@ -145,7 +149,7 @@ export function saveDayAsScene(db: Db, id: string, name: string | undefined, now
 
     // updatedAt is set to itself: left out, the column's on-update default would stamp it.
     const day = tx.update(specialDays)
-      .set({ sceneId: scene.id, lead: null, leadDays: null, tileArt: null, takeover: null, fullArt: null, fullArtPortrait: null, backdropArt: null, backdropArtPortrait: null, greeting: null, palette: null, updatedAt: row.updatedAt })
+      .set({ sceneId: scene.id, lead: null, leadDays: null, tileArt: null, takeover: null, takeoverLead: null, takeoverLeadDays: null, fullArt: null, fullArtPortrait: null, backdropArt: null, backdropArtPortrait: null, greeting: null, palette: null, updatedAt: row.updatedAt })
       .where(eq(specialDays.id, id))
       .returning()
       .get()

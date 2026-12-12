@@ -40,6 +40,8 @@ function day(overrides: Partial<SpecialDay> & { id: string }): SpecialDay {
     lead_days: null,
     tile_art: null,
     takeover: false,
+    takeover_lead: 'day',
+    takeover_lead_days: null,
     full_art: null,
     full_art_portrait: null,
     backdrop_art: null,
@@ -55,7 +57,7 @@ function day(overrides: Partial<SpecialDay> & { id: string }): SpecialDay {
 
 /** A day that takes everything from its scene, which is how most days will be stored. */
 function sceneDay(overrides: Partial<SpecialDay> & { id: string }): SpecialDay {
-  return day({ scene_id: 'birthday', lead: null, lead_days: null, takeover: null, palette: null, ...overrides })
+  return day({ scene_id: 'birthday', lead: null, lead_days: null, takeover: null, takeover_lead: null, takeover_lead_days: null, palette: null, ...overrides })
 }
 
 function scene(overrides: Partial<SpecialDayScene> & { id: string }): SpecialDayScene {
@@ -65,6 +67,8 @@ function scene(overrides: Partial<SpecialDayScene> & { id: string }): SpecialDay
     lead_days: null,
     tile_art: null,
     takeover: false,
+    takeover_lead: 'day',
+    takeover_lead_days: null,
     full_art: null,
     full_art_portrait: null,
     backdrop_art: null,
@@ -438,6 +442,62 @@ describe('today\'s special day', () => {
     expect(resolveWithoutScenes(days, { ...range, today: '2026-12-24' }).takeover).toBeNull()
     expect(resolveWithoutScenes(days, { ...range, today: '2026-12-26' }).takeover).toBeNull()
   })
+
+  it('takes over from the start of its takeover lead, apart from the tile\'s lead', () => {
+    const days = [day({ id: 'christmas', lead: 'day', takeover: true, takeover_lead: 'days', takeover_lead_days: 3 })]
+    const range = { from: '2026-12-01', to: '2026-12-31' }
+
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-21' }).takeover).toBeNull()
+    for (const today of ['2026-12-22', '2026-12-24', '2026-12-25']) {
+      const resolution = resolveWithoutScenes(days, { ...range, today })
+
+      expect(resolution.takeover, today).toMatchObject({ id: 'christmas', date: today })
+    }
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-26' }).takeover).toBeNull()
+    // The tile keeps its own lead: on the day only.
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-22' }).tiles).toEqual([])
+    // And the current day is still only the day itself.
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-22' }).current).toBeNull()
+  })
+
+  it('reads week and month takeover leads as the tile reads them', () => {
+    const range = { from: '2026-12-01', to: '2026-12-31' }
+    const week = [day({ id: 'christmas', takeover: true, takeover_lead: 'week' })]
+    const month = [day({ id: 'christmas', takeover: true, takeover_lead: 'month' })]
+
+    expect(resolveWithoutScenes(week, { ...range, today: '2026-12-17' }).takeover).toBeNull()
+    expect(resolveWithoutScenes(week, { ...range, today: '2026-12-18' }).takeover?.id).toBe('christmas')
+    expect(resolveWithoutScenes(month, { ...range, today: '2026-11-30' }).takeover).toBeNull()
+    expect(resolveWithoutScenes(month, { ...range, today: '2026-12-01' }).takeover?.id).toBe('christmas')
+  })
+
+  it('leads up to next year\'s date, and fills the greeting for that year', () => {
+    const days = [day({ id: 'new-year', month: 1, day: 1, since_year: 2000, takeover: true, takeover_lead: 'days', takeover_lead_days: 10, greeting: '{years} years' })]
+    const { takeover } = resolveWithoutScenes(days, { from: '2026-12-01', to: '2027-01-31', today: '2026-12-28' })
+
+    expect(takeover).toMatchObject({ id: 'new-year', date: '2026-12-28', greeting: '27 years' })
+  })
+
+  it('lets the day that comes soonest take over when two takeover windows overlap', () => {
+    const days = [
+      day({ id: 'christmas', takeover: true, takeover_lead: 'month', updated_at: '2026-06-01T00:00:00.000Z' }),
+      day({ id: 'birthday', month: 12, day: 20, takeover: true, takeover_lead: 'week' }),
+    ]
+    const range = { from: '2026-12-01', to: '2026-12-31' }
+
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-10' }).takeover?.id).toBe('christmas')
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-15' }).takeover?.id).toBe('birthday')
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-20' }).takeover?.id).toBe('birthday')
+    expect(resolveWithoutScenes(days, { ...range, today: '2026-12-21' }).takeover?.id).toBe('christmas')
+  })
+
+  it('takes the takeover lead from the scene when the day has none', () => {
+    const scenes = [scene({ id: 'birthday', takeover: true, takeover_lead: 'days', takeover_lead_days: 2 })]
+    const days = [sceneDay({ id: 'isla' })]
+
+    expect(resolveSpecialDays(days, scenes, { from: '2026-12-01', to: '2026-12-31', today: '2026-12-23' }).takeover?.id).toBe('isla')
+    expect(resolveSpecialDays(days, scenes, { from: '2026-12-01', to: '2026-12-31', today: '2026-12-22' }).takeover).toBeNull()
+  })
 })
 
 describe('resolutionRange', () => {
@@ -480,7 +540,7 @@ describe('the input schema', () => {
   }
 
   it('accepts a yearly day and fills in what is left out as null', () => {
-    expect(specialDayInputSchema.parse(valid)).toEqual({ ...valid, year: null, lead_days: null, greeting: null, scene_id: null, who: null, person_id: null, since_year: null })
+    expect(specialDayInputSchema.parse(valid)).toEqual({ ...valid, year: null, lead_days: null, takeover_lead: null, takeover_lead_days: null, greeting: null, scene_id: null, who: null, person_id: null, since_year: null })
   })
 
   it('accepts a days lead with its count, from 1 to 365', () => {
@@ -499,7 +559,7 @@ describe('the input schema', () => {
   it('accepts a one-off day with a year and a greeting', () => {
     const input = { ...valid, name: 'Moving day', month: 3, day: 14, year: 2027, repeat: 'once', greeting: 'New home!' }
 
-    expect(specialDayInputSchema.parse(input)).toEqual({ ...input, lead_days: null, scene_id: null, who: null, person_id: null, since_year: null })
+    expect(specialDayInputSchema.parse(input)).toEqual({ ...input, lead_days: null, takeover_lead: null, takeover_lead_days: null, scene_id: null, who: null, person_id: null, since_year: null })
   })
 
   it('accepts a null year on a yearly day', () => {
@@ -673,6 +733,8 @@ describe('the input schema with scenes', () => {
       lead: null,
       lead_days: null,
       takeover: null,
+      takeover_lead: null,
+      takeover_lead_days: null,
       greeting: null,
       palette: null,
     })
@@ -711,7 +773,7 @@ describe('the input schema with scenes', () => {
   it('still takes a body written for S.1, with the whole look and no scene', () => {
     const s1 = { name: 'Christmas', month: 12, day: 25, year: null, repeat: 'yearly', lead: 'days', lead_days: 10, takeover: true, greeting: 'Merry Christmas', palette: 'frost' }
 
-    expect(specialDayInputSchema.parse(s1)).toEqual({ ...s1, scene_id: null, who: null, person_id: null, since_year: null })
+    expect(specialDayInputSchema.parse(s1)).toEqual({ ...s1, takeover_lead: null, takeover_lead_days: null, scene_id: null, who: null, person_id: null, since_year: null })
   })
 
   describe('greeting placeholders', () => {
@@ -753,6 +815,17 @@ describe('the input schema with scenes', () => {
 
 describe('the scene input schema', () => {
   const valid = { name: 'Birthday', lead: 'week', takeover: true, palette: 'warm' }
+
+  it('takes over on the day when it has no takeover lead, as before it had one', () => {
+    expect(specialDaySceneInputSchema.parse(valid)).toMatchObject({ takeover_lead: 'day', takeover_lead_days: null })
+  })
+
+  it('needs takeover lead days exactly when the takeover lead is days', () => {
+    expect(specialDaySceneInputSchema.parse({ ...valid, takeover_lead: 'days', takeover_lead_days: 30 })).toMatchObject({ takeover_lead: 'days', takeover_lead_days: 30 })
+    expect(specialDaySceneInputSchema.safeParse({ ...valid, takeover_lead: 'days' }).success).toBe(false)
+    expect(specialDaySceneInputSchema.safeParse({ ...valid, takeover_lead: 'week', takeover_lead_days: 3 }).success).toBe(false)
+    expect(specialDaySceneInputSchema.safeParse({ ...valid, takeover_lead: 'days', takeover_lead_days: 366 }).success).toBe(false)
+  })
   const failure = (input: unknown) => {
     const result = specialDaySceneInputSchema.safeParse(input)
     expect(result.success).toBe(false)
@@ -761,7 +834,7 @@ describe('the scene input schema', () => {
   }
 
   it('accepts a scene and fills in the lead days and greeting as null', () => {
-    expect(specialDaySceneInputSchema.parse(valid)).toEqual({ ...valid, lead_days: null, greeting: null })
+    expect(specialDaySceneInputSchema.parse(valid)).toEqual({ ...valid, lead_days: null, takeover_lead: 'day', takeover_lead_days: null, greeting: null })
   })
 
   it('trims the name and the greeting, and turns a blank greeting into null', () => {
@@ -856,6 +929,8 @@ describe('effectiveLook', () => {
       lead_days: 14,
       tile_art: 'cake.svg',
       takeover: true,
+      takeover_lead: 'day',
+      takeover_lead_days: null,
       full_art: 'party.webp',
       full_art_portrait: null,
       backdrop_art: null,
@@ -870,6 +945,7 @@ describe('effectiveLook', () => {
       lead: 'month',
       tile_art: 'own-tile.svg',
       takeover: false,
+      takeover_lead: 'week',
       full_art: 'own-full.webp',
       greeting: 'Own greeting',
       palette: 'night',
@@ -932,7 +1008,7 @@ describe('effectiveLook', () => {
 
     expect(effectiveLook(empty, null)).toEqual(DEFAULT_LOOK)
     expect(effectiveLook(empty)).toEqual(DEFAULT_LOOK)
-    expect(DEFAULT_LOOK).toEqual({ lead: 'day', lead_days: null, tile_art: null, takeover: false, full_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: null, palette: 'warm' })
+    expect(DEFAULT_LOOK).toEqual({ lead: 'day', lead_days: null, tile_art: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, full_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: null, palette: 'warm' })
   })
 
   it('uses the defaults for a day whose scene is missing from the list', () => {
@@ -949,7 +1025,7 @@ describe('effectiveLook', () => {
 
   it('leaves a day with its own whole look as it is, with or without a scene', () => {
     const whole = day({ id: 'christmas', lead: 'days', lead_days: 3, tile_art: 'tree.svg', takeover: true, full_art: 'full.png', greeting: 'Merry', palette: 'frost' })
-    const expected = { lead: 'days', lead_days: 3, tile_art: 'tree.svg', takeover: true, full_art: 'full.png', full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: 'Merry', palette: 'frost' }
+    const expected = { lead: 'days', lead_days: 3, tile_art: 'tree.svg', takeover: true, takeover_lead: 'day', takeover_lead_days: null, full_art: 'full.png', full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: 'Merry', palette: 'frost' }
 
     expect(effectiveLook(whole, null)).toEqual(expected)
     expect(effectiveLook({ ...whole, scene_id: 'birthday' }, birthday)).toEqual(expected)

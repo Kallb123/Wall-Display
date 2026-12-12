@@ -255,6 +255,15 @@ export const specialDayScenes = sqliteTable('special_day_scenes', {
   /** File names in `/data/special-days/`. */
   tileArt: text('tile_art'),
   takeover: integer('takeover', { mode: 'boolean' }).notNull().default(false),
+  /** How long before the day the full-screen takeover starts. Before this was its own setting the takeover was on the day only, so that is the default. */
+  takeoverLead: text('takeover_lead', { enum: SPECIAL_DAY_LEADS }).notNull().default('day'),
+  /**
+   * Days before the day the takeover starts. Set only when `takeoverLead` is
+   * `days`. Unlike `leadDays` the table has no CHECK for that (the input schema
+   * holds it): adding one would mean rebuilding the table, and a scene's
+   * rebuild can't drop the old table while days still point at it.
+   */
+  takeoverLeadDays: integer('takeover_lead_days'),
   fullArt: text('full_art'),
   /** The full art for a portrait stage (1440×2560). Null shows none there. */
   fullArtPortrait: text('full_art_portrait'),
@@ -295,6 +304,15 @@ export const specialDays = sqliteTable('special_days', {
   /** File names in `/data/special-days/`. */
   tileArt: text('tile_art'),
   takeover: integer('takeover', { mode: 'boolean' }),
+  /** How long before the day the full-screen takeover starts, or null for the scene's. */
+  takeoverLead: text('takeover_lead', { enum: SPECIAL_DAY_LEADS }),
+  /**
+   * Days before the day the takeover starts. Set only when `takeoverLead` is
+   * `days`. Unlike `leadDays` the table has no CHECK for that (the input schema
+   * holds it): adding one would mean rebuilding the table, and a scene's
+   * rebuild can't drop the old table while days still point at it.
+   */
+  takeoverLeadDays: integer('takeover_lead_days'),
   fullArt: text('full_art'),
   /** Goes with `fullArt`: a day with either has both of its own, so it never shows its scene's picture half way. */
   fullArtPortrait: text('full_art_portrait'),

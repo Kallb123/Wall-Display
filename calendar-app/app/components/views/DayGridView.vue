@@ -19,6 +19,7 @@ import { eventLocation } from '../../../shared/location'
 import type { CalendarEvent } from '../../../shared/types/events'
 import type { ItemPeople } from '../../../shared/month-layout'
 import SpecialPerson from './SpecialPerson.vue'
+import TileArtFill from './TileArtFill.vue'
 import { specialDayArtUrl } from '../../../shared/special-days'
 import { todayIn } from '../../../shared/dates'
 import { eventSpan } from '../../../shared/event-days'
@@ -132,6 +133,12 @@ const decorated = computed(() => new Map(props.specialDays.tiles.flatMap(({ date
   return first ? [[date, { id: first.id, accent: decorationAccent(first), art: tileArt(days), people: decorationPeople(days) }] as const] : []
 })))
 
+/** A decorated day with no events: its art fills the tile's body, where the cards would be, rather than sitting small beside the date. */
+const fillsTile = (cell: DayGridCell): boolean => cell.count === 0 && !!decorated.value.get(cell.date)?.art.length
+
+/** The art beside the date: none when it fills the tile instead. */
+const headArt = (cell: DayGridCell): string[] => fillsTile(cell) ? [] : decorated.value.get(cell.date)?.art ?? []
+
 function tileBackground(cell: DayGridCell): string {
   const base = cell.today ? 'var(--today-cell)' : 'var(--tile)'
   const special = decorated.value.get(cell.date)
@@ -243,7 +250,7 @@ const cssVars = computed(() => classic.value
             <span class="weekday">{{ cell.weekday }}</span>
             <span v-if="cell.month" class="month" data-testid="tile-month">{{ cell.month }}</span>
           </span>
-          <span v-if="decorated.get(cell.date)?.art.length || decorated.get(cell.date)?.people.length" class="tile-art">
+          <span v-if="headArt(cell).length || decorated.get(cell.date)?.people.length" class="tile-art">
             <SpecialPerson
               v-for="person in decorated.get(cell.date)!.people"
               :key="person.id"
@@ -252,7 +259,7 @@ const cssVars = computed(() => classic.value
               :size="classic ? '16px' : '36px'"
             />
             <img
-              v-for="(name, index) in decorated.get(cell.date)!.art"
+              v-for="(name, index) in headArt(cell)"
               :key="`${name}-${index}`"
               :src="specialDayArtUrl(name)"
               alt=""
@@ -271,6 +278,7 @@ const cssVars = computed(() => classic.value
       </header>
 
       <div class="cards" data-wrap-box>
+        <TileArtFill v-if="fillsTile(cell)" class="art-fill" :art="decorated.get(cell.date)!.art" />
         <div
           v-for="item in cell.items"
           :key="item.event.id"
@@ -421,6 +429,16 @@ const cssVars = computed(() => classic.value
   max-width: 56px;
   height: 44px;
   object-fit: contain;
+}
+
+/* A decorated day with no events: the art fills the body of the tile, where the cards would be. */
+.art-fill {
+  flex: 1;
+  --tile-art-inset: 4px 0 0;
+}
+
+.view[data-style='classic'] .art-fill {
+  --tile-art-inset: 0 12px 8px;
 }
 
 /* At the right of the head, quiet. */

@@ -149,6 +149,20 @@ function setLeadDays(value: string) {
   draft.value.lead_days = value
 }
 
+/** The takeover's lead days as shown, as `leadDays` is for the tile. */
+const takeoverLeadDays = computed(() => draft.value.takeover_lead !== null ? draft.value.takeover_lead_days : look.value.takeover_lead_days === null ? '' : String(look.value.takeover_lead_days))
+
+function setTakeoverLead(lead: SpecialDayLead) {
+  const shown = takeoverLeadDays.value
+  draft.value.takeover_lead = lead
+  draft.value.takeover_lead_days = lead === 'days' ? shown : ''
+}
+
+function setTakeoverLeadDays(value: string) {
+  if (draft.value.takeover_lead === null) draft.value.takeover_lead = look.value.takeover_lead
+  draft.value.takeover_lead_days = value
+}
+
 const greeting = computed(() => draft.value.greeting ?? look.value.greeting ?? '')
 
 /** `Sun 14 Mar 2027`, built from its parts so it reads the same whichever ICU version draws it. */
@@ -200,10 +214,11 @@ const CONTROL_IDS: Partial<Record<keyof DayDraft, string>> = {
   person_id: 'day-person',
   since_year: 'day-since',
   lead_days: 'day-lead-days',
+  takeover_lead_days: 'day-takeover-lead-days',
   greeting: 'day-greeting',
 }
 /** The fields in the order they are on the page. */
-const FIELD_ORDER: (keyof DayDraft)[] = ['name', 'month', 'day', 'year', 'repeat', 'scene_id', 'who', 'person_id', 'since_year', 'lead', 'lead_days', 'takeover', 'greeting', 'palette']
+const FIELD_ORDER: (keyof DayDraft)[] = ['name', 'month', 'day', 'year', 'repeat', 'scene_id', 'who', 'person_id', 'since_year', 'lead', 'lead_days', 'takeover', 'takeover_lead', 'takeover_lead_days', 'greeting', 'palette']
 
 const invalid = (field: keyof DayDraft) => errors.value[field] ? 'true' : undefined
 /** The ids of the lines that describe a field: its hint, then its problem. */
@@ -508,10 +523,33 @@ const running = (action: string) => props.busy === action
         <SpecialDaysFieldMark :origin="origin('takeover')" :scene-name="sceneName" @reset="reset('takeover')" />
       </div>
       <p id="day-takeover-hint" class="sd-hint hint-flush">
-        On the day itself, the wall shows this day's picture across the whole screen, with a greeting.
+        On the day itself, or from earlier if you choose, the wall shows this day's picture across the whole screen, with a greeting.
       </p>
 
       <div class="takeover-body" :class="{ faded: !look.takeover }" :inert="look.takeover ? undefined : true" data-testid="takeover-body">
+        <div class="sd-field">
+          <span class="sd-label">
+            Take over the wall from
+            <SpecialDaysFieldMark :origin="origin('takeover_lead')" :scene-name="sceneName" @reset="reset('takeover_lead')" />
+          </span>
+          <SpecialDaysLeadPicker
+            :model-value="look.takeover_lead"
+            :lead-days="takeoverLeadDays"
+            label="Take over the wall from"
+            input-id="day-takeover-lead-days"
+            testid="takeover-lead"
+            :invalid="Boolean(errors.takeover_lead_days)"
+            :describedby="describedby('takeover_lead_days')"
+            @update:model-value="setTakeoverLead"
+            @update:lead-days="setTakeoverLeadDays"
+          />
+          <p v-if="errors.takeover_lead_days" id="day-takeover_lead_days-error" class="sd-error" data-testid="field-error-takeover_lead_days">
+            {{ errors.takeover_lead_days }}
+          </p>
+          <p v-if="errors.takeover_lead" id="day-takeover_lead-error" class="sd-error" data-testid="field-error-takeover_lead">
+            {{ errors.takeover_lead }}
+          </p>
+        </div>
         <div class="art-pair">
           <SpecialDaysArtDrop
             label="Full-screen art"

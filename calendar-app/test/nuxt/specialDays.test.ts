@@ -26,6 +26,8 @@ const scene = (changes: Partial<SpecialDayScene> & Pick<SpecialDayScene, 'id' | 
   lead_days: null,
   tile_art: null,
   takeover: false,
+  takeover_lead: 'day',
+  takeover_lead_days: null,
   full_art: null,
   full_art_portrait: null,
   backdrop_art: null,
@@ -47,6 +49,8 @@ const day = (changes: Partial<SpecialDay> & Pick<SpecialDay, 'id' | 'name' | 'mo
   lead_days: null,
   tile_art: null,
   takeover: null,
+  takeover_lead: null,
+  takeover_lead_days: null,
   full_art: null,
   full_art_portrait: null,
   backdrop_art: null,
@@ -664,6 +668,8 @@ describe('saving a day', () => {
       lead: null,
       lead_days: null,
       takeover: null,
+      takeover_lead: null,
+      takeover_lead_days: null,
       greeting: null,
       palette: null,
     })
@@ -697,6 +703,8 @@ describe('saving a day', () => {
       lead: null,
       lead_days: null,
       takeover: null,
+      takeover_lead: null,
+      takeover_lead_days: null,
       greeting: null,
       palette: null,
     })
@@ -758,7 +766,7 @@ describe('what comes from the scene', () => {
     const wrapper = await open('/settings/special-days?day=isla-birthday')
 
     const marks = findAll(wrapper, 'mark-from')
-    expect(marks).toHaveLength(6)
+    expect(marks).toHaveLength(7)
     expect(marks.every(mark => mark.text() === 'From Birthday')).toBe(true)
     expect(findAll(wrapper, 'mark-changed')).toHaveLength(0)
     expect(findAll(wrapper, 'reset')).toHaveLength(0)
@@ -774,14 +782,14 @@ describe('what comes from the scene', () => {
   it('marks what the day has changed "Changed", and Reset puts it back and sends null', async () => {
     const wrapper = await open('/settings/special-days?day=theo-birthday')
     expect(findAll(wrapper, 'mark-changed')).toHaveLength(1)
-    expect(findAll(wrapper, 'mark-from')).toHaveLength(5)
+    expect(findAll(wrapper, 'mark-from')).toHaveLength(6)
     expect(checked(wrapper, 'palette-night')).toBe(true)
 
     await click(wrapper, 'reset')
 
     expect(checked(wrapper, 'palette-frost')).toBe(true)
     expect(findAll(wrapper, 'mark-changed')).toHaveLength(0)
-    expect(findAll(wrapper, 'mark-from')).toHaveLength(6)
+    expect(findAll(wrapper, 'mark-from')).toHaveLength(7)
     expect(find(wrapper, 'unsaved').exists()).toBe(true)
 
     await save(wrapper)
@@ -1175,10 +1183,23 @@ describe('the scene form', () => {
       lead: 'week',
       lead_days: null,
       takeover: true,
+      takeover_lead: 'day',
+      takeover_lead_days: null,
       greeting: 'Happy {nth} birthday, {who}!',
       palette: 'sage',
     })
     expect(text(wrapper, 'editor-note')).toBe('Saved. This changes 2 days.')
+  })
+
+  it('sends the takeover lead apart from the tile\'s, with its days', async () => {
+    const wrapper = await open('/settings/special-days?scene=birthday')
+    await choose(wrapper, 'takeover-lead-days')
+    await wrapper.find('input[type="text"][data-testid="takeover-lead-days"]').setValue('14')
+    await settle()
+
+    await save(wrapper)
+
+    expect(bodyOf()).toMatchObject({ lead: 'week', lead_days: null, takeover_lead: 'days', takeover_lead_days: 14 })
   })
 
   it('says when no day uses the scene', async () => {
@@ -1230,7 +1251,7 @@ describe('the scene form', () => {
     await save(wrapper)
 
     expect(written()).toEqual(['POST /api/special-day-scenes'])
-    expect(bodyOf()).toEqual({ name: 'Easter', lead: 'day', lead_days: null, takeover: false, greeting: null, palette: 'sage' })
+    expect(bodyOf()).toEqual({ name: 'Easter', lead: 'day', lead_days: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, greeting: null, palette: 'sage' })
     expect(query()).toEqual({ scene: 'easter' })
     expect(text(wrapper, 'editor-note')).toBe('Saved. No days use this scene yet.')
   })
@@ -1392,7 +1413,7 @@ describe('Duplicate, Save as scene and Preview on wall', () => {
     expect(query()).toEqual({ day: 'christmas' })
     expect(text(wrapper, 'editor-note')).toBe('Saved as the scene "Christmas". The day now uses it.')
     expect((find(wrapper, 'day-scene').element as HTMLSelectElement).value).toBe('christmas')
-    expect(findAll(wrapper, 'mark-from')).toHaveLength(6)
+    expect(findAll(wrapper, 'mark-from')).toHaveLength(7)
     expect(findAll(wrapper, 'day-row')[3]!.find('.summary').text()).toBe('Christmas scene')
   })
 

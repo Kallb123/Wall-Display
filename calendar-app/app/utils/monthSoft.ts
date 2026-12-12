@@ -5,7 +5,7 @@ import type { FittedPanelDay } from './monthPanel'
 import { decorationAccent, decorationPeople, tileArt } from './specialDays'
 import { personFill, tileTint } from './themes'
 import { formatHighLow, weatherIcon } from './weather'
-import type { DayCell } from '../../shared/month-layout'
+import type { DayCell, WeekRow } from '../../shared/month-layout'
 import type { SpecialDayPerson, SpecialDaysResolution } from '../../shared/special-days'
 import { forecastOn, formatTemperature, weatherOn } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
@@ -97,6 +97,17 @@ export function panelDayView(day: Parameters<typeof fitPanelDay>[0], now: Date, 
 /** `October`, from the month itself: the shown month is not always the one `now` is in. */
 export function monthNameOf(month: string): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'long' }).format(new Date(`${month}-01T00:00:00Z`))
+}
+
+/** The columns of a week that have something on them: a bar across them, a timed row or a "+N more". A decorated day in any other column has its art fill the cell. */
+export function busyColumns(week: Pick<WeekRow, 'bars' | 'timed' | 'more'>): Set<number> {
+  const busy = new Set<number>()
+  for (const bar of week.bars) {
+    for (let column = bar.column; column < bar.column + bar.span; column++) busy.add(column)
+  }
+  for (const row of week.timed) busy.add(row.column)
+  for (const label of week.more) busy.add(label.column)
+  return busy
 }
 
 /** A bar's fill. With nobody on it (no person matched) it is the surface colour and has no badge. */

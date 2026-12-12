@@ -90,6 +90,8 @@ describe('special days', async () => {
       lead_days: null,
       tile_art: null,
       takeover: true,
+      takeover_lead: null,
+      takeover_lead_days: null,
       full_art: null,
       full_art_portrait: null,
       backdrop_art: null,

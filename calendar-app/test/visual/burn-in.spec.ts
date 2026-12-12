@@ -54,3 +54,20 @@ test('it steps on to the next place three minutes later', async ({ page }) => {
   expect(await shiftOf(page)).toEqual(burnInOffset(later))
   expect(burnInOffset(later)).not.toEqual(burnInOffset(NOW))
 })
+
+test('the camera\'s veil covers the whole stage wherever the layer is', async ({ page }) => {
+  // A camera that won't load, so the panel says so rather than wait on a feed.
+  const camera = { id: 'door', name: 'Front door', url: 'http://127.0.0.1:9/none.jpg', kind: 'image' as const, until: new Date(NOW.getTime() + 60_000).toISOString(), restore_screen: false }
+  await playServer(page, { view: 'month', camera })
+  await page.goto('/display?id=porch')
+  await settle(page)
+
+  // The layer is off to one side, which once left a strip of the view at that edge unveiled.
+  expect(burnInOffset(NOW).x).not.toBe(0)
+  const stage = (await page.getByTestId('stage').boundingBox())!
+  const veil = (await page.getByTestId('camera').boundingBox())!
+  expect(veil.x).toBeLessThanOrEqual(stage.x)
+  expect(veil.y).toBeLessThanOrEqual(stage.y)
+  expect(veil.x + veil.width).toBeGreaterThanOrEqual(stage.x + stage.width)
+  expect(veil.y + veil.height).toBeGreaterThanOrEqual(stage.y + stage.height)
+})

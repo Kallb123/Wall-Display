@@ -16,7 +16,7 @@ The defaults, 254 for `/dev/gpiochip*` and 239 for `/dev/cec*`, are **not yet me
 |---|---|---|---|---|
 | `/dev/gpiochip*` major (default 254, not measured) | not yet measured | not yet measured | not yet measured | not yet measured |
 | `/dev/gpiochip*` that the header is on | not yet measured | not yet measured | not yet measured | not yet measured |
-| `/dev/cec*` major (default 239, not measured) | not yet measured | not yet measured | not yet measured | not yet measured |
+| `/dev/cec*` major (default 239, not measured) | not yet measured | not yet measured | not yet measured | **510** (`/dev/cec0` and `cec1`, one per HDMI port, group video; 2026-12-11) |
 | `/dev/ttyAMA*` major (expected 204) | not yet measured | not yet measured | not yet measured | not yet measured |
 | `/dev/ttyS0` and `ttyS1` major and minor (expected 4:64 and 4:65) | not yet measured | not yet measured | not yet measured | not yet measured |
 | `/dev/i2c-1` major (expected 89) | not yet measured | not yet measured | not yet measured | not yet measured |

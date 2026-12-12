@@ -6,6 +6,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,9 @@ from .conftest import PASSWORD, AgentRig, FakeClock, FakeMessageInfo, FakeMqttCl
 AVAILABILITY = "wallcal/hallway/pi/availability"
 CPU = "wallcal/hallway/pi/cpu_temperature"
 UPTIME = "wallcal/hallway/pi/uptime"
+WIFI = "wallcal/hallway/pi/wifi_signal"
+CONNECTED_AT = "wallcal/hallway/pi/connected_at"
+RECONNECTS = "wallcal/hallway/pi/reconnects"
 SCREEN_SET = "wallcal/hallway/pi/screen/set"
 SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
 SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
@@ -118,7 +122,9 @@ def test_discovery_off_publishes_no_configs_and_does_not_subscribe(
     quiet.agent.start()
     quiet.client.broker_accepts()
 
-    assert sorted(p.topic for p in quiet.client.publishes) == sorted([AVAILABILITY, CPU, UPTIME, SCREEN_BACKEND])
+    assert sorted(p.topic for p in quiet.client.publishes) == sorted(
+        [AVAILABILITY, CONNECTED_AT, RECONNECTS, CPU, UPTIME, SCREEN_BACKEND]
+    )
     assert quiet.client.subscriptions == [(SCREEN_SET, 1), (SCREEN_ROUTE, 1)]
 
 
@@ -194,7 +200,64 @@ def test_reconnecting_publishes_everything_again(rig: AgentRig) -> None:
 
     rig.client.broker_accepts()
 
-    assert rig.client.publishes == first
+    # The same again, but for the reconnect count, which has gone up.
+    again = list(rig.client.publishes)
+    assert [p.topic for p in again] == [p.topic for p in first]
+    assert [p for p in again if p.topic != RECONNECTS] == [p for p in first if p.topic != RECONNECTS]
+    assert by_topic(rig.client)[RECONNECTS].payload == "1"
+
+
+def test_each_connect_says_when_and_counts_the_reconnects(
+    make_agent: Callable[[Config], AgentRig], config: Config
+) -> None:
+    times = iter(
+        [
+            datetime(2026, 12, 12, 19, 40, 5, 678000, tzinfo=UTC),
+            # A zone other than UTC is published in UTC.
+            datetime(2026, 12, 12, 21, 0, 0, tzinfo=timezone(timedelta(hours=1))),
+        ]
+    )
+    rig = make_agent(config)
+    rig.agent._wall_clock = lambda: next(times)
+    rig.agent.start()
+
+    rig.client.broker_accepts()
+    published = by_topic(rig.client)
+    assert published[CONNECTED_AT] == Published(CONNECTED_AT, "2026-12-12T19:40:05+00:00", 1, True)
+    assert published[RECONNECTS] == Published(RECONNECTS, "0", 1, True)
+
+    rig.client.connection_drops()
+    rig.client.broker_accepts()
+    published = by_topic(rig.client)
+    assert published[CONNECTED_AT].payload == "2026-12-12T20:00:00+00:00"
+    assert published[RECONNECTS].payload == "1"
+
+
+def test_a_refused_connection_is_not_counted(rig: AgentRig) -> None:
+    rig.client.broker_refuses()
+    assert RECONNECTS not in by_topic(rig.client)
+
+    rig.client.broker_accepts()
+    assert by_topic(rig.client)[RECONNECTS].payload == "0"
+
+
+def test_the_wifi_signal_is_published_with_the_diagnostics(rig: AgentRig) -> None:
+    rig.system.signal = -56.4
+    rig.client.broker_accepts()
+    assert by_topic(rig.client)[WIFI] == Published(WIFI, "-56", 1, False)
+
+    rig.client.clear()
+    rig.system.signal = -71.5
+    rig.agent.publish_diagnostics()
+    assert by_topic(rig.client)[WIFI].payload == "-72"
+
+
+def test_a_pi_without_wifi_publishes_no_signal(rig: AgentRig) -> None:
+    rig.system.signal = None
+    rig.client.broker_accepts()
+
+    assert WIFI not in by_topic(rig.client)
+    assert UPTIME in by_topic(rig.client)
 
 
 def test_diagnostics_skip_the_temperature_when_it_cannot_be_read(rig: AgentRig) -> None:
@@ -435,6 +498,7 @@ def topic_name(topic: str) -> str:
 
 def test_topics_published_are_the_ones_declared(config: Config, make_agent: Callable[[Config], AgentRig]) -> None:
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
+    rig.system.signal = -56.0  # a Pi on Wi-Fi, so the signal is published too
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

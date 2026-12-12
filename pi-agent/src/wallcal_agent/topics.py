@@ -6,6 +6,7 @@ payload cannot drift away from what the app and Home Assistant expect.
 
 import json
 import math
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,13 @@ BASE = "wallcal/{display_id}"
 AVAILABILITY = "pi/availability"
 CPU_TEMPERATURE = "pi/cpu_temperature"
 UPTIME = "pi/uptime"
+# The Wi-Fi signal in dBm, with the diagnostics: a measurement, so not retained. Not published on a Pi with no Wi-Fi.
+WIFI_SIGNAL = "pi/wifi_signal"
+# When the agent last connected to the broker, and how many times it has connected again since it started. An
+# "offline" message can't get out while the network is down, so these say afterwards that it was: retained, so they
+# stay true while the Pi is up, and Home Assistant keeps their history.
+CONNECTED_AT = "pi/connected_at"
+RECONNECTS = "pi/reconnects"
 # The request to turn the panel on or off (the agent subscribes to it) and what the panel is actually doing.
 SCREEN_SET = "pi/screen/set"
 SCREEN_STATE = "pi/screen/state"
@@ -94,6 +102,9 @@ PUBLISHED: dict[str, bool] = {
     AVAILABILITY: True,
     CPU_TEMPERATURE: False,
     UPTIME: False,
+    WIFI_SIGNAL: False,
+    CONNECTED_AT: True,
+    RECONNECTS: True,
     SCREEN_STATE: True,
     SCREEN_BACKEND: True,
     CAMERA_STATE: True,
@@ -137,6 +148,29 @@ def cpu_temperature_payload(celsius: float) -> str:
 def uptime_payload(seconds: float) -> str:
     """Whole seconds since boot. Fractions are dropped, and a clock that steps backwards gives 0, never a minus."""
     return str(max(0, math.floor(seconds)))
+
+
+def wifi_signal_payload(dbm: float) -> str:
+    """The signal in whole dBm ("-56"). Wi-Fi signals are always below 0; 0 or more is clamped to "0"."""
+    if not math.isfinite(dbm):
+        raise ValueError(f"cannot format a signal of {dbm}")
+    rounded = int(Decimal(repr(dbm)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return str(min(0, rounded))
+
+
+def connected_at_payload(when: datetime) -> str:
+    """An ISO 8601 time in UTC to the second, such as "2026-12-12T19:40:05+00:00", as Home Assistant's timestamp
+    sensors want. A time with no zone is refused rather than guessed at."""
+    if when.tzinfo is None:
+        raise ValueError("connected_at needs a time with a zone")
+    return when.astimezone(UTC).replace(microsecond=0).isoformat()
+
+
+def reconnects_payload(count: int) -> str:
+    """A whole number, 0 or more."""
+    if count < 0:
+        raise ValueError(f"cannot publish {count} reconnects")
+    return str(count)
 
 
 def parse_screen_payload(text: str) -> bool | None:

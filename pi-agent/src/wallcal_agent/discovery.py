@@ -135,6 +135,43 @@ def discovery_messages(
             },
         ),
         (
+            "sensor",
+            "wifi_signal",
+            "Wi-Fi signal",
+            diagnostics_expiry,
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.WIFI_SIGNAL),
+                "device_class": "signal_strength",
+                "unit_of_measurement": "dBm",
+                "state_class": "measurement",
+            },
+        ),
+        (
+            "sensor",
+            "connected_at",
+            "Last connected",
+            None,
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.CONNECTED_AT),
+                "device_class": "timestamp",
+                "icon": "mdi:lan-connect",
+            },
+        ),
+        (
+            "sensor",
+            "reconnects",
+            "Reconnects",
+            None,
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.RECONNECTS),
+                "state_class": "total_increasing",
+                "icon": "mdi:lan-pending",
+            },
+        ),
+        (
             "binary_sensor",
             "panel_power",
             "Panel power",

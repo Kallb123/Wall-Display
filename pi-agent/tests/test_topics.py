@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -15,11 +16,14 @@ def test_online_and_offline() -> None:
     assert (topics.ONLINE, topics.OFFLINE) == ("online", "offline")
 
 
-def test_published_retains_availability_the_panel_state_and_presence_only() -> None:
+def test_published_retains_the_states_and_the_connection_only() -> None:
     assert topics.PUBLISHED == {
         "pi/availability": True,
         "pi/cpu_temperature": False,
         "pi/uptime": False,
+        "pi/wifi_signal": False,
+        "pi/connected_at": True,
+        "pi/reconnects": True,
         "pi/screen/state": True,
         "pi/screen/backend": True,
         "pi/camera/state": True,
@@ -147,6 +151,33 @@ def test_cpu_temperature_refuses_a_value_that_is_not_a_number(bad: float) -> Non
 )
 def test_uptime_is_whole_seconds_and_never_negative(seconds: float, expected: str) -> None:
     assert topics.uptime_payload(seconds) == expected
+
+
+@pytest.mark.parametrize(("dbm", "expected"), [(-56.0, "-56"), (-56.4, "-56"), (-71.5, "-72"), (-0.2, "0"), (3, "0")])
+def test_the_wifi_signal_is_whole_dbm_and_never_above_zero(dbm: float, expected: str) -> None:
+    assert topics.wifi_signal_payload(dbm) == expected
+
+
+def test_a_signal_that_is_not_a_number_is_refused() -> None:
+    with pytest.raises(ValueError, match="cannot format"):
+        topics.wifi_signal_payload(float("nan"))
+
+
+def test_connected_at_is_utc_to_the_second() -> None:
+    when = datetime(2026, 12, 12, 20, 40, 5, 999999, tzinfo=timezone(timedelta(hours=1)))
+    assert topics.connected_at_payload(when) == "2026-12-12T19:40:05+00:00"
+
+
+def test_connected_at_refuses_a_time_with_no_zone() -> None:
+    with pytest.raises(ValueError, match="zone"):
+        topics.connected_at_payload(datetime(2026, 12, 12, 19, 40, 5))
+
+
+def test_reconnects_are_a_whole_number() -> None:
+    assert topics.reconnects_payload(0) == "0"
+    assert topics.reconnects_payload(12) == "12"
+    with pytest.raises(ValueError):
+        topics.reconnects_payload(-1)
 
 
 @pytest.mark.parametrize(

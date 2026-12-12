@@ -28,8 +28,18 @@ BASE_TOPICS = [
 DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/cpu_temperature/config",
     "homeassistant/sensor/wallcal_pi_hallway/uptime/config",
+    "homeassistant/sensor/wallcal_pi_hallway/wifi_signal/config",
+    "homeassistant/sensor/wallcal_pi_hallway/connected_at/config",
+    "homeassistant/sensor/wallcal_pi_hallway/reconnects/config",
     "homeassistant/binary_sensor/wallcal_pi_hallway/panel_power/config",
 ]
+# How many there are: the sensors' own entities come after them.
+D = len(DIAGNOSTIC_TOPICS)
+# The connection's two are sent once per connect and retained, so they don't expire; the other sensors do.
+NEVER_EXPIRE = {
+    "homeassistant/sensor/wallcal_pi_hallway/connected_at/config",
+    "homeassistant/sensor/wallcal_pi_hallway/reconnects/config",
+}
 
 
 def messages(**overrides: Any) -> list[DiscoveryMessage]:
@@ -100,6 +110,36 @@ def test_uptime_config() -> None:
     assert config["device_class"] == "duration"
     assert config["unit_of_measurement"] == "s"
     assert config["icon"] == "mdi:timer-outline"
+
+
+def test_wifi_signal_config() -> None:
+    config = configs()["homeassistant/sensor/wallcal_pi_hallway/wifi_signal/config"]
+
+    assert config["name"] == "Wi-Fi signal"
+    assert config["unique_id"] == "wallcal_pi_hallway_wifi_signal"
+    assert config["state_topic"] == "wallcal/hallway/pi/wifi_signal"
+    assert config["device_class"] == "signal_strength"
+    assert config["unit_of_measurement"] == "dBm"
+    assert config["state_class"] == "measurement"
+    assert config["entity_category"] == "diagnostic"
+    # A measurement, so it goes unavailable when the readings stop, like the CPU temperature.
+    assert "expire_after" in config
+
+
+def test_connection_configs() -> None:
+    connected = configs()["homeassistant/sensor/wallcal_pi_hallway/connected_at/config"]
+    reconnects = configs()["homeassistant/sensor/wallcal_pi_hallway/reconnects/config"]
+
+    assert connected["name"] == "Last connected"
+    assert connected["state_topic"] == "wallcal/hallway/pi/connected_at"
+    assert connected["device_class"] == "timestamp"
+    assert reconnects["name"] == "Reconnects"
+    assert reconnects["state_topic"] == "wallcal/hallway/pi/reconnects"
+    assert reconnects["state_class"] == "total_increasing"
+    # Retained, and only sent on a connect, so they must not expire between connects.
+    for config in (connected, reconnects):
+        assert "expire_after" not in config
+        assert config["entity_category"] == "diagnostic"
 
 
 def test_panel_power_config() -> None:
@@ -184,42 +224,42 @@ def test_without_a_button_the_entity_is_removed_with_an_empty_retained_message()
     sent = messages(button=False)
 
     assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
-    assert sent[3].payload == ""
+    assert sent[D].payload == ""
     # Everything else is exactly what it is with a button.
-    assert sent[:3] == messages()[:3]
-    assert sent[4:] == messages()[4:]
+    assert sent[:D] == messages()[:D]
+    assert sent[D + 1 :] == messages()[D + 1 :]
 
 
 def test_without_presence_the_entity_is_removed_with_an_empty_retained_message() -> None:
     sent = messages(presence=False)
 
     assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
-    assert sent[4].payload == ""
-    assert sent[:4] == messages()[:4]
-    assert sent[5:6] == messages()[5:6]
+    assert sent[D + 1].payload == ""
+    assert sent[: D + 1] == messages()[: D + 1]
+    assert sent[D + 2 : D + 3] == messages()[D + 2 : D + 3]
     # The detail, the distance, the camera's switch and its people go with presence, and so does every input's entity.
-    assert [m.payload for m in sent[6:]] == ["", "", "", ""]
+    assert [m.payload for m in sent[D + 3 :]] == ["", "", "", ""]
     with_inputs = messages(
         presence=False, presence_inputs=["radar", "pin"], presence_distance=True, camera=True, people=True
     )
-    assert [m.topic for m in with_inputs[10:]] == []
-    assert [m.payload for m in with_inputs[6:]] == ["", "", "", ""]
+    assert [m.topic for m in with_inputs[D + 7 :]] == []
+    assert [m.payload for m in with_inputs[D + 3 :]] == ["", "", "", ""]
 
 
 def test_without_a_light_sensor_the_entity_is_removed_with_an_empty_retained_message() -> None:
     sent = messages(light=False)
 
     assert [m.topic for m in sent] == [*DIAGNOSTIC_TOPICS, *BASE_TOPICS]
-    assert sent[5].payload == ""
-    assert sent[:5] == messages()[:5]
-    assert sent[6:] == messages()[6:]
+    assert sent[D + 2].payload == ""
+    assert sent[: D + 2] == messages()[: D + 2]
+    assert sent[D + 3 :] == messages()[D + 3 :]
 
 
 def test_without_any_sensor_all_three_are_removed_and_the_diagnostics_stay() -> None:
     sent = messages(button=False, presence=False, light=False)
 
-    assert [m.payload for m in sent[3:]] == ["", "", "", "", "", "", ""]
-    assert sent[:3] == messages()[:3]
+    assert [m.payload for m in sent[D:]] == ["", "", "", "", "", "", ""]
+    assert sent[:D] == messages()[:D]
 
 
 def test_the_entities_are_removed_from_the_right_place_for_the_prefix_and_display() -> None:
@@ -264,7 +304,7 @@ def test_what_every_config_shares(topic: str) -> None:
 @pytest.mark.parametrize(("interval", "expiry"), [(5, 15), (60, 180), (300, 900)])
 def test_diagnostic_sensor_values_expire_after_three_intervals(interval: int, expiry: int) -> None:
     for topic, config in configs(diagnostics_interval=interval).items():
-        if topic in DIAGNOSTIC_TOPICS and "/sensor/" in topic:
+        if topic in DIAGNOSTIC_TOPICS and "/sensor/" in topic and topic not in NEVER_EXPIRE:
             assert config["expire_after"] == expiry
 
 
@@ -283,7 +323,7 @@ def test_all_entities_share_one_device_per_display() -> None:
 
 
 @pytest.mark.parametrize("topic", DIAGNOSTIC_TOPICS)
-def test_the_first_three_are_diagnostic(topic: str) -> None:
+def test_the_diagnostics_are_diagnostic(topic: str) -> None:
     assert configs()[topic]["entity_category"] == "diagnostic"
 
 

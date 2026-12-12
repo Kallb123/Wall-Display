@@ -17,10 +17,13 @@ class FakeSystemInfo:
         cpu_temperature: float | None = 45.0,
         uptime: float = 0.0,
         clock: Callable[[], float] | None = None,
+        wifi_signal: float | None = None,
     ) -> None:
         # Named `temperature`, not `cpu_temperature`, because the latter is the method the agent calls.
         self.temperature = cpu_temperature
         self.uptime = uptime
+        # Named `signal`, as `wifi_signal` is the method. None is a Pi with no Wi-Fi (on Ethernet).
+        self.signal = wifi_signal
         self._clock = clock
         self._started = clock() if clock is not None else 0.0
 
@@ -31,6 +34,9 @@ class FakeSystemInfo:
         if self._clock is None:
             return self.uptime
         return self.uptime + (self._clock() - self._started)
+
+    def wifi_signal(self) -> float | None:
+        return self.signal
 
 
 class FakeScreen:

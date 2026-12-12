@@ -42,6 +42,10 @@ class SystemInfo(Protocol):
         """Seconds since the Pi booted."""
         ...
 
+    def wifi_signal(self) -> float | None:
+        """The Wi-Fi signal in dBm, or None where the Pi has no Wi-Fi or it can't be read."""
+        ...
+
 
 class ScreenControl(Protocol):
     """The panel's power. Both calls may take seconds (they run commands), so the agent never calls them from

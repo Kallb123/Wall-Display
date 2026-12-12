@@ -619,6 +619,7 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     contract: dict[str, Any], config: Config, make_agent: Callable[[Config], AgentRig]
 ) -> None:
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
+    rig.system.signal = -56.0
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

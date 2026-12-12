@@ -86,6 +86,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import paho.mqtt.client as mqtt
@@ -168,11 +169,16 @@ class Agent:
         fallback_worker: bool = True,
         state_path: str | None = None,
         presence_recorder: PresenceRecorder | None = None,
+        wall_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._config = config
         self._hardware = hardware
         self._client_factory = client_factory
         self._clock = clock
+        # The time of day, for `pi/connected_at`. `clock` is monotonic and says nothing about when.
+        self._wall_clock = wall_clock if wall_clock is not None else (lambda: datetime.now(UTC))
+        # Connections to the broker since the agent started. Every one after the first is a reconnect.
+        self._connections = 0
         self._client: MqttClient | None = None
         self._connected = threading.Event()
         # Whether the current outage has been logged yet, so a broker that stays down doesn't fill the journal.
@@ -402,7 +408,7 @@ class Agent:
         logger.info("Disconnected from MQTT broker")
 
     def publish_diagnostics(self) -> None:
-        """Publishes the CPU temperature (if it can be read) and uptime."""
+        """Publishes the CPU temperature and Wi-Fi signal (each if it can be read) and uptime."""
         client = self._client
         if client is None:
             return
@@ -419,6 +425,14 @@ class Agent:
                 self._topic(topics.CPU_TEMPERATURE), topics.cpu_temperature_payload(celsius), qos=1, retain=False
             )
         client.publish(self._topic(topics.UPTIME), topics.uptime_payload(uptime), qos=1, retain=False)
+        # None on a Pi with no Wi-Fi (on Ethernet), and then nothing is published.
+        try:
+            signal = system.wifi_signal()
+        except (OSError, ValueError) as error:
+            logger.debug("Could not read the Wi-Fi signal: %s", error)
+            signal = None
+        if signal is not None and math.isfinite(signal):
+            client.publish(self._topic(topics.WIFI_SIGNAL), topics.wifi_signal_payload(signal), qos=1, retain=False)
 
     def publish_discovery(self) -> None:
         """Publishes every Home Assistant discovery config, retained."""
@@ -483,6 +497,7 @@ class Agent:
         # arrives, and a retained one arrives at once.
         for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
             client.subscribe(topic, qos=1)
+        self._publish_connection()
         self.publish_diagnostics()
         self._publish_screen_backend()
         self._announce_on_connect()
@@ -493,6 +508,19 @@ class Agent:
         self._publish_presence_reports(self._clock())
         self._publish_presence()
         self._publish_camera_state()
+
+    def _publish_connection(self) -> None:
+        """Says when this connection was made and how many times the agent has connected again since it started."""
+        client = self._client
+        if client is None:
+            return
+        self._connections += 1
+        client.publish(
+            self._topic(topics.CONNECTED_AT), topics.connected_at_payload(self._wall_clock()), qos=1, retain=True
+        )
+        client.publish(
+            self._topic(topics.RECONNECTS), topics.reconnects_payload(self._connections - 1), qos=1, retain=True
+        )
 
     def _on_connect_fail(self, client: MqttClient, userdata: Any) -> None:
         """paho couldn't reach the broker at all (nothing listening, no route). It keeps retrying."""

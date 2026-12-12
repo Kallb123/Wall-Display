@@ -36,6 +36,8 @@ services:
       # --profile on the command line is not, and then the agent needs WALLCAL_MQTT_HOST.
       WALLCAL_COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
       TZ: ${TZ:-Europe/London}
+      # The host's table of wireless interfaces, mounted below, for the Wi-Fi signal sensor.
+      WALLCAL_WIRELESS_PATH: /run/host-net/wireless
 
     # Locked down. The entrypoint starts as root with only SETUID and SETGID (what Compose's cap_drop leaves it),
     # gives the agent its device groups and drops to uid 10001 with no capabilities. See pi-agent/docker/entrypoint.sh.
@@ -61,6 +63,10 @@ services:
       # loads it: that is the vision service's job. Read-only, and an empty folder is fine (motion only).
       - ./models:/models:ro
       - /dev:/dev:ro
+      # The Wi-Fi signal. /proc/net/wireless belongs to the reader's network namespace, and the container's own has no
+      # Wi-Fi in it, so the agent reads the host's through its first process's: /proc/1/net is the host's network,
+      # whatever namespace reads it. Read-only, and only the net folder, not the whole of /proc.
+      - /proc/1/net:/run/host-net:ro
       # The kiosk's Wayland socket (for the output screen back end) is in /run/user/1000, a tmpfs made when the
       # kiosk user logs in, which can be after this container starts. rslave lets a mount made later on the host
       # show up here. Read-only: the agent only connects to the socket.

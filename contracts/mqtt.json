@@ -1329,6 +1329,73 @@
         "1e3"
       ]
     },
+    "pi/wifi_signal": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "The Wi-Fi signal in whole dBm, 0 or below (-30 is excellent, -67 good, -80 poor). Published every diagnostics interval, and not at all on a Pi with no Wi-Fi.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|-[1-9][0-9]*)$"
+        }
+      },
+      "examples": [
+        "-56",
+        "-72"
+      ],
+      "invalid_examples": [
+        "56",
+        "-56.5",
+        "",
+        "-056",
+        "dBm"
+      ]
+    },
+    "pi/connected_at": {
+      "direction": "from_pi",
+      "retained": true,
+      "description": "When the agent last connected to the broker: ISO 8601 in UTC, to the second. Published on every connect, retained. A Pi that loses its network can't say so at the time, so this says afterwards when it came back.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\+00:00$"
+        }
+      },
+      "examples": [
+        "2026-12-12T19:40:05+00:00"
+      ],
+      "invalid_examples": [
+        "2026-12-12 19:40:05",
+        "2026-12-12T19:40:05",
+        "2026-12-12T19:40:05.123+00:00",
+        "2026-12-12T19:40:05+01:00",
+        ""
+      ]
+    },
+    "pi/reconnects": {
+      "direction": "from_pi",
+      "retained": true,
+      "description": "How many times the agent has connected to the broker again since it started: 0 after its first connect. Published on every connect, retained. It starts from 0 when the agent restarts.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "examples": [
+        "0",
+        "3"
+      ],
+      "invalid_examples": [
+        "-1",
+        "1.5",
+        "",
+        "01"
+      ]
+    },
     "pi/availability": {
       "direction": "from_pi",
       "retained": true,

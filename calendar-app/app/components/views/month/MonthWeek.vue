@@ -2,11 +2,12 @@
 import { badgesOf } from '~/utils/monthPanel'
 import type { LaneSpans } from '~/utils/monthPanel'
 import { eventLabel } from '~/utils/eventLabel'
-import { monthBarStyle, cellWeatherOf, numberColours, tileBackground, monthTimedStyle } from '~/utils/monthSoft'
+import { busyColumns, monthBarStyle, cellWeatherOf, numberColours, tileBackground, monthTimedStyle } from '~/utils/monthSoft'
 import type { Decorations } from '~/utils/monthSoft'
-import type { WeekRow } from '../../../../shared/month-layout'
+import type { DayCell, WeekRow } from '../../../../shared/month-layout'
 import { specialDayArtUrl } from '../../../../shared/special-days'
 import SpecialPerson from '../SpecialPerson.vue'
+import TileArtFill from '../TileArtFill.vue'
 import type { WeatherSnapshot } from '../../../../shared/weather'
 
 // One week of the month grid. The date, then the lanes for events, then whatever
@@ -34,12 +35,18 @@ const props = defineProps<{
 }>()
 
 /** Whether a special day's art or its person's badge holds the top-right of a tile. */
-const hasArtOn = (date: string) => !!(props.decorated.get(date)?.art.length || props.decorated.get(date)?.people.length)
+/** The columns with events in them. A decorated day in any other has its art fill the cell's lanes instead of sitting by the date. */
+const busy = computed(() => busyColumns(props.week))
+const fillsCell = (cell: DayCell) => !busy.value.has(cell.column) && !!props.decorated.get(cell.date)?.art.length
+/** The art by the date: none when it fills the cell instead. */
+const headArt = (cell: DayCell): string[] => fillsCell(cell) ? [] : props.decorated.get(cell.date)?.art ?? []
 
-const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.today, {
+const hasArtOn = (cell: DayCell) => !!(headArt(cell).length || props.decorated.get(cell.date)?.people.length)
+
+const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, props.today, {
   shown: props.cellWeather,
   compact: props.compactTiles,
-  hasArt: hasArtOn(date),
+  hasArt: hasArtOn(cell),
 })
 </script>
 
@@ -54,7 +61,8 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
         :data-today="cell.today"
         :data-special="decorated.get(cell.date)?.id"
       />
-      <div v-if="hasArtOn(cell.date)" class="tile-art" :style="{ gridColumn: cell.column + 1 }">
+      <TileArtFill v-if="fillsCell(cell)" class="art-fill" :style="{ gridColumn: cell.column + 1 }" :art="decorated.get(cell.date)!.art" />
+      <div v-if="hasArtOn(cell)" class="tile-art" :style="{ gridColumn: cell.column + 1 }">
         <SpecialPerson
           v-for="person in decorated.get(cell.date)!.people"
           :key="person.id"
@@ -63,7 +71,7 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
           size="40px"
         />
         <img
-          v-for="(name, index) in decorated.get(cell.date)!.art"
+          v-for="(name, index) in headArt(cell)"
           :key="`${name}-${index}`"
           :src="specialDayArtUrl(name)"
           alt=""
@@ -73,9 +81,9 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
       </div>
       <div class="date" :style="{ gridColumn: cell.column + 1 }">
         <span class="number" :style="numberColours(cell)" :data-testid="cell.today ? 'today-number' : undefined">{{ cell.day }}</span>
-        <span v-if="weatherOf(cell.date)" class="cell-weather" data-testid="cell-weather" :data-date="cell.date">
-          <AppIcon v-if="weatherOf(cell.date)!.icon" :icon="weatherOf(cell.date)!.icon!" :size="30" />
-          <span v-if="weatherOf(cell.date)!.text">{{ weatherOf(cell.date)!.text }}</span>
+        <span v-if="weatherOf(cell)" class="cell-weather" data-testid="cell-weather" :data-date="cell.date">
+          <AppIcon v-if="weatherOf(cell)!.icon" :icon="weatherOf(cell)!.icon!" :size="30" />
+          <span v-if="weatherOf(cell)!.text">{{ weatherOf(cell)!.text }}</span>
         </span>
       </div>
     </template>
@@ -185,6 +193,12 @@ const weatherOf = (date: string) => cellWeatherOf(date, props.weather, props.tod
   max-width: 96px;
   height: 60px;
   object-fit: contain;
+}
+
+/* A decorated day with nothing on it: the art fills the lanes under the date. */
+.art-fill {
+  grid-row: 2 / -1;
+  --tile-art-inset: 0 12px 12px;
 }
 
 .date {

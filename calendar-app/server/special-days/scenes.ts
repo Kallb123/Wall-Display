@@ -19,6 +19,8 @@ function editableColumns(input: SpecialDaySceneInput) {
     // The table insists on a lead in days exactly when the lead is `days`.
     leadDays: input.lead === 'days' ? input.lead_days : null,
     takeover: input.takeover,
+    takeoverLead: input.takeover_lead,
+    takeoverLeadDays: input.takeover_lead === 'days' ? input.takeover_lead_days : null,
     greeting: input.greeting,
     palette: input.palette,
   }
@@ -88,7 +90,8 @@ export function daysUsingScene(db: Pick<Db, 'select'>, id: string): DayRef[] {
 /**
  * Deletes a scene. One still in use is refused with a 409 naming its days,
  * unless `detach` is set: then each day first takes the scene's value for every
- * part of the look it left empty (`lead` with `lead_days`), and leaves the
+ * part of the look it left empty (`lead` with `lead_days`, and
+ * `takeover_lead` with `takeover_lead_days`), and leaves the
  * scene, so the wall looks the same afterwards. A detached day's `updated_at`
  * is left alone for the same reason. All in one transaction. Returns the art
  * files the scene held (tile and full, without duplicates), so the caller can
@@ -108,6 +111,7 @@ export function deleteScene(db: Db, id: string, { detach = false }: { detach?: b
 
     for (const day of users) {
       const ownLead = day.lead !== null
+      const ownTakeoverLead = day.takeoverLead !== null
       const ownArt = day.fullArt !== null || day.fullArtPortrait !== null || day.backdropArt !== null || day.backdropArtPortrait !== null
       tx.update(specialDays).set({
         sceneId: null,
@@ -115,6 +119,8 @@ export function deleteScene(db: Db, id: string, { detach = false }: { detach?: b
         leadDays: ownLead ? day.leadDays : scene.leadDays,
         tileArt: day.tileArt ?? scene.tileArt,
         takeover: day.takeover ?? scene.takeover,
+        takeoverLead: ownTakeoverLead ? day.takeoverLead : scene.takeoverLead,
+        takeoverLeadDays: ownTakeoverLead ? day.takeoverLeadDays : scene.takeoverLeadDays,
         // The full arts and the backdrops move together, as `effectiveLook` takes them.
         fullArt: ownArt ? day.fullArt : scene.fullArt,
         fullArtPortrait: ownArt ? day.fullArtPortrait : scene.fullArtPortrait,

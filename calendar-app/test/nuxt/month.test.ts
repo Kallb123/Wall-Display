@@ -181,6 +181,16 @@ describe('MonthSoftView', () => {
       expect(ringsOn(wrapper, 4, 4)).toEqual(['var(--tile)'])
     })
 
+    it('grows the art to fill a tile with nothing on it, and keeps it beside the date on a busy one', async () => {
+      const specialDays = { tiles: [{ date: '2026-10-31', days: [pumpkin] }, { date: '2026-10-30', days: [pumpkin] }], takeover: null }
+      const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays, events: [] }) })
+
+      const art = wrapper.findAll('[data-testid="tile-art"]')
+      expect(art).toHaveLength(2)
+      expect(art.every(image => image.element.closest('[data-testid="tile-art-fill"]') !== null)).toBe(true)
+      expect(wrapper.find('.tile-art').exists()).toBe(false)
+    })
+
     it('draws only the tint for a day with no art', async () => {
       const specialDays = { tiles: [{ date: '2026-10-30', days: [{ ...pumpkin, tile_art: null }] }], takeover: null }
       const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays }) })

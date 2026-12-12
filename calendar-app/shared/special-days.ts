@@ -156,10 +156,12 @@ const greetingField = z.string()
   .nullish()
   .transform(value => value || null)
 
-// `lead` is null on a day that takes its lead from its scene, which has no lead days either.
-function checkLeadDays(input: { lead: SpecialDayLead | null, lead_days: number | null }, context: z.RefinementCtx): void {
+// `lead` is null on a day that takes its lead from its scene, which has no lead days either. The same goes for `takeover_lead`.
+function checkLeadDays(input: { lead: SpecialDayLead | null, lead_days: number | null, takeover_lead: SpecialDayLead | null, takeover_lead_days: number | null }, context: z.RefinementCtx): void {
   if (input.lead === 'days' && input.lead_days === null) context.addIssue({ code: 'custom', path: ['lead_days'], message: 'is required when lead is days' })
   if (input.lead !== 'days' && input.lead_days !== null) context.addIssue({ code: 'custom', path: ['lead_days'], message: 'must be left out unless lead is days' })
+  if (input.takeover_lead === 'days' && input.takeover_lead_days === null) context.addIssue({ code: 'custom', path: ['takeover_lead_days'], message: 'is required when takeover_lead is days' })
+  if (input.takeover_lead !== 'days' && input.takeover_lead_days !== null) context.addIssue({ code: 'custom', path: ['takeover_lead_days'], message: 'must be left out unless takeover_lead is days' })
 }
 
 /**
@@ -168,8 +170,9 @@ function checkLeadDays(input: { lead: SpecialDayLead | null, lead_days: number |
  * names are not here: they are set by the upload routes (PR S.2), never by a
  * client naming a file.
  *
- * `lead`, `takeover` and `palette` can be null, or left out, to use the
- * scene's. That also keeps the bodies S.1 took valid: they set all three.
+ * `lead`, `takeover`, `takeover_lead` and `palette` can be null, or left out,
+ * to use the scene's. That also keeps the bodies S.1 took valid: they set the
+ * first three and the palette, and a body from before `takeover_lead` has none.
  */
 export const specialDayInputSchema = z.strictObject({
   name: nameField,
@@ -199,6 +202,8 @@ export const specialDayInputSchema = z.strictObject({
   lead: leadField.nullable().default(null),
   lead_days: leadDaysField,
   takeover: takeoverField.nullable().default(null),
+  takeover_lead: leadField.nullable().default(null),
+  takeover_lead_days: leadDaysField,
   greeting: greetingField,
   palette: paletteField.nullable().default(null),
 }).superRefine((input, context) => {
@@ -219,12 +224,16 @@ export type SpecialDayInput = z.output<typeof specialDayInputSchema>
  * What `POST /api/special-day-scenes` and `PUT /api/special-day-scenes/:id`
  * take. A scene is a whole look, so unlike a day it has no null `lead`,
  * `takeover` or `palette`. Art file names are not here, as with a day.
+ * `takeover_lead` can be left out for on the day, which is what a takeover did
+ * before it had a lead of its own.
  */
 export const specialDaySceneInputSchema = z.strictObject({
   name: nameField,
   lead: leadField,
   lead_days: leadDaysField,
   takeover: takeoverField,
+  takeover_lead: leadField.default('day'),
+  takeover_lead_days: leadDaysField,
   greeting: greetingField,
   palette: paletteField,
 }).superRefine(checkLeadDays)
@@ -233,11 +242,11 @@ export type SpecialDaySceneInput = z.output<typeof specialDaySceneInputSchema>
 /**
  * The parts of a look. Each is null on a day to use its scene's. `lead_days`
  * goes with `lead` and is not a field of its own: the two come from the same
- * place. So do `full_art_portrait`, `backdrop_art` and `backdrop_art_portrait`
+ * place, and so do `takeover_lead_days` and `takeover_lead`. So do `full_art_portrait`, `backdrop_art` and `backdrop_art_portrait`
  * with `full_art`: they are one picture, in two layers and cropped two ways, so
  * a day that sets any of them has all four of its own.
  */
-export const LOOK_FIELDS = ['lead', 'tile_art', 'takeover', 'full_art', 'greeting', 'palette'] as const
+export const LOOK_FIELDS = ['lead', 'tile_art', 'takeover', 'takeover_lead', 'full_art', 'greeting', 'palette'] as const
 export type LookField = (typeof LOOK_FIELDS)[number]
 
 /** A scene as the API returns it and the socket carries it. */
@@ -251,6 +260,10 @@ export const specialDaySceneSchema = z.object({
   /** File name in `/data/special-days/`, or null. */
   tile_art: z.string().nullable(),
   takeover: z.boolean(),
+  /** How long before the day the takeover starts. A scene from before it had one takes over on the day. */
+  takeover_lead: z.enum(SPECIAL_DAY_LEADS).default('day'),
+  /** How many days before a `days` takeover lead starts, or null for the other leads. */
+  takeover_lead_days: z.number().int().min(1).max(MAX_SPECIAL_DAY_LEAD_DAYS).nullable().default(null),
   /** File name in `/data/special-days/`, or null. */
   full_art: z.string().nullable(),
   /** The full art for a portrait stage (1440×2560): a file name in `/data/special-days/`, or null for none, when a portrait wall shows no full art. */
@@ -291,6 +304,10 @@ export const specialDaySchema = z.object({
   /** File name in `/data/special-days/`, or null. */
   tile_art: z.string().nullable(),
   takeover: z.boolean().nullable(),
+  /** How long before the day the takeover starts, or null for the scene's. */
+  takeover_lead: z.enum(SPECIAL_DAY_LEADS).nullable().default(null),
+  /** How many days before the day a `days` takeover lead starts, or null for the other leads. */
+  takeover_lead_days: z.number().int().min(1).max(MAX_SPECIAL_DAY_LEAD_DAYS).nullable().default(null),
   /** File name in `/data/special-days/`, or null. */
   full_art: z.string().nullable(),
   /** The full art for a portrait stage (1440×2560), or null. Goes with `full_art`: if the day has either, both are the day's own (see `effectiveLook`). */
@@ -315,6 +332,9 @@ export interface SpecialDayLook {
   lead_days: number | null
   tile_art: string | null
   takeover: boolean
+  /** When the full-screen takeover starts, as `lead` is for the tile. */
+  takeover_lead: SpecialDayLead
+  takeover_lead_days: number | null
   full_art: string | null
   full_art_portrait: string | null
   backdrop_art: string | null
@@ -329,6 +349,8 @@ export const DEFAULT_LOOK: Readonly<SpecialDayLook> = {
   lead_days: null,
   tile_art: null,
   takeover: false,
+  takeover_lead: 'day',
+  takeover_lead_days: null,
   full_art: null,
   full_art_portrait: null,
   backdrop_art: null,
@@ -338,7 +360,7 @@ export const DEFAULT_LOOK: Readonly<SpecialDayLook> = {
 }
 
 /** The parts of a day or a scene that make up a look. A scene fits this too, so a scene that hasn't been saved yet can be checked. */
-export type LookSource = Pick<SpecialDay, LookField | 'lead_days' | PictureField>
+export type LookSource = Pick<SpecialDay, LookField | 'lead_days' | 'takeover_lead_days' | PictureField>
 
 /** The files that make up the full-screen picture, besides `full_art`: they always come from the same place (see `effectiveLook`). */
 export const PICTURE_FIELDS = ['full_art', 'full_art_portrait', 'backdrop_art', 'backdrop_art_portrait'] as const
@@ -353,7 +375,7 @@ export function hasOwnPicture(source: Pick<SpecialDay, PictureField>): boolean {
  * The look a day uses, one field at a time (architecture §6.1): its own value
  * if it has one, otherwise its scene's, otherwise the default. `lead` and
  * `lead_days` are one field, taken together from the day if it has a `lead`,
- * otherwise from the scene. `full_art`, `full_art_portrait` and the two
+ * otherwise from the scene, and `takeover_lead` with `takeover_lead_days` the same. `full_art`, `full_art_portrait` and the two
  * backdrops are one field the same way: from the day if it has any of them,
  * otherwise from the scene, so a day with a picture of its own never shows its
  * scene's picture on a portrait wall, or its scene's sky behind its own art. A day with no scene (or one that no longer exists) has only its own
@@ -361,12 +383,15 @@ export function hasOwnPicture(source: Pick<SpecialDay, PictureField>): boolean {
  */
 export function effectiveLook(day: LookSource, scene?: LookSource | null): SpecialDayLook {
   const leadFrom = day.lead !== null ? day : scene && scene.lead !== null ? scene : null
+  const takeoverLeadFrom = day.takeover_lead !== null ? day : scene && scene.takeover_lead !== null ? scene : null
   const artFrom = hasOwnPicture(day) ? day : scene
   return {
     lead: leadFrom?.lead ?? DEFAULT_LOOK.lead,
     lead_days: leadFrom ? leadFrom.lead_days : DEFAULT_LOOK.lead_days,
     tile_art: day.tile_art ?? scene?.tile_art ?? DEFAULT_LOOK.tile_art,
     takeover: day.takeover ?? scene?.takeover ?? DEFAULT_LOOK.takeover,
+    takeover_lead: takeoverLeadFrom?.takeover_lead ?? DEFAULT_LOOK.takeover_lead,
+    takeover_lead_days: takeoverLeadFrom ? takeoverLeadFrom.takeover_lead_days : DEFAULT_LOOK.takeover_lead_days,
     full_art: artFrom?.full_art ?? DEFAULT_LOOK.full_art,
     full_art_portrait: artFrom?.full_art_portrait ?? DEFAULT_LOOK.full_art_portrait,
     backdrop_art: artFrom?.backdrop_art ?? DEFAULT_LOOK.backdrop_art,
@@ -387,13 +412,13 @@ export interface TileDecoration {
   person: SpecialDayPerson | null
 }
 
-/** The special day taking over the wall today (architecture §6.3). */
+/** The special day taking over the wall today (architecture §6.3): on its date, or in the days before it that its `takeover_lead` covers. */
 export interface Takeover {
   id: string
   name: string
-  /** The date it is for: today, as `YYYY-MM-DD`. */
+  /** The date it is in force on: today, as `YYYY-MM-DD`. The special day itself may be later, within its takeover lead. */
   date: string
-  /** With its placeholders filled in for today's year. */
+  /** With its placeholders filled in for the year of the special day it leads up to. */
   greeting: string | null
   palette: SpecialDayPalette
   full_art: string | null
@@ -429,7 +454,11 @@ export interface SpecialDaysResolution {
   tiles: { date: string, days: TileDecoration[] }[]
   /** The special day on today's date that comes first by precedence, whether or not it takes over. Its name, and its person's, are what Home Assistant's "Special day" sensor reads. */
   current: { id: string, name: string, person: SpecialDayPerson | null } | null
-  /** The special day on today's date with `takeover` on that comes first by precedence, or null. Only one takes over. */
+  /**
+   * The special day with `takeover` on whose takeover window covers today, or
+   * null. Only one takes over: the one whose date comes soonest (today's own
+   * first), then by precedence.
+   */
   takeover: Takeover | null
   /**
    * The art files the wall will need tomorrow that it may not have loaded yet:
@@ -510,7 +539,11 @@ interface ResolvedDay {
  *   of its month, `days` from `lead_days` days before. It stays decorated after the day has passed (the view dims past days).
  * - Several special days on one date are all listed, in precedence order. That
  *   uses the day's own `updated_at` only, so editing a scene never reorders them.
- * - The takeover's greeting is filled in for today's year.
+ * - A day with `takeover` on takes over the wall from the start of its
+ *   takeover window up to and including its date: `takeover_lead`, read the
+ *   way `lead` is for the tile. Where several windows cover today, the day that
+ *   comes soonest takes over, then the first by precedence.
+ * - The takeover's greeting is filled in for the year of the day it leads up to.
  * - `tomorrow_art` is the art tomorrow's answer needs: the same rules with
  *   tomorrow as today (a lead window that starts tomorrow decorates its tile
  *   then), so the wall can have it loaded before midnight.
@@ -564,7 +597,7 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
   const onToday = resolved
     .filter(({ day }) => occurrenceIn(day, todayYear) === today)
     .sort(byPrecedence)
-  const taking = onToday.find(({ look }) => look.takeover)
+  const taking = takingOver(resolved, today)
 
   return {
     today,
@@ -577,7 +610,7 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
           id: taking.day.id,
           name: taking.day.name,
           date: today,
-          greeting: taking.look.greeting === null ? null : fillGreeting(taking.look.greeting, { ...taking.day, person: taking.person }, todayYear),
+          greeting: taking.look.greeting === null ? null : fillGreeting(taking.look.greeting, { ...taking.day, person: taking.person }, Number(taking.on.slice(0, 4))),
           palette: taking.look.palette,
           full_art: taking.look.full_art,
           extra_art: taking.day.extra_art,
@@ -608,10 +641,36 @@ function occurrenceIn(day: SpecialDay, year: number): string | null {
 
 /** The first date the day's tile is decorated on, for the occurrence on `date`. */
 function leadStart(look: SpecialDayLook, date: string): string {
-  if (look.lead === 'day') return date
-  if (look.lead === 'week') return addDays(date, -7)
-  if (look.lead === 'days') return addDays(date, -(look.lead_days ?? 0))
+  return windowStart(look.lead, look.lead_days, date)
+}
+
+/** The first date of a lead window that ends on `date`: `day` is the date itself, `week` 7 days before, `month` the 1st of its month, `days` `leadDays` days before. */
+function windowStart(lead: SpecialDayLead, leadDays: number | null, date: string): string {
+  if (lead === 'day') return date
+  if (lead === 'week') return addDays(date, -7)
+  if (lead === 'days') return addDays(date, -(leadDays ?? 0))
   return `${date.slice(0, 7)}-01`
+}
+
+/**
+ * The day taking over the wall on `today`, with the date it leads up to: of the
+ * days with `takeover` on whose window (from `takeover_lead` to the day itself)
+ * covers today, the one that comes soonest, then the first by precedence.
+ * A window is at most a year long, so this year's and next year's dates are enough.
+ */
+function takingOver(resolved: readonly ResolvedDay[], today: string): (ResolvedDay & { on: string }) | undefined {
+  const year = Number(today.slice(0, 4))
+  const candidates: (ResolvedDay & { on: string })[] = []
+  for (const entry of resolved) {
+    if (!entry.look.takeover) continue
+    for (const candidateYear of [year, year + 1]) {
+      const on = occurrenceIn(entry.day, candidateYear)
+      if (on === null || on < today || windowStart(entry.look.takeover_lead, entry.look.takeover_lead_days, on) > today) continue
+      candidates.push({ ...entry, on })
+      break
+    }
+  }
+  return candidates.sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : byPrecedence(a, b)))[0]
 }
 
 /** `once` before `yearly`, then the most recently edited, then by id so the order never depends on the order they were stored in. */
@@ -699,6 +758,8 @@ export function resolvePreview(days: readonly SpecialDay[], scenes: readonly Spe
         lead_days: null,
         tile_art: null,
         takeover: null,
+        takeover_lead: null,
+        takeover_lead_days: null,
         full_art: null,
         full_art_portrait: null,
         backdrop_art: null,

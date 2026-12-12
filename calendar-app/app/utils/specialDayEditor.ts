@@ -35,6 +35,9 @@ export interface DayDraft {
   /** Text; only used when `lead` is `days`. */
   lead_days: string
   takeover: boolean | null
+  takeover_lead: SpecialDayLead | null
+  /** Text; only used when `takeover_lead` is `days`. */
+  takeover_lead_days: string
   /** Null is the scene's. Blank, typed by the user, is saved as null too (the server does the same). */
   greeting: string | null
   palette: SpecialDayPalette | null
@@ -47,6 +50,9 @@ export interface SceneDraft {
   /** Text; only used when `lead` is `days`. */
   lead_days: string
   takeover: boolean
+  takeover_lead: SpecialDayLead
+  /** Text; only used when `takeover_lead` is `days`. */
+  takeover_lead_days: string
   /** Blank is none. */
   greeting: string
   palette: SpecialDayPalette
@@ -69,6 +75,8 @@ export function newDayDraft(today: string): DayDraft {
     lead: null,
     lead_days: '',
     takeover: null,
+    takeover_lead: null,
+    takeover_lead_days: '',
     greeting: null,
     palette: null,
   }
@@ -89,14 +97,16 @@ export function dayDraftFrom(day: SpecialDay): DayDraft {
     lead: day.lead,
     lead_days: text(day.lead_days),
     takeover: day.takeover,
+    takeover_lead: day.takeover_lead,
+    takeover_lead_days: text(day.takeover_lead_days),
     greeting: day.greeting,
     palette: day.palette,
   }
 }
 
-/** A new scene: on the day, no takeover, the warm palette and no greeting. */
+/** A new scene: on the day, no takeover (which would be on the day too), the warm palette and no greeting. */
 export function newSceneDraft(): SceneDraft {
-  return { name: '', lead: 'day', lead_days: '', takeover: false, greeting: '', palette: 'warm' }
+  return { name: '', lead: 'day', lead_days: '', takeover: false, takeover_lead: 'day', takeover_lead_days: '', greeting: '', palette: 'warm' }
 }
 
 /** The draft that edits `scene`. */
@@ -106,6 +116,8 @@ export function sceneDraftFrom(scene: SpecialDayScene): SceneDraft {
     lead: scene.lead,
     lead_days: text(scene.lead_days),
     takeover: scene.takeover,
+    takeover_lead: scene.takeover_lead,
+    takeover_lead_days: text(scene.takeover_lead_days),
     greeting: scene.greeting ?? '',
     palette: scene.palette,
   }
@@ -138,7 +150,7 @@ const textOrNull = (value: string | null): string | null => isBlank(value) ? nul
  * The request body for `POST` and `PUT /api/special-days`, from the draft:
  * trimmed, the numbers parsed, `year` null unless the day happens once,
  * `since_year` null unless it is yearly, `lead_days` null unless `lead` is
- * `days`, and a blank `who`, person or greeting null. Not validated: `validateDay` does that.
+ * `days` (and `takeover_lead_days` the same), and a blank `who`, person or greeting null. Not validated: `validateDay` does that.
  */
 export function dayBody(draft: DayDraft): Record<string, unknown> {
   return {
@@ -154,6 +166,8 @@ export function dayBody(draft: DayDraft): Record<string, unknown> {
     lead: draft.lead,
     lead_days: draft.lead === 'days' ? typedNumber(draft.lead_days) : null,
     takeover: draft.takeover,
+    takeover_lead: draft.takeover_lead,
+    takeover_lead_days: draft.takeover_lead === 'days' ? typedNumber(draft.takeover_lead_days) : null,
     greeting: textOrNull(draft.greeting),
     palette: draft.palette,
   }
@@ -166,6 +180,8 @@ export function sceneBody(draft: SceneDraft): Record<string, unknown> {
     lead: draft.lead,
     lead_days: draft.lead === 'days' ? typedNumber(draft.lead_days) : null,
     takeover: draft.takeover,
+    takeover_lead: draft.takeover_lead,
+    takeover_lead_days: draft.takeover_lead === 'days' ? typedNumber(draft.takeover_lead_days) : null,
     greeting: textOrNull(draft.greeting),
     palette: draft.palette,
   }
@@ -191,12 +207,14 @@ const FIELD_LABELS: Record<string, string> = {
   lead: 'Show on the calendar from',
   lead_days: 'Days before',
   takeover: 'Full-screen takeover',
+  takeover_lead: 'Take over the wall from',
+  takeover_lead_days: 'Days before',
   greeting: 'Greeting',
   palette: 'Palette',
 }
 
 /** The fields that are numbers, which are told "must be a whole number" when they aren't. */
-const NUMBER_FIELDS: ReadonlySet<string> = new Set(['month', 'day', 'year', 'since_year', 'lead_days'])
+const NUMBER_FIELDS: ReadonlySet<string> = new Set(['month', 'day', 'year', 'since_year', 'lead_days', 'takeover_lead_days'])
 
 interface Issue {
   path: readonly PropertyKey[]
@@ -217,7 +235,7 @@ function fieldErrors(issues: readonly Issue[], fields: ReadonlySet<string>): Rec
     if (key in errors) continue
     if (key === 'form') errors[key] = upperFirst(issue.message)
     else if (issue.code === 'invalid_type' && NUMBER_FIELDS.has(key)) errors[key] = `${FIELD_LABELS[key]} must be a whole number`
-    else if (key === 'lead_days' && issue.message.startsWith('is required')) errors[key] = `${FIELD_LABELS[key]} is required`
+    else if ((key === 'lead_days' || key === 'takeover_lead_days') && issue.message.startsWith('is required')) errors[key] = `${FIELD_LABELS[key]} is required`
     else errors[key] = `${FIELD_LABELS[key]} ${issue.message}`
   }
   return errors
@@ -259,8 +277,8 @@ export function sceneIsDirty(draft: SceneDraft, saved: SpecialDayScene | null): 
 
 // Scene or own
 
-/** The parts of a look the editor marks. `lead` is `lead` and `lead_days` together; the art is `tile_art` and `full_art`, which stands for the portrait art and the backdrops too (a day's extra layers are always its own). */
-export type MarkedField = 'lead' | 'tile_art' | 'takeover' | 'full_art' | 'greeting' | 'palette'
+/** The parts of a look the editor marks. `lead` is `lead` and `lead_days` together, and `takeover_lead` the same; the art is `tile_art` and `full_art`, which stands for the portrait art and the backdrops too (a day's extra layers are always its own). */
+export type MarkedField = 'lead' | 'tile_art' | 'takeover' | 'takeover_lead' | 'full_art' | 'greeting' | 'palette'
 
 /**
  * How a part of a day's look is marked: `scene` ("From Birthday") when it
@@ -281,9 +299,10 @@ export function fieldOrigin(draft: DayDraft, saved: SpecialDay | null, field: Ma
 /** Whether the day has a full-screen picture of its own: either cut of the full art or of the backdrop. */
 const ownsFullArt = (day: Pick<SpecialDay, PictureField> | null): boolean => day !== null && hasOwnPicture(day)
 
-/** The draft with a part of the look back to the scene's: null, and for `lead` the lead days cleared with it. The art is cleared with a `DELETE`, not here. */
+/** The draft with a part of the look back to the scene's: null, and for a lead its days cleared with it. The art is cleared with a `DELETE`, not here. */
 export function resetField(draft: DayDraft, field: Exclude<MarkedField, 'tile_art' | 'full_art'>): DayDraft {
   if (field === 'lead') return { ...draft, lead: null, lead_days: '' }
+  if (field === 'takeover_lead') return { ...draft, takeover_lead: null, takeover_lead_days: '' }
   return { ...draft, [field]: null }
 }
 
@@ -303,6 +322,8 @@ export function withScene(draft: DayDraft, sceneId: string | null, scenes: reado
     lead: draft.lead ?? scene.lead,
     lead_days: draft.lead === null ? text(scene.lead_days) : draft.lead_days,
     takeover: draft.takeover ?? scene.takeover,
+    takeover_lead: draft.takeover_lead ?? scene.takeover_lead,
+    takeover_lead_days: draft.takeover_lead === null ? text(scene.takeover_lead_days) : draft.takeover_lead_days,
     greeting: isBlank(draft.greeting) ? scene.greeting : draft.greeting,
     palette: draft.palette ?? scene.palette,
   }
@@ -315,6 +336,8 @@ export function draftLook(draft: DayDraft, saved: SpecialDay | null, scene: Spec
     lead_days: draft.lead === 'days' ? wholeOrNull(draft.lead_days) : null,
     tile_art: saved?.tile_art ?? null,
     takeover: draft.takeover,
+    takeover_lead: draft.takeover_lead,
+    takeover_lead_days: draft.takeover_lead === 'days' ? wholeOrNull(draft.takeover_lead_days) : null,
     full_art: saved?.full_art ?? null,
     full_art_portrait: saved?.full_art_portrait ?? null,
     backdrop_art: saved?.backdrop_art ?? null,

@@ -23,18 +23,18 @@ export const STARTER_SCENES: readonly StarterScene[] = [
   {
     id: 'birthday',
     description: 'Bunting, balloons and a cake with candles. Keeps the display\'s own theme, light or dark.',
-    scene: { name: 'Birthday', lead: 'week', lead_days: null, takeover: true, greeting: 'Happy birthday, {who}!', palette: 'warm' },
+    scene: { name: 'Birthday', lead: 'week', lead_days: null, takeover: true, takeover_lead: 'day', takeover_lead_days: null, greeting: 'Happy birthday, {who}!', palette: 'warm' },
   },
   {
     id: 'christmas',
     description: 'Fairy lights, falling snow and a tree under a winter moon, on the frost palette.',
-    scene: { name: 'Christmas', lead: 'month', lead_days: null, takeover: true, greeting: 'Merry Christmas!', palette: 'frost' },
+    scene: { name: 'Christmas', lead: 'month', lead_days: null, takeover: true, takeover_lead: 'day', takeover_lead_days: null, greeting: 'Merry Christmas!', palette: 'frost' },
     backdrop: true,
   },
   {
     id: 'easter',
     description: 'A bunny, painted eggs and spring flowers, on the sage palette.',
-    scene: { name: 'Easter', lead: 'week', lead_days: null, takeover: true, greeting: 'Happy Easter!', palette: 'sage' },
+    scene: { name: 'Easter', lead: 'week', lead_days: null, takeover: true, takeover_lead: 'day', takeover_lead_days: null, greeting: 'Happy Easter!', palette: 'sage' },
     backdrop: true,
   },
 ]

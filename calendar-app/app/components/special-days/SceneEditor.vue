@@ -77,10 +77,11 @@ const errors = computed<SceneFieldErrors>(() => attempted.value ? validateScene(
 const CONTROL_IDS: Partial<Record<keyof SceneDraft, string>> = {
   name: 'scene-name',
   lead_days: 'scene-lead-days',
+  takeover_lead_days: 'scene-takeover-lead-days',
   greeting: 'scene-greeting',
 }
 /** The fields in the order they are on the page. */
-const FIELD_ORDER: (keyof SceneDraft)[] = ['name', 'lead', 'lead_days', 'takeover', 'greeting', 'palette']
+const FIELD_ORDER: (keyof SceneDraft)[] = ['name', 'lead', 'lead_days', 'takeover', 'takeover_lead', 'takeover_lead_days', 'greeting', 'palette']
 
 const invalid = (field: keyof SceneDraft) => errors.value[field] ? 'true' : undefined
 /** The ids of the lines that describe a field: its hint, then its problem. */
@@ -91,6 +92,11 @@ function describedby(field: keyof SceneDraft, hint?: string): string | undefined
 function setLead(lead: SpecialDayLead) {
   draft.value.lead = lead
   if (lead !== 'days') draft.value.lead_days = ''
+}
+
+function setTakeoverLead(lead: SpecialDayLead) {
+  draft.value.takeover_lead = lead
+  if (lead !== 'days') draft.value.takeover_lead_days = ''
 }
 
 /** What a placeholder a day can't fill needs: the fields that fill them are Who and Since. */
@@ -204,10 +210,27 @@ const running = (action: string) => props.busy === action
         <span id="scene-takeover-label">Full-screen takeover</span>
       </button>
       <p id="scene-takeover-hint" class="sd-hint hint-flush">
-        On the day itself, the wall shows the scene's picture across the whole screen, with a greeting.
+        On the day itself, or from earlier if you choose, the wall shows the scene's picture across the whole screen, with a greeting.
       </p>
 
       <div class="takeover-body" :class="{ faded: !draft.takeover }" :inert="draft.takeover ? undefined : true" data-testid="takeover-body">
+        <div class="sd-field">
+          <span class="sd-label">Take over the wall from</span>
+          <SpecialDaysLeadPicker
+            :model-value="draft.takeover_lead"
+            :lead-days="draft.takeover_lead_days"
+            label="Take over the wall from"
+            input-id="scene-takeover-lead-days"
+            testid="takeover-lead"
+            :invalid="Boolean(errors.takeover_lead_days)"
+            :describedby="describedby('takeover_lead_days')"
+            @update:model-value="setTakeoverLead"
+            @update:lead-days="draft.takeover_lead_days = $event"
+          />
+          <p v-if="errors.takeover_lead_days" id="scene-takeover_lead_days-error" class="sd-error" data-testid="field-error-takeover_lead_days">
+            {{ errors.takeover_lead_days }}
+          </p>
+        </div>
         <div class="art-pair">
           <SpecialDaysArtDrop
             label="Full-screen art"

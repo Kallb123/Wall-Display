@@ -90,6 +90,8 @@ describe('special day scenes', async () => {
       lead_days: null,
       tile_art: null,
       takeover: true,
+      takeover_lead: 'day',
+      takeover_lead_days: null,
       full_art: null,
       full_art_portrait: null,
       backdrop_art: null,
@@ -298,7 +300,7 @@ describe('special day scenes', async () => {
     expect(response.status).toBe(204)
     expect(await response.text()).toBe('')
     expect(await resolved()).toEqual(before)
-    expect(await $fetch('/api/special-days/isla-s-birthday')).toEqual({ ...dayBefore, scene_id: null, lead: 'week', takeover: true, greeting: 'Happy {nth} birthday, {who}!', palette: 'night' })
+    expect(await $fetch('/api/special-days/isla-s-birthday')).toEqual({ ...dayBefore, scene_id: null, lead: 'week', takeover: true, takeover_lead: 'day', greeting: 'Happy {nth} birthday, {who}!', palette: 'night' })
     await expect($fetch('/api/special-day-scenes/birthday')).rejects.toMatchObject({ statusCode: 404 })
     expect(await $fetch('/api/special-day-scenes')).toEqual([])
   })

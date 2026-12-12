@@ -23,13 +23,10 @@ COPY . .
 RUN pnpm build
 
 # ---- runtime ----
+# The order matters for updates. Each layer that changes is downloaded again by every `docker compose pull`, and
+# everything after a changed layer is rebuilt as a new one. So the big, rarely changing layers come first (ffmpeg),
+# then the app's files, which change with every commit, and the version last (see ARG VERSION below).
 FROM ${NODE_IMAGE} AS runtime
-ARG VERSION=dev
-
-LABEL org.opencontainers.image.title="Wall Display calendar-app" \
-      org.opencontainers.image.description="Self-hosted smart wall calendar: the Nuxt app and server." \
-      org.opencontainers.image.source="https://github.com/Kallb123/Wall-Display" \
-      org.opencontainers.image.version="${VERSION}"
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
@@ -39,16 +36,26 @@ ENV NODE_ENV=production \
     WALLCAL_DATA_DIR=/data \
     WALLCAL_MIGRATIONS_DIR=/app/.output/server/db/migrations
 
+# ffmpeg (and ffprobe) read and transcode the photo frame's videos and animations. With the libraries Debian's
+# package depends on, this is about 175 MB to download (over 400 MB unpacked), most of the image. It is above the
+# app's files so that it is built once and reused, and not downloaded again, until the base image changes.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # /config is mounted read-only by compose; /data must be writable by the node user (uid 1000).
 RUN mkdir -p /config /data && chown node:node /config /data
 
 WORKDIR /app
 COPY --from=build --chown=node:node /app/.output ./.output
 
-# ffmpeg (and ffprobe) read and transcode the photo frame's videos and animations. About 100 MB.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+# The version is different for every commit, and a build ARG is part of the cache key of every RUN after it. Declared
+# any higher, it would rebuild the ffmpeg layer above on every release. So nothing but labels and metadata below it.
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="Wall Display calendar-app" \
+      org.opencontainers.image.description="Self-hosted smart wall calendar: the Nuxt app and server." \
+      org.opencontainers.image.source="https://github.com/Kallb123/Wall-Display" \
+      org.opencontainers.image.version="${VERSION}"
 
 USER node
 EXPOSE 8080

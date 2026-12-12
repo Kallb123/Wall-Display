@@ -457,6 +457,7 @@ describe('the Setup tab\'s labels', () => {
     expect(commandLabel({ type: 'set_presence_camera', on: true })).toBe('Switch the presence camera on')
     expect(commandLabel({ type: 'set_presence_camera', on: false })).toBe('Switch the presence camera off')
     expect(commandLabel({ type: 'show_wall' })).toBe('Show the wall (switch the monitor back to the Pi)')
+    expect(commandLabel({ type: 'reload' })).toBe('Hard reload the wall\'s page')
     expect(commandLabel({ type: 'set_view', view: 'week_parts' })).toBe('Switch to the Week by part of day view')
     expect(commandLabel({ type: 'set_screen', screen: 'on' })).toBe('Turn the screen on')
     expect(commandLabel({ type: 'set_overlay', overlay: null })).toBe('Clear the message')

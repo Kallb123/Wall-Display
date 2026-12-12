@@ -265,6 +265,30 @@ describe('display state, commands and the WebSocket', async () => {
     remote.socket.close()
   })
 
+  it('/_ws sends display.reload to the display and not to the remote, and refuses a reload with no wall connected', async () => {
+    const remote = connect('display=hallway&role=remote')
+    await remote.opened
+    await remote.next(m => m.type === 'state.updated')
+    // Only the remote is there: nothing would reload. A wall socket an earlier test closed can take a moment to leave the server, so ask until it has.
+    const refusal = () => command('hallway', { type: 'reload' }).then(() => null, (error: { statusCode?: number, data?: { message?: string } }) => ({ statusCode: error.statusCode, message: error.data?.message }))
+    await expect.poll(refusal, { timeout: 5000 }).toEqual({ statusCode: 409, message: expect.stringContaining('The wall isn\'t connected') })
+
+    const display = connect('display=hallway&role=display')
+    await display.opened
+    await display.next(m => m.type === 'state.updated')
+
+    await command('hallway', { type: 'reload' })
+    await display.next(message => message.type === 'display.reload' && message.display_id === 'hallway')
+    // A state change sent afterwards reaches the remote, so anything sent before it has had its chance.
+    await command('hallway', { type: 'set_brightness', brightness: 50 })
+    await remote.next(message => message.type === 'state.updated' && message.state.brightness === 50)
+
+    expect(remote.messages.some(message => message.type === 'display.reload')).toBe(false)
+    await command('hallway', { type: 'set_brightness', brightness: 100 })
+    display.socket.close()
+    remote.socket.close()
+  })
+
   it('/_ws refuses a missing display, a bad role and an unknown display', async () => {
     expect(await refused('role=remote')).toBe('refused')
     expect(await refused('display=hallway&role=admin')).toBe('refused')

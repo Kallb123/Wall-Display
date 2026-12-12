@@ -143,6 +143,7 @@ describe('the command schema', () => {
     [{ type: 'photo_next' }],
     [{ type: 'toggle_photo' }],
     [{ type: 'refresh' }],
+    [{ type: 'reload' }],
     [{ type: 'show_wall' }],
     [{ type: 'preview_special_day', id: 'christmas', seconds: 60 }],
     [{ type: 'preview_special_day', scene: 'birthday', seconds: 5 }],
@@ -200,6 +201,7 @@ describe('the command schema', () => {
     ['a presence camera switch with no state', { type: 'set_presence_camera' }],
     ['a presence camera switch as text', { type: 'set_presence_camera', on: 'ON' }],
     ['show_wall with a key', { type: 'show_wall', on: true }],
+    ['reload with a key', { type: 'reload', hard: true }],
     ['the monitor_input command, which is not a public one', { type: 'monitor_input', input: 'wall' }],
     ['a misspelt preview key', { type: 'preview_special_day', special_day: 'christmas' }],
   ])('rejects %s', (_name, command) => {

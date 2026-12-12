@@ -210,6 +210,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       commit(displayId, reduceCommand(before, command, contextFor(displayId)))
 
       if (command.type === 'photo_next') bus.emit('photo.next', { displayId })
+      if (command.type === 'reload') bus.emit('display.reload', { displayId })
       // The switch belongs to the Pi agent: the state is unchanged, and the MQTT bridge sends it on.
       if (command.type === 'set_presence_camera') bus.emit('presence_camera.set', { displayId, on: command.on })
       // The monitor's input is the Pi agent's to switch: the state is unchanged, and the MQTT bridge sends it on.

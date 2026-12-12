@@ -415,6 +415,7 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'photo_next': return 'Go to the next photo'
     case 'toggle_photo': return 'Turn the photo frame on or off'
     case 'refresh': return 'Reload the wall'
+    case 'reload': return 'Hard reload the wall\'s page'
     case 'show_wall': return 'Show the wall (switch the monitor back to the Pi)'
     case 'show_shared': {
       const count = command.photos.length

@@ -84,7 +84,7 @@ TZ=Europe/London
 
 Two new images are published by `.github/workflows/publish.yml`, alongside `calendar-app`, with the same tags (`:latest`, `:sha-<short sha>`, and `:1.2.3` and `:1.2` on release tags). Each is built for **linux/arm64** (the Pi, on the native arm runner as the app is) and **linux/amd64** (for CI and for trying the agent with `--fake-hardware` on a laptop).
 
-Both are targets of the one `pi-agent/Dockerfile`: `agent`, and `vision`, which is built `FROM agent` so the entrypoint, users and labels are written once. CI and the publish workflow always name the target.
+Both are targets of the one `pi-agent/Dockerfile`: `agent` and `vision`, each built `FROM` a shared `base` stage so the apt packages, users and entrypoint are written once. Their layers are ordered by how often they change (dependencies before the agent's own code, the version label last), so an update that only changes the agent's code downloads only its small wheel. CI and the publish workflow always name the target.
 
 | Image | Holds | Size (uncompressed, as `docker image inspect` gives it; CI's limit) |
 |---|---|---|

@@ -5,37 +5,49 @@
 # One file, two images, chosen with --target:
 #
 #   agent   the agent: sensors, screen power and MQTT. Small, and what everyone runs.
-#   vision  the agent's image plus OpenCV and ONNX Runtime, for the webcam. Several times the size, so it is a
-#           separate image that only the camera profile pulls.
+#   vision  the agent plus OpenCV and ONNX Runtime, for the webcam. Several times the size, so it is a separate image
+#           that only the camera profile pulls.
 #
-# The vision image is built FROM the agent one, so the two share every layer up to the vision packages, and the
-# entrypoint, users and labels are written once. Always pass --target: the last stage of the file is the agent, so a
-# plain `docker build` gives the agent too, but CI and the publish workflow name the target so that is never relied on.
+# Both are built FROM the same base stage (apt packages, users, entrypoint), so those are written once. Always pass
+# --target: the last stage of the file is the agent, so a plain `docker build` gives the agent too, but CI and the
+# publish workflow name the target so that is never relied on.
+#
+# The layers are in the order they change, because the Pi downloads again every layer that changes, and everything
+# after it is rebuilt as a new layer: the base image, the apt packages and users (rarely), the dependencies (when
+# pyproject.toml's lists change), then the agent's own code (most commits), then the version (every commit, and only
+# in labels). So an update that only changes the agent's code downloads the agent's own wheel, a few hundred kB, and
+# not its dependencies again, nor the camera's 90 MB of OpenCV and ONNX Runtime.
 
-# The first stage builds the agent's wheel and fetches the wheel of every dependency, so the final image needs no
-# compiler and no network for pip. lgpio is not a dependency of the package (gpiozero only uses it if it is there),
-# so it is asked for by name. Its PyPI wheel carries its own C library.
+# The dependency lists, read from pyproject.toml. A stage of their own so the stages below are keyed on the lists alone:
+# a change elsewhere in pyproject.toml (a dev tool's version, say) writes the same files, and nothing below is rebuilt.
+# lgpio is not a dependency of the package (gpiozero only uses it if it is there), so it is asked for by name. Its PyPI
+# wheel carries its own C library.
+FROM python:3.11-slim-bookworm AS requirements
+COPY pyproject.toml /src/
+RUN list='import sys, tomllib; p = tomllib.load(open("/src/pyproject.toml", "rb"))["project"]; print(*p["dependencies"], *(d for e in sys.argv[1:] for d in p["optional-dependencies"][e]), "lgpio", sep="\n")' \
+    && python -c "$list" > /agent.txt \
+    && python -c "$list" vision > /vision.txt
+
+# The wheel of every dependency, so the final image needs no compiler and no network for pip.
+FROM python:3.11-slim-bookworm AS deps
+COPY --from=requirements /agent.txt /wheels/requirements.txt
+RUN pip wheel --no-cache-dir --wheel-dir /wheels -r /wheels/requirements.txt
+
+# The same with the camera's extras (OpenCV, NumPy and ONNX Runtime), for the vision image only. A stage of its own so
+# the agent image never builds, or even fetches, them.
+FROM python:3.11-slim-bookworm AS vision-deps
+COPY --from=requirements /vision.txt /wheels/requirements.txt
+RUN pip wheel --no-cache-dir --wheel-dir /wheels -r /wheels/requirements.txt
+
+# The agent's own wheel, without its dependencies. This is the stage that changes with the agent's code.
 FROM python:3.11-slim-bookworm AS build
 WORKDIR /src
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip wheel --no-cache-dir --wheel-dir /wheels . lgpio
+RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
 
-# The same again with the camera's extras (OpenCV, NumPy and ONNX Runtime), for the vision image only. It is a stage
-# of its own so the agent image never builds, or even fetches, them.
-FROM python:3.11-slim-bookworm AS vision-build
-WORKDIR /src
-COPY pyproject.toml README.md ./
-COPY src ./src
-RUN pip wheel --no-cache-dir --wheel-dir /wheels ".[vision]" lgpio
-
-FROM python:3.11-slim-bookworm AS agent
-
-ARG VERSION=dev
-LABEL org.opencontainers.image.title="Wall Display Pi agent" \
-      org.opencontainers.image.description="The Wall Display agent for the Raspberry Pi: sensors, screen power and MQTT." \
-      org.opencontainers.image.source="https://github.com/kallb123/wall-display" \
-      org.opencontainers.image.version="${VERSION}"
+# What the two images share: the system packages, the users and the entrypoint.
+FROM python:3.11-slim-bookworm AS base
 
 # cec-utils is for the cec screen back end and wlopm for the output one. wlopm is not in every Debian release and
 # the agent works without it, so fall back to wlr-randr (which the output back end can use) as install.sh does.
@@ -43,10 +55,6 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends cec-utils \
     && { apt-get install -y --no-install-recommends wlopm || apt-get install -y --no-install-recommends wlr-randr; } \
     && rm -rf /var/lib/apt/lists/*
-
-# The wheels are mounted for this one step, so they never become a layer.
-RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
-    pip install --no-cache-dir --no-index --find-links /wheels wallcal-pi-agent lgpio
 
 # A fixed uid and gid, so a volume or a file on the host can be given to the agent by number. It has no home and no
 # shell: nobody logs in as it. The entrypoint starts as root and drops to it (see docker/entrypoint.sh).
@@ -79,13 +87,8 @@ ENV LG_WD=/tmp \
 
 # No USER line: the entrypoint needs root to give the agent its device groups, and drops it before the agent starts.
 ENTRYPOINT ["wallcal-entrypoint"]
-CMD ["wallcal-agent"]
 
-# The agent writes a heartbeat every 10 seconds. A bad config keeps it up but unhealthy.
-HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --start-interval=2s --retries=3 \
-    CMD ["wallcal-agent", "health"]
-
-# The vision service: the agent's image with the camera's packages and a user of its own.
+# The vision service: the agent's code with the camera's packages and a user of its own.
 #
 # It runs as 10002, not as the agent, so a flaw in the video code (the part that parses what a camera sends) gets
 # neither the agent's state nor its device groups. Its only way out is the socket the agent opens, and the agent
@@ -94,18 +97,15 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --start-interval=2s -
 #
 # 44 is the video group's number on Debian and on Raspberry Pi OS. If a host differs, Compose's WALLCAL_VIDEO_GID
 # replaces it, and `wallcal-vision doctor` says so.
-FROM agent AS vision
+FROM base AS vision
 
-# The wheels are mounted for this one step, as above. If `import cv2` ever needs a system library on slim, the
-# install belongs here and nowhere else: the agent image must stay small.
-RUN --mount=type=bind,from=vision-build,source=/wheels,target=/wheels \
-    pip install --no-cache-dir --no-index --find-links /wheels "wallcal-pi-agent[vision]" lgpio
+# The wheels are mounted for these steps, so they never become a layer. If `import cv2` ever needs a system library on
+# slim, the install belongs here and not in base: the agent image must stay small.
+RUN --mount=type=bind,from=vision-deps,source=/wheels,target=/wheels \
+    pip install --no-cache-dir --no-index --find-links /wheels -r /wheels/requirements.txt
 
 RUN groupadd --gid 10002 wallcal-camera \
     && useradd --uid 10002 --gid 10002 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin wallcal-camera
-
-LABEL org.opencontainers.image.title="Wall Display Pi vision service" \
-      org.opencontainers.image.description="The Wall Display camera service for the Raspberry Pi: motion and person detection."
 
 ENV WALLCAL_RUN_UID=10002 \
     WALLCAL_RUN_GID=10002 \
@@ -114,10 +114,44 @@ ENV WALLCAL_RUN_UID=10002 \
 
 CMD ["wallcal-vision"]
 
-# The agent's health check reads the agent's heartbeat from the shared volume, so inherited here it would report the
+# The agent writes a heartbeat that the agent's health check reads from the shared volume. Here it would report the
 # agent's health under the vision service's name and hide a stuck camera. There is nothing better to ask the service,
 # which only has a socket to the agent, so it has none: Compose restarts it if it exits.
 HEALTHCHECK NONE
 
-# The last stage is the default target, so a plain `docker build pi-agent` still gives the agent image.
-FROM agent
+# The agent's code last, as it changes the most. pip check makes sure the dependencies above are all it needs.
+RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
+    pip install --no-cache-dir --no-index --no-deps /wheels/*.whl \
+    && pip check
+
+# The version is different for every commit, and a build ARG is part of the cache key of every RUN after it, so
+# nothing but labels may follow it.
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="Wall Display Pi vision service" \
+      org.opencontainers.image.description="The Wall Display camera service for the Raspberry Pi: motion and person detection." \
+      org.opencontainers.image.source="https://github.com/kallb123/wall-display" \
+      org.opencontainers.image.version="${VERSION}"
+
+# The agent. Last in the file, so it is the default target: a plain `docker build pi-agent` gives the agent image.
+FROM base AS agent
+
+RUN --mount=type=bind,from=deps,source=/wheels,target=/wheels \
+    pip install --no-cache-dir --no-index --find-links /wheels -r /wheels/requirements.txt
+
+CMD ["wallcal-agent"]
+
+# The agent writes a heartbeat every 10 seconds. A bad config keeps it up but unhealthy.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --start-interval=2s --retries=3 \
+    CMD ["wallcal-agent", "health"]
+
+# The agent's code last, as it changes the most. pip check makes sure the dependencies above are all it needs.
+RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
+    pip install --no-cache-dir --no-index --no-deps /wheels/*.whl \
+    && pip check
+
+# See the vision stage: nothing but labels after the version.
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="Wall Display Pi agent" \
+      org.opencontainers.image.description="The Wall Display agent for the Raspberry Pi: sensors, screen power and MQTT." \
+      org.opencontainers.image.source="https://github.com/kallb123/wall-display" \
+      org.opencontainers.image.version="${VERSION}"

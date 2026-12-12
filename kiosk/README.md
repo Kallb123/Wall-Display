@@ -126,7 +126,11 @@ Chromium only honours the last `--enable-features` and the last `--disable-featu
 
 ## Getting a console
 
-The kiosk takes over `tty1`. SSH always works. To get a normal shell on the Pi's own keyboard instead:
+The kiosk takes over `tty1`. SSH always works when the network does.
+
+**From a keyboard on the Pi, press Ctrl+Alt+F2.** Both labwc and cage (started with `-s`) pass Ctrl+Alt+F<n> to the kernel, so this switches to a login prompt on `tty2` while the kiosk keeps running on `tty1`. Log in as the kiosk user, and press **Ctrl+Alt+F1** to go back to the wall. A USB keyboard works straight away; a Bluetooth one has to be paired from a shell first (`bluetoothctl`), so keep a USB one for when the network is down.
+
+To stop the kiosk and get a normal shell on `tty1` instead:
 
 ```sh
 sudo touch /etc/wallcal-kiosk/disabled
@@ -136,6 +140,20 @@ sudo systemctl restart getty@tty1
 Delete that file and restart `getty@tty1` again to bring the kiosk back.
 
 Raspberry Pi OS leaves a user's processes running when they log out, so the launcher can outlive its compositor. It exits once its compositor's Wayland socket is gone or has been replaced by a new compositor's, and doesn't start Chromium again. Launchers from before this check kept restarting Chromium and opened the display in the next compositor to start, such as the one `hw-probe render` starts. Re-run `setup.sh` to install the new launcher. Until then, check for a leftover launcher with `pgrep -af wallcal-kiosk` and stop it with `kill <pid>`.
+
+## Wi-Fi behind the monitor
+
+A monitor's metal back blocks a lot of 5 GHz signal, so a Pi mounted behind one can drop off the network. Raspberry Pi OS uses NetworkManager, so from a console (above):
+
+```sh
+nmcli -f IN-USE,SSID,CHAN,FREQ,SIGNAL device wifi list      # what the Pi sees, and on which band
+nmcli -t -f NAME,TYPE connection show                       # the Wi-Fi connection's name
+sudo nmcli connection modify "<name>" 802-11-wireless.band bg        # 2.4 GHz only
+sudo nmcli connection modify "<name>" 802-11-wireless.powersave 2    # Wi-Fi power saving off
+sudo nmcli connection up "<name>"
+```
+
+`band bg` keeps the Pi on 2.4 GHz even where the router uses one name for both bands; `band a` is 5 GHz only, and `band ""` lets it choose again. Power saving off helps with drop-outs on its own. The Pi's aerial is on the board, so a Pi near the monitor's edge does better than one in the middle of its back. Ethernet avoids all of it.
 
 ## Logs
 

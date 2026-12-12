@@ -269,8 +269,9 @@ describe('display state, commands and the WebSocket', async () => {
     const remote = connect('display=hallway&role=remote')
     await remote.opened
     await remote.next(m => m.type === 'state.updated')
-    // Only the remote is there: nothing would reload.
-    await expect(command('hallway', { type: 'reload' })).rejects.toMatchObject(reason(409, 'The wall isn\'t connected'))
+    // Only the remote is there: nothing would reload. A wall socket an earlier test closed can take a moment to leave the server, so ask until it has.
+    const refusal = () => command('hallway', { type: 'reload' }).then(() => null, (error: { statusCode?: number, data?: { message?: string } }) => ({ statusCode: error.statusCode, message: error.data?.message }))
+    await expect.poll(refusal, { timeout: 5000 }).toEqual({ statusCode: 409, message: expect.stringContaining('The wall isn\'t connected') })
 
     const display = connect('display=hallway&role=display')
     await display.opened

@@ -55,7 +55,7 @@ wallcal-wifi-watchdog --status                 # its counts since this boot
 
 A log line such as `Back online after 312s (the last step taken was restart_networkmanager)` says which step fixed it. The journal is in RAM, so a reboot (the watchdog's or any other) clears it.
 
-The Pi agent reads the status file and publishes two diagnostic sensors to Home Assistant, **Wi-Fi watchdog actions** (steps taken since boot) and **Wi-Fi watchdog last action**. They sit beside the Wi-Fi signal, Last connected and Reconnects sensors (see [`docs/home-assistant.md`](../../docs/home-assistant.md)). Under Docker the Compose file mounts `/run/wallcal-wifi-watchdog` into the agent's container for this. A watchdog reboot can't be counted, as the count is in RAM, but it shows as Uptime going back to zero.
+The Pi agent reads the status file and publishes two diagnostic sensors to Home Assistant, **Wi-Fi watchdog actions** (steps taken since boot) and **Wi-Fi watchdog last action**. The watchdog also writes the name of the Wi-Fi network the Pi is on (`ssid=`, read with `nmcli` at every check), which the agent can't see from inside its container, and the agent publishes it as **Wi-Fi network**. They sit beside the Wi-Fi signal, Last connected and Reconnects sensors (see [`docs/home-assistant.md`](../../docs/home-assistant.md)). Under Docker the Compose file mounts `/run/wallcal-wifi-watchdog` into the agent's container for this. A watchdog reboot can't be counted, as the count is in RAM, but it shows as Uptime going back to zero.
 
 ## Tests
 

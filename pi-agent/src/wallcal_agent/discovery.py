@@ -173,6 +173,17 @@ def discovery_messages(
         ),
         (
             "sensor",
+            "wifi_ssid",
+            "Wi-Fi network",
+            diagnostics_expiry,
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.WIFI_SSID),
+                "icon": "mdi:wifi",
+            },
+        ),
+        (
+            "sensor",
             "wifi_watchdog_actions",
             "Wi-Fi watchdog actions",
             diagnostics_expiry,

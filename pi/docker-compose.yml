@@ -38,7 +38,7 @@ services:
       TZ: ${TZ:-Europe/London}
       # The host's table of wireless interfaces, mounted below, for the Wi-Fi signal sensor.
       WALLCAL_WIRELESS_PATH: /run/host-net/wireless
-      # The Wi-Fi watchdog's state (pi/wifi-watchdog), mounted below, for its two sensors.
+      # The Wi-Fi watchdog's state (pi/wifi-watchdog), mounted below, for its two sensors and the Wi-Fi network's name.
       WALLCAL_WIFI_WATCHDOG_PATH: /run/host-wifi-watchdog/status
 
     # Locked down. The entrypoint starts as root with only SETUID and SETGID (what Compose's cap_drop leaves it),

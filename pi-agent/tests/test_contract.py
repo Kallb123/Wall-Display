@@ -621,7 +621,7 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
 ) -> None:
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.system.signal = -56.0
-    rig.system.watchdog = WifiWatchdogStatus(actions=2, last_action="restart_networkmanager")
+    rig.system.watchdog = WifiWatchdogStatus(actions=2, last_action="restart_networkmanager", ssid="Home")
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()
@@ -975,3 +975,9 @@ def test_wifi_watchdog_actions_payloads_match_the_contract(contract: dict[str, A
 def test_wifi_watchdog_steps_are_the_contracts(contract: dict[str, Any]) -> None:
     schema = contract["topics"]["pi/wifi_watchdog_last_action"]["payload"]["schema"]
     assert schema["enum"] == list(topics.WIFI_WATCHDOG_STEPS)
+
+
+@pytest.mark.parametrize("ssid", ["Home", "Home-5G", "x" * 32])
+def test_wifi_ssid_payloads_match_the_contract(contract: dict[str, Any], ssid: str) -> None:
+    validator = Draft202012Validator(contract["topics"]["pi/wifi_ssid"]["payload"]["schema"])
+    assert validator.is_valid(topics.wifi_ssid_payload(ssid))

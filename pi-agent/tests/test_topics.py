@@ -26,6 +26,7 @@ def test_published_retains_the_states_and_the_connection_only() -> None:
         "pi/reconnects": True,
         "pi/wifi_watchdog_actions": False,
         "pi/wifi_watchdog_last_action": False,
+        "pi/wifi_ssid": False,
         "pi/screen/state": True,
         "pi/screen/backend": True,
         "pi/camera/state": True,
@@ -192,6 +193,17 @@ def test_wifi_watchdog_actions_are_a_whole_number() -> None:
 @pytest.mark.parametrize("action", ["none", "reconnect", "restart_networkmanager", "reload_driver", "reboot"])
 def test_wifi_watchdog_last_action_is_one_of_the_steps(action: str) -> None:
     assert topics.wifi_watchdog_last_action_payload(action) == action
+
+
+@pytest.mark.parametrize("ssid", ["Home", " spaced ", "x" * 32, "Café"])
+def test_a_wifi_ssid_is_published_as_it_is(ssid: str) -> None:
+    assert topics.wifi_ssid_payload(ssid) == ssid
+
+
+@pytest.mark.parametrize("ssid", ["", "x" * 33])
+def test_an_empty_or_too_long_ssid_is_refused(ssid: str) -> None:
+    with pytest.raises(ValueError):
+        topics.wifi_ssid_payload(ssid)
 
 
 def test_an_unknown_wifi_watchdog_action_is_refused() -> None:

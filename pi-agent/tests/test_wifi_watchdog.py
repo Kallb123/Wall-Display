@@ -18,11 +18,18 @@ STATUS = (
     "last_action_at=1765650000\n"
     "recoveries=1\n"
     "last_recovered_at=1765650100\n"
+    "ssid= Home: 2.4 \n"
 )
 
 
 def test_the_count_and_the_last_step_are_read() -> None:
-    assert parse_watchdog_status(STATUS) == WifiWatchdogStatus(actions=3, last_action="reload_driver")
+    assert parse_watchdog_status(STATUS) == WifiWatchdogStatus(
+        actions=3, last_action="reload_driver", ssid=" Home: 2.4 "
+    )
+
+
+def test_a_status_from_before_the_name_was_added_has_none() -> None:
+    assert parse_watchdog_status("actions=1\nlast_action=reconnect\n") == WifiWatchdogStatus(1, "reconnect", "")
 
 
 def test_a_watchdog_that_has_done_nothing_yet() -> None:
@@ -50,7 +57,7 @@ def test_the_file_is_read_from_the_path_given(tmp_path: Path) -> None:
     status = tmp_path / "status"
     status.write_text(STATUS)
     info = LinuxSystemInfo(watchdog_path=status)
-    assert info.wifi_watchdog() == WifiWatchdogStatus(3, "reload_driver")
+    assert info.wifi_watchdog() == WifiWatchdogStatus(3, "reload_driver", " Home: 2.4 ")
 
 
 def test_no_file_means_no_watchdog(tmp_path: Path) -> None:

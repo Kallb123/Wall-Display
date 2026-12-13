@@ -31,6 +31,8 @@ DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/wifi_signal/config",
     "homeassistant/sensor/wallcal_pi_hallway/connected_at/config",
     "homeassistant/sensor/wallcal_pi_hallway/reconnects/config",
+    "homeassistant/sensor/wallcal_pi_hallway/wifi_watchdog_actions/config",
+    "homeassistant/sensor/wallcal_pi_hallway/wifi_watchdog_last_action/config",
     "homeassistant/binary_sensor/wallcal_pi_hallway/panel_power/config",
 ]
 # How many there are: the sensors' own entities come after them.
@@ -139,6 +141,23 @@ def test_connection_configs() -> None:
     # Retained, and only sent on a connect, so they must not expire between connects.
     for config in (connected, reconnects):
         assert "expire_after" not in config
+        assert config["entity_category"] == "diagnostic"
+
+
+def test_wifi_watchdog_configs() -> None:
+    actions = configs()["homeassistant/sensor/wallcal_pi_hallway/wifi_watchdog_actions/config"]
+    last = configs()["homeassistant/sensor/wallcal_pi_hallway/wifi_watchdog_last_action/config"]
+
+    assert actions["name"] == "Wi-Fi watchdog actions"
+    assert actions["state_topic"] == "wallcal/hallway/pi/wifi_watchdog_actions"
+    assert actions["state_class"] == "total_increasing"
+    assert last["name"] == "Wi-Fi watchdog last action"
+    assert last["state_topic"] == "wallcal/hallway/pi/wifi_watchdog_last_action"
+    assert last["device_class"] == "enum"
+    assert last["options"] == ["none", "reconnect", "restart_networkmanager", "reload_driver", "reboot"]
+    # Sent with the diagnostics, so they go unavailable when the readings stop, like the Wi-Fi signal.
+    for config in (actions, last):
+        assert "expire_after" in config
         assert config["entity_category"] == "diagnostic"
 
 

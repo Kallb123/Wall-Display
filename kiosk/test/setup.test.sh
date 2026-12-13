@@ -29,11 +29,13 @@ assert_contains() { # name file text
   if grep -qF -- "$3" "$2"; then ok "$1"; else not_ok "$1" "no [$3] in $2"; fi
 }
 
-# A copy of the real kiosk dir, with stand-ins for any file the other PR parts haven't supplied.
+# A copy of the real kiosk dir, with stand-ins for any file the other PR parts haven't supplied, and the Wi-Fi watchdog
+# beside it where a clone of the repo has it.
 K=$WORK/kiosk
 make_kiosk_copy() {
   local f
-  mkdir -p "$K/bin"
+  mkdir -p "$K/bin" "$WORK/pi"
+  cp -rp "$REAL_KIOSK/../pi/wifi-watchdog" "$WORK/pi/wifi-watchdog"
   cp "$REAL_KIOSK/setup.sh" "$K/setup.sh"
   for f in bin/wallcal-kiosk bin/wallcal-kiosk-session chromium-flags.conf chromium-policy.json; do
     if [[ -f $REAL_KIOSK/$f ]]; then
@@ -171,6 +173,10 @@ cmdline=$T/boot/firmware/cmdline.txt
 assert_eq "cmdline has one consoleblank=0" 1 "$(grep -o 'consoleblank=0' "$cmdline" | wc -l)"
 assert_eq "cmdline is one line" 1 "$(wc -l <"$cmdline")"
 assert_eq "cmdline keeps the other arguments" "$CMDLINE consoleblank=0" "$(cat "$cmdline")"
+assert_true "Wi-Fi watchdog installed" test -x "$T/usr/local/bin/wallcal-wifi-watchdog"
+assert_true "Wi-Fi watchdog service installed" test -f "$T/etc/systemd/system/wallcal-wifi-watchdog.service"
+assert_true "Wi-Fi watchdog settings written" test -f "$T/etc/default/wallcal-wifi-watchdog"
+assert_eq "a fresh run warns about nothing" "" "$(cat "$WORK/err")"
 
 # 5. Idempotence
 before=$(tree_state "$T")
@@ -250,6 +256,16 @@ RC=0
 SUDO_USER=kiosk "$K/setup.sh" --target "$T" --url "$URL" >/dev/null 2>&1 || RC=$?
 assert_eq "--user defaults to SUDO_USER" 0 "$RC"
 assert_contains "drop-in uses SUDO_USER" "$T/etc/systemd/system/getty@tty1.service.d/wallcal-autologin.conf" "--autologin kiosk"
+
+# 12b. Only the kiosk folder copied to the Pi: the watchdog is skipped with a warning
+new_target
+with_cmdline "$CMDLINE"
+mv "$WORK/pi" "$WORK/pi.away"
+setup --target "$T" --url "$URL" --user kiosk
+mv "$WORK/pi.away" "$WORK/pi"
+assert_eq "no watchdog folder still exits 0" 0 "$RC"
+assert_contains "no watchdog folder warns" "$WORK/err" "the Wi-Fi watchdog is not installed"
+assert_true "no watchdog folder installs no watchdog" test ! -e "$T/usr/local/bin/wallcal-wifi-watchdog"
 
 # 12. A missing source file is named
 new_target

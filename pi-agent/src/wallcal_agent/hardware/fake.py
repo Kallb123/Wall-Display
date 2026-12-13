@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from . import ButtonError, LightError, PresenceError, ScreenError
+from . import ButtonError, LightError, PresenceError, ScreenError, WifiWatchdogStatus
 
 
 class FakeSystemInfo:
@@ -18,12 +18,15 @@ class FakeSystemInfo:
         uptime: float = 0.0,
         clock: Callable[[], float] | None = None,
         wifi_signal: float | None = None,
+        watchdog: WifiWatchdogStatus | None = None,
     ) -> None:
         # Named `temperature`, not `cpu_temperature`, because the latter is the method the agent calls.
         self.temperature = cpu_temperature
         self.uptime = uptime
         # Named `signal`, as `wifi_signal` is the method. None is a Pi with no Wi-Fi (on Ethernet).
         self.signal = wifi_signal
+        # None is a Pi without the Wi-Fi watchdog.
+        self.watchdog = watchdog
         self._clock = clock
         self._started = clock() if clock is not None else 0.0
 
@@ -37,6 +40,9 @@ class FakeSystemInfo:
 
     def wifi_signal(self) -> float | None:
         return self.signal
+
+    def wifi_watchdog(self) -> WifiWatchdogStatus | None:
+        return self.watchdog
 
 
 class FakeScreen:

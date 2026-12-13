@@ -172,6 +172,31 @@ def discovery_messages(
             },
         ),
         (
+            "sensor",
+            "wifi_watchdog_actions",
+            "Wi-Fi watchdog actions",
+            diagnostics_expiry,
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.WIFI_WATCHDOG_ACTIONS),
+                "state_class": "total_increasing",
+                "icon": "mdi:wifi-refresh",
+            },
+        ),
+        (
+            "sensor",
+            "wifi_watchdog_last_action",
+            "Wi-Fi watchdog last action",
+            diagnostics_expiry,
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.WIFI_WATCHDOG_LAST_ACTION),
+                "device_class": "enum",
+                "options": list(topics.WIFI_WATCHDOG_STEPS),
+                "icon": "mdi:wifi-cog",
+            },
+        ),
+        (
             "binary_sensor",
             "panel_power",
             "Panel power",

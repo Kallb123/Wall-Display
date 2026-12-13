@@ -1396,6 +1396,56 @@
         "01"
       ]
     },
+    "pi/wifi_watchdog_actions": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "How many recovery steps the Pi's Wi-Fi watchdog (pi/wifi-watchdog) has taken since the Pi booted: reconnects, NetworkManager restarts, driver reloads and reboots. Published every diagnostics interval, and not at all on a Pi without the watchdog. It goes back to 0 when the Pi boots.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "examples": [
+        "0",
+        "2"
+      ],
+      "invalid_examples": [
+        "-1",
+        "1.5",
+        "",
+        "02"
+      ]
+    },
+    "pi/wifi_watchdog_last_action": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "The last recovery step the Pi's Wi-Fi watchdog took since the Pi booted: reconnect (bring the connection up again), restart_networkmanager, reload_driver (the Wi-Fi chip had hung) or reboot; none before the first. Published every diagnostics interval, and not at all on a Pi without the watchdog.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "none",
+            "reconnect",
+            "restart_networkmanager",
+            "reload_driver",
+            "reboot"
+          ]
+        }
+      },
+      "examples": [
+        "none",
+        "reconnect",
+        "reload_driver"
+      ],
+      "invalid_examples": [
+        "",
+        "Reconnect",
+        "restart"
+      ]
+    },
     "pi/availability": {
       "direction": "from_pi",
       "retained": true,

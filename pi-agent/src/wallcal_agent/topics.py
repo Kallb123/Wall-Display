@@ -30,6 +30,12 @@ WIFI_SIGNAL = "pi/wifi_signal"
 # stay true while the Pi is up, and Home Assistant keeps their history.
 CONNECTED_AT = "pi/connected_at"
 RECONNECTS = "pi/reconnects"
+# What the Wi-Fi watchdog (pi/wifi-watchdog) has done since the Pi booted: how many recovery steps, and the last one.
+# With the diagnostics, so not retained, and only on a Pi that has the watchdog.
+WIFI_WATCHDOG_ACTIONS = "pi/wifi_watchdog_actions"
+WIFI_WATCHDOG_LAST_ACTION = "pi/wifi_watchdog_last_action"
+# Every value of WIFI_WATCHDOG_LAST_ACTION: `none` before the first step, then the steps in the order they are taken.
+WIFI_WATCHDOG_STEPS = ("none", "reconnect", "restart_networkmanager", "reload_driver", "reboot")
 # The request to turn the panel on or off (the agent subscribes to it) and what the panel is actually doing.
 SCREEN_SET = "pi/screen/set"
 SCREEN_STATE = "pi/screen/state"
@@ -105,6 +111,8 @@ PUBLISHED: dict[str, bool] = {
     WIFI_SIGNAL: False,
     CONNECTED_AT: True,
     RECONNECTS: True,
+    WIFI_WATCHDOG_ACTIONS: False,
+    WIFI_WATCHDOG_LAST_ACTION: False,
     SCREEN_STATE: True,
     SCREEN_BACKEND: True,
     CAMERA_STATE: True,
@@ -171,6 +179,20 @@ def reconnects_payload(count: int) -> str:
     if count < 0:
         raise ValueError(f"cannot publish {count} reconnects")
     return str(count)
+
+
+def wifi_watchdog_actions_payload(count: int) -> str:
+    """A whole number, 0 or more."""
+    if count < 0:
+        raise ValueError(f"cannot publish {count} watchdog actions")
+    return str(count)
+
+
+def wifi_watchdog_last_action_payload(action: str) -> str:
+    """One of WIFI_WATCHDOG_STEPS, as it is."""
+    if action not in WIFI_WATCHDOG_STEPS:
+        raise ValueError(f"unknown watchdog action {action!r}")
+    return action
 
 
 def parse_screen_payload(text: str) -> bool | None:

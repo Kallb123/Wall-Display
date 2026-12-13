@@ -34,7 +34,7 @@ from wallcal_agent.config import (
 from wallcal_agent.discovery import discovery_messages
 from wallcal_agent.fallback import FallbackPolicy
 from wallcal_agent.fusion import Evidence
-from wallcal_agent.hardware import Hardware, PresenceError
+from wallcal_agent.hardware import Hardware, PresenceError, WifiWatchdogStatus
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
 from wallcal_agent.presence_record import PresenceRecorder, RecordedEvidence, RecordedForget, read_recording
 from wallcal_agent.vision.protocol import CameraPerson, CameraSettings
@@ -47,6 +47,8 @@ UPTIME = "wallcal/hallway/pi/uptime"
 WIFI = "wallcal/hallway/pi/wifi_signal"
 CONNECTED_AT = "wallcal/hallway/pi/connected_at"
 RECONNECTS = "wallcal/hallway/pi/reconnects"
+WATCHDOG_ACTIONS = "wallcal/hallway/pi/wifi_watchdog_actions"
+WATCHDOG_LAST_ACTION = "wallcal/hallway/pi/wifi_watchdog_last_action"
 SCREEN_SET = "wallcal/hallway/pi/screen/set"
 SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
 SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
@@ -250,6 +252,28 @@ def test_the_wifi_signal_is_published_with_the_diagnostics(rig: AgentRig) -> Non
     rig.system.signal = -71.5
     rig.agent.publish_diagnostics()
     assert by_topic(rig.client)[WIFI].payload == "-72"
+
+
+def test_the_wifi_watchdogs_work_is_published_with_the_diagnostics(rig: AgentRig) -> None:
+    rig.system.watchdog = WifiWatchdogStatus(actions=0, last_action="none")
+    rig.client.broker_accepts()
+    assert by_topic(rig.client)[WATCHDOG_ACTIONS] == Published(WATCHDOG_ACTIONS, "0", 1, False)
+    assert by_topic(rig.client)[WATCHDOG_LAST_ACTION] == Published(WATCHDOG_LAST_ACTION, "none", 1, False)
+
+    rig.client.clear()
+    rig.system.watchdog = WifiWatchdogStatus(actions=3, last_action="reload_driver")
+    rig.agent.publish_diagnostics()
+    assert by_topic(rig.client)[WATCHDOG_ACTIONS].payload == "3"
+    assert by_topic(rig.client)[WATCHDOG_LAST_ACTION].payload == "reload_driver"
+
+
+def test_a_pi_without_the_wifi_watchdog_publishes_nothing_for_it(rig: AgentRig) -> None:
+    rig.system.watchdog = None
+    rig.client.broker_accepts()
+
+    assert WATCHDOG_ACTIONS not in by_topic(rig.client)
+    assert WATCHDOG_LAST_ACTION not in by_topic(rig.client)
+    assert UPTIME in by_topic(rig.client)
 
 
 def test_a_pi_without_wifi_publishes_no_signal(rig: AgentRig) -> None:
@@ -499,6 +523,7 @@ def topic_name(topic: str) -> str:
 def test_topics_published_are_the_ones_declared(config: Config, make_agent: Callable[[Config], AgentRig]) -> None:
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.system.signal = -56.0  # a Pi on Wi-Fi, so the signal is published too
+    rig.system.watchdog = WifiWatchdogStatus(actions=1, last_action="reconnect")  # and with the Wi-Fi watchdog
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

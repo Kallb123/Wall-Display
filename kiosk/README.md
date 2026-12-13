@@ -4,7 +4,7 @@ This folder turns a Raspberry Pi running Raspberry Pi OS Lite into a wall displa
 
 The kiosk is the one part of the Pi that stays a native install and doesn't run in Docker. It needs the console's auto-login, the GPU, DRM and a real Wayland session on the Pi's own screen, which a container would make fragile and gain nothing from. The Pi agent, which turns the panel on and off and reads the sensors, runs in Docker from the [`pi/`](../pi) folder (see "Run with Docker" in [`pi-agent/README.md`](../pi-agent/README.md#run-with-docker)).
 
-`setup.sh` installs a Wayland compositor (`labwc` by default), Chromium and a few small scripts. At boot:
+`setup.sh` installs a Wayland compositor (`labwc` by default), Chromium and a few small scripts, and the [Wi-Fi watchdog](../pi/wifi-watchdog/README.md) from `pi/wifi-watchdog`, which brings the Pi back onto its Wi-Fi when it drops off. At boot:
 
 1. The Pi logs the kiosk user in on the console (`tty1`) without a password.
 2. The login hook in the user's `~/.profile` starts `wallcal-kiosk-session`.
@@ -39,11 +39,12 @@ You need a Pi 4 or 5, a microSD card, an HDMI display and the Wall Display serve
    git clone --depth 1 https://github.com/kallb123/wall-display.git
    ```
 
-   or copy just this folder from your computer, from the repo root:
+   or copy just this folder and the Wi-Fi watchdog from your computer, from the repo root:
 
    ```sh
-   ssh <username>@wallcal-pi.local mkdir -p wall-display
+   ssh <username>@wallcal-pi.local mkdir -p wall-display/pi
    scp -r kiosk <username>@wallcal-pi.local:wall-display/
+   scp -r pi/wifi-watchdog <username>@wallcal-pi.local:wall-display/pi/
    ```
 
 7. Run the setup script with your display URL. Keep the quotes: the `?` and any `&` in the URL mean something to the shell.
@@ -153,7 +154,35 @@ sudo nmcli connection modify "<name>" 802-11-wireless.powersave 2    # Wi-Fi pow
 sudo nmcli connection up "<name>"
 ```
 
-`band bg` keeps the Pi on 2.4 GHz even where the router uses one name for both bands; `band a` is 5 GHz only, and `band ""` lets it choose again. Power saving off helps with drop-outs on its own. The Pi's aerial is on the board, so a Pi near the monitor's edge does better than one in the middle of its back. Ethernet avoids all of it.
+`band bg` keeps the Pi on 2.4 GHz even where the router uses one name for both bands; `band a` is 5 GHz only, and `band ""` lets it choose again. Power saving off helps with drop-outs on its own.
+
+### Make it reconnect by itself
+
+By default NetworkManager tries to bring a connection back four times and then gives up until something changes, which on a Pi with nobody at it can be never. Tell it to keep trying:
+
+```sh
+sudo nmcli connection modify "<name>" connection.autoconnect-retries 0   # 0 is forever
+```
+
+`setup.sh` does this for every Wi-Fi connection when it installs the [Wi-Fi watchdog](../pi/wifi-watchdog/README.md), which covers what NetworkManager can't: once the Pi has been offline for a few minutes it brings the connection up again, then restarts NetworkManager, then reloads the Wi-Fi driver if the chip has hung, and reboots only as a last resort. It works with the overlay file system on. Its steps show in Home Assistant as the Pi's Wi-Fi watchdog sensors.
+
+### A hung Wi-Fi chip
+
+Sometimes it's not the signal but the Pi's Wi-Fi chip that has stopped. From a console on the Pi's own keyboard:
+
+```sh
+nmcli device                        # wlan0 "unavailable", or not listed at all: the chip has hung
+journalctl -k | grep -i brcmf       # the driver's complaints, if any
+```
+
+A chip that is `disconnected` or `connecting` is working and looking for the network; one that is `unavailable` won't come back by retrying. Reloading the driver (`sudo modprobe -r brcmfmac_wcc brcmfmac && sudo modprobe brcmfmac`; leave out `brcmfmac_wcc` if `lsmod` doesn't list it) or a reboot brings it back, and the watchdog does both for you.
+
+### The real fix: get the aerial out from behind the monitor
+
+The Pi's aerial is on the board, and the monitor's metal back sits between it and the router. Power saving off, 2.4 GHz and the watchdog make drop-outs rarer and shorter, but with a signal around -65 dBm or worse behind the monitor they will still happen. Two things fix it properly:
+
+- **A USB Wi-Fi dongle on a short USB extension**, with the dongle past the monitor's edge where it can see the room. Pick one whose driver is in the kernel. Turn the on-board chip off by adding `dtoverlay=disable-wifi` to `/boot/firmware/config.txt`, reboot, and set up the dongle's connection as above. It is then usually `wlan0`; if `nmcli device` names it something else, set `WALLCAL_WIFI_INTERFACE` in `/etc/default/wallcal-wifi-watchdog` to that. The watchdog's driver step is for the on-board chip's `brcmfmac` only, and skips itself when that is turned off.
+- **Ethernet**, which avoids all of it.
 
 ## Logs
 

@@ -1037,7 +1037,7 @@ A saved change is stored in SQLite (`preference_overrides`, one row per display 
 
 Every preference takes effect at once, with no restart. The display's page gets its new settings over the socket (`settings.updated`) and redraws, so the theme, week start, week hours, burn-in shifting, night text and orientation change on the wall straight away. A new `month_return_minutes` counts from when the month was pinned, so a month pinned longer ago than the new limit goes back at once. A new photo interval restarts the wait on a display that is showing photos. A new `off_after_minutes` applies to a wait already running, counted from when the room went empty. The brightness settings apply from the next reading, and the policy keeps what it remembered, so a wall it put on the night view still comes back when the room is light. The default view is not a preference: the state is stored, so a display only starts from a default once, the first time.
 
-Sources and secrets stay in YAML, as do ids, people, calendars, schedules, the button and MQTT. Special days and scenes, custom layouts and the preferences are stored in SQLite and edited here. The PIN that protects the remote also protects every write route under `/api` used by the settings pages, uploads included (§7.5: one middleware guards every non-GET request there).
+Sources and secrets stay in YAML, as do ids, people, calendars, the older schedules of §7.8, the button and MQTT. Special days and scenes, custom layouts, the schedule library ([schedules-plan.md](schedules-plan.md)) and the preferences are stored in SQLite and edited here. The PIN that protects the remote also protects every write route under `/api` used by the settings pages, uploads included (§7.5: one middleware guards every non-GET request there).
 
 **Settings API.** The pages read five open routes, none of which carries a secret (no feed URL, Home Assistant URL or token, MQTT username or password, Immich API key or PIN), and use four writes. Their shapes are in `shared/settings.ts`:
 
@@ -1083,7 +1083,7 @@ More complex logic, such as "only when someone is home", "not during a film" or 
 
 ### 7.8 Built-in schedules
 
-> **Being replaced.** The Schedules track turns these into playlists stored in SQLite and edited on the settings page, which the wall also runs offline. See [schedules-plan.md](schedules-plan.md). This section describes schedules as they are built today.
+> **Being replaced.** The Schedules track turns these into playlists stored in SQLite and edited on the settings page, which the wall also runs offline. See [schedules-plan.md](schedules-plan.md). This section describes schedules as they are built today. Since PR P.2 the library exists (`/api/schedules`, a `schedules` table, and each display's `schedule` and `resume_after_minutes` preferences), and a display's `schedules:` here are copied into it once at start, but these YAML rules are still what runs until PR P.3.
 
 A display can have schedules: rules that put a view on the wall for part of the day, such as the agenda from 06:30 to 09:00, or the photo frame from 10:00 to 16:00 on weekdays. They run in the app, so they work without MQTT and without HA. Each schedule has an HA switch to turn it off (§7.4).
 

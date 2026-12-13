@@ -241,7 +241,7 @@ export type PhotosSettingsStatus =
 // Preferences (PR 5.6): the settings the Displays tab edits. Each is a value
 // from config.yaml that can be changed while the app runs, and the change is
 // stored in SQLite on top of the config (the YAML is never written). Sources,
-// secrets, ids, schedules and the rest stay in YAML only.
+// secrets, ids, the older YAML schedules and the rest stay in YAML only.
 
 /** One display's preferences, as they are in force. */
 export interface DisplayPreferences {
@@ -270,9 +270,13 @@ export interface DisplayPreferences {
   night_text: NightText
   /** Which way up the display is laid out; `auto` follows the window's shape. */
   orientation: Orientation
+  /** The id of the library schedule the display runs, or null for none. */
+  schedule: string | null
+  /** Minutes a view chosen by hand holds the wall before the schedule picks up again, 1 to 1440. */
+  resume_after_minutes: number
 }
 
-export const DISPLAY_PREFERENCE_KEYS = ['theme', 'style', 'styles', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation'] as const satisfies readonly (keyof DisplayPreferences)[]
+export const DISPLAY_PREFERENCE_KEYS = ['theme', 'style', 'styles', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation', 'schedule', 'resume_after_minutes'] as const satisfies readonly (keyof DisplayPreferences)[]
 export type DisplayPreferenceKey = (typeof DISPLAY_PREFERENCE_KEYS)[number]
 
 /** A quiet hours window: `HH:MM` times in the config's time zone, which must differ and may wrap midnight. */

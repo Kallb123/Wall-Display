@@ -319,6 +319,14 @@ export const displayFields = {
    */
   orientation: z.enum(ORIENTATIONS),
   /**
+   * The schedule from the library the display runs (schedules plan, PR P.2), by
+   * id, or null for none. The library is in the database, so whether it exists
+   * is checked when the settings page saves it, not here.
+   */
+  schedule: scheduleIdSchema.nullable(),
+  /** Minutes a view chosen by hand holds the wall before the schedule picks up again, 1 to 1440. */
+  resume_after_minutes: z.number().int('must be a whole number').min(1, 'must be from 1 to 1440').max(1440, 'must be from 1 to 1440'),
+  /**
    * The hours the week view draws in full, `from` to `to` (PR 5.1). The hours
    * before `from` and from `to` on are folded into a thin band at the top and
    * bottom of each day, so a quiet night does not use up the screen. Whole
@@ -399,6 +407,8 @@ const display = z.strictObject({
   takeover_art: displayFields.takeover_art.default('behind'),
   night_text: displayFields.night_text.default('none'),
   orientation: displayFields.orientation.default('auto'),
+  schedule: displayFields.schedule.default(null),
+  resume_after_minutes: displayFields.resume_after_minutes.default(30),
   week_hours: displayFields.week_hours.default({ from: 7, to: 21 }),
   day_parts: displayFields.day_parts.default({ afternoon: 12, evening: 17 }),
   weather_on_dates: displayFields.weather_on_dates.default({ month: true, week: true, week_parts: true, agenda: true }),

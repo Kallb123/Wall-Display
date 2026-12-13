@@ -70,11 +70,11 @@ export const scheduleEntrySchema = z.strictObject({
   path: ['to'],
 })
 
-export const scheduleSchema = z.strictObject({
-  id: scheduleIdSchema,
-  name: z.string().trim().min(1, 'must not be empty').max(MAX_SCHEDULE_NAME, `must be at most ${MAX_SCHEDULE_NAME} characters`),
-  entries: z.array(scheduleEntrySchema).max(MAX_ENTRIES, `must have at most ${MAX_ENTRIES} entries`),
-}).superRefine((schedule, ctx) => {
+const scheduleNameSchema = z.string().trim().min(1, 'must not be empty').max(MAX_SCHEDULE_NAME, `must be at most ${MAX_SCHEDULE_NAME} characters`)
+const scheduleEntriesSchema = z.array(scheduleEntrySchema).max(MAX_ENTRIES, `must have at most ${MAX_ENTRIES} entries`)
+
+/** Reports every overlap as an issue on the later entry, so a form can mark it. */
+function refuseOverlaps(schedule: { entries: ScheduleShape['entries'] }, ctx: z.core.$RefinementCtx): void {
   for (const clash of entryOverlaps(schedule.entries)) {
     ctx.addIssue({
       code: 'custom',
@@ -82,12 +82,25 @@ export const scheduleSchema = z.strictObject({
       path: ['entries', clash.second],
     })
   }
-})
+}
+
+export const scheduleSchema = z.strictObject({
+  id: scheduleIdSchema,
+  name: scheduleNameSchema,
+  entries: scheduleEntriesSchema,
+}).superRefine(refuseOverlaps)
+
+/** The body of a create or an edit: a schedule without its id, which the server gives it (a slug of the name) and keeps. */
+export const scheduleInputSchema = z.strictObject({
+  name: scheduleNameSchema,
+  entries: scheduleEntriesSchema,
+}).superRefine(refuseOverlaps)
 
 export type ScheduleStep = z.infer<typeof scheduleStepSchema>
 export type ScheduleAction = z.infer<typeof scheduleActionSchema>
 export type ScheduleEntry = z.infer<typeof scheduleEntrySchema>
 export type Schedule = z.infer<typeof scheduleSchema>
+export type ScheduleInput = z.infer<typeof scheduleInputSchema>
 
 /** The part of a schedule the evaluator reads. */
 export interface ScheduleShape {

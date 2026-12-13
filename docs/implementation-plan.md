@@ -326,6 +326,29 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 ---
 
+## Schedules track
+
+**Tracking:** [#179](https://github.com/Kallb123/Wall-Display/issues/179).
+
+**Goal:** schedules become playlists, edited on the settings page and run by the wall even offline. A schedule is a week of entries; each entry is a time window that cycles through views (month for 5 minutes, agenda for 2, round again) or turns the screen off, with date overrides in priority order (Christmas Day: the Christmas scene and photos) on top of the week. Schedules move from `config.yaml` into SQLite (imported once), with a Schedules settings tab, a Schedule select per display, and pause, resume and next step on the remote and in HA. The rotation is worked out from the clock by one pure function in `shared/`, so the server, the wall's page (which takes over while the socket is down) and the Pi agent (which keeps the screen-off times for CEC) agree without talking. The design, the rules, offline behaviour and exit criteria are in [schedules-plan.md](schedules-plan.md).
+
+| PR | Title | Size | Contents |
+|---|---|---|---|
+| P.1 | The schedule model and evaluator | M | `shared/schedules.ts`: types, schemas, `scheduleAt`, `screenTimetable`, the overlap check, and the window and time zone code moved from the server. No behaviour change. |
+| P.2 | Schedules in the database, with an API | M | Migration, store, `/api/schedules` routes behind the PIN, `schedules.updated`, the per-display `schedule` preference, the one-time import of `config.yaml` schedules. |
+| P.3 | The server runs playlists | L | The level-triggered runner, the new `schedule` state, pause on a manual change, screen-off entries, the new commands, MQTT and HA entities, `pi/screen/schedule`. |
+| P.4 | The Schedules settings tab | L | The library, the week strip, the entry and step editor with live checks, the Displays tab's Schedule select, and the visual baselines the new tab moves. |
+| P.5 | Schedule on the remote | M | Now and next, Pause, Resume, Next step and the picker. |
+| P.6 | The wall runs its schedule offline | M | The schedule in the display's cache and a runner that takes over while the socket is closed. |
+| P.7 | Photos offline | M | The display's service worker keeps the last 40 photos, and the photo frame moves through them when the server can't be reached. Can go first. |
+| P.8 | The Pi agent keeps the screen timetable | M | The agent follows the screen-off windows while its offline fallback is in charge, so the monitor still goes into standby over CEC. |
+| P.9 | Date overrides | L | Overrides on a schedule in priority order: one date, a range, a yearly date or the days of a special day, replacing the day or on top of it; the remote's "schedule until"; the HA override sensor. |
+| P.10 | Scene steps | M | A playlist step that shows a special day scene's takeover, cached for offline. |
+
+**Exit criteria:** see [schedules-plan.md §5](schedules-plan.md#5-pull-requests).
+
+---
+
 ## Backlog (not scheduled)
 
 **Tracking:** [#144](https://github.com/Kallb123/Wall-Display/issues/144).

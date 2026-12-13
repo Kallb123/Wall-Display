@@ -75,10 +75,10 @@ function onError() {
 </template>
 
 <style scoped>
-/* Covers the view, which carries on underneath; the wall is not a touchscreen, so nothing here takes a click. */
+/* Covers the view, which carries on underneath; the wall is not a touchscreen, so nothing here takes a click. It sits in the burn-in layer, which the page nudges up to 8 px off the stage, so it reaches 16 px past each edge (as the layer's own edge fill does) and the stage, which clips it, stays covered wherever the layer is. Even all round, so the panel stays in the middle. */
 .veil {
   position: absolute;
-  inset: 0;
+  inset: -16px;
   display: flex;
   align-items: center;
   justify-content: center;

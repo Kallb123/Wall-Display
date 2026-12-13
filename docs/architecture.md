@@ -1081,6 +1081,8 @@ More complex logic, such as "only when someone is home", "not during a film" or 
 
 ### 7.8 Built-in schedules
 
+> **Being replaced.** The Schedules track turns these into playlists stored in SQLite and edited on the settings page, which the wall also runs offline. See [schedules-plan.md](schedules-plan.md). This section describes schedules as they are built today.
+
 A display can have schedules: rules that put a view on the wall for part of the day, such as the agenda from 06:30 to 09:00, or the photo frame from 10:00 to 16:00 on weekdays. They run in the app, so they work without MQTT and without HA. Each schedule has an HA switch to turn it off (§7.4).
 
 ```yaml

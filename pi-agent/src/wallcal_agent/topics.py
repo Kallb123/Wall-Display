@@ -59,6 +59,13 @@ ROUTE_HOME_ASSISTANT = "homeassistant"
 # open at this moment: during the camera's `off_hours` the switch stays ON and the input's detail says `off`.
 CAMERA_SET = "pi/camera/set"
 CAMERA_STATE = "pi/camera/state"
+# The request to switch the Pi's own screen between the kiosk and a command-line login (the remote's Console on the Pi
+# and Back to the kiosk). The agent subscribes to it and hands the request to the kiosk's control on the host, which
+# does the switching: the agent's container can't restart a getty.
+KIOSK_SET = "pi/kiosk/set"
+KIOSK_CONSOLE = "console"
+KIOSK_KIOSK = "kiosk"
+KIOSK_MODES = (KIOSK_CONSOLE, KIOSK_KIOSK)
 # A press of the physical button, already told apart as single, double or long.
 BUTTON = "pi/button"
 # Whether the mmWave sensor sees someone: a state, so it is retained and a late subscriber learns it at once.
@@ -131,7 +138,7 @@ PUBLISHED: dict[str, bool] = {
 
 # Each topic the agent listens to. The contract's `to_pi` topics are exactly these. The agent only subscribes to
 # CAMERA_SET when a camera is configured. SCREEN_ROUTE is the app's retained word on who switches the monitor's power.
-SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, SCREEN_ROUTE, CAMERA_SET)
+SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, SCREEN_ROUTE, CAMERA_SET, KIOSK_SET)
 
 # Each topic from the app that the agent listens to. Unlike SUBSCRIBED (requests to the Pi), these are the app's own
 # state, read only by the offline fallback to tell whether the app is there.
@@ -243,6 +250,13 @@ def parse_camera_payload(text: str) -> bool | None:
         return True
     if text == CAMERA_OFF:
         return False
+    return None
+
+
+def parse_kiosk_payload(text: str) -> str | None:
+    """ "console" or "kiosk", and None for anything else. Exact: "CONSOLE" and " kiosk" are not valid."""
+    if text in KIOSK_MODES:
+        return text
     return None
 
 

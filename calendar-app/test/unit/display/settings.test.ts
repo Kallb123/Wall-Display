@@ -456,6 +456,8 @@ describe('the Setup tab\'s labels', () => {
     expect(commandLabel({ type: 'set_camera', camera: null, seconds: 60, wake: true })).toBe('Take the camera down')
     expect(commandLabel({ type: 'set_presence_camera', on: true })).toBe('Switch the presence camera on')
     expect(commandLabel({ type: 'set_presence_camera', on: false })).toBe('Switch the presence camera off')
+    expect(commandLabel({ type: 'set_kiosk', mode: 'console' })).toBe('Show a command-line login on the Pi\'s screen')
+    expect(commandLabel({ type: 'set_kiosk', mode: 'kiosk' })).toBe('Bring the kiosk back on the Pi\'s screen')
     expect(commandLabel({ type: 'show_wall' })).toBe('Show the wall (switch the monitor back to the Pi)')
     expect(commandLabel({ type: 'reload' })).toBe('Hard reload the wall\'s page')
     expect(commandLabel({ type: 'set_view', view: 'week_parts' })).toBe('Switch to the Week by part of day view')

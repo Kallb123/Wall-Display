@@ -52,6 +52,7 @@ WATCHDOG_LAST_ACTION = "wallcal/hallway/pi/wifi_watchdog_last_action"
 SSID = "wallcal/hallway/pi/wifi_ssid"
 SCREEN_SET = "wallcal/hallway/pi/screen/set"
 SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
+KIOSK_SET = "wallcal/hallway/pi/kiosk/set"
 SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
 SCREEN_STATE = "wallcal/hallway/pi/screen/state"
 BUTTON = "wallcal/hallway/pi/button"
@@ -109,7 +110,7 @@ def test_connecting_says_online_and_publishes_discovery_and_diagnostics(rig: Age
         assert published[message.topic] == Published(message.topic, message.payload, 1, True)
     assert published[CPU] == Published(CPU, "48.3", 1, False)
     assert published[UPTIME] == Published(UPTIME, "3600", 1, False)
-    assert rig.client.subscriptions == [("homeassistant/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1)]
+    assert rig.client.subscriptions == [("homeassistant/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1), (KIOSK_SET, 1)]
 
 
 def test_availability_is_published_before_the_rest(rig: AgentRig) -> None:
@@ -128,7 +129,7 @@ def test_discovery_off_publishes_no_configs_and_does_not_subscribe(
     assert sorted(p.topic for p in quiet.client.publishes) == sorted(
         [AVAILABILITY, CONNECTED_AT, RECONNECTS, CPU, UPTIME, SCREEN_BACKEND]
     )
-    assert quiet.client.subscriptions == [(SCREEN_SET, 1), (SCREEN_ROUTE, 1)]
+    assert quiet.client.subscriptions == [(SCREEN_SET, 1), (SCREEN_ROUTE, 1), (KIOSK_SET, 1)]
 
 
 def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentRig], config: Config) -> None:
@@ -137,7 +138,7 @@ def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentR
     custom.client.broker_accepts()
 
     assert "ha/custom/sensor/wallcal_pi_hallway/uptime/config" in by_topic(custom.client)
-    assert custom.client.subscriptions == [("ha/custom/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1)]
+    assert custom.client.subscriptions == [("ha/custom/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1), (KIOSK_SET, 1)]
 
 
 def test_the_discovery_config_uses_the_diagnostics_interval(
@@ -5005,7 +5006,8 @@ def test_no_new_subscription_without_an_mqtt_input(
     presence_rig.client.broker_accepts()
     rig.client.broker_accepts()
     expected = {
-        (topics.topic_for("hallway", name), 1) for name in (topics.SCREEN_SET, topics.SCREEN_ROUTE, *topics.WATCHED)
+        (topics.topic_for("hallway", name), 1)
+        for name in (topics.SCREEN_SET, topics.SCREEN_ROUTE, topics.KIOSK_SET, *topics.WATCHED)
     }
     expected.add(("homeassistant/status", 1))
 
@@ -5904,3 +5906,88 @@ def test_connected_follows_the_broker(rig: AgentRig) -> None:
     rig.client.broker_accepts()
 
     assert rig.agent.connected is True
+
+
+# The kiosk switch: pi/kiosk/set is handed to the kiosk's control on the host, as a file.
+
+
+def test_every_connect_subscribes_to_kiosk_requests_at_qos_1(rig: AgentRig) -> None:
+    rig.client.broker_accepts()
+    assert (KIOSK_SET, 1) in rig.client.subscriptions
+
+    rig.client.subscriptions.clear()
+    rig.client.connection_drops()
+    rig.client.broker_accepts()
+    assert (KIOSK_SET, 1) in rig.client.subscriptions
+
+
+@pytest.mark.parametrize("mode", ["console", "kiosk"])
+def test_a_kiosk_request_is_written_for_the_kiosk_control(rig: AgentRig, kiosk_request: Path, mode: str) -> None:
+    kiosk_request.parent.mkdir()
+    rig.client.broker_accepts()
+
+    rig.client.message_arrives(KIOSK_SET, mode)
+
+    assert kiosk_request.read_text() == mode + "\n"
+    # Nothing is left behind beside it, and nothing is published: the control's switch is the answer.
+    assert [path.name for path in kiosk_request.parent.iterdir()] == ["request"]
+
+
+def test_the_newest_kiosk_request_replaces_one_not_yet_read(rig: AgentRig, kiosk_request: Path) -> None:
+    kiosk_request.parent.mkdir()
+    rig.client.broker_accepts()
+
+    rig.client.message_arrives(KIOSK_SET, "console")
+    rig.client.message_arrives(KIOSK_SET, "kiosk")
+
+    assert kiosk_request.read_text() == "kiosk\n"
+
+
+@pytest.mark.parametrize("payload", ["CONSOLE", "wall", "on", " kiosk", "console\n"])
+def test_a_bad_kiosk_request_is_logged_and_ignored(
+    rig: AgentRig, kiosk_request: Path, payload: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    kiosk_request.parent.mkdir()
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.WARNING):
+        rig.client.message_arrives(KIOSK_SET, payload)
+
+    assert not kiosk_request.exists()
+    assert 'expected "console" or "kiosk"' in caplog.text
+
+
+def test_an_empty_kiosk_request_does_nothing(
+    rig: AgentRig, kiosk_request: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    kiosk_request.parent.mkdir()
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.WARNING):
+        rig.client.message_arrives(KIOSK_SET, "")
+
+    assert not kiosk_request.exists()
+    assert caplog.text == ""
+
+
+def test_a_retained_kiosk_request_is_ignored(rig: AgentRig, kiosk_request: Path) -> None:
+    kiosk_request.parent.mkdir()
+    rig.client.broker_accepts()
+
+    rig.client.message_arrives(KIOSK_SET, "console", retain=True)
+
+    assert not kiosk_request.exists()
+
+
+def test_a_kiosk_request_without_the_kiosk_control_is_a_warning(
+    rig: AgentRig, kiosk_request: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # No folder: the kiosk's control isn't installed on this Pi.
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.WARNING):
+        rig.client.message_arrives(KIOSK_SET, "console")
+
+    assert not kiosk_request.parent.exists()
+    assert "Could not ask the kiosk's control for the console" in caplog.text
+    assert "kiosk/setup.sh installs it" in caplog.text

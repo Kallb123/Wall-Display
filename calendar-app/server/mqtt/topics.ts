@@ -107,6 +107,9 @@ export const PI_CAMERA_STATE_TOPIC = 'pi/camera/state'
 /** Switches the Pi agent's camera on or off, `ON` or `OFF`. For the agent, so under `pi/`. Not retained, because a request replayed after a restart of the agent or the broker would undo what someone chose at the wall. Home Assistant's Camera switch sends it too. */
 export const PI_CAMERA_SET_TOPIC = 'pi/camera/set'
 
+/** Switches the Pi's own screen between a command-line login (`console`) and the kiosk (`kiosk`). For the agent, which hands it to the kiosk's control on the Pi, so under `pi/`. Not retained, because a request replayed after a restart of the agent or the broker would take the wall away from whoever is using it. */
+export const PI_KIOSK_SET_TOPIC = 'pi/kiosk/set'
+
 /** How bright the room is, in lux, from the Pi agent's light sensor: a non-negative number as text, such as `12.5`. Under `pi/` like the button and presence, and not a command topic: the `policies.auto_brightness` rules decide what it does. A reading is a measurement, so it is not retained: one replayed to a late subscriber is stale, and worse than none. The agent sends one when the light changes and at least every 30 seconds. */
 export const PI_ILLUMINANCE_TOPIC = 'pi/illuminance'
 

@@ -1131,6 +1131,31 @@
         ""
       ]
     },
+    "pi/kiosk/set": {
+      "direction": "to_pi",
+      "retained": false,
+      "description": "Switches the Pi's own screen between the kiosk and a command-line login. console stops the kiosk and shows a login prompt on tty1; kiosk brings the kiosk back. The pi agent hands the request to the kiosk's control on the host (kiosk/bin/wallcal-kiosk-control), which does the switching; a reboot always brings the kiosk back. Sent by the app (the remote's Console on the Pi and Back to the kiosk, or a trigger's set_kiosk). Not retained, because a request replayed after a restart of the agent or the broker would take the wall away from whoever is using it. The agent ignores a retained one.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "console",
+            "kiosk"
+          ]
+        }
+      },
+      "examples": [
+        "console",
+        "kiosk"
+      ],
+      "invalid_examples": [
+        "CONSOLE",
+        "wall",
+        "on",
+        ""
+      ]
+    },
     "pi/screen/set": {
       "direction": "to_pi",
       "retained": true,

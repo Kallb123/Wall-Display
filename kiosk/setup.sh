@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the wall-display kiosk on a Raspberry Pi: auto-login on tty1, labwc (or cage)
-# and Chromium in kiosk mode, and the Wi-Fi watchdog from pi/wifi-watchdog. Run it with sudo on the Pi. See kiosk/README.md.
+# and Chromium in kiosk mode, the kiosk's control (so the remote can switch tty1 to a console login and back), and the
+# Wi-Fi watchdog from pi/wifi-watchdog. Run it with sudo on the Pi. See kiosk/README.md.
 #
 # Hidden test hook (not in --help): --target DIR prefixes every path with DIR and skips
 # everything that needs root or a real system (root check, apt, usermod, chown, systemctl).
@@ -216,6 +217,7 @@ install_files() {
   install -d -m 0755 "$etc"
   install -D -m 0755 "$SRC_DIR/bin/wallcal-kiosk" "$bin/wallcal-kiosk"
   install -D -m 0755 "$SRC_DIR/bin/wallcal-kiosk-session" "$bin/wallcal-kiosk-session"
+  install -D -m 0755 "$SRC_DIR/bin/wallcal-kiosk-control" "$bin/wallcal-kiosk-control"
   install -D -m 0644 "$SRC_DIR/chromium-flags.conf" "$etc/chromium-flags.conf"
   # Debian's chromium and Raspberry Pi OS's chromium-browser read different directories.
   for policy in /etc/chromium /etc/chromium-browser; do
@@ -293,7 +295,9 @@ login_hook_block() {
   cat <<EOF
 $HOOK_BEGIN
 # Added by wall-display kiosk/setup.sh: start the kiosk on the auto-login console.
-if [ "\$(tty)" = /dev/tty1 ] && [ -z "\${WAYLAND_DISPLAY:-}" ] && [ ! -e /etc/wallcal-kiosk/disabled ]; then
+# Not while wallcal-kiosk-control has tty1 showing a console login (/run/wallcal-kiosk/console).
+if [ "\$(tty)" = /dev/tty1 ] && [ -z "\${WAYLAND_DISPLAY:-}" ] && [ ! -e /etc/wallcal-kiosk/disabled ] &&
+  [ ! -e /run/wallcal-kiosk/console ]; then
   exec /usr/local/bin/wallcal-kiosk-session
 fi
 $HOOK_END
@@ -362,6 +366,21 @@ disable_console_blanking() {
   echo "${out[*]}" >"$file"
 }
 
+# The path unit runs wallcal-kiosk-control when the Pi agent leaves it a request: the remote's Console on the Pi and
+# Back to the kiosk. Started now too, so a Pi that already runs the kiosk has it without a reboot.
+install_kiosk_control() {
+  step "Installing the kiosk's control, for the remote's Console on the Pi"
+  local unit
+  for unit in wallcal-kiosk-control.path wallcal-kiosk-control.service; do
+    install -D -m 0644 "$SRC_DIR/systemd/$unit" "$(path "/etc/systemd/system/$unit")"
+  done
+  run_system systemctl daemon-reload
+  # The path unit makes the folder at boot, but not over one Docker has already made for the agent's mount (root's,
+  # 0755, which the agent can't write), so set it here too.
+  run_system install -d -m 0733 /run/wallcal-kiosk-control
+  run_system systemctl enable --now wallcal-kiosk-control.path
+}
+
 # The Wi-Fi watchdog lives with the rest of the Pi's set-up in pi/, so this works from a clone of the whole repo. With
 # only this folder copied to the Pi it is skipped, with a warning.
 install_wifi_watchdog() {
@@ -415,6 +434,7 @@ main() {
   write_autologin
   write_login_hook
   disable_console_blanking
+  install_kiosk_control
   install_wifi_watchdog
   set_boot_target
   print_summary

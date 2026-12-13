@@ -240,6 +240,18 @@ describe('applying commands', () => {
     expect(stateUpdates).not.toHaveBeenCalled()
   })
 
+  it('announces set_kiosk to the bus, without a state change', () => {
+    const { control, bus, stateUpdates } = setup()
+    const asked = vi.fn()
+    bus.on('kiosk.set', asked)
+
+    control.applyCommand('kitchen', { type: 'set_kiosk', mode: 'console' })
+    control.applyCommand('hallway', { type: 'set_kiosk', mode: 'kiosk' })
+
+    expect(asked.mock.calls).toEqual([[{ displayId: 'kitchen', mode: 'console' }], [{ displayId: 'hallway', mode: 'kiosk' }]])
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
   it('announces show_wall to the bus, without a state change', () => {
     const { control, bus, stateUpdates } = setup()
     const shown = vi.fn()

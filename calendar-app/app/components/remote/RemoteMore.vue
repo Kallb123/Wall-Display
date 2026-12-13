@@ -4,7 +4,8 @@ import type { CommandInput } from '../../../shared/display'
 
 // The "More" section: the panel's brightness, a refresh of the calendars, Show
 // the wall (which works whatever the monitor says it is showing, as not every
-// monitor says), a hard reload of the wall's page and the way to the settings page.
+// monitor says), a hard reload of the wall's page, the Pi's console and the way
+// to the settings page.
 
 const props = defineProps<{
   /** The brightness the wall is at, in per cent. */
@@ -64,6 +65,12 @@ const WALL_LABELS = { idle: 'Show the wall', sending: 'Showing…', asked: 'Aske
 // The wall's page loads again past its caches, to pick up a new version of the app. It is gone from the socket for a few seconds while it does.
 const reload = askButton({ type: 'reload' })
 const RELOAD_LABELS = { idle: 'Hard reload the wall', sending: 'Reloading…', asked: 'Asked' } as const
+
+// The Pi's own screen: a command-line login in place of the kiosk, for someone at the Pi with a keyboard, and the way back. The remote can't tell which the Pi is showing, so it offers both.
+const piConsole = askButton({ type: 'set_kiosk', mode: 'console' })
+const CONSOLE_LABELS = { idle: 'Console on the Pi', sending: 'Asking…', asked: 'Asked' } as const
+const piKiosk = askButton({ type: 'set_kiosk', mode: 'kiosk' })
+const KIOSK_LABELS = { idle: 'Back to the kiosk', sending: 'Asking…', asked: 'Asked' } as const
 </script>
 
 <template>
@@ -114,6 +121,26 @@ const RELOAD_LABELS = { idle: 'Hard reload the wall', sending: 'Reloading…', a
       >
         {{ RELOAD_LABELS[reload.phase.value] }}
       </button>
+      <div class="pair">
+        <button
+          type="button"
+          class="button"
+          :disabled="piConsole.phase.value === 'sending'"
+          data-testid="pi-console"
+          @click="piConsole.ask"
+        >
+          {{ CONSOLE_LABELS[piConsole.phase.value] }}
+        </button>
+        <button
+          type="button"
+          class="button"
+          :disabled="piKiosk.phase.value === 'sending'"
+          data-testid="pi-kiosk"
+          @click="piKiosk.ask"
+        >
+          {{ KIOSK_LABELS[piKiosk.phase.value] }}
+        </button>
+      </div>
       <NuxtLink to="/settings" class="button settings-link" data-testid="settings-link">
         <AppIcon :icon="Settings" :size="22" />
         Settings
@@ -152,6 +179,18 @@ input[type='range'] {
   height: 44px;
   margin: 0;
   accent-color: var(--accent);
+}
+
+/* Two buttons side by side: the Pi's console and the way back. */
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Less padding, so each label fits on one line on a phone. */
+.pair .button {
+  padding: 0 10px;
 }
 
 /* To the settings page: a link that looks like the button above it. */

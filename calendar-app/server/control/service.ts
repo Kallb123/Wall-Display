@@ -213,6 +213,8 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       if (command.type === 'reload') bus.emit('display.reload', { displayId })
       // The switch belongs to the Pi agent: the state is unchanged, and the MQTT bridge sends it on.
       if (command.type === 'set_presence_camera') bus.emit('presence_camera.set', { displayId, on: command.on })
+      // So is the Pi's screen: the MQTT bridge sends it on, and the agent hands it to the kiosk's control.
+      if (command.type === 'set_kiosk') bus.emit('kiosk.set', { displayId, mode: command.mode })
       // The monitor's input is the Pi agent's to switch: the state is unchanged, and the MQTT bridge sends it on.
       // A camera going up asks for it too, so the camera shows even when the monitor was on one of its own apps.
       // Nothing is sent for the screen coming on: on the CEC route the agent takes the input itself after every `on` (its `screen.cec.take_input`), so the app has nothing to add. A display with a `monitor` block has the Home Assistant route (PR C.1a) instead: the monitor plugin turns it on and off, and switches it to the wall, on `state.updated` and `wall.show`.

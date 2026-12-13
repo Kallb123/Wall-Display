@@ -131,14 +131,28 @@ The kiosk takes over `tty1`. SSH always works when the network does.
 
 **From a keyboard on the Pi, press Ctrl+Alt+F2.** Both labwc and cage (started with `-s`) pass Ctrl+Alt+F<n> to the kernel, so this switches to a login prompt on `tty2` while the kiosk keeps running on `tty1`. Log in as the kiosk user, and press **Ctrl+Alt+F1** to go back to the wall. A USB keyboard works straight away; a Bluetooth one has to be paired from a shell first (`bluetoothctl`), so keep a USB one for when the network is down.
 
-To stop the kiosk and get a normal shell on `tty1` instead:
+**From the remote, press Console on the Pi** (under More). The kiosk stops and the Pi's own screen shows a login prompt on `tty1`, with a note on how to get the wall back. Log in with the kiosk user's password. **Back to the kiosk**, beside it, brings the wall back, and so does a reboot. Both buttons need the Pi agent connected to MQTT, as the app asks the agent on `pi/kiosk/set` and the agent hands the request to the kiosk's control on the Pi.
+
+The same from a shell on the Pi (over SSH, say):
+
+```sh
+sudo wallcal-kiosk-control console   # stop the kiosk, show a login prompt on tty1
+sudo wallcal-kiosk-control kiosk     # start the kiosk again (restarts it if it is running)
+wallcal-kiosk-control status         # console or kiosk
+```
+
+`console` restarts `getty@tty1` without the kiosk's auto-login, which ends the kiosk's session (labwc and Chromium with it). It asks for a password, so a keyboard left plugged into the Pi doesn't give anyone a shell. Asked for again while the console is showing, it does nothing, so nobody typing at the console is thrown out. `kiosk` always restarts `getty@tty1`, so it doubles as a way to restart a kiosk that has gone wrong. Everything it changes is in `/run` (a flag in `/run/wallcal-kiosk` and a drop-in in `/run/systemd/system/getty@tty1.service.d`), so it works with the read-only overlay file system, and a reboot always brings the kiosk back.
+
+`setup.sh` installs it, with `wallcal-kiosk-control.path`, a systemd path unit that runs it when the Pi agent leaves a request in `/run/wallcal-kiosk-control`. A Pi set up before this needs `setup.sh` run again, with the overlay file system off, and the Pi agent's container recreated (`docker compose up -d` in `pi/`) so it gets the new folder. The agent logs a warning if the control isn't there to take its request. Under Docker the Compose file in `pi/` mounts that folder into the agent's container.
+
+To stop the kiosk for good, across reboots, and get an auto-login shell on `tty1` instead:
 
 ```sh
 sudo touch /etc/wallcal-kiosk/disabled
 sudo systemctl restart getty@tty1
 ```
 
-Delete that file and restart `getty@tty1` again to bring the kiosk back.
+Delete that file and restart `getty@tty1` again to bring the kiosk back. With the overlay file system on, the file only lasts until the next reboot.
 
 Raspberry Pi OS leaves a user's processes running when they log out, so the launcher can outlive its compositor. It exits once its compositor's Wayland socket is gone or has been replaced by a new compositor's, and doesn't start Chromium again. Launchers from before this check kept restarting Chromium and opened the display in the next compositor to start, such as the one `hw-probe render` starts. Re-run `setup.sh` to install the new launcher. Until then, check for a leftover launcher with `pgrep -af wallcal-kiosk` and stop it with `kill <pid>`.
 

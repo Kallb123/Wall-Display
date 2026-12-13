@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import Ajv2020 from 'ajv/dist/2020'
 import type { ValidateFunction } from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
+import { commandSchema } from '../../../shared/display'
 import type { DisplayState } from '../../../shared/display'
 import { defaultDisplayState } from '../../../server/control/commands'
 import {
@@ -30,6 +31,7 @@ import {
   parseScheduleTopic,
   PI_BUTTON_TOPIC,
   PI_CAMERA_SET_TOPIC,
+  PI_KIOSK_SET_TOPIC,
   PI_CAMERA_STATE_TOPIC,
   PI_PRESENCE_DETAIL_TOPIC,
   cameraSetPayload,
@@ -169,8 +171,9 @@ describe('the topics', () => {
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
 
-  it('has pi/camera/set, pi/screen/set and pi/screen/route as the topics to publish to the pi agent, the screen topics retained and the camera switch not', () => {
-    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual(['pi/camera/set', PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC])
+  it('has pi/camera/set, pi/kiosk/set, pi/screen/set and pi/screen/route as the topics to publish to the pi agent, the screen topics retained and the camera and kiosk switches not', () => {
+    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual(['pi/camera/set', PI_KIOSK_SET_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC])
+    expect(contract.topics[PI_KIOSK_SET_TOPIC]!.retained).toBe(false)
     expect(contract.topics[PI_SCREEN_ROUTE_TOPIC]!.retained).toBe(true)
     expect(contract.topics[PI_SCREEN_TOPIC]!.retained).toBe(true)
     expect(contract.topics['pi/camera/set']!.retained).toBe(false)
@@ -434,6 +437,22 @@ describe('the pi agent\'s camera switch', () => {
 
   it('sends what the set topic allows', () => {
     for (const on of [true, false]) expect(set.examples).toContain(cameraSetPayload(on))
+  })
+})
+
+describe('the Pi\'s kiosk switch', () => {
+  const set = contract.topics[PI_KIOSK_SET_TOPIC]!
+
+  it('is asked for not retained', () => {
+    expect(set.direction).toBe('to_pi')
+    expect(set.retained).toBe(false)
+  })
+
+  it('has exactly the modes the set_kiosk command takes', () => {
+    const modes = (set.payload.schema as { enum: string[] }).enum
+    expect(modes).toEqual(['console', 'kiosk'])
+    for (const mode of modes) expect(commandSchema.safeParse({ type: 'set_kiosk', mode }).success).toBe(true)
+    for (const payload of set.invalid_examples) expect(commandSchema.safeParse({ type: 'set_kiosk', mode: payload }).success, payload).toBe(false)
   })
 })
 

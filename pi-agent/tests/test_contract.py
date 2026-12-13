@@ -8,6 +8,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -266,7 +267,10 @@ def test_the_agent_subscribes_to_its_topics_on_every_connect(
 ) -> None:
     # The camera switch is only subscribed to when there is a camera input, so that rig has all of them.
     camera = CameraRig(config, system, screen)
-    for client, names in ((rig.client, [topics.SCREEN_SET]), (camera.client, list(topics.SUBSCRIBED))):
+    for client, names in (
+        (rig.client, [topics.SCREEN_SET, topics.KIOSK_SET]),
+        (camera.client, list(topics.SUBSCRIBED)),
+    ):
         wanted = [(f"wallcal/hallway/{name}", 1) for name in names]
 
         client.broker_accepts()
@@ -869,6 +873,37 @@ def test_the_camera_switch_topics_are_described_the_way_the_agent_uses_them(cont
         for payload in contract["topics"][topic]["invalid_examples"]:
             assert topics.parse_camera_payload(payload) is None, payload
             assert not accepts(contract, topic, payload)
+
+
+def test_the_kiosk_switch_topic_is_described_the_way_the_agent_uses_it(contract: dict[str, Any]) -> None:
+    switch = contract["topics"][topics.KIOSK_SET]
+
+    assert switch["direction"] == "to_pi"
+    assert switch["retained"] is False
+    assert topics.KIOSK_SET in topics.SUBSCRIBED
+    assert set(switch["examples"]) == set(topics.KIOSK_MODES) == set(switch["payload"]["schema"]["enum"])
+    for payload in switch["examples"]:
+        assert topics.parse_kiosk_payload(payload) == payload
+    for payload in switch["invalid_examples"]:
+        assert topics.parse_kiosk_payload(payload) is None, payload
+        assert not accepts(contract, topics.KIOSK_SET, payload)
+
+
+def test_every_valid_kiosk_request_in_the_contract_is_handed_on_and_every_invalid_one_ignored(
+    contract: dict[str, Any], rig: AgentRig, kiosk_request: Path
+) -> None:
+    kiosk_request.parent.mkdir()
+    rig.client.broker_accepts()
+    topic = f"wallcal/hallway/{topics.KIOSK_SET}"
+
+    for payload in contract["topics"][topics.KIOSK_SET]["examples"]:
+        rig.client.message_arrives(topic, payload)
+        assert kiosk_request.read_text() == payload + "\n"
+    kiosk_request.unlink()
+    for payload in contract["topics"][topics.KIOSK_SET]["invalid_examples"]:
+        rig.client.message_arrives(topic, payload)
+
+    assert not kiosk_request.exists()
 
 
 def test_every_valid_camera_request_in_the_contract_is_applied_and_every_invalid_one_ignored(

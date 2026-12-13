@@ -12,7 +12,7 @@ import type { DisplayControl } from '../control/service'
 import type { EventBus } from '../events/bus'
 import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
 import type { ScreenBackend } from './topics'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScreenInputPayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScreenInputPayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_KIOSK_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -119,6 +119,8 @@ export interface MqttBridge {
   setCamera: (displayId: string, on: boolean) => boolean
   /** Asks the Pi agent to switch the monitor to the Pi's input, as `WALL` on `pi/screen/set`, not retained (the retained `on` or `off` stays on the broker, and an agent that starts later must not take the input on its own). Returns false, and sends nothing, when the display's connection is not up or the bridge has stopped. True means it was handed to the broker, not that the monitor switched. */
   showWall: (displayId: string) => boolean
+  /** Asks the Pi agent to switch the Pi's own screen to a command-line login (`console`) or back to the kiosk (`kiosk`), on `pi/kiosk/set` (not retained). Returns false, and sends nothing, when the display's connection is not up or the bridge has stopped. True means it was handed to the broker, not that the screen switched. */
+  setKiosk: (displayId: string, mode: 'console' | 'kiosk') => boolean
   /** Publishes `offline`, ends every connection and cancels the timers. Resolves within a few seconds even if the broker is gone. */
   stop: () => Promise<void>
 }
@@ -664,6 +666,10 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   const unsubscribeCamera = bus.on('presence_camera.set', ({ displayId, on }) => {
     if (!setCamera(displayId, on)) log.warn(`[mqtt] ${displayId}: could not switch the camera ${on ? 'on' : 'off'}: MQTT is not connected`)
   })
+  // Someone asked for the Pi's screen to show a console login or the kiosk (the remote, or a trigger).
+  const unsubscribeKiosk = bus.on('kiosk.set', ({ displayId, mode }) => {
+    if (!setKiosk(displayId, mode)) log.warn(`[mqtt] ${displayId}: could not ask the Pi for the ${mode}: MQTT is not connected`)
+  })
   // Someone asked for the monitor to be switched to the Pi's input (the remote, Home Assistant, a trigger, or a camera going up).
   const unsubscribeWall = bus.on('wall.show', ({ displayId }) => {
     // A display with a monitor block is switched through Home Assistant (the monitor plugin), not by the Pi agent.
@@ -683,6 +689,15 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     // Not retained: a request replayed after the agent or the broker restarts would undo what someone chose at the wall.
     send(link, topicFor(displayId, PI_CAMERA_SET_TOPIC), PI_CAMERA_SET_TOPIC, cameraSetPayload(on), undefined, false)
     log.info(`[mqtt] ${displayId}: asked the Pi agent to switch the camera ${on ? 'on' : 'off'}`)
+    return true
+  }
+
+  function setKiosk(displayId: string, mode: 'console' | 'kiosk'): boolean {
+    const link = links.find(candidate => candidate.displayId === displayId)
+    if (!link || !isConnected(displayId)) return false
+    // Not retained: a request replayed after the agent or the broker restarts would take the wall away from whoever is using it.
+    send(link, topicFor(displayId, PI_KIOSK_SET_TOPIC), PI_KIOSK_SET_TOPIC, mode, undefined, false)
+    log.info(`[mqtt] ${displayId}: asked the Pi for the ${mode}`)
     return true
   }
 
@@ -754,6 +769,8 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
     showWall,
 
+    setKiosk,
+
     stop() {
       stopping ??= (async () => {
         // Before anything is awaited, so nothing new is published or retried.
@@ -763,6 +780,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
         unsubscribeSpecialDays()
         unsubscribeLayouts()
         unsubscribeCamera()
+        unsubscribeKiosk()
         unsubscribeWall()
         clearInterval(recheck)
         await Promise.all(links.map(close))

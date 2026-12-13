@@ -453,6 +453,12 @@ describe('the other commands', () => {
     expect(reduceCommand(start, { type: 'set_screen', screen: 'off' }, ctx())).toEqual({ ...start, screen: 'off' })
   })
 
+  it('set_kiosk changes nothing: the Pi\'s screen is the Pi agent\'s', () => {
+    const start = state()
+    expect(reduceCommand(start, { type: 'set_kiosk', mode: 'console' }, ctx())).toEqual(start)
+    expect(reduceCommand(start, { type: 'set_kiosk', mode: 'kiosk' }, ctx())).toEqual(start)
+  })
+
   it('set_presence_camera changes nothing: the switch is the Pi agent\'s', () => {
     const start = defaultDisplayState()
     expect(reduceCommand(start, { type: 'set_presence_camera', on: false }, ctx())).toEqual(start)

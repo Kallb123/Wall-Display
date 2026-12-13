@@ -412,6 +412,7 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
       return `Show the camera ${cameraName(command.camera)} for ${lengthLabel(command.seconds)}${command.wake ? ', waking the screen' : ''}`
     }
     case 'set_presence_camera': return `Switch the presence camera ${command.on ? 'on' : 'off'}`
+    case 'set_kiosk': return command.mode === 'console' ? 'Show a command-line login on the Pi\'s screen' : 'Bring the kiosk back on the Pi\'s screen'
     case 'photo_next': return 'Go to the next photo'
     case 'toggle_photo': return 'Turn the photo frame on or off'
     case 'refresh': return 'Reload the wall'

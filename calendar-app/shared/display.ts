@@ -383,6 +383,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   }),
   // Switches the Pi agent's camera (the one that senses presence) on or off, by `pi/camera/set`. Nothing in the display's state changes. Not to be confused with `set_camera`, which shows a camera feed over the view.
   z.strictObject({ type: z.literal('set_presence_camera'), on: z.boolean() }),
+  // Switches the Pi's own screen between the kiosk (`kiosk`) and a command-line login on tty1 (`console`), by `pi/kiosk/set`: the Pi agent hands it to the kiosk's control on the Pi. Nothing in the display's state changes.
+  z.strictObject({ type: z.literal('set_kiosk'), mode: z.enum(['console', 'kiosk'], { error: 'must be console or kiosk' }) }),
   // Switches the monitor back to the Pi's input (the wall), after a cast or one of the monitor's own apps. Nothing in the display's state changes; the MQTT bridge sends it to the Pi agent as `WALL` on `pi/screen/set`.
   z.strictObject({ type: z.literal('show_wall') }),
   z.strictObject({ type: z.literal('photo_next') }),
@@ -416,7 +418,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .max(MAX_PREVIEW_SECONDS, `must be from ${MIN_PREVIEW_SECONDS} to ${MAX_PREVIEW_SECONDS}`)
       .default(DEFAULT_PREVIEW_SECONDS),
   }).refine(command => (command.id === undefined) !== (command.scene === undefined), { message: 'needs exactly one of id and scene' }),
-], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, show_wall, photo_next, toggle_photo, refresh, reload, show_shared, end_shared or preview_special_day' })
+], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, set_kiosk, show_wall, photo_next, toggle_photo, refresh, reload, show_shared, end_shared or preview_special_day' })
 
 export type Command = z.output<typeof commandSchema>
 /** A command as it is sent, before the schema fills in the defaults (`set_camera`'s `seconds` and `wake`, say). */

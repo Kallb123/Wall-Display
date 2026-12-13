@@ -55,6 +55,11 @@ describe('the app with an MQTT broker that is not there', async () => {
       .rejects.toMatchObject({ statusCode: 409, data: { message: 'MQTT isn\'t connected, so the camera can\'t be switched' } })
   })
 
+  it('refuses to ask the Pi for its console, as there is no connection to send it on', async () => {
+    await expect($fetch('/api/displays/hallway/commands', { method: 'POST', body: { type: 'set_kiosk', mode: 'console' } }))
+      .rejects.toMatchObject({ statusCode: 409, data: { message: 'MQTT isn\'t connected, so the Pi can\'t be asked for the console' } })
+  })
+
   it('refuses to show the wall, as there is no connection to send it on', async () => {
     await expect($fetch('/api/displays/hallway/commands', { method: 'POST', body: { type: 'show_wall' } }))
       .rejects.toMatchObject({ statusCode: 409, data: { message: 'MQTT isn\'t connected, so the monitor can\'t be switched to the wall' } })

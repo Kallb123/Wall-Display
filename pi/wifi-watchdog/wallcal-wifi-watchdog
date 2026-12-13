@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# Keeps a wall Pi on its Wi-Fi. Every half minute it checks that the network answers. Once the Pi has been offline for a
+# few minutes it steps in, one step at a time, each a bit stronger than the last:
+#
+#   1. reconnect                Ask NetworkManager to bring the Wi-Fi connection up again.
+#   2. restart_networkmanager   Restart NetworkManager.
+#   3. reload_driver            Reload the on-board Wi-Fi's driver (brcmfmac), only when the chip has hung:
+#                               NetworkManager shows the interface as unavailable, or it has gone.
+#   4. reboot                   Reboot, as a last resort, and only once the Pi has been up for a while, so a network
+#                               that is down for good can't keep it rebooting.
+#
+# It writes nothing to the SD card, so it works with the read-only overlay file system: its log goes to the journal and
+# its state to /run (RAM). The Pi agent reads that state and reports the watchdog's steps to Home Assistant.
+# See pi/wifi-watchdog/README.md.
+#
+# Hidden test hooks (not in --help): WALLCAL_WIFI_TEST_NOW is the time in epoch seconds, WALLCAL_WIFI_UPTIME_PATH
+# replaces /proc/uptime, WALLCAL_WIFI_SYS_MODULE replaces /sys/module and WALLCAL_WIFI_SETTLE_SECONDS the pause
+# between unloading the driver and loading it again.
+set -euo pipefail
+
+IFACE=${WALLCAL_WIFI_INTERFACE:-wlan0}
+CHECK_SECONDS=${WALLCAL_WIFI_CHECK_SECONDS:-30}
+OFFLINE_SECONDS=${WALLCAL_WIFI_OFFLINE_SECONDS:-180}
+STEP_SECONDS=${WALLCAL_WIFI_STEP_SECONDS:-120}
+RETRY_SECONDS=${WALLCAL_WIFI_RETRY_SECONDS:-600}
+TARGET=${WALLCAL_WIFI_TARGET:-}
+REBOOT=${WALLCAL_WIFI_REBOOT:-yes}
+REBOOT_MIN_UPTIME=${WALLCAL_WIFI_REBOOT_MIN_UPTIME:-1800}
+STATE_DIR=${WALLCAL_WIFI_STATE_DIR:-/run/wallcal-wifi-watchdog}
+UPTIME_PATH=${WALLCAL_WIFI_UPTIME_PATH:-/proc/uptime}
+SYS_MODULE=${WALLCAL_WIFI_SYS_MODULE:-/sys/module}
+SETTLE_SECONDS=${WALLCAL_WIFI_SETTLE_SECONDS:-3}
+
+STEPS=(reconnect restart_networkmanager reload_driver reboot)
+# The vendor modules that sit on top of brcmfmac on newer kernels. They have to go first, or brcmfmac can't be unloaded.
+VENDOR_MODULES=(brcmfmac_wcc brcmfmac_cyw brcmfmac_bca)
+
+# The state, kept in $STATE_DIR/status (see save_state). `step` is how many steps of the ladder have been taken in this
+# outage; `last_step_at` is when the last one was (taken or skipped).
+offline_since=''
+step=0
+last_step_at=''
+actions=0
+last_action=none
+last_action_at=''
+recoveries=0
+last_recovered_at=''
+
+# Why the last check found the Pi offline, for the log.
+REASON=''
+# So "no Wi-Fi connection" is logged once per outage, not every half minute.
+NO_WIFI_LOGGED=0
+
+usage() {
+  cat <<'EOF'
+Usage:
+  wallcal-wifi-watchdog            Watch the network and step in when it drops (what the service runs).
+  wallcal-wifi-watchdog --once     Check once, take a step if one is due, and exit.
+  wallcal-wifi-watchdog --status   Print the saved state: how many steps it has taken since boot, and the last.
+  wallcal-wifi-watchdog --help
+
+Settings are environment variables. The service reads them from /etc/default/wallcal-wifi-watchdog:
+  WALLCAL_WIFI_INTERFACE          The Wi-Fi interface (wlan0).
+  WALLCAL_WIFI_TARGET             The address to ping (the default gateway, which is the router).
+  WALLCAL_WIFI_CHECK_SECONDS      How often to check (30).
+  WALLCAL_WIFI_OFFLINE_SECONDS    How long offline before the first step (180).
+  WALLCAL_WIFI_STEP_SECONDS       How long to wait after each step before the next (120).
+  WALLCAL_WIFI_RETRY_SECONDS      After the last step, how long before starting again from the first (600).
+  WALLCAL_WIFI_REBOOT             yes to allow the reboot step, no to skip it (yes).
+  WALLCAL_WIFI_REBOOT_MIN_UPTIME  Never reboot a Pi that has been up for less than this many seconds (1800).
+EOF
+}
+
+log() { printf '%s\n' "$*"; }
+fail() {
+  printf 'wallcal-wifi-watchdog: %s\n' "$1" >&2
+  exit 2
+}
+
+now() {
+  if [[ -n ${WALLCAL_WIFI_TEST_NOW:-} ]]; then
+    printf '%s' "$WALLCAL_WIFI_TEST_NOW"
+  else
+    printf '%(%s)T' -1
+  fi
+}
+
+is_count() { [[ $1 =~ ^(0|[1-9][0-9]{0,9})$ ]]; }
+
+validate_settings() {
+  local name
+  for name in CHECK_SECONDS OFFLINE_SECONDS STEP_SECONDS RETRY_SECONDS REBOOT_MIN_UPTIME SETTLE_SECONDS; do
+    is_count "${!name}" || fail "WALLCAL_WIFI_${name} must be a whole number of seconds, not '${!name}'"
+  done
+  ((CHECK_SECONDS > 0)) || fail "WALLCAL_WIFI_CHECK_SECONDS must be more than 0"
+  [[ $REBOOT == yes || $REBOOT == no ]] || fail "WALLCAL_WIFI_REBOOT must be yes or no, not '$REBOOT'"
+  [[ $IFACE =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || fail "WALLCAL_WIFI_INTERFACE '$IFACE' is not an interface name"
+  [[ -z $TARGET || $TARGET =~ ^[A-Za-z0-9.:-]+$ ]] || fail "WALLCAL_WIFI_TARGET '$TARGET' is not an address"
+}
+
+status_file() { printf '%s/status' "$STATE_DIR"; }
+
+# Reads the state back. Only known keys with well-formed values are taken; anything else is ignored, so a damaged file
+# starts the watchdog afresh rather than stopping it.
+load_state() {
+  local file key value
+  file=$(status_file)
+  [[ -r $file ]] || return 0
+  while IFS='=' read -r key value; do
+    case $key in
+      offline_since | last_step_at | last_action_at | last_recovered_at)
+        if [[ -z $value ]] || is_count "$value"; then printf -v "$key" '%s' "$value"; fi ;;
+      step | actions | recoveries)
+        if is_count "$value"; then printf -v "$key" '%s' "$value"; fi ;;
+      last_action)
+        if [[ $value == none || " ${STEPS[*]} " == *" $value "* ]]; then last_action=$value; fi ;;
+    esac
+  done <"$file"
+  ((step <= ${#STEPS[@]})) || step=0
+}
+
+# Writes the state where the Pi agent reads it: key=value lines, times in epoch seconds, empty when there is none.
+# Written to a temporary file and renamed, so a reader never sees half of it.
+save_state() {
+  local file tmp
+  file=$(status_file)
+  tmp="$STATE_DIR/.status.$$"
+  {
+    printf '# Written by wallcal-wifi-watchdog. Counts are since the Pi booted. Times are epoch seconds.\n'
+    printf 'offline_since=%s\n' "$offline_since"
+    printf 'step=%s\n' "$step"
+    printf 'last_step_at=%s\n' "$last_step_at"
+    printf 'actions=%s\n' "$actions"
+    printf 'last_action=%s\n' "$last_action"
+    printf 'last_action_at=%s\n' "$last_action_at"
+    printf 'recoveries=%s\n' "$recoveries"
+    printf 'last_recovered_at=%s\n' "$last_recovered_at"
+  } >"$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$file"
+}
+
+default_gateway() {
+  ip -4 route show default 2>/dev/null |
+    awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }'
+}
+
+# True when the router (or WALLCAL_WIFI_TARGET) answers a ping. Three tries, so one lost packet isn't an outage.
+is_online() {
+  local target=$TARGET
+  if [[ -z $target ]]; then
+    target=$(default_gateway)
+    if [[ -z $target ]]; then
+      REASON='no default route'
+      return 1
+    fi
+  fi
+  if ping -n -q -c 3 -i 0.5 -W 2 "$target" >/dev/null 2>&1; then
+    return 0
+  fi
+  REASON="no reply from $target"
+  return 1
+}
+
+# True when NetworkManager has a Wi-Fi connection set up. A Pi on Ethernet alone has nothing for the watchdog to do.
+wifi_configured() {
+  nmcli -t -f TYPE connection show 2>/dev/null | grep -qx '802-11-wireless'
+}
+
+# What NetworkManager says the interface is doing (connected, disconnected, unavailable...), or nothing if it isn't
+# there at all.
+device_state() {
+  nmcli -t -f DEVICE,STATE device 2>/dev/null | awk -F: -v dev="$IFACE" '$1 == dev { print $2; exit }'
+}
+
+uptime_seconds() {
+  local up
+  read -r up _ 2>/dev/null <"$UPTIME_PATH" || up=0
+  printf '%s' "${up%%.*}"
+}
+
+# Runs one command of a step and logs it if it fails. A step that fails is still a step: the next one follows.
+attempt() {
+  local out
+  if out=$(timeout 90 "$@" 2>&1); then
+    return 0
+  fi
+  log "  '$*' failed: ${out//$'\n'/ }"
+  return 1
+}
+
+reload_driver() {
+  local module
+  for module in "${VENDOR_MODULES[@]}"; do
+    if [[ -d $SYS_MODULE/$module ]]; then attempt modprobe -r "$module" || true; fi
+  done
+  attempt modprobe -r brcmfmac || true
+  sleep "$SETTLE_SECONDS"
+  attempt modprobe brcmfmac || true
+}
+
+record_action() { # name time
+  actions=$((actions + 1))
+  last_action=$1
+  last_action_at=$2
+}
+
+# Takes the next step of the ladder.
+take_step() { # time
+  local t=$1 name state up
+  step=$((step + 1))
+  name=${STEPS[step - 1]}
+  last_step_at=$t
+  case $name in
+    reconnect)
+      log "Offline for $((t - offline_since))s ($REASON): bringing $IFACE's connection up again"
+      record_action "$name" "$t"
+      attempt nmcli radio wifi on || true
+      attempt nmcli device connect "$IFACE" || true
+      ;;
+    restart_networkmanager)
+      log "Still offline after $((t - offline_since))s ($REASON): restarting NetworkManager"
+      record_action "$name" "$t"
+      attempt systemctl restart NetworkManager || true
+      ;;
+    reload_driver)
+      state=$(device_state)
+      if [[ ! -d $SYS_MODULE/brcmfmac ]]; then
+        log "Still offline after $((t - offline_since))s ($REASON): brcmfmac isn't loaded (no on-board Wi-Fi), so not reloading the driver"
+        return 0
+      fi
+      if [[ -n $state && $state != unavailable ]]; then
+        log "Still offline after $((t - offline_since))s ($REASON): $IFACE is $state, not hung, so not reloading the driver"
+        return 0
+      fi
+      log "Still offline after $((t - offline_since))s ($REASON): $IFACE is ${state:-missing}, so the chip has hung; reloading the brcmfmac driver"
+      record_action "$name" "$t"
+      reload_driver
+      ;;
+    reboot)
+      up=$(uptime_seconds)
+      step=0 # whatever happens next, the ladder starts again from the first step
+      if [[ $REBOOT != yes ]]; then
+        log "Still offline after $((t - offline_since))s ($REASON): rebooting is turned off; starting again from the first step in ${RETRY_SECONDS}s"
+        return 0
+      fi
+      if ((up < REBOOT_MIN_UPTIME)); then
+        log "Still offline after $((t - offline_since))s ($REASON): not rebooting, the Pi has only been up ${up}s (less than ${REBOOT_MIN_UPTIME}s); starting again from the first step in ${RETRY_SECONDS}s"
+        return 0
+      fi
+      log "Still offline after $((t - offline_since))s ($REASON): rebooting"
+      record_action "$name" "$t"
+      save_state
+      attempt systemctl reboot || true
+      ;;
+  esac
+}
+
+# True when the next step is due.
+step_due() { # time
+  local t=$1
+  if ((step == 0)); then
+    if [[ -z $last_step_at ]]; then
+      ((t - offline_since >= OFFLINE_SECONDS))
+    else
+      ((t - last_step_at >= RETRY_SECONDS))
+    fi
+  else
+    ((t - last_step_at >= STEP_SECONDS))
+  fi
+}
+
+check() {
+  local t
+  t=$(now)
+  load_state
+  if is_online; then
+    if [[ -n $offline_since ]]; then
+      if [[ -n $last_step_at ]]; then
+        recoveries=$((recoveries + 1))
+        last_recovered_at=$t
+        log "Back online after $((t - offline_since))s (the last step taken was $last_action)"
+      else
+        log "Back online after $((t - offline_since))s, on its own"
+      fi
+      offline_since=''
+      step=0
+      last_step_at=''
+    fi
+    NO_WIFI_LOGGED=0
+  else
+    if [[ -z $offline_since ]]; then
+      offline_since=$t
+      step=0
+      last_step_at=''
+      log "Offline: $REASON"
+    fi
+    if ! wifi_configured; then
+      if ((!NO_WIFI_LOGGED)); then
+        log "NetworkManager has no Wi-Fi connection, so there is nothing to recover"
+        NO_WIFI_LOGGED=1
+      fi
+    elif step_due "$t"; then
+      take_step "$t"
+    fi
+  fi
+  save_state
+}
+
+main() {
+  local mode=watch
+  case ${1:-} in
+    '') ;;
+    --once) mode=once ;;
+    --status) mode=status ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf "wallcal-wifi-watchdog: unknown option: %s\nTry 'wallcal-wifi-watchdog --help' for usage.\n" "$1" >&2
+      exit 2
+      ;;
+  esac
+  (($# <= 1)) || fail "takes at most one option"
+  validate_settings
+
+  if [[ $mode == status ]]; then
+    if [[ -r $(status_file) ]]; then
+      grep -v '^#' "$(status_file)"
+    else
+      log "No state yet in $(status_file): the watchdog hasn't run since the Pi booted."
+    fi
+    exit 0
+  fi
+
+  mkdir -p "$STATE_DIR"
+  if [[ $mode == once ]]; then
+    check
+    exit 0
+  fi
+
+  log "Watching the network every ${CHECK_SECONDS}s on $IFACE (ping ${TARGET:-the default gateway}). Steps after ${OFFLINE_SECONDS}s offline, then every ${STEP_SECONDS}s; reboot ${REBOOT} (after ${REBOOT_MIN_UPTIME}s of uptime)."
+  while true; do
+    check
+    sleep "$CHECK_SECONDS"
+  done
+}
+
+main "$@"

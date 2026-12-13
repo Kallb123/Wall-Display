@@ -408,7 +408,7 @@ class Agent:
         logger.info("Disconnected from MQTT broker")
 
     def publish_diagnostics(self) -> None:
-        """Publishes the CPU temperature and Wi-Fi signal (each if it can be read) and uptime."""
+        """Publishes the CPU temperature, Wi-Fi signal and Wi-Fi watchdog's work (each if it can be read) and uptime."""
         client = self._client
         if client is None:
             return
@@ -433,6 +433,25 @@ class Agent:
             signal = None
         if signal is not None and math.isfinite(signal):
             client.publish(self._topic(topics.WIFI_SIGNAL), topics.wifi_signal_payload(signal), qos=1, retain=False)
+        # None on a Pi without the Wi-Fi watchdog, and then nothing is published.
+        try:
+            watchdog = system.wifi_watchdog()
+        except (OSError, ValueError) as error:
+            logger.debug("Could not read the Wi-Fi watchdog's state: %s", error)
+            watchdog = None
+        if watchdog is not None:
+            client.publish(
+                self._topic(topics.WIFI_WATCHDOG_ACTIONS),
+                topics.wifi_watchdog_actions_payload(watchdog.actions),
+                qos=1,
+                retain=False,
+            )
+            client.publish(
+                self._topic(topics.WIFI_WATCHDOG_LAST_ACTION),
+                topics.wifi_watchdog_last_action_payload(watchdog.last_action),
+                qos=1,
+                retain=False,
+            )
 
     def publish_discovery(self) -> None:
         """Publishes every Home Assistant discovery config, retained."""

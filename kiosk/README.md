@@ -4,7 +4,7 @@ This folder turns a Raspberry Pi running Raspberry Pi OS Lite into a wall displa
 
 The kiosk is the one part of the Pi that stays a native install and doesn't run in Docker. It needs the console's auto-login, the GPU, DRM and a real Wayland session on the Pi's own screen, which a container would make fragile and gain nothing from. The Pi agent, which turns the panel on and off and reads the sensors, runs in Docker from the [`pi/`](../pi) folder (see "Run with Docker" in [`pi-agent/README.md`](../pi-agent/README.md#run-with-docker)).
 
-`setup.sh` installs a Wayland compositor (`labwc` by default), Chromium and a few small scripts. At boot:
+`setup.sh` installs a Wayland compositor (`labwc` by default), Chromium and a few small scripts, and the [Wi-Fi watchdog](../pi/wifi-watchdog/README.md) from `pi/wifi-watchdog`, which brings the Pi back onto its Wi-Fi when it drops off. At boot:
 
 1. The Pi logs the kiosk user in on the console (`tty1`) without a password.
 2. The login hook in the user's `~/.profile` starts `wallcal-kiosk-session`.
@@ -39,11 +39,12 @@ You need a Pi 4 or 5, a microSD card, an HDMI display and the Wall Display serve
    git clone --depth 1 https://github.com/kallb123/wall-display.git
    ```
 
-   or copy just this folder from your computer, from the repo root:
+   or copy just this folder and the Wi-Fi watchdog from your computer, from the repo root:
 
    ```sh
-   ssh <username>@wallcal-pi.local mkdir -p wall-display
+   ssh <username>@wallcal-pi.local mkdir -p wall-display/pi
    scp -r kiosk <username>@wallcal-pi.local:wall-display/
+   scp -r pi/wifi-watchdog <username>@wallcal-pi.local:wall-display/pi/
    ```
 
 7. Run the setup script with your display URL. Keep the quotes: the `?` and any `&` in the URL mean something to the shell.
@@ -153,7 +154,86 @@ sudo nmcli connection modify "<name>" 802-11-wireless.powersave 2    # Wi-Fi pow
 sudo nmcli connection up "<name>"
 ```
 
-`band bg` keeps the Pi on 2.4 GHz even where the router uses one name for both bands; `band a` is 5 GHz only, and `band ""` lets it choose again. Power saving off helps with drop-outs on its own. The Pi's aerial is on the board, so a Pi near the monitor's edge does better than one in the middle of its back. Ethernet avoids all of it.
+`band bg` keeps the Pi on 2.4 GHz even where the router uses one name for both bands; `band a` is 5 GHz only, and `band ""` lets it choose again. Power saving off helps with drop-outs on its own.
+
+### Start again with your own Wi-Fi connections
+
+NetworkManager can keep several Wi-Fi connections. When the Pi is offline it joins the one with the highest `autoconnect-priority` that it can see, then the next, so a second network or band is a fallback. It doesn't switch to a stronger one while it is connected. It looks again only when the connection drops (or the watchdog reconnects it).
+
+To clear out what Raspberry Pi Imager set up (usually one connection called `preconfigured`) and add your own:
+
+1. **Turn the overlay file system off first.** Connections are saved in `/etc/NetworkManager/system-connections`, and with the overlay on they are gone at the next reboot.
+2. **Work from the Pi's own keyboard (Ctrl+Alt+F2, see above), not over SSH.** Deleting the connection you are on drops the network, and SSH with it.
+3. Delete the Wi-Fi connections:
+
+   ```sh
+   nmcli -f NAME,TYPE,AUTOCONNECT-PRIORITY connection show    # the Wi-Fi ones are type wifi
+   sudo nmcli connection delete "<name>"                      # once for each
+   ```
+
+4. Add one connection for each network, with the one you want most at the highest priority. Type each password with `read`, so it isn't kept in your shell's history:
+
+   ```sh
+   read -rsp 'Password: ' PSK; echo
+   sudo nmcli connection add type wifi ifname wlan0 con-name "<label>" ssid "<network name>" \
+     wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$PSK" \
+     connection.autoconnect-priority <priority> connection.autoconnect-retries 0 \
+     802-11-wireless.powersave 2
+   unset PSK
+   ```
+
+   Add `802-11-wireless.band bg` (2.4 GHz) or `802-11-wireless.band a` (5 GHz) to a connection to keep it on one band. A WPA3-only network needs `wifi-sec.key-mgmt sae` instead of `wpa-psk`.
+
+5. Bring up the one you want now, and check the rest are there:
+
+   ```sh
+   sudo nmcli connection up "<label>"
+   nmcli -f NAME,AUTOCONNECT-PRIORITY,DEVICE connection show
+   ```
+
+6. Turn the overlay back on.
+
+The settings in each of the three usual cases:
+
+| Your network | Connections to add |
+|---|---|
+| **One name for both bands**, and you prefer 2.4 GHz | Two with the same `ssid`: `"Home 2.4"` with `band bg`, priority `10`, and `"Home 5"` with `band a`, priority `5`. Without the band setting NetworkManager would see them as the same network and pick the band itself. |
+| **A different name for each band** (such as `Home` and `Home-5G`) | One for each name, `"Home 2.4"` with `ssid Home`, priority `10`, and `"Home 5"` with `ssid Home-5G`, priority `5`. The names already fix the band, so the band setting isn't needed. Add it anyway if the 5 GHz name is ever moved onto both bands. |
+| **Any of several networks, band not important** (the router, a mesh point or extender with its own name, a phone hotspot for emergencies) | One for each name, no band setting, priorities in the order you prefer them, such as `10`, `5` and `1`. |
+
+When the first choice is out of range, the Pi joins the next it can see. It comes back to the first choice the next time it reconnects, not while the second is working. The watchdog's first step reconnects, so after an outage it lets NetworkManager choose again. The watchdog installer sets `autoconnect-retries 0` on every Wi-Fi connection, so if you add one without it, running `sudo ./wall-display/pi/wifi-watchdog/install.sh` again (with the overlay off) sets it.
+
+Behind the monitor, 5 GHz is usually weaker than 2.4 GHz, so the 5 GHz connection is a fallback and not a fix (see below).
+
+### Make it reconnect by itself
+
+By default NetworkManager tries to bring a connection back four times and then gives up until something changes, which on a Pi with nobody at it can be never. Tell it to keep trying:
+
+```sh
+sudo nmcli connection modify "<name>" connection.autoconnect-retries 0   # 0 is forever
+```
+
+`setup.sh` does this for every Wi-Fi connection when it installs the [Wi-Fi watchdog](../pi/wifi-watchdog/README.md), which covers what NetworkManager can't: once the Pi has been offline for a few minutes it brings the connection up again, then restarts NetworkManager, then reloads the Wi-Fi driver if the chip has hung, and reboots only as a last resort. It works with the overlay file system on. Its steps show in Home Assistant as the Pi's Wi-Fi watchdog sensors.
+
+### A hung Wi-Fi chip
+
+Sometimes it's not the signal but the Pi's Wi-Fi chip that has stopped. From a console on the Pi's own keyboard:
+
+```sh
+nmcli device                        # wlan0 "unavailable", or not listed at all: the chip has hung
+journalctl -k | grep -i brcmf       # the driver's complaints, if any
+```
+
+A chip that is `disconnected` or `connecting` is working and looking for the network; one that is `unavailable` won't come back by retrying. Reloading the driver (`sudo modprobe -r brcmfmac_wcc brcmfmac && sudo modprobe brcmfmac`; leave out `brcmfmac_wcc` if `lsmod` doesn't list it) or a reboot brings it back, and the watchdog does both for you.
+
+### The real fix: get the aerial out from behind the monitor
+
+The Pi's aerial is on the board, and the monitor's metal back sits between it and the router. Power saving off, 2.4 GHz and the watchdog make drop-outs rarer and shorter, but with a signal around -65 dBm or worse behind the monitor they will still happen. Two things fix it properly:
+
+- **A USB Wi-Fi dongle on a short USB extension**, with the dongle past the monitor's edge where it can see the room. Pick one whose driver is in the kernel. Turn the on-board chip off by adding `dtoverlay=disable-wifi` to `/boot/firmware/config.txt`, reboot, and set up the dongle's connection as above. It is then usually `wlan0`; if `nmcli device` names it something else, set `WALLCAL_WIFI_INTERFACE` in `/etc/default/wallcal-wifi-watchdog` to that. The watchdog's driver step is for the on-board chip's `brcmfmac` only, and skips itself when that is turned off.
+- **Ethernet**, which avoids all of it.
+
+Moving the Pi itself helps less than either, but it's free. What matters most is whether there is metal on the straight line between the Pi and the router. A Pi at the monitor's edge does better than one in the middle of its back, and one on the side nearest the router does best. A few centimetres between the board and the monitor's back also helps, as metal right against an aerial weakens it, but past that, more distance does little if the monitor is still in the way. Mounting the Pi flat against the wall puts the wall's own bricks or cables between it and the router too, if the router is on the other side of that wall. Watch the Wi-Fi signal sensor in Home Assistant, or `nmcli -f IN-USE,SSID,SIGNAL device wifi list`, while you try places. A few dB is worth having: -60 dBm is a lot steadier than -70.
 
 ## Logs
 

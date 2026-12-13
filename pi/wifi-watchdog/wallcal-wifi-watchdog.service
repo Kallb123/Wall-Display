@@ -1,0 +1,26 @@
+[Unit]
+Description=Wall Display Wi-Fi watchdog
+Documentation=https://github.com/kallb123/wall-display/tree/main/pi/wifi-watchdog
+After=NetworkManager.service
+
+[Service]
+Type=simple
+# The settings, if any. Every one has a default, so the file can be missing.
+EnvironmentFile=-/etc/default/wallcal-wifi-watchdog
+ExecStart=/usr/local/bin/wallcal-wifi-watchdog
+Restart=always
+RestartSec=10
+# It runs as root: it restarts NetworkManager, reloads the Wi-Fi driver and, as a last resort, reboots. It writes
+# nothing but its state in /run/wallcal-wifi-watchdog, so the rest of the file system can be read-only, which also
+# suits the overlay file system. Kernel modules stay loadable, for the driver reload.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Its state, in RAM. Kept when the service restarts, so the counts since boot carry on, and so the Pi agent's Docker
+# container, which mounts this folder, keeps seeing it.
+RuntimeDirectory=wallcal-wifi-watchdog
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

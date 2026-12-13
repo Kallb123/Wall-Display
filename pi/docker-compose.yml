@@ -38,6 +38,8 @@ services:
       TZ: ${TZ:-Europe/London}
       # The host's table of wireless interfaces, mounted below, for the Wi-Fi signal sensor.
       WALLCAL_WIRELESS_PATH: /run/host-net/wireless
+      # The Wi-Fi watchdog's state (pi/wifi-watchdog), mounted below, for its two sensors.
+      WALLCAL_WIFI_WATCHDOG_PATH: /run/host-wifi-watchdog/status
 
     # Locked down. The entrypoint starts as root with only SETUID and SETGID (what Compose's cap_drop leaves it),
     # gives the agent its device groups and drops to uid 10001 with no capabilities. See pi-agent/docker/entrypoint.sh.
@@ -67,6 +69,10 @@ services:
       # Wi-Fi in it, so the agent reads the host's through its first process's: /proc/1/net is the host's network,
       # whatever namespace reads it. Read-only, and only the net folder, not the whole of /proc.
       - /proc/1/net:/run/host-net:ro
+      # The Wi-Fi watchdog's state, in RAM on the host (pi/wifi-watchdog). The folder, not the file, as the watchdog
+      # replaces the file each time it writes it. Docker makes an empty folder if the watchdog isn't installed, and the
+      # agent then publishes nothing for it.
+      - /run/wallcal-wifi-watchdog:/run/host-wifi-watchdog:ro
       # The kiosk's Wayland socket (for the output screen back end) is in /run/user/1000, a tmpfs made when the
       # kiosk user logs in, which can be after this container starts. rslave lets a mount made later on the host
       # show up here. Read-only: the agent only connects to the socket.

@@ -1,0 +1,22 @@
+# Settings for the Wall Display Wi-Fi watchdog (pi/wifi-watchdog/README.md). Every one has a default, so leave a line
+# commented out to keep it. Apply a change with: sudo systemctl restart wallcal-wifi-watchdog
+# install.sh writes this file only if there is none, so your changes stay.
+
+# The Wi-Fi interface.
+#WALLCAL_WIFI_INTERFACE=wlan0
+
+# The address to ping. Empty is the default gateway, which is the router. Not somewhere on the internet: an internet
+# outage is not something the Pi can fix.
+#WALLCAL_WIFI_TARGET=
+
+# How often to check, how long offline before the first step, and how long to wait after each step before the next.
+#WALLCAL_WIFI_CHECK_SECONDS=30
+#WALLCAL_WIFI_OFFLINE_SECONDS=180
+#WALLCAL_WIFI_STEP_SECONDS=120
+
+# After the last step, how long before starting again from the first.
+#WALLCAL_WIFI_RETRY_SECONDS=600
+
+# Whether the last step may reboot the Pi, and never before it has been up this long (seconds).
+#WALLCAL_WIFI_REBOOT=yes
+#WALLCAL_WIFI_REBOOT_MIN_UPTIME=1800

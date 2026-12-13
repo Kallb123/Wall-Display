@@ -155,6 +155,9 @@ jobs:
       # shellcheck is preinstalled on the GitHub-hosted Ubuntu runners.
       - run: shellcheck kiosk/setup.sh kiosk/bin/* kiosk/test/*.sh
       - run: kiosk/test/run.sh
+      # The Wi-Fi watchdog, which kiosk/setup.sh installs.
+      - run: shellcheck pi/wifi-watchdog/wallcal-wifi-watchdog pi/wifi-watchdog/install.sh pi/wifi-watchdog/test/*.sh
+      - run: pi/wifi-watchdog/test/watchdog.test.sh
 
   pi-agent:
     runs-on: ubuntu-latest

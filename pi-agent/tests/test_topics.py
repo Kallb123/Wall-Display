@@ -24,6 +24,8 @@ def test_published_retains_the_states_and_the_connection_only() -> None:
         "pi/wifi_signal": False,
         "pi/connected_at": True,
         "pi/reconnects": True,
+        "pi/wifi_watchdog_actions": False,
+        "pi/wifi_watchdog_last_action": False,
         "pi/screen/state": True,
         "pi/screen/backend": True,
         "pi/camera/state": True,
@@ -178,6 +180,23 @@ def test_reconnects_are_a_whole_number() -> None:
     assert topics.reconnects_payload(12) == "12"
     with pytest.raises(ValueError):
         topics.reconnects_payload(-1)
+
+
+def test_wifi_watchdog_actions_are_a_whole_number() -> None:
+    assert topics.wifi_watchdog_actions_payload(0) == "0"
+    assert topics.wifi_watchdog_actions_payload(3) == "3"
+    with pytest.raises(ValueError):
+        topics.wifi_watchdog_actions_payload(-1)
+
+
+@pytest.mark.parametrize("action", ["none", "reconnect", "restart_networkmanager", "reload_driver", "reboot"])
+def test_wifi_watchdog_last_action_is_one_of_the_steps(action: str) -> None:
+    assert topics.wifi_watchdog_last_action_payload(action) == action
+
+
+def test_an_unknown_wifi_watchdog_action_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown"):
+        topics.wifi_watchdog_last_action_payload("restart")
 
 
 @pytest.mark.parametrize(

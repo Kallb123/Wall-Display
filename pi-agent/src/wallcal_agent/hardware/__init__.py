@@ -31,6 +31,15 @@ class LightError(Exception):
     """The light sensor could not be opened or read. The message is short and says what went wrong, for the log."""
 
 
+@dataclass(frozen=True)
+class WifiWatchdogStatus:
+    """What the Wi-Fi watchdog (pi/wifi-watchdog) has done since the Pi booted: how many recovery steps it has taken,
+    and the last one (`none` before the first)."""
+
+    actions: int
+    last_action: str
+
+
 class SystemInfo(Protocol):
     """Facts about the Pi itself, for the diagnostic sensors."""
 
@@ -44,6 +53,10 @@ class SystemInfo(Protocol):
 
     def wifi_signal(self) -> float | None:
         """The Wi-Fi signal in dBm, or None where the Pi has no Wi-Fi or it can't be read."""
+        ...
+
+    def wifi_watchdog(self) -> WifiWatchdogStatus | None:
+        """What the Wi-Fi watchdog has done since boot, or None where it isn't installed or its state can't be read."""
         ...
 
 

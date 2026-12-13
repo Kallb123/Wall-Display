@@ -1,8 +1,11 @@
-"""Reading the Pi's own temperature, uptime and Wi-Fi signal from the kernel."""
+"""Reading the Pi's own temperature, uptime and Wi-Fi signal from the kernel, and the Wi-Fi watchdog's state."""
 
 import logging
 import os
 from pathlib import Path
+
+from ..topics import WIFI_WATCHDOG_STEPS
+from . import WifiWatchdogStatus
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +15,10 @@ UPTIME_PATH = Path("/proc/uptime")
 # with no Wi-Fi in it, so the Compose file mounts the host's (/proc/1/net) and points this variable at it.
 WIRELESS_PATH_VARIABLE = "WALLCAL_WIRELESS_PATH"
 WIRELESS_PATH = Path("/proc/net/wireless")
+# The Wi-Fi watchdog's state (pi/wifi-watchdog), in RAM on the host. The Compose file mounts its folder into the
+# container and points this variable at the file.
+WATCHDOG_PATH_VARIABLE = "WALLCAL_WIFI_WATCHDOG_PATH"
+WATCHDOG_PATH = Path("/run/wallcal-wifi-watchdog/status")
 
 
 def parse_wireless(text: str) -> float | None:
@@ -37,11 +44,30 @@ def parse_wireless(text: str) -> float | None:
     return None
 
 
+def parse_watchdog_status(text: str) -> WifiWatchdogStatus | None:
+    """The watchdog's count of steps and its last step, from its `key=value` status file, or None if either is
+    missing or not what the watchdog writes."""
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.startswith("#"):
+            values[key.strip()] = value.strip()
+    actions = values.get("actions", "")
+    last_action = values.get("last_action", "")
+    if not actions.isascii() or not actions.isdigit() or last_action not in WIFI_WATCHDOG_STEPS:
+        return None
+    return WifiWatchdogStatus(actions=int(actions), last_action=last_action)
+
+
 class LinuxSystemInfo:
     """Reads /sys and /proc. The paths can be changed so a test can point them at temporary files."""
 
     def __init__(
-        self, thermal_path: Path = THERMAL_PATH, uptime_path: Path = UPTIME_PATH, wireless_path: Path | None = None
+        self,
+        thermal_path: Path = THERMAL_PATH,
+        uptime_path: Path = UPTIME_PATH,
+        wireless_path: Path | None = None,
+        watchdog_path: Path | None = None,
     ) -> None:
         self._thermal_path = thermal_path
         self._uptime_path = uptime_path
@@ -49,6 +75,9 @@ class LinuxSystemInfo:
             wireless_path = Path(os.environ.get(WIRELESS_PATH_VARIABLE) or WIRELESS_PATH)
         self._wireless_path = wireless_path
         self._wireless_logged = False
+        if watchdog_path is None:
+            watchdog_path = Path(os.environ.get(WATCHDOG_PATH_VARIABLE) or WATCHDOG_PATH)
+        self._watchdog_path = watchdog_path
         # The agent asks every minute, so say why the temperature is missing once, not every time.
         self._unreadable_logged = False
 
@@ -81,3 +110,11 @@ class LinuxSystemInfo:
                 logger.debug("Wi-Fi signal is not readable from %s: %s", self._wireless_path, error)
             return None
         return parse_wireless(text)
+
+    def wifi_watchdog(self) -> WifiWatchdogStatus | None:
+        """What the Wi-Fi watchdog has done since boot, or None where it isn't installed (no status file)."""
+        try:
+            text = self._watchdog_path.read_text()
+        except OSError:
+            return None
+        return parse_watchdog_status(text)

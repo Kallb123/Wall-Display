@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the wall-display kiosk on a Raspberry Pi: auto-login on tty1, labwc (or cage)
-# and Chromium in kiosk mode. Run it with sudo on the Pi. See kiosk/README.md.
+# and Chromium in kiosk mode, and the Wi-Fi watchdog from pi/wifi-watchdog. Run it with sudo on the Pi. See kiosk/README.md.
 #
 # Hidden test hook (not in --help): --target DIR prefixes every path with DIR and skips
 # everything that needs root or a real system (root check, apt, usermod, chown, systemctl).
@@ -362,6 +362,22 @@ disable_console_blanking() {
   echo "${out[*]}" >"$file"
 }
 
+# The Wi-Fi watchdog lives with the rest of the Pi's set-up in pi/, so this works from a clone of the whole repo. With
+# only this folder copied to the Pi it is skipped, with a warning.
+install_wifi_watchdog() {
+  local installer
+  installer=$(cd "$SRC_DIR/.." && pwd)/pi/wifi-watchdog/install.sh
+  if [[ ! -f $installer ]]; then
+    warn "no $installer, so the Wi-Fi watchdog is not installed; copy the repo's pi/wifi-watchdog folder too and run its install.sh"
+    return 0
+  fi
+  if in_target; then
+    bash "$installer" --target "$TARGET"
+  else
+    bash "$installer"
+  fi
+}
+
 set_boot_target() {
   step "Booting to the console, not a desktop"
   run_system systemctl set-default multi-user.target
@@ -399,6 +415,7 @@ main() {
   write_autologin
   write_login_hook
   disable_console_blanking
+  install_wifi_watchdog
   set_boot_target
   print_summary
 }

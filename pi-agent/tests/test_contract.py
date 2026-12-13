@@ -17,6 +17,7 @@ from wallcal_agent import topics
 from wallcal_agent.config import RESERVED_PRESENCE_INPUT_IDS, Config, SensorsConfig
 from wallcal_agent.discovery import discovery_messages
 from wallcal_agent.fusion import Evidence, FusionInput, FusionSettings, FusionSnapshot, PresenceFusion
+from wallcal_agent.hardware import WifiWatchdogStatus
 from wallcal_agent.hardware.fake import FakeScreen, FakeSystemInfo
 
 from .conftest import AgentRig
@@ -620,6 +621,7 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
 ) -> None:
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.system.signal = -56.0
+    rig.system.watchdog = WifiWatchdogStatus(actions=2, last_action="restart_networkmanager")
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()
@@ -962,3 +964,14 @@ def test_the_screen_backend_and_route_topics_are_described(contract: dict[str, A
         assert topics.parse_route_payload(payload) == payload
     for payload in route["invalid_examples"]:
         assert topics.parse_route_payload(payload) is None, payload
+
+
+@pytest.mark.parametrize("count", [0, 1, 12, 10**6])
+def test_wifi_watchdog_actions_payloads_match_the_contract(contract: dict[str, Any], count: int) -> None:
+    validator = Draft202012Validator(contract["topics"]["pi/wifi_watchdog_actions"]["payload"]["schema"])
+    assert validator.is_valid(topics.wifi_watchdog_actions_payload(count))
+
+
+def test_wifi_watchdog_steps_are_the_contracts(contract: dict[str, Any]) -> None:
+    schema = contract["topics"]["pi/wifi_watchdog_last_action"]["payload"]["schema"]
+    assert schema["enum"] == list(topics.WIFI_WATCHDOG_STEPS)

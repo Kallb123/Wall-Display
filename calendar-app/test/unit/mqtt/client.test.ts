@@ -12,7 +12,7 @@ import type { EventBus } from '../../../server/events/bus'
 import { createMqttBridge, MAX_RECONNECT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
-import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
+import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_KIOSK_SET_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
 
 // The bridge with a fake MQTT client and fake timers: no network. The fake
 // records what is published and subscribed, and the test plays the broker by
@@ -862,6 +862,61 @@ describe('what the Pi agent says about presence, for the API', () => {
     bus.emit('presence_camera.set', { displayId: 'hallway', on: true })
 
     expect(client().published.filter(message => message.topic === CAMERA_SET)).toEqual([])
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Pi\'s console', () => {
+  const KIOSK_SET = `wallcal/hallway/${PI_KIOSK_SET_TOPIC}`
+
+  it('sends console or kiosk on pi/kiosk/set at QoS 1, not retained, while the display is connected', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+    client().clear()
+
+    expect(bridge.setKiosk('hallway', 'console')).toBe(true)
+    expect(bridge.setKiosk('hallway', 'kiosk')).toBe(true)
+
+    expect(client().published).toEqual([
+      { topic: KIOSK_SET, payload: 'console', qos: 1, retain: false },
+      { topic: KIOSK_SET, payload: 'kiosk', qos: 1, retain: false },
+    ])
+    expect(log.info).toHaveBeenCalledWith('[mqtt] hallway: asked the Pi for the console')
+  })
+
+  it('sends nothing when the display is not connected, is not one of its own, or the bridge has stopped', async () => {
+    const { bridge, client } = setup()
+    expect(bridge.setKiosk('hallway', 'console')).toBe(false)
+    client().up()
+    expect(bridge.setKiosk('nowhere', 'console')).toBe(false)
+    client().down()
+    expect(bridge.setKiosk('hallway', 'console')).toBe(false)
+    client().connected = true
+    client().emit('connect')
+    client().clear()
+
+    await bridge.stop()
+
+    expect(bridge.setKiosk('hallway', 'console')).toBe(false)
+    expect(client().published.filter(message => message.topic === KIOSK_SET)).toEqual([])
+  })
+
+  it('asks when the bus says so, warns when it cannot, and stops listening when it stops', async () => {
+    const { bridge, bus, client, log } = setup()
+    bus.emit('kiosk.set', { displayId: 'hallway', mode: 'console' })
+    expect(log.warn).toHaveBeenCalledWith('[mqtt] hallway: could not ask the Pi for the console: MQTT is not connected')
+
+    client().up()
+    client().clear()
+    bus.emit('kiosk.set', { displayId: 'hallway', mode: 'kiosk' })
+    expect(client().published).toEqual([{ topic: KIOSK_SET, payload: 'kiosk', qos: 1, retain: false }])
+    expect(log.warn).toHaveBeenCalledTimes(1)
+
+    client().clear()
+    await bridge.stop()
+    log.warn.mockClear()
+    bus.emit('kiosk.set', { displayId: 'hallway', mode: 'console' })
+    expect(client().published.filter(message => message.topic === KIOSK_SET)).toEqual([])
     expect(log.warn).not.toHaveBeenCalled()
   })
 })

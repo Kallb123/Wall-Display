@@ -45,7 +45,7 @@ def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
     assert topics.APP_AVAILABILITY == "availability"
     assert topics.WATCHED == ("availability",)
     assert topics.APP_AVAILABILITY != topics.AVAILABILITY
-    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set")
+    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set", "pi/kiosk/set")
 
 
 def test_the_app_availability_topic_is_not_under_pi() -> None:
@@ -97,7 +97,7 @@ def test_the_illuminance_topic() -> None:
 
 
 def test_the_agent_listens_for_screen_requests() -> None:
-    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set")
+    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set", "pi/kiosk/set")
     assert topics.topic_for("hallway", topics.SCREEN_SET) == "wallcal/hallway/pi/screen/set"
     assert topics.topic_for("hallway", topics.SCREEN_STATE) == "wallcal/hallway/pi/screen/state"
 

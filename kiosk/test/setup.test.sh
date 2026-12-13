@@ -36,8 +36,9 @@ make_kiosk_copy() {
   local f
   mkdir -p "$K/bin" "$WORK/pi"
   cp -rp "$REAL_KIOSK/../pi/wifi-watchdog" "$WORK/pi/wifi-watchdog"
+  cp -rp "$REAL_KIOSK/systemd" "$K/systemd"
   cp "$REAL_KIOSK/setup.sh" "$K/setup.sh"
-  for f in bin/wallcal-kiosk bin/wallcal-kiosk-session chromium-flags.conf chromium-policy.json; do
+  for f in bin/wallcal-kiosk bin/wallcal-kiosk-session bin/wallcal-kiosk-control chromium-flags.conf chromium-policy.json; do
     if [[ -f $REAL_KIOSK/$f ]]; then
       cp -p "$REAL_KIOSK/$f" "$K/$f"
     elif [[ $f == *.json ]]; then
@@ -169,6 +170,11 @@ assert_eq ".profile has one block start" 1 "$(count_lines "$profile" '# >>> wall
 assert_eq ".profile has one block end" 1 "$(count_lines "$profile" '# <<< wallcal-kiosk <<<')"
 assert_contains ".profile block execs the session" "$profile" "exec /usr/local/bin/wallcal-kiosk-session"
 assert_true ".profile block is valid sh" sh -n "$profile"
+assert_contains ".profile block stays out of the way of a console login" "$profile" "[ ! -e /run/wallcal-kiosk/console ]"
+assert_true "kiosk control installed and executable" test -x "$T/usr/local/bin/wallcal-kiosk-control"
+for unit in wallcal-kiosk-control.path wallcal-kiosk-control.service; do
+  assert_true "$unit installed" cmp "$K/systemd/$unit" "$T/etc/systemd/system/$unit"
+done
 cmdline=$T/boot/firmware/cmdline.txt
 assert_eq "cmdline has one consoleblank=0" 1 "$(grep -o 'consoleblank=0' "$cmdline" | wc -l)"
 assert_eq "cmdline is one line" 1 "$(wc -l <"$cmdline")"

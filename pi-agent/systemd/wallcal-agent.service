@@ -26,6 +26,9 @@ RuntimeDirectoryMode=0755
 # /var/lib/wallcal-agent holds state.json, the saved camera switch, so that a camera someone switched off stays off after
 # a restart or a power cut. systemd makes it for the agent's user, and it stays writable under ProtectSystem=strict.
 StateDirectory=wallcal-agent
+# /run/wallcal-kiosk-control is where the remote's Console on the Pi and Back to the kiosk are handed to the kiosk's
+# control (kiosk/bin/wallcal-kiosk-control), which kiosk/setup.sh installs. The "-" leaves it out on a Pi without it.
+ReadWritePaths=-/run/wallcal-kiosk-control
 
 [Install]
 WantedBy=multi-user.target

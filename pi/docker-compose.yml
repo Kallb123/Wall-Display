@@ -40,6 +40,8 @@ services:
       WALLCAL_WIRELESS_PATH: /run/host-net/wireless
       # The Wi-Fi watchdog's state (pi/wifi-watchdog), mounted below, for its two sensors and the Wi-Fi network's name.
       WALLCAL_WIFI_WATCHDOG_PATH: /run/host-wifi-watchdog/status
+      # Where the remote's Console on the Pi and Back to the kiosk are handed to the kiosk's control, mounted below.
+      WALLCAL_KIOSK_CONTROL_PATH: /run/host-kiosk-control/request
 
     # Locked down. The entrypoint starts as root with only SETUID and SETGID (what Compose's cap_drop leaves it),
     # gives the agent its device groups and drops to uid 10001 with no capabilities. See pi-agent/docker/entrypoint.sh.
@@ -73,6 +75,12 @@ services:
       # replaces the file each time it writes it. Docker makes an empty folder if the watchdog isn't installed, and the
       # agent then publishes nothing for it.
       - /run/wallcal-wifi-watchdog:/run/host-wifi-watchdog:ro
+      # The kiosk's control (kiosk/bin/wallcal-kiosk-control), in RAM on the host. The agent writes a request into it,
+      # console or kiosk, and the control switches the Pi's screen. Writable: the folder is made at boot so that any
+      # user may drop a file in but none may list it (0733), and the control only acts on those two words. Docker makes
+      # an empty folder, owned by root, if the control isn't installed: the agent then logs that it can't hand the
+      # request on.
+      - /run/wallcal-kiosk-control:/run/host-kiosk-control
       # The kiosk's Wayland socket (for the output screen back end) is in /run/user/1000, a tmpfs made when the
       # kiosk user logs in, which can be after this container starts. rslave lets a mount made later on the host
       # show up here. Read-only: the agent only connects to the socket.

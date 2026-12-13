@@ -179,9 +179,9 @@ function setWeek(state: DisplayState, week: Extract<Command, { type: 'set_week' 
 /**
  * The state after `command`. Always finishes with `expireState`, so the rules
  * below hold whatever the command did: leaving the month view, for instance,
- * drops the pinned month. `photo_next`, `refresh`, `reload`, `set_presence_camera`
- * and `show_wall` change nothing here; the service carries them out (the last two
- * are the Pi's switches, not settings of the display).
+ * drops the pinned month. `photo_next`, `refresh`, `reload`, `set_presence_camera`,
+ * `set_kiosk` and `show_wall` change nothing here; the service carries them out (the
+ * last three are the Pi's switches, not settings of the display).
  */
 export function reduceCommand(state: DisplayState, command: ControlCommand, ctx: ControlContext): DisplayState {
   const next = apply(state, command, ctx)
@@ -304,6 +304,7 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
     case 'refresh':
     case 'reload':
     case 'set_presence_camera':
+    case 'set_kiosk':
     case 'show_wall':
       return state
   }

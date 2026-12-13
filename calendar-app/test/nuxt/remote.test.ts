@@ -1212,6 +1212,41 @@ describe('the remote page', () => {
       expect(button.text()).toBe('Hard reload the wall')
     })
 
+    it('asks the Pi for its console, and for the kiosk back', async () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW })
+      const { wrapper } = await mountRemote()
+      const toConsole = wrapper.find('[data-testid="pi-console"]')
+      const toKiosk = wrapper.find('[data-testid="pi-kiosk"]')
+      expect(toConsole.text()).toBe('Console on the Pi')
+      expect(toKiosk.text()).toBe('Back to the kiosk')
+
+      await toConsole.trigger('click')
+      await flushPromises()
+      expect(sent()).toEqual([{ type: 'set_kiosk', mode: 'console' }])
+      expect(toConsole.text()).toBe('Asked')
+      expect(toKiosk.text()).toBe('Back to the kiosk')
+
+      await toKiosk.trigger('click')
+      await flushPromises()
+      expect(sent()).toEqual([{ type: 'set_kiosk', mode: 'console' }, { type: 'set_kiosk', mode: 'kiosk' }])
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(toConsole.text()).toBe('Console on the Pi')
+      expect(toKiosk.text()).toBe('Back to the kiosk')
+    })
+
+    it('says so when MQTT is not connected to ask the Pi for its console', async () => {
+      const { wrapper } = await mountRemote()
+      fetchMock.mockRejectedValue(refusal(409, 'MQTT isn\'t connected, so the Pi can\'t be asked for the console'))
+
+      const button = wrapper.find('[data-testid="pi-console"]')
+      await button.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="error"]').exists()).toBe(true)
+      expect(button.text()).toBe('Console on the Pi')
+    })
+
     it('says so when the wall is not connected to take a hard reload', async () => {
       const { wrapper } = await mountRemote()
       fetchMock.mockRejectedValue(refusal(409, 'The wall isn\'t connected, so it can\'t be reloaded'))

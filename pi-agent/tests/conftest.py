@@ -36,6 +36,16 @@ def state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
 
 @pytest.fixture(autouse=True)
+def kiosk_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Where every Agent hands a kiosk request, unless a test gives it a path: a file in a temporary folder, so that no
+    test can write /run/wallcal-kiosk-control. The folder isn't made, as on a Pi without the kiosk's control: a test
+    that wants the request written makes it. Returned so a test can look at the file."""
+    path = tmp_path / "kiosk-control" / "request"
+    monkeypatch.setenv("WALLCAL_KIOSK_CONTROL_PATH", str(path))
+    return path
+
+
+@pytest.fixture(autouse=True)
 def no_models_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     """The Docker images set WALLCAL_MODELS_DIR, which moves the default person model. Not for any test."""
     monkeypatch.delenv("WALLCAL_MODELS_DIR", raising=False)

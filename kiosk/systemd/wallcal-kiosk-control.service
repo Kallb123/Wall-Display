@@ -1,0 +1,8 @@
+[Unit]
+Description=Wall Display kiosk control: switch tty1 between the kiosk and a console login
+Documentation=https://github.com/kallb123/wall-display/tree/main/kiosk#getting-a-console
+
+[Service]
+Type=oneshot
+# Root, as it restarts getty@tty1. It reads and deletes the request, and writes only to /run.
+ExecStart=/usr/local/bin/wallcal-kiosk-control --request

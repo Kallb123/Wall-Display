@@ -79,6 +79,11 @@ thread) and tells the vision service, which closes the device. The switch is not
 `off_hours` as well: the state topic carries the switch, and the detail says when the camera is off for either reason.
 A retained `pi/camera/set` is ignored, as a request replayed by the broker after a restart must not undo what someone
 chose at the wall. A save that fails is a warning and not an error: the switch still applies until the agent restarts.
+
+`pi/kiosk/set` (console or kiosk, from the remote) switches the Pi's own screen between the kiosk and a command-line
+login. The agent can't restart the host's getty, so it only writes the request into a file in the host's /run, where
+the kiosk's control (kiosk/bin/wallcal-kiosk-control) picks it up and does the switching (kiosk_control.py). A retained
+one is ignored, as a replayed request would take the wall away from whoever is using it.
 """
 
 import logging
@@ -87,6 +92,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 import paho.mqtt.client as mqtt
@@ -100,6 +106,7 @@ from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
 from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
+from .kiosk_control import default_request_path, write_request
 from .light import LightReporter
 from .mqtt_input import MqttPresenceInput
 from .presence_record import PresenceRecorder
@@ -170,6 +177,7 @@ class Agent:
         state_path: str | None = None,
         presence_recorder: PresenceRecorder | None = None,
         wall_clock: Callable[[], datetime] | None = None,
+        kiosk_control_path: Path | None = None,
     ) -> None:
         self._config = config
         self._hardware = hardware
@@ -195,6 +203,9 @@ class Agent:
         )
         self._camera_on = True
         self._camera_lock = threading.Lock()
+        # Where a request to switch the Pi's screen between the kiosk and a console goes (see kiosk_control.py). None
+        # means the default, looked up here for the same reason as `state_path`.
+        self._kiosk_control_path = default_request_path() if kiosk_control_path is None else kiosk_control_path
         # The inputs that take the switch (the camera's `set_switch`), found when presence starts.
         self._switch_listeners: list[Any] = []
         # The inputs that are told the fused presence (the camera's `note_presence`), found when presence starts.
@@ -520,6 +531,9 @@ class Agent:
         if self._camera_configured:
             # Not retained, so nothing arrives at once: the saved choice is the agent's own, and it publishes it below.
             client.subscribe(self._topic(topics.CAMERA_SET), qos=1)
+        # Not retained, so nothing arrives at once. Subscribed to on every Pi: one without the kiosk's control logs why
+        # a request did nothing, which says more than silence would.
+        client.subscribe(self._topic(topics.KIOSK_SET), qos=1)
         # Each topic once, even when two inputs read different fields of it. The inputs are failed until a message
         # arrives, and a retained one arrives at once.
         for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
@@ -580,6 +594,8 @@ class Agent:
             self._on_screen_route(message.topic, text)
         elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SET):
             self._on_camera_request(message.topic, text, message.retain)
+        elif message.topic == self._topic(topics.KIOSK_SET):
+            self._on_kiosk_request(message.topic, text, message.retain)
         elif message.topic in {self._topic(name) for name in topics.WATCHED}:
             self._on_app_availability(message.topic, text)
         elif (
@@ -680,6 +696,32 @@ class Agent:
         if wanted and not retained:
             self._feed_screen_turned_on()
         self._request_panel(wanted)
+
+    def _on_kiosk_request(self, topic: str, text: str, retained: bool) -> None:
+        """Runs on paho's thread. Hands a request to switch the Pi's screen between the kiosk and a console to the
+        kiosk's control on the host. Writing the small file in RAM takes a moment, which is fine."""
+        if text == "":
+            return
+        if retained:
+            # Not meant to be retained (the contract says so). A replayed one would take the wall away from whoever is
+            # using it, or close a console someone is typing at, every time the agent connects.
+            logger.info("Ignoring the retained pi/kiosk/set")
+            return
+        mode = topics.parse_kiosk_payload(text)
+        if mode is None:
+            shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
+            logger.warning('Ignoring %s: expected "console" or "kiosk", got %r', topic, shown)
+            return
+        try:
+            write_request(self._kiosk_control_path, mode)
+        except OSError as error:
+            logger.warning(
+                "Could not ask the kiosk's control for the %s (%s). Is it installed? kiosk/setup.sh installs it",
+                mode,
+                error,
+            )
+            return
+        logger.info("Asked the kiosk's control for the %s", mode)
 
     def _on_camera_request(self, topic: str, text: str, retained: bool) -> None:
         """Runs on paho's thread. Saves a changed switch, tells the camera input, and publishes the state again.

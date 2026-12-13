@@ -1,0 +1,14 @@
+[Unit]
+Description=Wall Display kiosk control: wait for a request from the Pi agent
+Documentation=https://github.com/kallb123/wall-display/tree/main/kiosk#getting-a-console
+
+[Path]
+# The Pi agent writes `console` or `kiosk` here when someone presses Console on the Pi or Back to the kiosk on the
+# remote. The folder is in RAM. It is made before Docker starts, so that any user (the agent's container runs as uid
+# 10001) may drop a file in, but none may list what is there.
+PathExists=/run/wallcal-kiosk-control/request
+MakeDirectory=yes
+DirectoryMode=0733
+
+[Install]
+WantedBy=paths.target

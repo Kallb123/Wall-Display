@@ -50,6 +50,7 @@ fake ping "[[ -e '$ctl/online' ]]"
 fake nmcli "case \"\$*\" in
   '-t -f TYPE connection show') cat '$ctl/types' 2>/dev/null || true ;;
   '-t -f DEVICE,STATE device') cat '$ctl/devices' 2>/dev/null || true ;;
+  '-t -f ACTIVE,SSID device wifi list ifname wlan0 --rescan no') cat '$ctl/networks' 2>/dev/null || true ;;
 esac"
 fake systemctl 'exit 0'
 fake modprobe 'exit 0'
@@ -93,6 +94,19 @@ assert_eq "online: no step" "" "$(calls)"
 assert_eq "online: no actions" 0 "$(value actions)"
 assert_eq "online: last action none" none "$(value last_action)"
 assert_contains "online: pings the default gateway" "$(cat "$tmp/calls")" "ping -n -q -c 3 -i 0.5 -W 2 192.168.0.1"
+
+# 1b. The network's name is in the state, read at every check, with nmcli's escapes taken off.
+reset
+online
+printf 'no:Neighbours\nyes:Home\\:2.4\\\\G\nno:Other\n' >"$ctl/networks"
+at 0
+assert_eq "ssid: the active network, unescaped" 'Home:2.4\G' "$(value ssid)"
+printf 'no:Neighbours\n' >"$ctl/networks"
+at 30
+assert_eq "ssid: empty when on none" "" "$(value ssid)"
+printf 'yes:Bad\tName\n' >"$ctl/networks"
+at 60
+assert_eq "ssid: control characters dropped" "BadName" "$(value ssid)"
 
 # 2. The whole ladder, with the chip hung.
 reset

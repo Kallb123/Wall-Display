@@ -45,18 +45,19 @@ def parse_wireless(text: str) -> float | None:
 
 
 def parse_watchdog_status(text: str) -> WifiWatchdogStatus | None:
-    """The watchdog's count of steps and its last step, from its `key=value` status file, or None if either is
-    missing or not what the watchdog writes."""
+    """The watchdog's count of steps, its last step and the Wi-Fi network's name, from its `key=value` status file, or
+    None if the count or the step is missing or not what the watchdog writes. The name is taken as it is (spaces are
+    allowed at either end of one), and is empty when there is none."""
     values: dict[str, str] = {}
     for line in text.splitlines():
         key, sep, value = line.partition("=")
         if sep and not key.startswith("#"):
-            values[key.strip()] = value.strip()
-    actions = values.get("actions", "")
-    last_action = values.get("last_action", "")
+            values[key.strip()] = value
+    actions = values.get("actions", "").strip()
+    last_action = values.get("last_action", "").strip()
     if not actions.isascii() or not actions.isdigit() or last_action not in WIFI_WATCHDOG_STEPS:
         return None
-    return WifiWatchdogStatus(actions=int(actions), last_action=last_action)
+    return WifiWatchdogStatus(actions=int(actions), last_action=last_action, ssid=values.get("ssid", ""))
 
 
 class LinuxSystemInfo:

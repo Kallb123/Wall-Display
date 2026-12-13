@@ -34,6 +34,9 @@ RECONNECTS = "pi/reconnects"
 # With the diagnostics, so not retained, and only on a Pi that has the watchdog.
 WIFI_WATCHDOG_ACTIONS = "pi/wifi_watchdog_actions"
 WIFI_WATCHDOG_LAST_ACTION = "pi/wifi_watchdog_last_action"
+# The name of the Wi-Fi network the Pi is on, with the diagnostics. The watchdog reads it on the host and the agent
+# passes it on, so it is only published on a Pi with the watchdog, and not while the Pi is on no Wi-Fi network.
+WIFI_SSID = "pi/wifi_ssid"
 # Every value of WIFI_WATCHDOG_LAST_ACTION: `none` before the first step, then the steps in the order they are taken.
 WIFI_WATCHDOG_STEPS = ("none", "reconnect", "restart_networkmanager", "reload_driver", "reboot")
 # The request to turn the panel on or off (the agent subscribes to it) and what the panel is actually doing.
@@ -113,6 +116,7 @@ PUBLISHED: dict[str, bool] = {
     RECONNECTS: True,
     WIFI_WATCHDOG_ACTIONS: False,
     WIFI_WATCHDOG_LAST_ACTION: False,
+    WIFI_SSID: False,
     SCREEN_STATE: True,
     SCREEN_BACKEND: True,
     CAMERA_STATE: True,
@@ -193,6 +197,14 @@ def wifi_watchdog_last_action_payload(action: str) -> str:
     if action not in WIFI_WATCHDOG_STEPS:
         raise ValueError(f"unknown watchdog action {action!r}")
     return action
+
+
+def wifi_ssid_payload(ssid: str) -> str:
+    """The network's name as it is. A Wi-Fi name is 1 to 32 bytes, so an empty one, or one longer than 32 characters,
+    is refused."""
+    if not ssid or len(ssid) > 32:
+        raise ValueError(f"not a Wi-Fi network name: {ssid!r}")
+    return ssid
 
 
 def parse_screen_payload(text: str) -> bool | None:

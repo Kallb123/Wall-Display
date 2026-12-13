@@ -34,10 +34,12 @@ class LightError(Exception):
 @dataclass(frozen=True)
 class WifiWatchdogStatus:
     """What the Wi-Fi watchdog (pi/wifi-watchdog) has done since the Pi booted: how many recovery steps it has taken,
-    and the last one (`none` before the first)."""
+    and the last one (`none` before the first). It also says which Wi-Fi network the Pi is on, which the agent can't see
+    from inside its container: `ssid`, empty when it is on none."""
 
     actions: int
     last_action: str
+    ssid: str = ""
 
 
 class SystemInfo(Protocol):

@@ -10,7 +10,8 @@
 #                               that is down for good can't keep it rebooting.
 #
 # It writes nothing to the SD card, so it works with the read-only overlay file system: its log goes to the journal and
-# its state to /run (RAM). The Pi agent reads that state and reports the watchdog's steps to Home Assistant.
+# its state to /run (RAM). The Pi agent reads that state and reports the watchdog's steps to Home Assistant, and the
+# name of the Wi-Fi network the Pi is on, which the agent's container can't see for itself.
 # See pi/wifi-watchdog/README.md.
 #
 # Hidden test hooks (not in --help): WALLCAL_WIFI_TEST_NOW is the time in epoch seconds, WALLCAL_WIFI_UPTIME_PATH
@@ -45,6 +46,8 @@ last_action=none
 last_action_at=''
 recoveries=0
 last_recovered_at=''
+# The Wi-Fi network the Pi is on, read afresh at every check. Empty when it isn't on one.
+ssid=''
 
 # Why the last check found the Pi offline, for the log.
 REASON=''
@@ -135,6 +138,7 @@ save_state() {
     printf 'last_action_at=%s\n' "$last_action_at"
     printf 'recoveries=%s\n' "$recoveries"
     printf 'last_recovered_at=%s\n' "$last_recovered_at"
+    printf 'ssid=%s\n' "$ssid"
   } >"$tmp"
   chmod 0644 "$tmp"
   mv -f "$tmp" "$file"
@@ -171,6 +175,14 @@ wifi_configured() {
 # there at all.
 device_state() {
   nmcli -t -f DEVICE,STATE device 2>/dev/null | awk -F: -v dev="$IFACE" '$1 == dev { print $2; exit }'
+}
+
+# The name of the Wi-Fi network the interface is on, or nothing. nmcli's terse output puts a backslash before a : or a \
+# in a name, which is taken off. A name can hold any byte, so control characters (a newline would break the status
+# file) are dropped.
+current_ssid() {
+  nmcli -t -f ACTIVE,SSID device wifi list ifname "$IFACE" --rescan no 2>/dev/null |
+    awk '!found && sub(/^yes:/, "") { print; found = 1 }' | sed 's/\\\(.\)/\1/g' | tr -d '[:cntrl:]'
 }
 
 uptime_seconds() {
@@ -274,6 +286,7 @@ check() {
   local t
   t=$(now)
   load_state
+  ssid=$(current_ssid) || ssid=''
   if is_online; then
     if [[ -n $offline_since ]]; then
       if [[ -n $last_step_at ]]; then

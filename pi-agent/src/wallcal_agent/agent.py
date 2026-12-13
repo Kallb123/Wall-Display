@@ -452,6 +452,14 @@ class Agent:
                 qos=1,
                 retain=False,
             )
+            # Empty while the Pi is on no Wi-Fi network, and then nothing is published, as for the signal.
+            if watchdog.ssid:
+                try:
+                    ssid = topics.wifi_ssid_payload(watchdog.ssid)
+                except ValueError as error:
+                    logger.debug("Not publishing the Wi-Fi network's name: %s", error)
+                else:
+                    client.publish(self._topic(topics.WIFI_SSID), ssid, qos=1, retain=False)
 
     def publish_discovery(self) -> None:
         """Publishes every Home Assistant discovery config, retained."""

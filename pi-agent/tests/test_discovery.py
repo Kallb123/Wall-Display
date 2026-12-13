@@ -31,6 +31,7 @@ DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/wifi_signal/config",
     "homeassistant/sensor/wallcal_pi_hallway/connected_at/config",
     "homeassistant/sensor/wallcal_pi_hallway/reconnects/config",
+    "homeassistant/sensor/wallcal_pi_hallway/wifi_ssid/config",
     "homeassistant/sensor/wallcal_pi_hallway/wifi_watchdog_actions/config",
     "homeassistant/sensor/wallcal_pi_hallway/wifi_watchdog_last_action/config",
     "homeassistant/binary_sensor/wallcal_pi_hallway/panel_power/config",
@@ -142,6 +143,16 @@ def test_connection_configs() -> None:
     for config in (connected, reconnects):
         assert "expire_after" not in config
         assert config["entity_category"] == "diagnostic"
+
+
+def test_wifi_network_config() -> None:
+    config = configs()["homeassistant/sensor/wallcal_pi_hallway/wifi_ssid/config"]
+
+    assert config["name"] == "Wi-Fi network"
+    assert config["state_topic"] == "wallcal/hallway/pi/wifi_ssid"
+    assert config["entity_category"] == "diagnostic"
+    assert "expire_after" in config
+    assert "state_class" not in config
 
 
 def test_wifi_watchdog_configs() -> None:

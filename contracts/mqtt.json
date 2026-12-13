@@ -1446,6 +1446,28 @@
         "restart"
       ]
     },
+    "pi/wifi_ssid": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "The name of the Wi-Fi network the Pi is on, as it is. The Wi-Fi watchdog (pi/wifi-watchdog) reads it on the host and the agent passes it on, every diagnostics interval. Not published on a Pi without the watchdog, or while the Pi is on no Wi-Fi network.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "examples": [
+        "Home",
+        "Home-5G",
+        "Flat 2: upstairs"
+      ],
+      "invalid_examples": [
+        "",
+        "a name that is far too long for any Wi-Fi network"
+      ]
+    },
     "pi/availability": {
       "direction": "from_pi",
       "retained": true,

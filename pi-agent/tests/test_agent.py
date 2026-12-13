@@ -49,6 +49,7 @@ CONNECTED_AT = "wallcal/hallway/pi/connected_at"
 RECONNECTS = "wallcal/hallway/pi/reconnects"
 WATCHDOG_ACTIONS = "wallcal/hallway/pi/wifi_watchdog_actions"
 WATCHDOG_LAST_ACTION = "wallcal/hallway/pi/wifi_watchdog_last_action"
+SSID = "wallcal/hallway/pi/wifi_ssid"
 SCREEN_SET = "wallcal/hallway/pi/screen/set"
 SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
 SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
@@ -267,12 +268,27 @@ def test_the_wifi_watchdogs_work_is_published_with_the_diagnostics(rig: AgentRig
     assert by_topic(rig.client)[WATCHDOG_LAST_ACTION].payload == "reload_driver"
 
 
+def test_the_wifi_network_name_comes_from_the_watchdog(rig: AgentRig) -> None:
+    rig.system.watchdog = WifiWatchdogStatus(0, "none", "Home 2.4")
+    rig.client.broker_accepts()
+    assert by_topic(rig.client)[SSID] == Published(SSID, "Home 2.4", 1, False)
+
+
+@pytest.mark.parametrize("ssid", ["", "x" * 40])
+def test_no_or_a_bad_wifi_network_name_is_not_published(rig: AgentRig, ssid: str) -> None:
+    rig.system.watchdog = WifiWatchdogStatus(0, "none", ssid)
+    rig.client.broker_accepts()
+    assert SSID not in by_topic(rig.client)
+    assert WATCHDOG_ACTIONS in by_topic(rig.client)
+
+
 def test_a_pi_without_the_wifi_watchdog_publishes_nothing_for_it(rig: AgentRig) -> None:
     rig.system.watchdog = None
     rig.client.broker_accepts()
 
     assert WATCHDOG_ACTIONS not in by_topic(rig.client)
     assert WATCHDOG_LAST_ACTION not in by_topic(rig.client)
+    assert SSID not in by_topic(rig.client)
     assert UPTIME in by_topic(rig.client)
 
 
@@ -523,7 +539,7 @@ def topic_name(topic: str) -> str:
 def test_topics_published_are_the_ones_declared(config: Config, make_agent: Callable[[Config], AgentRig]) -> None:
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.system.signal = -56.0  # a Pi on Wi-Fi, so the signal is published too
-    rig.system.watchdog = WifiWatchdogStatus(actions=1, last_action="reconnect")  # and with the Wi-Fi watchdog
+    rig.system.watchdog = WifiWatchdogStatus(1, "reconnect", "Home")  # and with the Wi-Fi watchdog
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

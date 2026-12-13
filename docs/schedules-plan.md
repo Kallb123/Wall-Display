@@ -8,6 +8,8 @@ Today a display's schedules live in `config.yaml` (architecture [§7.8](architec
 
 This plan replaces the YAML schedules with a **schedule library in SQLite**, edited on a new **Schedules** settings tab. A schedule is a week of **entries**; an entry is a time window that runs a **playlist** of views, each step with its own duration, or turns the **screen off**. The rotation is worked out from the clock by one pure function in `shared/`, so the server and the wall reach the same answer without talking to each other. The server runs it while it is connected. The wall keeps a copy and runs it itself while the server is out of reach, and the Pi agent keeps the screen on/off times so it can switch the monitor over CEC on its own.
 
+**Tracking:** [#179](https://github.com/Kallb123/Wall-Display/issues/179). Tick the PRs there as they merge.
+
 It adds the **Schedules track** (PRs P.1 to P.8) to the [implementation plan](implementation-plan.md#schedules-track).
 
 ---

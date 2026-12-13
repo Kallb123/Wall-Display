@@ -328,7 +328,7 @@ PR S.1 shipped each special day with its whole look stored on it. PR S.1b adds *
 
 ## Schedules track
 
-**Tracking:** see the issue linked from [schedules-plan.md](schedules-plan.md).
+**Tracking:** [#179](https://github.com/Kallb123/Wall-Display/issues/179).
 
 **Goal:** schedules become playlists, edited on the settings page and run by the wall even offline. A schedule is a week of entries; each entry is a time window that cycles through views (month for 5 minutes, agenda for 2, round again) or turns the screen off. Schedules move from `config.yaml` into SQLite (imported once), with a Schedules settings tab, a Schedule select per display, and pause, resume and next step on the remote and in HA. The rotation is worked out from the clock by one pure function in `shared/`, so the server, the wall's page (which takes over while the socket is down) and the Pi agent (which keeps the screen-off times for CEC) agree without talking. The design, the rules, offline behaviour and exit criteria are in [schedules-plan.md](schedules-plan.md).
 

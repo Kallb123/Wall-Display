@@ -5,6 +5,8 @@ import type { CameraKind } from '../../shared/display'
 import { photoFeedIdSchema } from '../../shared/photos'
 import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { STYLES } from '../../shared/styles'
+import { WEEKDAYS } from '../../shared/schedule-windows'
+import type { Weekday } from '../../shared/schedule-windows'
 import { isSourceName, photoFeedIdsOf, resolveImmich } from '../photos/feeds'
 
 // The shape of config.yaml. Keys stay snake_case, as written in the YAML.
@@ -107,8 +109,8 @@ const group = z.strictObject({
 })
 
 /** The days a schedule rule's window, or a calendar rule's event, can start on, Monday first. A rule's `days` is normalised to these. */
-export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
-export type Weekday = (typeof WEEKDAYS)[number]
+export { WEEKDAYS } from '../../shared/schedule-windows'
+export type { Weekday } from '../../shared/schedule-windows'
 
 const DAY_SETS: Record<'every_day' | 'weekdays' | 'weekends', Weekday[]> = {
   every_day: [...WEEKDAYS],

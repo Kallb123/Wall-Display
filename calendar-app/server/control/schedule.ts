@@ -1,7 +1,7 @@
 import type { ControlCommand } from './commands'
 import type { ScheduleConfig, ScheduleRule } from '../config/schema'
-import { WEEKDAYS } from '../config/schema'
-import { wallTimeOf, zonedWallTimeToUtc } from '../sources/time'
+import { DAY_MS, dayOf, occurrenceOn, occurrencesBetweenDays, shiftDay, windowInProgress } from '../../shared/schedule-windows'
+import type { Occurrence, TimeWindow } from '../../shared/schedule-windows'
 import { MAX_TIMER_MS } from './service'
 import type { DisplayControl } from './service'
 
@@ -17,12 +17,13 @@ import type { DisplayControl } from './service'
 /** The part of a schedule's config the policy reads. */
 export type PolicySchedule = Pick<ScheduleConfig, 'id' | 'name'> & { rules: readonly Pick<ScheduleRule, 'view' | 'layout' | 'photo_feed' | 'from' | 'to' | 'days'>[] }
 
-type PolicyRule = PolicySchedule['rules'][number]
+type PolicyRule = PolicySchedule['rules'][number] & TimeWindow
 
-export interface Occurrence {
-  start: Date
-  end: Date
-}
+export { occurrenceOn, occurrencesBetweenDays }
+export type { Occurrence }
+
+/** Whether one of the rule's windows is open at `instant` (its start included, its end not). */
+export const ruleInProgress = windowInProgress
 
 export interface Boundary {
   at: Date
@@ -37,72 +38,6 @@ export const LOOKAHEAD_DAYS = 8
 
 /** A late timer (or a clock that jumped) is caught up over this much at most, so a huge jump can't loop for ages. */
 export const MAX_CATCH_UP_MS = 2 * 24 * 60 * 60 * 1000
-
-const DAY_MS = 24 * 60 * 60 * 1000
-
-interface Day {
-  year: number
-  month: number
-  day: number
-}
-
-function minutesOf(time: string): { hour: number, minute: number } {
-  const [hour, minute] = time.split(':').map(Number)
-  return { hour: hour!, minute: minute! }
-}
-
-/** The calendar day `offset` days from `day`, with the month and year carried. */
-function shiftDay(day: Day, offset: number): Day {
-  const moved = new Date(Date.UTC(day.year, day.month - 1, day.day + offset))
-  return { year: moved.getUTCFullYear(), month: moved.getUTCMonth() + 1, day: moved.getUTCDate() }
-}
-
-function weekdayOf(day: Day) {
-  // getUTCDay is 0 for Sunday; WEEKDAYS starts on Monday.
-  return WEEKDAYS[(new Date(Date.UTC(day.year, day.month - 1, day.day)).getUTCDay() + 6) % 7]!
-}
-
-function dayOf(instant: Date, timeZone: string): Day {
-  const { year, month, day } = wallTimeOf(instant, timeZone)
-  return { year, month, day }
-}
-
-/**
- * The window a rule opens on `day` (the day it starts on), or null if the
- * rule does not run that day, or the clocks make its end no later than its
- * start (possible only on a day they change). A rule with `from` after `to`
- * ends the next day, and `days` always names the day it starts. A wall time
- * the clocks skip moves forward by the gap, and one shown twice is the first.
- */
-export function occurrenceOn(rule: PolicyRule, timeZone: string, day: Day): Occurrence | null {
-  if (!rule.days.includes(weekdayOf(day))) return null
-  const from = minutesOf(rule.from)
-  const to = minutesOf(rule.to)
-  const wraps = from.hour * 60 + from.minute > to.hour * 60 + to.minute
-  const endDay = wraps ? shiftDay(day, 1) : day
-  const start = zonedWallTimeToUtc({ ...day, hour: from.hour, minute: from.minute }, timeZone)
-  const end = zonedWallTimeToUtc({ ...endDay, hour: to.hour, minute: to.minute }, timeZone)
-  return end.getTime() > start.getTime() ? { start, end } : null
-}
-
-/** The windows a rule opens on the local days from `first` to `last`, both included. */
-export function occurrencesBetweenDays(rule: PolicyRule, timeZone: string, first: Day, last: Day): Occurrence[] {
-  const found: Occurrence[] = []
-  const count = Math.round((Date.UTC(last.year, last.month - 1, last.day) - Date.UTC(first.year, first.month - 1, first.day)) / DAY_MS)
-  for (let offset = 0; offset <= count; offset++) {
-    const occurrence = occurrenceOn(rule, timeZone, shiftDay(first, offset))
-    if (occurrence) found.push(occurrence)
-  }
-  return found
-}
-
-/** Whether one of the rule's windows is open at `instant` (its start included, its end not). */
-export function ruleInProgress(rule: PolicyRule, timeZone: string, instant: Date): boolean {
-  const today = dayOf(instant, timeZone)
-  // A window that wraps past midnight started yesterday; the zone's offset can move a day either way, so a day more is looked at.
-  return occurrencesBetweenDays(rule, timeZone, shiftDay(today, -2), shiftDay(today, 1))
-    .some(occurrence => occurrence.start.getTime() <= instant.getTime() && instant.getTime() < occurrence.end.getTime())
-}
 
 /**
  * Every boundary of a display's schedules in the half-open interval

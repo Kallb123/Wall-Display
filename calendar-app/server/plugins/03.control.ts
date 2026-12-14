@@ -1,21 +1,21 @@
 import { createDisplayControl } from '../control/service'
 import { getDisplayControl, setDisplayControl } from '../control/state'
-import { createSchedulePolicy } from '../control/schedule'
-import { getSchedulePolicy, setSchedulePolicy } from '../control/schedule-state'
+import { createScheduleRunner } from '../control/runner'
+import { getScheduleRunner, setScheduleRunner } from '../control/runner-state'
 import { photoSourcesOf } from '../settings/displaySettings'
 import { getShared } from '../sharing/store'
 import { getSocketHub } from '../ws/hub'
 
 // Runs after the sync plugin (the 03 prefix). It starts the display control,
-// which holds each display's state and runs its timers, then the built-in
-// schedules policy that changes views at set times, and connects the event bus
+// which holds each display's state and runs its timers, then the schedule
+// runner that plays each display's library schedule, and connects the event bus
 // to the WebSocket hub: a state change goes to that display's sockets, changed
 // calendar events go to every socket. A change to the custom layouts goes to the control. It also follows the settings page: when
 // a display's month return timeout or week start is saved, the control takes it up at once.
 export default defineNitroPlugin((nitroApp) => {
   // A hot reload runs this again in the same process, so stop the old control first.
-  getSchedulePolicy()?.stop()
-  setSchedulePolicy(undefined)
+  getScheduleRunner()?.stop()
+  setScheduleRunner(undefined)
   getDisplayControl()?.stop()
   setDisplayControl(undefined)
 
@@ -45,14 +45,35 @@ export default defineNitroPlugin((nitroApp) => {
       const row = getShared(useDb(), id)
       return row?.kind === 'video' ? row.durationMs : null
     },
+    // The schedules plugin (02) has started already. The choice of schedule is the display's preference.
+    scheduleExists: id => useSchedules().get().some(schedule => schedule.id === id),
+    chooseSchedule: (displayId, scheduleId) => settings.updateDisplay(displayId, { set: { schedule: scheduleId } }),
+    // The runner starts just after the control, and works out where the next step starts.
+    nextStepAnchor: displayId => getScheduleRunner()?.nextStepAnchor(displayId) ?? null,
     // The weather, alarm and timers services start after this plugin, so they are looked up when the command arrives.
     refresh: () => Promise.all([useSyncScheduler().refreshAll(), useWeather()?.refresh(), useAlarm()?.refresh(), useTimers()?.refresh()]),
   })
   setDisplayControl(control)
 
-  // Built-in schedules (§7.8) work without MQTT: they only need the control.
-  const schedulePolicy = createSchedulePolicy({ displays: config.displays, timeZone: config.timezone, control, layoutIds: () => useLayouts().get().map(layout => layout.id) })
-  setSchedulePolicy(schedulePolicy)
+  // Schedules work without MQTT: they only need the control. The choice of schedule and the library are read at every tick.
+  const runner = createScheduleRunner({
+    displays: () => settings.config().displays.map(display => ({ id: display.id, schedule: display.schedule })),
+    schedules: () => useSchedules().get(),
+    layoutIds: () => useLayouts().get().map(layout => layout.id),
+    timeZone: config.timezone,
+    control,
+  })
+  setScheduleRunner(runner)
+  // A state change can need a tick: a share or a pause that ended, a schedule chosen. Deferred, so it never runs inside another command, and a tick that changes nothing ends the chain.
+  const pending = new Set<string>()
+  const tickSoon = (displayId: string) => {
+    if (pending.has(displayId)) return
+    pending.add(displayId)
+    setTimeout(() => {
+      pending.delete(displayId)
+      runner.tick(displayId)
+    }, 0)
+  }
 
   const unsubscribe = [
     bus.on('settings.updated', ({ displayIds }) => {
@@ -60,16 +81,24 @@ export default defineNitroPlugin((nitroApp) => {
         const display = settings.config().displays.find(candidate => candidate.id === displayId)
         if (!display) continue
         try {
-          control.updateDisplay(displayId, { month_return_minutes: display.month_return_minutes, week_start: display.week_start })
+          control.updateDisplay(displayId, { month_return_minutes: display.month_return_minutes, week_start: display.week_start, resume_after_minutes: display.resume_after_minutes })
+          // The display may run another schedule now.
+          tickSoon(displayId)
         } catch (error) {
           console.error(`[control] ${displayId}: could not apply the saved settings: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
     }),
     // A deleted layout takes the wall off it at once, and an edited one changes what a month or week pick keeps.
-    bus.on('layouts.updated', () => control.setLayouts(useLayouts().summaries())),
+    bus.on('layouts.updated', () => {
+      control.setLayouts(useLayouts().summaries())
+      runner.tickAll()
+    }),
+    // An edited schedule takes effect at once.
+    bus.on('schedules.updated', () => runner.tickAll()),
     bus.on('state.updated', ({ displayId, state }) => {
       hub.sendToDisplay(displayId, { type: 'state.updated', display_id: displayId, state })
+      tickSoon(displayId)
     }),
     bus.on('events.updated', ({ calendarIds }) => {
       hub.sendToAll({ type: 'events.updated', calendar_ids: calendarIds })
@@ -89,8 +118,8 @@ export default defineNitroPlugin((nitroApp) => {
   // which never touch it.
   nitroApp.hooks.hook('close', () => {
     for (const off of unsubscribe) off()
-    schedulePolicy.stop()
-    if (getSchedulePolicy() === schedulePolicy) setSchedulePolicy(undefined)
+    runner.stop()
+    if (getScheduleRunner() === runner) setScheduleRunner(undefined)
     control.stop()
     if (getDisplayControl() === control) setDisplayControl(undefined)
   })

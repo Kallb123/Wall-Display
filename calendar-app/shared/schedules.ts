@@ -179,15 +179,22 @@ export function entryOverlaps(entries: ScheduleShape['entries']): EntryOverlap[]
 // ---------------------------------------------------------------------------
 // The evaluator
 
+/** Where "next step" restarted a window's cycle from. */
+export interface ScheduleAnchor {
+  window_start: Date
+  at: Date
+}
+
 /** What a display has done to its schedule: skipped on (`anchor`) or paused. */
 export interface ScheduleRun {
   /**
    * The instant the playlist's cycle is counted from instead of the window's
-   * start, set by "next step" so the step it moved to starts then. It counts
-   * only inside the window it was set in: before that window's start, or after
-   * `instant`, it is ignored.
+   * start, set by "next step" so the step it moved to starts then (it may be
+   * before the window opened, when the step skipped to is far into the cycle).
+   * It belongs to the window that opened at `window_start`, and is ignored in
+   * any other window, or when `at` is after the instant.
    */
-  anchor?: Date | null
+  anchor?: ScheduleAnchor | null
   /**
    * The schedule changes nothing until this instant. The caller sets it to
    * whichever ends first, its pause or the next entry boundary; the evaluator
@@ -264,8 +271,8 @@ export function scheduleAt(schedule: ScheduleShape, timeZone: string, instant: D
     answer.window = current.window
     answer.kind = action.type
     if (action.type === 'playlist' && action.steps.length > 0) {
-      const anchor = run.anchor?.getTime()
-      const from = anchor !== undefined && anchor >= current.window.start.getTime() && anchor <= now ? anchor : current.window.start.getTime()
+      const anchor = run.anchor && run.anchor.window_start.getTime() === current.window.start.getTime() && run.anchor.at.getTime() <= now ? run.anchor.at.getTime() : null
+      const from = anchor ?? current.window.start.getTime()
       const cycle = action.steps.reduce((total, step) => total + step.seconds * 1000, 0)
       let into = (now - from) % cycle
       let index = 0
@@ -287,6 +294,21 @@ export function scheduleAt(schedule: ScheduleShape, timeZone: string, instant: D
 
   answer.next_change_at = next === null ? null : new Date(next)
   return answer
+}
+
+/**
+ * The anchor that puts the playlist in force at `instant` on its next step now
+ * (round to the first after the last), for "next step". Null when no playlist
+ * of two or more steps is in force.
+ */
+export function nextStepAnchor(schedule: ScheduleShape, timeZone: string, instant: Date, run: ScheduleRun = {}): ScheduleAnchor | null {
+  const answer = scheduleAt(schedule, timeZone, instant, run)
+  if (answer.entry === null || answer.step === null || answer.window === null) return null
+  const action = schedule.entries[answer.entry]!.action
+  if (action.type !== 'playlist' || action.steps.length < 2) return null
+  const next = (answer.step + 1) % action.steps.length
+  const offset = action.steps.slice(0, next).reduce((total, step) => total + step.seconds * 1000, 0)
+  return { window_start: answer.window.start, at: new Date(instant.getTime() - offset) }
 }
 
 // ---------------------------------------------------------------------------

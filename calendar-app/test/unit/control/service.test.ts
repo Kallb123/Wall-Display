@@ -18,7 +18,7 @@ const RETURN_MINUTES = 15
 const START = new Date('2026-10-28T12:00:00Z')
 
 const DISPLAYS = [
-  { id: 'hallway', month_return_minutes: RETURN_MINUTES, week_start: 'monday', schedules: [{ id: 'mornings' }, { id: 'daytime-photos' }] },
+  { id: 'hallway', month_return_minutes: RETURN_MINUTES, week_start: 'monday' },
   { id: 'kitchen', month_return_minutes: 5, week_start: 'sunday' },
 ] as const
 
@@ -107,7 +107,7 @@ describe('the state of a display', () => {
     const { control } = setup()
 
     expect(control.getState('hallway')).toEqual({
-      view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: [], schedule: null,
+      view: 'month', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', last_calendar_view: 'month', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null, camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedule: null,
     })
   })
 
@@ -560,39 +560,107 @@ describe('stopping', () => {
   })
 })
 
+/** A runner's tick for a playlist step showing `view`. */
+function tick(view: Extract<Command, { type: 'set_view' }>['view'], over: Record<string, unknown> = {}) {
+  return {
+    type: 'schedule_tick',
+    tick: { schedule: 'mornings', entry: 0, window_start: '2026-10-28T10:00:00.000Z', entry_ends_at: '2026-10-28T18:00:00.000Z', kind: 'playlist', step: 0, wake_on_presence: false, show: { view, layout: null, photo_feed: null }, ...over },
+  } as never
+}
+
 describe('schedules', () => {
-  it('knows the schedules each display has', () => {
-    const { control } = setup()
+  function withSchedules(library: string[] = ['mornings', 'evenings']) {
+    const handle = migratedMemoryDb()
+    const bus = createEventBus()
+    const stateUpdates = vi.fn()
+    bus.on('state.updated', stateUpdates)
+    const chosen: [string, string | null][] = []
+    const anchor = { value: null as { window_start: string, at: string } | null }
+    const control = createDisplayControl({
+      db: handle.db,
+      displays: DISPLAYS,
+      timeZone: 'Europe/London',
+      bus,
+      refresh: () => Promise.resolve([]),
+      scheduleExists: id => library.includes(id),
+      chooseSchedule: (displayId, id) => { chosen.push([displayId, id]) },
+      nextStepAnchor: () => anchor.value,
+    })
+    controls.push(control)
+    return { control, stateUpdates, chosen, anchor, handle }
+  }
 
-    expect(control.hasSchedule('hallway', 'mornings')).toBe(true)
-    expect(control.hasSchedule('hallway', 'evenings')).toBe(false)
-    expect(control.hasSchedule('kitchen', 'mornings')).toBe(false)
-    expect(control.hasSchedule('garage', 'mornings')).toBe(false)
+  it('knows the schedules in the library', () => {
+    const { control } = withSchedules()
+
+    expect(control.hasSchedule('mornings')).toBe(true)
+    expect(control.hasSchedule('nope')).toBe(false)
   })
 
-  it('turns a schedule off and on, storing and announcing each change', () => {
-    const { control, stateUpdates, handle } = setup()
-
-    expect(control.applyCommand('hallway', { type: 'set_schedule', schedule: 'mornings', on: false }).schedules_off).toEqual(['mornings'])
-    expect(loadDisplayState(handle.db, 'hallway')?.schedules_off).toEqual(['mornings'])
-    expect(control.applyCommand('hallway', { type: 'set_schedule', schedule: 'mornings', on: true }).schedules_off).toEqual([])
-    expect(stateUpdates).toHaveBeenCalledTimes(2)
+  it('knows no schedule when the library is not wired', () => {
+    expect(setup().control.hasSchedule('mornings')).toBe(false)
   })
 
-  it('refuses set_schedule for a schedule the display does not have, changing nothing', () => {
-    const { control, stateUpdates } = setup()
+  it('saves set_schedule as the display\'s choice, changing no state', () => {
+    const { control, chosen, stateUpdates } = withSchedules()
+    const before = control.getState('hallway')
 
-    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'evenings', on: false })).toThrow(UnknownScheduleError)
-    expect(() => control.applyCommand('kitchen', { type: 'set_schedule', schedule: 'mornings', on: false })).toThrow('Display "kitchen" has no schedule "mornings"')
+    expect(control.applyCommand('hallway', { type: 'set_schedule', schedule: 'mornings' })).toEqual(before)
+    expect(control.applyCommand('hallway', { type: 'set_schedule', schedule: null })).toEqual(before)
+
+    expect(chosen).toEqual([['hallway', 'mornings'], ['hallway', null]])
     expect(stateUpdates).not.toHaveBeenCalled()
   })
 
-  it('applies the policy\'s schedule commands, and announces the view change', () => {
-    const { control, stateUpdates } = setup()
+  it('refuses set_schedule for a schedule that is not in the library, saving nothing', () => {
+    const { control, chosen, stateUpdates } = withSchedules()
 
-    expect(control.applyCommand('hallway', { type: 'schedule_start', schedule: 'mornings', rule: 0, view: 'agenda' })).toMatchObject({ view: 'agenda', schedule: { return_view: 'month' } })
-    expect(control.applyCommand('hallway', { type: 'schedule_end', schedule: 'mornings', rule: 0 })).toMatchObject({ view: 'month', schedule: null })
-    expect(stateUpdates).toHaveBeenCalledTimes(2)
+    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'nope' })).toThrow(UnknownScheduleError)
+    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'nope' })).toThrow('Unknown schedule "nope"')
+    expect(chosen).toEqual([])
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
+  it('applies the runner\'s ticks, announcing and storing the view change', () => {
+    const { control, stateUpdates, handle } = withSchedules()
+
+    expect(control.applyCommand('hallway', tick('agenda'))).toMatchObject({ view: 'agenda', schedule: { id: 'mornings', step: 0 } })
+    expect(loadDisplayState(handle.db, 'hallway')).toMatchObject({ view: 'agenda', schedule: { id: 'mornings' } })
+    expect(stateUpdates).toHaveBeenCalledTimes(1)
+  })
+
+  it('turns next_step into the anchor the runner works out, which also ends a pause', () => {
+    const { control, anchor } = withSchedules()
+    control.applyCommand('hallway', tick('agenda'))
+    control.applyCommand('hallway', { type: 'pause_schedule', minutes: null })
+    anchor.value = { window_start: '2026-10-28T10:00:00.000Z', at: '2026-10-28T11:30:00.000Z' }
+
+    expect(control.applyCommand('hallway', { type: 'next_step' }).schedule).toMatchObject({ anchor: anchor.value, paused_by: null, paused_until: null })
+  })
+
+  it('does nothing for next_step when there is no anchor', () => {
+    const { control, stateUpdates } = withSchedules()
+    control.applyCommand('hallway', tick('agenda'))
+    stateUpdates.mockClear()
+
+    control.applyCommand('hallway', { type: 'next_step' })
+
+    expect(control.getState('hallway').schedule?.anchor).toBeNull()
+    expect(stateUpdates).not.toHaveBeenCalled()
+  })
+
+  it('pauses a schedule for the display\'s resume_after_minutes after a view chosen by hand, and updateDisplay changes it', () => {
+    const handle = migratedMemoryDb()
+    const control = createDisplayControl({ db: handle.db, displays: [{ ...DISPLAYS[0], resume_after_minutes: 10 }, DISPLAYS[1]], timeZone: 'Europe/London', bus: createEventBus(), refresh: () => Promise.resolve([]) })
+    controls.push(control)
+    control.applyCommand('hallway', tick('agenda'))
+
+    control.applyCommand('hallway', { type: 'set_view', view: 'week' })
+    expect(control.getState('hallway').schedule?.paused_until).toBe(new Date(START.getTime() + 10 * MINUTE).toISOString())
+
+    control.updateDisplay('hallway', { month_return_minutes: RETURN_MINUTES, week_start: 'monday', resume_after_minutes: 45 })
+    control.applyCommand('hallway', { type: 'set_view', view: 'photo' })
+    expect(control.getState('hallway').schedule?.paused_until).toBe(new Date(START.getTime() + 45 * MINUTE).toISOString())
   })
 })
 
@@ -602,12 +670,20 @@ describe('the store', () => {
     const old = { view: 'photo', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'on', photo_source: 'immich', brightness: 100, auto_presence: true, auto_brightness: true, overlay: null, preview: null }
     handle.db.insert(displayState).values({ displayId: 'hallway', state: old as never, updatedAt: new Date() }).run()
 
-    expect(loadDisplayState(handle.db, 'hallway')).toEqual({ ...old, last_calendar_view: 'month', camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: [], schedule: null })
+    expect(loadDisplayState(handle.db, 'hallway')).toEqual({ ...old, last_calendar_view: 'month', camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedule: null })
+  })
+
+  it('loads a document stored with the old YAML schedule window and schedules_off, with no schedule', () => {
+    const handle = migratedMemoryDb()
+    const old = { ...defaultDisplayState(), schedules_off: ['mornings'], schedule: { schedule: 'mornings', rule: 0, view: 'agenda', return_view: 'month', layout: null, return_layout: null, photo_feed: null } }
+    handle.db.insert(displayState).values({ displayId: 'hallway', state: old as never, updatedAt: new Date() }).run()
+
+    expect(loadDisplayState(handle.db, 'hallway')).toEqual(defaultDisplayState())
   })
 
   it('saves and loads a state', () => {
     const handle = migratedMemoryDb()
-    const state = { view: 'week', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'off', photo_source: 'local', last_calendar_view: 'week', brightness: 20, auto_presence: false, auto_brightness: true, overlay: null, preview: null, camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedules_off: ['mornings'], schedule: null } as const
+    const state = { view: 'week', month: null, month_set_at: null, week: null, week_set_at: null, screen: 'off', photo_source: 'local', last_calendar_view: 'week', brightness: 20, auto_presence: false, auto_brightness: true, overlay: null, preview: null, camera: null, shared: null, layout: null, monitor_input: null, monitor_app: null, schedule: null } as const
 
     saveDisplayState(handle.db, 'hallway', state)
 
@@ -792,7 +868,7 @@ describe('custom layouts', () => {
     expect(moved).toHaveBeenCalledExactlyOnceWith({ displayId: 'hallway' })
   })
 
-  it('moves the photo on when a schedule window with a feed starts on a photo view', () => {
+  it('moves the photo on when a step with a feed starts on a photo view, and when it ends', () => {
     const { handle, bus } = setup()
     const moved = vi.fn()
     bus.on('photo.next', moved)
@@ -801,11 +877,11 @@ describe('custom layouts', () => {
     control.applyCommand('hallway', { type: 'set_view', view: 'photo' })
     moved.mockClear()
 
-    control.applyCommand('hallway', { type: 'schedule_start', schedule: 'daytime-photos', rule: 0, view: 'photo', photo_feed: 'mountains' })
+    control.applyCommand('hallway', tick('photo', { show: { view: 'photo', layout: null, photo_feed: 'mountains' } }))
     expect(moved).toHaveBeenCalledExactlyOnceWith({ displayId: 'hallway' })
 
     moved.mockClear()
-    control.applyCommand('hallway', { type: 'schedule_end', schedule: 'daytime-photos', rule: 0 })
+    control.applyCommand('hallway', tick('photo', { step: 1 }))
     expect(moved).toHaveBeenCalledExactlyOnceWith({ displayId: 'hallway' })
   })
 
@@ -838,10 +914,10 @@ describe('custom layouts', () => {
     expect(control.getState('hallway')).toMatchObject({ view: 'custom', month: null })
   })
 
-  it('lets a schedule start put a layout up', () => {
+  it('lets a schedule tick put a layout up', () => {
     const { control } = withLayouts([kitchen])
 
-    expect(control.applyCommand('hallway', { type: 'schedule_start', schedule: 'mornings', rule: 0, view: 'custom', layout: 'kitchen' })).toMatchObject({ view: 'custom', layout: 'kitchen', schedule: { layout: 'kitchen' } })
+    expect(control.applyCommand('hallway', tick('custom', { show: { view: 'custom', layout: 'kitchen', photo_feed: null } }))).toMatchObject({ view: 'custom', layout: 'kitchen', schedule: { id: 'mornings' } })
   })
 })
 

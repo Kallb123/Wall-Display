@@ -31,7 +31,11 @@ FROM_PI_LATER: dict[str, str] = {
     # that there is nothing to publish, and the app reports the input as unknown.
     "pi/screen/input": "H.1 (does the monitor announce switching away?), then a pull request that publishes it",
 }
-TO_PI_LATER: dict[str, str] = {}
+TO_PI_LATER: dict[str, str] = {
+    # The app publishes the screen-off timetable of the schedule the display runs (schedules plan §4.3). The agent
+    # switches the screen from it in P.8.
+    "pi/screen/schedule": "P.8 (the agent keeps the screen on/off times of the display's schedule)",
+}
 
 TEMPERATURES = [-20.04, -0.04, 0, 0.05, 48.25, 48.35, 99.99, 105, -5.5, 0.0, 12.0, 1234.56]
 UPTIMES = [0, 0.9, 59.99, 60, 86400.5, 10**9]

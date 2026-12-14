@@ -400,7 +400,10 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'set_photo_source': return `Take photos from ${photoSourceLabel(command.photo_source)}`
     case 'set_auto_presence': return `Turn auto presence ${command.auto_presence ? 'on' : 'off'}`
     case 'set_auto_brightness': return `Turn auto brightness ${command.auto_brightness ? 'on' : 'off'}`
-    case 'set_schedule': return `Turn the schedule ${command.schedule} ${command.on ? 'on' : 'off'}`
+    case 'set_schedule': return command.schedule === null ? 'Run no schedule' : `Run the schedule ${command.schedule}`
+    case 'pause_schedule': return command.minutes === null ? 'Pause the schedule until its next entry' : `Pause the schedule for ${lengthLabel(command.minutes * 60)}`
+    case 'resume_schedule': return 'Resume the schedule'
+    case 'next_step': return 'Move the schedule on to its next step'
     case 'set_layout': return `Show the layout ${command.layout}`
     case 'set_overlay': {
       if (command.overlay === null) return 'Clear the message'

@@ -135,10 +135,9 @@ describe('triggers', () => {
     expect(await messageFor((c) => { c.triggers[0].actions[0].seconds = 1 })).toContain('triggers[0].actions[0].seconds')
   })
 
-  it('refuse a camera, a display or a schedule that is not in the config', async () => {
+  it('refuse a camera or a display that is not in the config', async () => {
     expect(await messageFor((c) => { c.triggers[0].actions[0].camera = 'garden' })).toContain('triggers[0].actions[0].camera: unknown camera "garden"')
     expect(await messageFor((c) => { c.triggers[0].displays = ['kitchen'] })).toContain('triggers[0].displays[0]: unknown display "kitchen"')
-    expect(await messageFor((c) => { c.triggers[0].actions = [{ type: 'set_schedule', schedule: 'mornings', on: false }] })).toContain('display "hallway" has no schedule "mornings"')
   })
 
   it('accept taking the camera down as an action', async () => {

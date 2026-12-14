@@ -1,6 +1,6 @@
 import { commandSchema } from '../../../../shared/display'
 import type { DisplayState } from '../../../../shared/display'
-import { UnknownCameraError, UnknownLayoutError, UnknownSharedPhotoError } from '../../../control/service'
+import { UnknownCameraError, UnknownLayoutError, UnknownScheduleError, UnknownSharedPhotoError } from '../../../control/service'
 import { getMqttBridge } from '../../../mqtt/state'
 import { getScene } from '../../../special-days/scenes'
 import { getSpecialDay } from '../../../special-days/store'
@@ -29,8 +29,8 @@ export default defineEventHandler(async (event): Promise<DisplayState> => {
     if (command.scene !== undefined && !getScene(useDb(), command.scene)) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown scene "${command.scene}"` })
   }
 
-  if (command.type === 'set_schedule' && !control.hasSchedule(id, command.schedule)) {
-    throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Display "${id}" has no schedule "${command.schedule}"` })
+  if (command.type === 'set_schedule' && command.schedule !== null && !control.hasSchedule(command.schedule)) {
+    throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown schedule "${command.schedule}"` })
   }
 
   // The switch is the Pi agent's, reached over MQTT, so with no broker it can't be sent. Better to say so than to look as if it worked.
@@ -57,7 +57,7 @@ export default defineEventHandler(async (event): Promise<DisplayState> => {
     return control.applyCommand(id, command)
   } catch (error) {
     // The library can change between a check and the command, so the service has the last word.
-    if (error instanceof UnknownLayoutError || error instanceof UnknownCameraError || error instanceof UnknownSharedPhotoError) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: error.message })
+    if (error instanceof UnknownLayoutError || error instanceof UnknownCameraError || error instanceof UnknownSharedPhotoError || error instanceof UnknownScheduleError) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: error.message })
     throw error
   }
 })

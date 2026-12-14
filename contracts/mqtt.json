@@ -508,10 +508,50 @@
         ""
       ]
     },
-    "schedule/{schedule_id}/set": {
+    "schedule/set": {
       "direction": "to_app",
       "retained": false,
-      "description": "Turns one of the display's built-in schedules on or off (the schedule's rules stop or start changing the view). {schedule_id} is the schedule's id from the config, lowercase letters, digits and hyphens, and there is one topic for each schedule the display has. Upper case, as Home Assistant switches send it. A message for an id the display doesn't have is ignored.",
+      "description": "Chooses the schedule from the library the display runs (it is saved as the display's schedule setting), by the schedule's id or exact name, which is what the Schedule select in Home Assistant sends. None, or an empty payload, means no schedule. A payload that names no schedule is ignored.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "examples": [
+        "morning-agenda",
+        "Morning agenda",
+        "None",
+        ""
+      ],
+      "invalid_examples": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    },
+    "schedule/state": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "The name of the library schedule the display runs, or empty when it runs none (or the one it was set to has been deleted). It is what the Schedule select in Home Assistant shows, where empty reads as None. Published even when the library is empty.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "maxLength": 60
+        }
+      },
+      "examples": [
+        "Morning agenda",
+        ""
+      ],
+      "invalid_examples": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    },
+    "schedule/paused/set": {
+      "direction": "to_app",
+      "retained": false,
+      "description": "Pauses the display's schedule (ON, until the next entry begins) or resumes it (OFF). Upper case, as Home Assistant switches send it.",
       "payload": {
         "encoding": "text",
         "schema": {
@@ -533,10 +573,10 @@
         ""
       ]
     },
-    "schedule/{schedule_id}/state": {
+    "schedule/paused/state": {
       "direction": "from_app",
       "retained": true,
-      "description": "Whether the schedule is on, for each schedule the display has.",
+      "description": "ON while the display's schedule is paused (someone changed the view, paused it, or the night view of auto brightness holds the wall), OFF otherwise, including when it runs no schedule.",
       "payload": {
         "encoding": "text",
         "schema": {
@@ -555,6 +595,41 @@
         "on",
         "true",
         ""
+      ]
+    },
+    "schedule/next/set": {
+      "direction": "to_app",
+      "retained": false,
+      "description": "Skips the display's schedule to its next step, like the Next step button in Home Assistant. The payload is ignored, so anything does it. Nothing happens when the display runs no schedule or is not in a playlist.",
+      "payload": {
+        "encoding": "any"
+      },
+      "examples": [
+        "",
+        "PRESS"
+      ],
+      "invalid_examples": []
+    },
+    "schedule/step/state": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "What the schedule has on the wall now: the view of the step in force as the View select names views (a custom view by its layout's name), Screen off during a screen-off entry, Paused while the schedule is paused, or empty in a gap between entries or with no schedule.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "maxLength": 60
+        }
+      },
+      "examples": [
+        "month",
+        "Kitchen board",
+        "Screen off",
+        "Paused",
+        ""
+      ],
+      "invalid_examples": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ]
     },
     "overlay/set": {
@@ -1278,6 +1353,63 @@
       "invalid_examples": [
         "HA",
         "Agent",
+        ""
+      ]
+    },
+    "pi/screen/schedule": {
+      "direction": "to_pi",
+      "retained": true,
+      "description": "The screen-off windows of the schedule the display runs, for the next 8 days, so the agent can switch the monitor on its own while the app is out of reach. A JSON object with windows (each a start and an end, ISO 8601 UTC instants, and wake_on_presence, whether presence may wake the screen during it) and generated_at. Windows are in order, and ones that touch are joined. Empty windows when there is no schedule or it has no screen-off entry. The app publishes it on every connect, when the schedules or the display's schedule change, and every day at 03:00 in the display's time zone.",
+      "payload": {
+        "encoding": "json",
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "windows",
+            "generated_at"
+          ],
+          "properties": {
+            "windows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "start",
+                  "end",
+                  "wake_on_presence"
+                ],
+                "properties": {
+                  "start": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                  },
+                  "end": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                  },
+                  "wake_on_presence": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            "generated_at": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+            }
+          }
+        }
+      },
+      "examples": [
+        "{\"windows\":[],\"generated_at\":\"2026-10-28T12:00:00.000Z\"}",
+        "{\"windows\":[{\"start\":\"2026-10-28T21:00:00.000Z\",\"end\":\"2026-10-29T05:30:00.000Z\",\"wake_on_presence\":true}],\"generated_at\":\"2026-10-28T12:00:00.000Z\"}"
+      ],
+      "invalid_examples": [
+        "{\"windows\":[]}",
+        "{\"windows\":[{\"start\":\"tonight\",\"end\":\"2026-10-29T05:30:00.000Z\",\"wake_on_presence\":true}],\"generated_at\":\"2026-10-28T12:00:00.000Z\"}",
+        "[]",
         ""
       ]
     },

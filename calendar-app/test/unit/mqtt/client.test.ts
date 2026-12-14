@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IClientOptions } from 'mqtt'
 import type { DisplayState } from '../../../shared/display'
 import type { LayoutSummary } from '../../../shared/layouts'
+import type { Schedule } from '../../../shared/schedules'
 import type { ButtonConfig, MqttConfig } from '../../../server/config/schema'
 import { defaultDisplayState, expireState, reduceCommand } from '../../../server/control/commands'
 import type { ControlCommand } from '../../../server/control/commands'
@@ -100,7 +101,10 @@ class FakeClient extends EventEmitter implements MqttLink {
 }
 
 /** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch), light sensor and monitor input. */
-const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
+const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, 'schedule/set', 'schedule/paused/set', 'schedule/next/set', SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
+
+/** The schedule state topics, published after `STATE_TOPICS`. */
+const SCHEDULE_STATES = ['schedule/state', 'schedule/paused/state', 'schedule/step/state']
 
 const bridges: MqttBridge[] = []
 
@@ -111,7 +115,7 @@ function emitSpecialDays(bus: EventBus): void {
 
 const SCHEDULES = [{ id: 'mornings', name: 'Morning agenda' }, { id: 'daytime-photos', name: 'Daytime photos' }]
 
-function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[] } = {}) {
+function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[], library?: Schedule[], chosen?: Record<string, string | null> } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -119,6 +123,9 @@ function setup(options: { displays?: string[], monitors?: Record<string, { track
   const clients = new Map<string, FakeClient>()
   // The custom layouts, which a test changes in place and announces with `layouts.updated`.
   const library: LayoutSummary[] = options.layouts ?? []
+  // The schedule library and each display's choice, which a test changes in place and announces with `schedules.updated` or `settings.updated`.
+  const scheduleLibrary: Schedule[] = options.library ?? []
+  const chosen: Record<string, string | null> = options.chosen ?? {}
 
   const control = {
     getState: vi.fn((displayId: string): DisplayState => {
@@ -148,6 +155,8 @@ function setup(options: { displays?: string[], monitors?: Record<string, { track
     lastSync: options.lastSync,
     specialDay: options.specialDay,
     layouts: () => library,
+    schedules: () => scheduleLibrary,
+    schedule: displayId => chosen[displayId] ?? null,
     timeZone: 'Europe/London',
     button: options.button,
     presence: options.presence,
@@ -163,7 +172,7 @@ function setup(options: { displays?: string[], monitors?: Record<string, { track
   const client = (id = 'hallway') => clients.get(id)!
   /** Every logged line, to look for what must never be there. */
   const logged = () => JSON.stringify([log.info.mock.calls, log.warn.mock.calls, log.error.mock.calls])
-  return { bridge, bus, control, connect, log, client, logged, states, library }
+  return { bridge, bus, control, connect, log, client, logged, states, library, scheduleLibrary, chosen }
 }
 
 beforeEach(() => {
@@ -239,7 +248,7 @@ describe('connecting', () => {
     const [first, ...rest] = client().published
     expect(first).toEqual({ topic: 'wallcal/hallway/availability', payload: 'online', qos: 1, retain: true })
     expect(client().subscribed).toEqual([{ topics: OWN_TOPICS, qos: 1 }])
-    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, ...SCHEDULE_STATES, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC, 'pi/screen/schedule'].map(suffix => `wallcal/hallway/${suffix}`))
     expect(rest.every(message => message.qos === 1 && message.retain)).toBe(true)
     expect(Object.fromEntries(rest.map(message => [message.topic.replace('wallcal/hallway/', ''), message.payload]))).toEqual({
       'view/state': 'month',
@@ -256,6 +265,10 @@ describe('connecting', () => {
       'layout/state': '',
       'monitor_input/state': 'unknown',
       'shared/state': 'OFF',
+      'schedule/state': '',
+      'schedule/paused/state': 'OFF',
+      'schedule/step/state': '',
+      'pi/screen/schedule': JSON.stringify({ windows: [], generated_at: START.toISOString() }),
     })
     expect(log.info).toHaveBeenCalledWith('[mqtt] hallway: connected to mqtt://broker.local:1883')
   })
@@ -270,7 +283,7 @@ describe('connecting', () => {
     expect(topics).toEqual([
       'wallcal/hallway/availability',
       ...configs,
-      ...[...STATE_TOPICS, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`),
+      ...[...STATE_TOPICS, ...SCHEDULE_STATES, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC, 'pi/screen/schedule'].map(suffix => `wallcal/hallway/${suffix}`),
     ])
   })
 
@@ -346,7 +359,7 @@ describe('publishing the state', () => {
     client().up()
     expect(client().payloadsOn('wallcal/hallway/availability')).toEqual(['online'])
     // Everything, not just the change: the broker may have lost it, and a new connection can't know.
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, ...SCHEDULE_STATES, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
     expect(client().payloadsOn('wallcal/hallway/view/state')).toEqual(['photo'])
   })
 
@@ -1754,7 +1767,7 @@ describe('last sync', () => {
 
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not read the last sync time: database is locked')
     expect(client().payloadsOn(TOPIC)).toEqual([])
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, ...SCHEDULE_STATES, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
 
     expect(() => bus.emit('sync.succeeded', { calendarId: 'family' })).not.toThrow()
     expect(log.error).toHaveBeenCalledTimes(2)
@@ -1887,7 +1900,7 @@ describe('special day', () => {
 
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not read today\'s special day: not ready')
     expect(client().payloadsOn(TOPIC)).toEqual([])
-    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(client().published.filter(message => message.topic.endsWith('/state')).map(message => message.topic)).toEqual([...STATE_TOPICS, ...SCHEDULE_STATES, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC].map(suffix => `wallcal/hallway/${suffix}`))
 
     expect(() => emitSpecialDays(bus)).not.toThrow()
     expect(log.error).toHaveBeenCalledTimes(2)
@@ -2198,159 +2211,516 @@ describe('stop', () => {
   })
 })
 
+// The schedule library in Home Assistant (docs/schedules-plan.md §3), and the Pi agent's screen timetable (§4.3).
 describe('schedules', () => {
-  const schedules = { hallway: SCHEDULES }
+  const MORNINGS: Schedule = { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '07:00', to: '12:30', action: { type: 'playlist', steps: [{ view: 'month', seconds: 60 }, { view: 'custom', layout: 'kitchen', seconds: 60 }] } }] }
+  // Screen off from 22:00 to 06:00 every night, so with the clock at noon the first window opens at 22:00 the same day.
+  const NIGHTS: Schedule = { id: 'nights', name: 'Night owl', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '22:00', to: '06:00', action: { type: 'screen_off', wake_on_presence: true } }] }
+  const KITCHEN: LayoutSummary = { id: 'kitchen', name: 'Kitchen board', components: ['week'] }
+  const SELECT = 'homeassistant/select/wallcal_hallway/schedule/config'
+  const SET = 'wallcal/hallway/schedule/set'
+  const TIMETABLE = 'wallcal/hallway/pi/screen/schedule'
+  const library = [MORNINGS, NIGHTS]
+  const run = (overrides: Partial<NonNullable<DisplayState['schedule']>> = {}): DisplayState['schedule'] => ({ id: 'mornings', entry: 0, window_start: '2026-10-28T07:00:00.000Z', entry_ends_at: '2026-10-28T12:30:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides })
+  const timetableIn = (client: FakeClient) => client.published.filter(message => message.topic === TIMETABLE).map(message => JSON.parse(message.payload) as { windows: { start: string, end: string, wake_on_presence: boolean }[], generated_at: string })
 
-  it('subscribes to the schedule switches with one wildcard, and only for a display that has schedules', () => {
-    const { client } = setup({ displays: ['hallway', 'kitchen'], schedules, config: { ...CONFIG, discovery: false } })
-
-    client('hallway').up()
-    client('kitchen').up()
-
-    expect(client('hallway').subscribed).toEqual([{ topics: [...OWN_TOPICS, 'wallcal/hallway/schedule/+/set'], qos: 1 }])
-    expect(client('kitchen').subscribed).toEqual([{ topics: OWN_TOPICS.map(topic => topic.replace('hallway', 'kitchen')), qos: 1 }])
-  })
-
-  it('publishes each schedule\'s state on connect, retained at QoS 1, after the other state', () => {
-    const { client } = setup({ schedules, config: { ...CONFIG, discovery: false } })
-
-    client().up()
-
-    const topics = client().published.map(message => message.topic)
-    expect(topics).toEqual([
-      'wallcal/hallway/availability',
-      ...STATE_TOPICS.map(suffix => `wallcal/hallway/${suffix}`),
-      'wallcal/hallway/schedule/mornings/state',
-      'wallcal/hallway/schedule/daytime-photos/state',
-      'wallcal/hallway/pi/screen/set',
-      'wallcal/hallway/pi/screen/route',
-      'wallcal/hallway/layout/state',
-      'wallcal/hallway/monitor_input/state',
-      'wallcal/hallway/shared/state',
-    ])
-    expect(client().payloadsOn('wallcal/hallway/schedule/mornings/state')).toEqual(['ON'])
-    expect(client().published.filter(message => message.topic.includes('/schedule/')).every(message => message.qos === 1 && message.retain)).toBe(true)
-  })
-
-  it('publishes a switch for each schedule in the discovery configs', () => {
-    const { client } = setup({ schedules })
+  it('subscribes to schedule/set, schedule/paused/set and schedule/next/set along with the other command topics, and not to one topic per schedule', () => {
+    const { client } = setup({ schedules: { hallway: [{ id: 'mornings', name: 'Old' }] }, config: { ...CONFIG, discovery: false } })
 
     client().up()
 
-    const switches = client().published.filter(message => message.topic.startsWith('homeassistant/switch/wallcal_hallway/schedule_'))
-    expect(switches.map(message => message.topic)).toEqual([
-      'homeassistant/switch/wallcal_hallway/schedule_mornings/config',
-      'homeassistant/switch/wallcal_hallway/schedule_daytime_photos/config',
-    ])
+    expect(client().subscribed[0]!.topics).toEqual(expect.arrayContaining(['wallcal/hallway/schedule/set', 'wallcal/hallway/schedule/paused/set', 'wallcal/hallway/schedule/next/set']))
+    expect(client().subscribed[0]!.topics.some(topic => topic.includes('+'))).toBe(false)
+    expect(client().subscribed[0]!.topics).toEqual(OWN_TOPICS)
   })
 
-  it('turns a schedule off and on from its set topic, and publishes the state only when it changes', () => {
-    const { client, control } = setup({ schedules })
-    client().up()
-    client().clear()
+  describe('the state', () => {
+    it('is the name of the schedule the display runs, ON or OFF for paused, and the step, retained at QoS 1', () => {
+      const { client, states } = setup({ library, chosen: { hallway: 'mornings' }, layouts: [KITCHEN], config: { ...CONFIG, discovery: false } })
+      states.set('hallway', { ...defaultDisplayState(), schedule: run({ step: 1 }) })
 
-    client().message('wallcal/hallway/schedule/daytime-photos/set', 'OFF')
+      client().up()
 
-    expect(control.applyCommand).toHaveBeenLastCalledWith('hallway', { type: 'set_schedule', schedule: 'daytime-photos', on: false })
-    expect(client().published.map(({ topic, payload }) => [topic, payload])).toEqual([['wallcal/hallway/schedule/daytime-photos/state', 'OFF']])
+      expect(client().payloadsOn('wallcal/hallway/schedule/state')).toEqual(['Morning agenda'])
+      expect(client().payloadsOn('wallcal/hallway/schedule/paused/state')).toEqual(['OFF'])
+      expect(client().payloadsOn('wallcal/hallway/schedule/step/state')).toEqual(['Kitchen board'])
+      expect(client().published.filter(message => message.topic.includes('/schedule/')).every(message => message.qos === 1 && message.retain)).toBe(true)
+    })
 
-    client().clear()
-    client().message('wallcal/hallway/schedule/daytime-photos/set', 'OFF')
-    expect(client().published).toEqual([])
+    it('is empty, OFF and empty for a display that runs no schedule', () => {
+      const { client } = setup({ library })
 
-    client().message('wallcal/hallway/schedule/daytime-photos/set', 'ON')
-    expect(control.applyCommand).toHaveBeenLastCalledWith('hallway', { type: 'set_schedule', schedule: 'daytime-photos', on: true })
-    expect(client().payloadsOn('wallcal/hallway/schedule/daytime-photos/state')).toEqual(['ON'])
-    expect(client().payloadsOn('wallcal/hallway/schedule/mornings/state')).toEqual([])
+      client().up()
+
+      expect(client().payloadsOn('wallcal/hallway/schedule/state')).toEqual([''])
+      expect(client().payloadsOn('wallcal/hallway/schedule/paused/state')).toEqual(['OFF'])
+      expect(client().payloadsOn('wallcal/hallway/schedule/step/state')).toEqual([''])
+    })
+
+    it('follows the run: the view of each step, Paused while paused, Screen off, and empty in a gap', () => {
+      const { client, bus, states } = setup({ library, chosen: { hallway: 'mornings' } })
+      client().up()
+      const change = (schedule: DisplayState['schedule']) => {
+        states.set('hallway', { ...defaultDisplayState(), schedule })
+        bus.emit('state.updated', { displayId: 'hallway', state: states.get('hallway')! })
+      }
+
+      change(run())
+      change(run({ paused_by: 'manual', paused_until: '2026-10-28T12:30:00.000Z' }))
+      change(run({ entry: 1, kind: 'screen_off', step: null }))
+      change(run({ entry: null, kind: null, step: null, window_start: null }))
+
+      expect(client().payloadsOn('wallcal/hallway/schedule/step/state')).toEqual(['', 'month', 'Paused', 'Screen off', ''])
+      expect(client().payloadsOn('wallcal/hallway/schedule/paused/state')).toEqual(['OFF', 'ON', 'OFF'])
+    })
+
+    it('publishes the name again when the settings choose another schedule or the library renames it, and not when nothing changed', () => {
+      const { client, bus, chosen, scheduleLibrary } = setup({ library: [MORNINGS, NIGHTS], chosen: { hallway: 'mornings' } })
+      client().up()
+      client().clear()
+
+      bus.emit('settings.updated', { displayIds: ['hallway'], shared: false })
+      expect(client().payloadsOn('wallcal/hallway/schedule/state')).toEqual([])
+
+      chosen.hallway = 'nights'
+      bus.emit('settings.updated', { displayIds: ['hallway'], shared: false })
+      expect(client().payloadsOn('wallcal/hallway/schedule/state')).toEqual(['Night owl'])
+
+      scheduleLibrary[1] = { ...NIGHTS, name: 'Night shift' }
+      bus.emit('schedules.updated', { schedules: [] })
+      expect(client().payloadsOn('wallcal/hallway/schedule/state')).toEqual(['Night owl', 'Night shift'])
+
+      chosen.hallway = null
+      bus.emit('settings.updated', { displayIds: ['hallway'], shared: true })
+      expect(client().payloadsOn('wallcal/hallway/schedule/state')).toEqual(['Night owl', 'Night shift', ''])
+    })
+
+    it('leaves a display alone when the settings that changed are another display\'s', () => {
+      const { client, bus, chosen } = setup({ displays: ['hallway', 'kitchen'], library, chosen: { hallway: 'mornings', kitchen: 'mornings' } })
+      client('hallway').up()
+      client('kitchen').up()
+      client('hallway').clear()
+      client('kitchen').clear()
+
+      chosen.hallway = 'nights'
+      chosen.kitchen = 'nights'
+      bus.emit('settings.updated', { displayIds: ['kitchen'], shared: false })
+
+      expect(client('hallway').published).toEqual([])
+      expect(client('kitchen').payloadsOn('wallcal/kitchen/schedule/state')).toEqual(['Night owl'])
+    })
+
+    it('publishes everything again after a reconnect', () => {
+      const { client } = setup({ library, chosen: { hallway: 'nights' } })
+      client().up()
+      client().down()
+      client().clear()
+
+      client().up()
+
+      expect(client().payloadsOn('wallcal/hallway/schedule/state')).toEqual(['Night owl'])
+      expect(client().payloadsOn('wallcal/hallway/schedule/paused/state')).toEqual(['OFF'])
+      expect(timetableIn(client())).toHaveLength(1)
+    })
+
   })
 
-  it('publishes the state again when something other than the topic turns a schedule off', () => {
-    const { client, control } = setup({ schedules })
-    client().up()
-    client().clear()
+  describe('schedule/set', () => {
+    it('chooses the schedule named by its exact name, as the select in Home Assistant sends it, or by its id', () => {
+      const { client, control } = setup({ library })
+      client().up()
 
-    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'mornings', on: false })
+      client().message(SET, 'Morning agenda')
+      client().message(SET, 'nights')
 
-    expect(client().payloadsOn('wallcal/hallway/schedule/mornings/state')).toEqual(['OFF'])
+      expect(control.applyCommand.mock.calls).toEqual([
+        ['hallway', { type: 'set_schedule', schedule: 'mornings' }],
+        ['hallway', { type: 'set_schedule', schedule: 'nights' }],
+      ])
+    })
+
+    it('takes None, and an empty payload, as no schedule', () => {
+      const { client, control } = setup({ library })
+      client().up()
+
+      client().message(SET, 'None')
+      client().message(SET, '')
+
+      expect(control.applyCommand.mock.calls).toEqual([
+        ['hallway', { type: 'set_schedule', schedule: null }],
+        ['hallway', { type: 'set_schedule', schedule: null }],
+      ])
+    })
+
+    it('warns about and ignores a schedule it does not know, and a name in the wrong case', () => {
+      const { client, control, log } = setup({ library })
+      client().up()
+
+      client().message(SET, 'Garage')
+      client().message(SET, 'morning agenda')
+
+      expect(control.applyCommand).not.toHaveBeenCalled()
+      expect(log.warn.mock.calls.map(call => call[0])).toEqual([
+        '[mqtt] hallway: ignored a message: schedule/set: must be the id or exact name of a schedule, or None (got "Garage")',
+        '[mqtt] hallway: ignored a message: schedule/set: must be the id or exact name of a schedule, or None (got "morning agenda")',
+      ])
+    })
+
+    it('ignores a retained message, with a warning', () => {
+      const { client, control, log } = setup({ library })
+      client().up()
+
+      client().message(SET, 'Morning agenda', true)
+
+      expect(control.applyCommand).not.toHaveBeenCalled()
+      expect(log.warn).toHaveBeenCalledTimes(1)
+      expect(log.warn.mock.calls[0]![0]).toContain('ignored the retained message on wallcal/hallway/schedule/set')
+    })
+
+    it('logs a command the control refuses, and carries on', () => {
+      const { client, control, log } = setup({ library })
+      client().up()
+      control.applyCommand.mockImplementationOnce(() => { throw new Error('no such schedule') })
+
+      expect(() => client().message(SET, 'Morning agenda')).not.toThrow()
+
+      expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not apply the command from schedule/set: no such schedule')
+    })
+
+    it('ignores another display\'s topic, without a word', () => {
+      const { client, control, log } = setup({ displays: ['hallway', 'kitchen'], library })
+      client('hallway').up()
+
+      client('hallway').message('wallcal/kitchen/schedule/set', 'Morning agenda')
+      client('hallway').message('wallcal/hallway/schedule/mornings/set', 'OFF')
+
+      expect(control.applyCommand).not.toHaveBeenCalled()
+      expect(log.warn).not.toHaveBeenCalled()
+    })
   })
 
-  it('publishes every schedule\'s state again after a reconnect', () => {
-    const { client, control } = setup({ schedules })
-    client().up()
-    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'mornings', on: false })
-    client().down()
-    client().clear()
+  describe('schedule/paused/set and schedule/next/set', () => {
+    it('pauses until the next entry on ON and resumes on OFF', () => {
+      const { client, control } = setup({ library })
+      client().up()
 
-    client().up()
+      client().message('wallcal/hallway/schedule/paused/set', 'ON')
+      client().message('wallcal/hallway/schedule/paused/set', 'OFF')
 
-    expect(client().payloadsOn('wallcal/hallway/schedule/mornings/state')).toEqual(['OFF'])
-    expect(client().payloadsOn('wallcal/hallway/schedule/daytime-photos/state')).toEqual(['ON'])
+      expect(control.applyCommand.mock.calls).toEqual([
+        ['hallway', { type: 'pause_schedule', minutes: null }],
+        ['hallway', { type: 'resume_schedule' }],
+      ])
+    })
+
+    it('warns about a payload that is not ON or OFF, quoting it, and applies nothing', () => {
+      const { client, control, log } = setup({ library })
+      client().up()
+
+      client().message('wallcal/hallway/schedule/paused/set', 'on')
+      client().message('wallcal/hallway/schedule/paused/set', '')
+
+      expect(control.applyCommand).not.toHaveBeenCalled()
+      expect(log.warn.mock.calls.map(call => call[0])).toEqual([
+        '[mqtt] hallway: ignored a message: schedule/paused/set: must be ON or OFF (got "on")',
+        '[mqtt] hallway: ignored a message: schedule/paused/set: must be ON or OFF (got "")',
+      ])
+    })
+
+    it('goes to the next step on any payload', () => {
+      const { client, control } = setup({ library })
+      client().up()
+
+      client().message('wallcal/hallway/schedule/next/set', 'PRESS')
+      client().message('wallcal/hallway/schedule/next/set', '')
+
+      expect(control.applyCommand.mock.calls).toEqual([
+        ['hallway', { type: 'next_step' }],
+        ['hallway', { type: 'next_step' }],
+      ])
+    })
+
+    it('ignores a retained message on either, with a warning', () => {
+      const { client, control, log } = setup({ library })
+      client().up()
+
+      client().message('wallcal/hallway/schedule/paused/set', 'ON', true)
+      client().message('wallcal/hallway/schedule/next/set', '', true)
+
+      expect(control.applyCommand).not.toHaveBeenCalled()
+      expect(log.warn.mock.calls.map(call => call[0])).toEqual([
+        '[mqtt] hallway: ignored the retained message on wallcal/hallway/schedule/paused/set (publish an empty retained message there to remove it)',
+        '[mqtt] hallway: ignored the retained message on wallcal/hallway/schedule/next/set (publish an empty retained message there to remove it)',
+      ])
+    })
+
+    it('logs a command the control refuses, and carries on', () => {
+      const { client, control, log } = setup({ library })
+      client().up()
+      control.applyCommand.mockImplementationOnce(() => { throw new Error('boom') })
+
+      expect(() => client().message('wallcal/hallway/schedule/next/set', '')).not.toThrow()
+
+      expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not apply the command from schedule/next/set: boom')
+    })
   })
 
-  it('ignores a retained message on a set topic, with a warning', () => {
-    const { client, control, log } = setup({ schedules })
-    client().up()
+  describe('in Home Assistant', () => {
+    it('publishes the Schedule select with None and the library\'s names, the paused switch, the next step button and the step sensor', () => {
+      const { client } = setup({ library })
 
-    client().message('wallcal/hallway/schedule/mornings/set', 'OFF', true)
+      client().up()
 
-    expect(control.applyCommand).not.toHaveBeenCalled()
-    expect(log.warn).toHaveBeenCalledTimes(1)
-    expect(log.warn.mock.calls[0]![0]).toContain('ignored the retained message on wallcal/hallway/schedule/mornings/set')
+      const configs = client().published.map(message => message.topic)
+      for (const entity of ['select/wallcal_hallway/schedule', 'switch/wallcal_hallway/schedule_paused', 'button/wallcal_hallway/next_step', 'sensor/wallcal_hallway/schedule_step']) {
+        expect(configs).toContain(`homeassistant/${entity}/config`)
+      }
+      expect(JSON.parse(client().published.find(message => message.topic === SELECT)!.payload)).toMatchObject({ options: ['None', 'Morning agenda', 'Night owl'] })
+    })
+
+    it('publishes the select again when the library changes, as the layout select is', () => {
+      const { client, bus, scheduleLibrary } = setup({ library: [MORNINGS] })
+      client().up()
+
+      scheduleLibrary.push(NIGHTS)
+      bus.emit('schedules.updated', { schedules: [] })
+      scheduleLibrary.splice(0, 1)
+      bus.emit('schedules.updated', { schedules: [] })
+
+      const selects = client().published.filter(message => message.topic === SELECT)
+      expect(selects.map(message => (JSON.parse(message.payload) as { options: string[] }).options)).toEqual([
+        ['None', 'Morning agenda'],
+        ['None', 'Morning agenda', 'Night owl'],
+        ['None', 'Night owl'],
+      ])
+      expect(selects.every(message => message.qos === 1 && message.retain)).toBe(true)
+    })
+
+    it('publishes the select with only None when the library is empty', () => {
+      const { client } = setup()
+
+      client().up()
+
+      expect(JSON.parse(client().published.find(message => message.topic === SELECT)!.payload)).toMatchObject({ options: ['None'] })
+    })
+
+    it('leaves discovery alone when it is off, when the connection is down and once stopped', async () => {
+      const off = setup({ config: { ...CONFIG, discovery: false }, library: [MORNINGS] })
+      off.client().up()
+      off.client().clear()
+      off.bus.emit('schedules.updated', { schedules: [] })
+      expect(off.client().published.filter(message => message.topic.startsWith('homeassistant/'))).toEqual([])
+
+      const { client, bus, bridge } = setup({ library: [MORNINGS] })
+      client().up()
+      client().down()
+      client().clear()
+      bus.emit('schedules.updated', { schedules: [] })
+      expect(client().published).toEqual([])
+
+      await bridge.stop()
+      bus.emit('schedules.updated', { schedules: [] })
+      expect(client().published).toEqual([])
+    })
+
+    it('clears the retained config of each YAML schedule\'s old switch on connect, so Home Assistant drops it, and again with the rest of discovery', () => {
+      const { client } = setup({ schedules: { hallway: SCHEDULES } })
+
+      client().up()
+
+      const old = ['homeassistant/switch/wallcal_hallway/schedule_mornings/config', 'homeassistant/switch/wallcal_hallway/schedule_daytime_photos/config']
+      expect(client().published.filter(message => old.includes(message.topic))).toEqual(old.map(topic => ({ topic, payload: '', qos: 1, retain: true })))
+      // No new switch for them, and nothing subscribed for them.
+      expect(client().published.filter(message => message.topic.startsWith('homeassistant/switch/') && message.payload !== '').map(message => message.topic)).toEqual([
+        'homeassistant/switch/wallcal_hallway/screen/config',
+        'homeassistant/switch/wallcal_hallway/auto_presence/config',
+        'homeassistant/switch/wallcal_hallway/auto_brightness/config',
+        'homeassistant/switch/wallcal_hallway/schedule_paused/config',
+      ])
+      expect(client().published.some(message => /schedule\/(mornings|daytime-photos)\/state/.test(message.topic))).toBe(false)
+
+      client().clear()
+      client().message('homeassistant/status', 'online')
+      expect(client().published.filter(message => old.includes(message.topic)).map(message => message.payload)).toEqual(['', ''])
+    })
+
+    it('clears nothing for a display without YAML schedules, and nothing at all with discovery off', () => {
+      const none = setup()
+      none.client().up()
+      expect(none.client().published.filter(message => message.topic.startsWith('homeassistant/switch/') && message.payload === '')).toEqual([])
+
+      const off = setup({ schedules: { hallway: SCHEDULES }, config: { ...CONFIG, discovery: false } })
+      off.client().up()
+      expect(off.client().published.some(message => message.topic.startsWith('homeassistant/'))).toBe(false)
+    })
+
+    it('no longer takes the old per-schedule topics', () => {
+      const { client, control, log } = setup({ schedules: { hallway: SCHEDULES }, library })
+      client().up()
+
+      client().message('wallcal/hallway/schedule/mornings/set', 'OFF')
+
+      expect(control.applyCommand).not.toHaveBeenCalled()
+      expect(log.warn).not.toHaveBeenCalled()
+    })
   })
 
-  it('warns about a schedule the display does not have, and applies nothing', () => {
-    const { client, control, log } = setup({ schedules })
-    client().up()
+  describe('the screen timetable for the Pi agent', () => {
+    it('is empty windows for a display with no schedule, retained at QoS 1, with the time it was made', () => {
+      const { client } = setup({ library, config: { ...CONFIG, discovery: false } })
 
-    client().message('wallcal/hallway/schedule/evenings/set', 'OFF')
+      client().up()
 
-    expect(control.applyCommand).not.toHaveBeenCalled()
-    expect(log.warn).toHaveBeenCalledTimes(1)
-    expect(log.warn.mock.calls[0]![0]).toBe('[mqtt] hallway: ignored a message: wallcal/hallway/schedule/evenings/set: the display has no schedule "evenings"')
-  })
+      expect(timetableIn(client())).toEqual([{ windows: [], generated_at: START.toISOString() }])
+      expect(client().published.find(message => message.topic === TIMETABLE)).toMatchObject({ qos: 1, retain: true })
+    })
 
-  it('warns about a payload that is not ON or OFF, quoting it, and applies nothing', () => {
-    const { client, control, log } = setup({ schedules })
-    client().up()
+    it('is empty windows for a schedule with no screen-off entry, or one that is not in the library', () => {
+      const playlist = setup({ library, chosen: { hallway: 'mornings' }, config: { ...CONFIG, discovery: false } })
+      playlist.client().up()
+      expect(timetableIn(playlist.client())[0]!.windows).toEqual([])
 
-    client().message('wallcal/hallway/schedule/mornings/set', 'on')
-    client().message('wallcal/hallway/schedule/mornings/set', '')
+      const gone = setup({ library, chosen: { hallway: 'gone' }, config: { ...CONFIG, discovery: false } })
+      gone.client().up()
+      expect(timetableIn(gone.client())[0]!.windows).toEqual([])
+    })
 
-    expect(control.applyCommand).not.toHaveBeenCalled()
-    expect(log.warn.mock.calls.map(call => call[0])).toEqual([
-      '[mqtt] hallway: ignored a message: schedule/mornings/set: must be ON or OFF (got "on")',
-      '[mqtt] hallway: ignored a message: schedule/mornings/set: must be ON or OFF (got "")',
-    ])
-  })
+    it('has the screen-off windows of the next 8 days as UTC instants, in the display time zone\'s evenings', () => {
+      const { client } = setup({ library, chosen: { hallway: 'nights' }, config: { ...CONFIG, discovery: false } })
 
-  it('ignores another display\'s schedule topic, and topics that are not a schedule switch, without a word', () => {
-    const { client, control, log } = setup({ displays: ['hallway', 'kitchen'], schedules: { hallway: SCHEDULES, kitchen: SCHEDULES } })
-    client('hallway').up()
+      client().up()
 
-    client('hallway').message('wallcal/kitchen/schedule/mornings/set', 'OFF')
-    client('hallway').message('wallcal/hallway/schedule/mornings/state', 'OFF')
-    client('hallway').message('wallcal/hallway/schedule/Mornings/set', 'OFF')
-    client('hallway').message('wallcal/hallway/schedule/mornings/set/extra', 'OFF')
+      const [timetable] = timetableIn(client())
+      expect(timetable!.generated_at).toBe('2026-10-28T12:00:00.000Z')
+      expect(timetable!.windows).toHaveLength(8)
+      expect(timetable!.windows[0]).toEqual({ start: '2026-10-28T22:00:00.000Z', end: '2026-10-29T06:00:00.000Z', wake_on_presence: true })
+      expect(timetable!.windows.at(-1)!.start).toBe('2026-11-04T22:00:00.000Z')
+    })
 
-    expect(control.applyCommand).not.toHaveBeenCalled()
-    expect(log.warn).not.toHaveBeenCalled()
-  })
+    it('is published again when the display\'s schedule changes, and when the library changes it', () => {
+      const { client, bus, chosen, scheduleLibrary } = setup({ library: [MORNINGS, NIGHTS], config: { ...CONFIG, discovery: false } })
+      client().up()
+      client().clear()
 
-  it('logs a command the control refuses, and carries on', () => {
-    const { client, control, log } = setup({ schedules })
-    client().up()
-    control.applyCommand.mockImplementationOnce(() => { throw new Error('no such schedule') })
+      chosen.hallway = 'nights'
+      bus.emit('settings.updated', { displayIds: ['hallway'], shared: false })
+      expect(timetableIn(client())).toHaveLength(1)
+      expect(timetableIn(client())[0]!.windows).toHaveLength(8)
 
-    expect(() => client().message('wallcal/hallway/schedule/mornings/set', 'OFF')).not.toThrow()
+      scheduleLibrary[1] = { ...NIGHTS, entries: [{ ...NIGHTS.entries[0]!, from: '23:00' }] }
+      bus.emit('schedules.updated', { schedules: [] })
+      expect(timetableIn(client())).toHaveLength(2)
+      expect(timetableIn(client())[1]!.windows[0]!.start).toBe('2026-10-28T23:00:00.000Z')
 
-    expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not apply the command from schedule/mornings/set: no such schedule')
-  })
+      chosen.hallway = null
+      bus.emit('settings.updated', { displayIds: ['hallway'], shared: true })
+      expect(timetableIn(client())[2]!.windows).toEqual([])
+    })
 
-  it('publishes no schedule topics and adds no switches for a display without schedules', () => {
-    const { client } = setup()
-    client().up()
+    it('is not sent again when a change leaves the windows as they were', () => {
+      const { client, bus } = setup({ library, chosen: { hallway: 'nights' }, config: { ...CONFIG, discovery: false } })
+      client().up()
+      client().clear()
 
-    expect(client().published.some(message => message.topic.includes('schedule'))).toBe(false)
+      bus.emit('settings.updated', { displayIds: ['hallway'], shared: false })
+      bus.emit('schedules.updated', { schedules: [] })
+
+      expect(timetableIn(client())).toEqual([])
+    })
+
+    it('is made again every day at 03:00 in the display time zone, even with the same windows, and is not made again before', () => {
+      const { client } = setup({ library, chosen: { hallway: 'nights' }, config: { ...CONFIG, discovery: false } })
+      client().up()
+      client().clear()
+
+      // 12:00 now: 03:00 is 15 hours away.
+      vi.advanceTimersByTime(15 * 60 * 60 * 1000 - 1)
+      expect(timetableIn(client())).toEqual([])
+
+      vi.advanceTimersByTime(1)
+      const [first] = timetableIn(client())
+      expect(first!.generated_at).toBe('2026-10-29T03:00:00.000Z')
+      // The night that began at 22:00 on the 28th is still on at 03:00, so its window is the first, with its real start.
+      expect(first!.windows[0]!.start).toBe('2026-10-28T22:00:00.000Z')
+
+      vi.advanceTimersByTime(24 * 60 * 60 * 1000)
+      expect(timetableIn(client()).map(timetable => timetable.generated_at)).toEqual(['2026-10-29T03:00:00.000Z', '2026-10-30T03:00:00.000Z'])
+    })
+
+    it('counts 03:00 on the display time zone\'s clock across a change of the clocks', () => {
+      // London goes back an hour on Sunday 25 October 2026, so 03:00 is 03:00 GMT the day after, and 02:00 UTC would be wrong.
+      vi.setSystemTime(new Date('2027-03-27T12:00:00Z'))
+      const { client } = setup({ library, chosen: { hallway: 'nights' }, config: { ...CONFIG, discovery: false } })
+      client().up()
+      client().clear()
+
+      // Summer time starts on Sunday 28 March 2027 at 01:00 UTC, so 03:00 on the 28th is 02:00 UTC.
+      vi.advanceTimersByTime(14 * 60 * 60 * 1000)
+      expect(timetableIn(client()).map(timetable => timetable.generated_at)).toEqual(['2027-03-28T02:00:00.000Z'])
+    })
+
+    it('sends nothing at 03:00 while the connection is down, and starts again from connect', () => {
+      const { client } = setup({ library, chosen: { hallway: 'nights' }, config: { ...CONFIG, discovery: false } })
+      client().up()
+      client().down()
+      client().clear()
+
+      vi.advanceTimersByTime(16 * 60 * 60 * 1000)
+      expect(timetableIn(client())).toEqual([])
+
+      client().up()
+      expect(timetableIn(client())).toHaveLength(1)
+    })
+
+    it('sends it again when the broker never took it', () => {
+      const { client, bus, scheduleLibrary } = setup({ library: [NIGHTS], chosen: { hallway: 'nights' }, config: { ...CONFIG, discovery: false } })
+      client().up()
+      client().clear()
+
+      // Only the windows change, so the timetable is the one thing published.
+      scheduleLibrary[0] = { ...NIGHTS, entries: [{ ...NIGHTS.entries[0]!, from: '23:00' }] }
+      client().failNextPublish = new Error('Connection closed')
+      bus.emit('schedules.updated', { schedules: [] })
+      expect(timetableIn(client())).toHaveLength(1)
+
+      bus.emit('schedules.updated', { schedules: [] })
+      expect(timetableIn(client())).toHaveLength(2)
+    })
+
+    it('stops the daily timer with the bridge, so nothing is published afterwards', async () => {
+      const { client, bridge } = setup({ library, chosen: { hallway: 'nights' }, config: { ...CONFIG, discovery: false } })
+      client().up()
+      await bridge.stop()
+      client().clear()
+
+      vi.advanceTimersByTime(3 * 24 * 60 * 60 * 1000)
+
+      expect(client().published).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('logs a library that can\'t be read and still publishes the rest', () => {
+      const bridgeLog = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+      const client = new FakeClient('mqtt://broker.local:1883', { will: { topic: 'wallcal/hallway/availability' } } as IClientOptions)
+      const bridge = createMqttBridge({
+        config: CONFIG,
+        displays: [{ id: 'hallway', name: 'Hallway' }],
+        timeZone: 'Europe/London',
+        schedules: () => { throw new Error('database is locked') },
+        control: { getState: () => defaultDisplayState(), weekStartOf: () => 'monday', applyCommand: vi.fn() } as never,
+        bus: createEventBus(),
+        connect: () => client,
+        log: bridgeLog,
+      })
+      bridges.push(bridge)
+
+      client.up()
+
+      expect(bridgeLog.error).toHaveBeenCalledWith('[mqtt] hallway: could not read the schedules: database is locked')
+      expect(client.payloadsOn('wallcal/hallway/view/state')).toEqual(['month'])
+      expect(client.payloadsOn('wallcal/hallway/schedule/state')).toEqual([''])
+      expect(JSON.parse(client.payloadsOn(TIMETABLE)[0]!)).toMatchObject({ windows: [] })
+    })
   })
 })
 

@@ -112,11 +112,14 @@ The entities use names relative to the device, so HA normally generates the IDs 
 | Week shown | `sensor.wall_calendar_week_shown` | The first day of the week the week view shows, as `YYYY-MM-DD`. |
 | Previous week, Next week, This week | `button.wall_calendar_previous_week`, `button.wall_calendar_next_week`, `button.wall_calendar_this_week` | Change the week shown. They also switch the wall to the week view. |
 | Screen | `switch.wall_calendar_screen` | Screen on or off. |
-| Photo source | `select.wall_calendar_photo_source` | Which source the photo frame uses: `immich`, `google`, `local` (the local folder) or `unsplash`. Config category. A source that isn't set up in the config is still listed, because HA can't hide options; choosing one makes the wall use the first source that is set up instead (Immich, then the folder, then Unsplash). A layout's or a schedule rule's own `photo_feed` comes before this choice. `google` is accepted but not built yet, so it is never set up. |
+| Photo source | `select.wall_calendar_photo_source` | Which source the photo frame uses: `immich`, `google`, `local` (the local folder) or `unsplash`. Config category. A source that isn't set up in the config is still listed, because HA can't hide options; choosing one makes the wall use the first source that is set up instead (Immich, then the folder, then Unsplash). A layout's or a schedule step's own `photo_feed` comes before this choice. `google` is accepted but not built yet, so it is never set up. |
 | Brightness | `number.wall_calendar_brightness` | A 0–100 % slider. It dims the page with an overlay. It is not the panel's backlight. |
 | Auto presence | `switch.wall_calendar_auto_presence` | Turns the built-in presence policy on or off. Config category. Turn it off when a Home Assistant automation takes over the screen, so the two don't fight (see [Presence, driven by an automation](#presence-driven-by-an-automation-needs-the-pi-agent)). |
 | Auto brightness | `switch.wall_calendar_auto_brightness` | Turns the built-in brightness policy on or off. Config category. Turn it off when a Home Assistant automation sets the brightness, so the two don't fight (see [Brightness, driven by an automation](#brightness-driven-by-an-automation-needs-the-pi-agent)). |
-| Schedule <name> | `switch.wall_calendar_schedule_morning_agenda` | One for each schedule in the display's config, for a schedule named "Morning agenda". Turns that schedule on or off. Config category. The entity ID follows the schedule's name, and the object ID the app publishes follows its `id` (`schedule_daytime_photos` for `daytime-photos`). Turning a schedule off leaves the wall as it is. Removing a schedule from the config leaves its switch in HA until you delete it there (see [Schedules, driven by automations](#schedules-driven-by-automations)). |
+| Schedule | `select.wall_calendar_schedule` | Which schedule from the library (the settings page's Schedules) the wall runs, by name, or `None` for no schedule. The options follow the library as schedules are added, renamed and deleted. An automation can also publish a schedule's id or name to `wallcal/<display>/schedule/set`. Choosing one ends any pause (see [Schedules, driven by automations](#schedules-driven-by-automations)). |
+| Schedule paused | `switch.wall_calendar_schedule_paused` | On while the schedule is paused: by hand (someone changed the view) or for the night (auto brightness's night view). Turning it on pauses the schedule until its next entry; turning it off resumes it, and the wall goes to the step due now. |
+| Next step | `button.wall_calendar_next_step` | Moves the schedule's playlist on to its next step now. The steps after it keep their lengths from there. Does nothing outside a playlist entry. |
+| Schedule step | `sensor.wall_calendar_schedule_step` | What the schedule shows now: a view (as the View select names them, and a custom layout by its name), `Paused`, `Screen off`, or empty in a gap or with no schedule. |
 | Message | `text.wall_calendar_message` | Shows a banner on the wall (up to 200 characters). Text only: no icon, and no time limit, so it stays until cleared. Clear the box to remove it. The box empties by itself when the message runs out or is cleared elsewhere. |
 | Next photo | `button.wall_calendar_next_photo` | Shows the next photo at once and starts the wait for the one after it again, so a skip is never followed straight away by a scheduled change. Does nothing visible unless the wall is on the `photo` or `week_photo` view, or a custom layout with a photo pane. |
 | Refresh calendars | `button.wall_calendar_refresh_calendars` | Syncs every calendar now. |
@@ -622,22 +625,26 @@ Leaving the Auto brightness switch on as well means both act, and the app puts i
 
 ### Schedules, driven by automations
 
-The app has its own schedules (`schedules` under a display, see `config.example.yaml`): a view such as the agenda from 06:30 to 09:00, put on the wall at the start and taken off at the end. Each schedule has a switch, so an automation can turn one off when it shouldn't run, for example while the house is empty or on holiday.
+The app runs its own schedules, kept in a library (`/api/schedules`, and the settings page's Schedules tab): playlists of views for parts of the day (the month for 5 minutes, then the agenda for 2, and round again) and screen-off windows at night. The wall runs one at a time, chosen with the Schedule select. They run on the server and keep running when Home Assistant is down. An automation can choose another schedule, for example a quieter one while the house is empty or on holiday:
 
 ```yaml
-- alias: Wall calendar – morning agenda follows the holiday switch
+- alias: Wall calendar – holiday schedule follows the holiday switch
   triggers:
     - trigger: state
       entity_id: input_boolean.on_holiday
   actions:
-    - action: "switch.turn_{{ 'off' if is_state('input_boolean.on_holiday', 'on') else 'on' }}"
+    - action: select.select_option
       target:
-        entity_id: switch.wall_calendar_schedule_morning_agenda
+        entity_id: select.wall_calendar_schedule
+      data:
+        option: "{{ 'Holiday' if is_state('input_boolean.on_holiday', 'on') else 'Every day' }}"
 ```
 
-Turning a schedule off leaves the wall as it is, and turning it on does nothing until its next start. The switch is also the `set_schedule` command on the HTTP API.
+Choose `None` to stop running a schedule. The wall then stays as it is. The select is the `set_schedule` command on the HTTP API (`{"type": "set_schedule", "schedule": "<id>"}`, or `null` for none).
 
-To replace the built-in schedules with your own, remove them from the config (or turn their switches off) and use time-triggered automations that set the view:
+Changing the view by hand, from the remote, Home Assistant or the button, pauses the schedule for the display's `resume_after_minutes` (30 by default), and never past the end of the entry in force, so a view chosen in the evening doesn't hold back the screen-off at night. The Schedule paused switch shows the pause and can start or end one. To pause for a set time from an automation, send `pause_schedule` on the HTTP API (`{"type": "pause_schedule", "minutes": 60}`); `resume_schedule` ends it.
+
+To drive the wall from automations instead, choose `None` and use time-triggered automations that set the view:
 
 ```yaml
 - alias: Wall calendar – agenda in the morning
@@ -655,7 +662,9 @@ To replace the built-in schedules with your own, remove them from the config (or
         option: agenda
 ```
 
-An automation sets the view and nothing more. It doesn't go back to the view from before, so add a second one at 09:00 for that. The built-in schedule remembers that view for you.
+An automation sets the view and nothing more. It doesn't go back to the view from before, so add a second one for that.
+
+Earlier versions had a switch for each schedule in the display's YAML config (`switch.wall_calendar_schedule_<name>`). The app copies those schedules into the library once, as one schedule named "<display name> (from config)" that the display then runs, and clears the switches' discovery, so Home Assistant removes them. Update any automation that used them to use the Schedule select.
 
 ## Dashboard
 

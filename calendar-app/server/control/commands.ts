@@ -1,16 +1,34 @@
 import { addMonths, addWeeks, currentMonth, currentWeek, DEFAULT_SHARE_MINUTES, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
-import type { CameraSummary, Command, DisplayState, MonitorInput, MonthKey, View, WeekKey } from '../../shared/display'
+import type { CameraSummary, Command, DisplayState, MonitorInput, MonthKey, ScheduleRun, View, WeekKey } from '../../shared/display'
 import { layoutShowsPhotos, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
 
+/** What the schedule runner (runner.ts) found the display's schedule doing now: `scheduleAt`'s answer, with the step's view to show. */
+export interface ScheduleTick {
+  /** The schedule's id, or null when the display runs none (or the one it names is not in the library). */
+  schedule: string | null
+  entry: number | null
+  window_start: string | null
+  entry_ends_at: string | null
+  kind: 'playlist' | 'screen_off' | null
+  step: number | null
+  wake_on_presence: boolean
+  /** What the step shows, or null when nothing is to be shown (a gap, a screen-off entry, or a step whose layout is not in the library). */
+  show: { view: View, layout: string | null, photo_feed: string | null } | null
+}
+
 /**
- * The commands only the schedule policy sends (PR 5.4): a schedule window
- * starting or ending. They are not in `commandSchema`, so neither the HTTP API
- * nor MQTT can send them. `rule` is the rule's index in the schedule's `rules`.
+ * The commands only the server sends for schedules (PR P.3): the runner's
+ * `schedule_tick` (the entry and step in force), `schedule_anchor` (the anchor
+ * the control works out for a `next_step`), and the auto brightness policy's
+ * `night_view` (its night action, which pauses a schedule until the room is
+ * light). They are not in `commandSchema`, so neither the HTTP API nor MQTT can
+ * send them.
  */
 export type ScheduleCommand =
-  | { type: 'schedule_start', schedule: string, rule: number, view: View, layout?: string, photo_feed?: string }
-  | { type: 'schedule_end', schedule: string, rule: number }
+  | { type: 'schedule_tick', tick: ScheduleTick }
+  | { type: 'schedule_anchor', anchor: { window_start: string, at: string } }
+  | { type: 'night_view', on: boolean, return_view?: View }
 
 /**
  * The command only the MQTT bridge sends: the Pi agent saying which input the
@@ -46,6 +64,8 @@ export interface ControlContext {
   monthReturnMinutes: number
   /** The display's `week_start`, which decides the first day of a week. */
   weekStart: 'monday' | 'sunday'
+  /** The display's `resume_after_minutes`: how long a view chosen by hand pauses its schedule. Default: 30. */
+  resumeAfterMinutes?: number
   /** Whether a photo source is set up. Without one `next_view` skips the week and photo view, whose photo pane would be empty. */
   photosConfigured: boolean
   /** The custom layouts (PR 5.17), by name. What `set_layout` may name, and what `next_view` steps through after the built-in views. */
@@ -185,65 +205,93 @@ function setWeek(state: DisplayState, week: Extract<Command, { type: 'set_week' 
  */
 export function reduceCommand(state: DisplayState, command: ControlCommand, ctx: ControlContext): DisplayState {
   const next = apply(state, command, ctx)
-  return expireState(releaseSchedule(rememberView(state, releaseShared(next, command))), ctx)
+  return expireState(pauseOnChange(rememberView(state, releaseShared(next, command)), command, ctx), ctx)
 }
 
-/** Whether `window` still holds the wall: the view is the one it put there and, for a custom view, so is the layout. */
-function holdsWall(state: DisplayState, window: NonNullable<DisplayState['schedule']>): boolean {
-  return window.view === state.view && (window.view !== 'custom' || window.layout === state.layout)
-}
+/** The commands that are someone changing the view by hand: they pause the schedule, so their choice stays up for a while. */
+const PAUSES_THE_SCHEDULE: readonly ControlCommand['type'][] = ['set_view', 'next_view', 'toggle_photo', 'set_layout', 'set_month', 'set_week']
 
-/**
- * Drops the schedule window once it no longer holds the wall: the view (or, for
- * a custom view, the layout) is not the one it put there because someone, or a
- * policy, changed it, or its schedule has been turned off. Its end then changes
- * nothing, so a manual choice lasts until the next rule boundary. Done for
- * every command, like `rememberView`.
- */
-function releaseSchedule(state: DisplayState): DisplayState {
-  const window = state.schedule
-  if (window === null) return state
-  return !holdsWall(state, window) || state.schedules_off.includes(window.schedule) ? { ...state, schedule: null } : state
+const DEFAULT_RESUME_AFTER_MINUTES = 30
+
+/** The run paused by hand until `until`, or the end of the entry in force if that comes first. The step's feed no longer applies. */
+function pausedRun(run: ScheduleRun, until: number | null): ScheduleRun {
+  const entryEnds = run.entry_ends_at === null ? null : Date.parse(run.entry_ends_at)
+  const end = until === null ? entryEnds : entryEnds === null ? until : Math.min(until, entryEnds)
+  return { ...run, paused_until: end === null ? null : new Date(end).toISOString(), paused_by: 'manual', photo_feed: null }
 }
 
 /**
- * A schedule window starting: the wall shows the rule's view (and, for a custom
- * view, its layout), and the window remembers where to go back to. A wall
- * already on that view and layout, with no window in charge, is left alone
- * (someone chose it) and nothing is remembered. When another window is still in
- * charge, the new one takes over its return view and layout, so overlapping or
- * back-to-back windows end on what was up before the first. A custom rule whose
- * layout is not in the library starts nothing. A rule that names a photo feed is
- * the exception to "left alone": the wall may already be on the view, but the
- * feed is the point of the rule, so the window still opens (its return view is
- * the one already up, so ending it changes nothing but the feed).
+ * Pauses the schedule when someone changes the view by hand (docs/schedules-plan.md
+ * §2.3), for the display's `resume_after_minutes` or to the end of the entry in
+ * force, whichever is first. Done for every command, like `rememberView`.
  */
-function startSchedule(state: DisplayState, command: Extract<ScheduleCommand, { type: 'schedule_start' }>, ctx: ControlContext): DisplayState {
-  if (state.schedules_off.includes(command.schedule)) return state
-  const layout = command.view === 'custom' ? (command.layout ?? null) : null
-  if (command.view === 'custom' && !ctx.layouts.some(known => known.id === layout)) return state
-  const held = state.schedule !== null && holdsWall(state, state.schedule) ? state.schedule : null
-  const photoFeed = command.photo_feed ?? null
-  if (held === null && photoFeed === null && state.view === command.view && (layout === null || state.layout === layout)) return state
-  return {
-    ...state,
-    view: command.view,
-    layout: layout ?? state.layout,
-    schedule: { schedule: command.schedule, rule: command.rule, view: command.view, return_view: held?.return_view ?? state.view, layout, return_layout: held ? held.return_layout : state.layout, photo_feed: photoFeed },
+function pauseOnChange(state: DisplayState, command: ControlCommand, ctx: ControlContext): DisplayState {
+  if (state.schedule === null || !PAUSES_THE_SCHEDULE.includes(command.type)) return state
+  const minutes = ctx.resumeAfterMinutes ?? DEFAULT_RESUME_AFTER_MINUTES
+  return { ...state, schedule: pausedRun(state.schedule, ctx.now.getTime() + minutes * MINUTE_MS) }
+}
+
+/**
+ * The runner's tick: records the entry and step in force, and acts on them
+ * (docs/schedules-plan.md §2.3).
+ * - A pause by hand ends when its time is up or a new window (or gap) begins; a
+ *   pause by the night view lasts until the room is light. While paused nothing
+ *   on the wall changes.
+ * - A playlist step is level-triggered: the wall shows it whenever the
+ *   schedule is not paused, except under a share, which sits on top (the share
+ *   then goes back to the step when it ends).
+ * - A screen-off entry is edge-triggered: the screen goes off when its window
+ *   begins (or the first tick inside a window that began while the app was
+ *   down), and back on when it ends if the schedule turned it off and it is
+ *   still off. Turning the screen on by hand in between is left alone.
+ * - A different schedule, or none, starts afresh, leaving the wall as it is.
+ */
+function tickSchedule(state: DisplayState, tick: ScheduleTick, ctx: ControlContext): DisplayState {
+  if (tick.schedule === null) return state.schedule === null ? state : { ...state, schedule: null }
+  const previous = state.schedule?.id === tick.schedule ? state.schedule : null
+  const sameWindow = previous !== null && previous.window_start === tick.window_start
+  let run: ScheduleRun = {
+    id: tick.schedule,
+    entry: tick.entry,
+    window_start: tick.window_start,
+    entry_ends_at: tick.entry_ends_at,
+    kind: tick.kind,
+    step: tick.step,
+    photo_feed: null,
+    wake_on_presence: tick.wake_on_presence,
+    anchor: sameWindow ? previous.anchor : null,
+    paused_until: previous?.paused_until ?? null,
+    paused_by: previous?.paused_by ?? null,
+    screen_off: sameWindow ? previous.screen_off : false,
   }
+  const pauseOver = run.paused_by === 'manual' && (!sameWindow || (run.paused_until !== null && ctx.now.getTime() >= Date.parse(run.paused_until)))
+  if (pauseOver) run = { ...run, paused_until: null, paused_by: null }
+
+  let next: DisplayState = { ...state }
+  // The screen-off window the schedule turned the screen off for is over.
+  if (previous?.screen_off === true && !sameWindow && next.screen === 'off') next = { ...next, screen: 'on' }
+
+  if (run.paused_by === null) {
+    if (tick.kind === 'screen_off' && !sameWindow && next.screen === 'on') {
+      next = { ...next, screen: 'off' }
+      run = { ...run, screen_off: true }
+    }
+    if (tick.kind === 'playlist' && tick.show !== null) {
+      run = { ...run, photo_feed: tick.show.photo_feed }
+      if (next.shared === null) next = { ...next, view: tick.show.view, layout: tick.show.view === 'custom' ? tick.show.layout : next.layout }
+    }
+  }
+  return { ...next, schedule: run }
 }
 
-/** A schedule window ending: back to the view and layout from before it, but only if that window still holds the wall. */
-function endSchedule(state: DisplayState, command: Extract<ScheduleCommand, { type: 'schedule_end' }>): DisplayState {
-  const window = state.schedule
-  if (window === null || window.schedule !== command.schedule || window.rule !== command.rule) return state
-  return holdsWall(state, window) ? { ...state, view: window.return_view, layout: window.return_layout, schedule: null } : { ...state, schedule: null }
-}
-
-/** `schedules_off` with `id` added or removed, sorted so equal sets compare equal. */
-function scheduleSwitched(off: readonly string[], id: string, on: boolean): string[] {
-  const rest = off.filter(other => other !== id)
-  return (on ? rest : [...rest, id]).sort()
+/** `night_view`, the auto brightness policy's night action (§7.7): the night view goes up and the schedule pauses until the room is light; then the pause ends and the step due shows, or without a schedule the view the policy remembered. */
+function nightView(state: DisplayState, command: Extract<ScheduleCommand, { type: 'night_view' }>, ctx: ControlContext): DisplayState {
+  if (command.on) {
+    const shown = setView(state, 'night', ctx)
+    return shown.schedule === null ? shown : { ...shown, schedule: { ...shown.schedule, paused_until: null, paused_by: 'night', photo_feed: null } }
+  }
+  if (state.schedule?.paused_by === 'night') return { ...state, schedule: { ...state.schedule, paused_until: null, paused_by: null } }
+  return command.return_view === undefined ? state : setView(state, command.return_view, ctx)
 }
 
 /**
@@ -269,6 +317,8 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
     case 'set_screen': return {
       ...state,
       screen: command.screen,
+      // Someone (or a policy) choosing the screen during a screen-off window takes it over: the window's end leaves it as it is.
+      schedule: state.schedule?.screen_off ? { ...state.schedule, screen_off: false } : state.schedule,
       camera: state.camera?.restore_screen ? { ...state.camera, restore_screen: false } : state.camera,
       shared: state.shared === null || command.screen === 'off' ? null : state.shared.restore_screen ? { ...state.shared, restore_screen: false } : state.shared,
     }
@@ -276,12 +326,17 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
     case 'set_photo_source': return { ...state, photo_source: command.photo_source }
     case 'set_auto_presence': return { ...state, auto_presence: command.auto_presence }
     case 'set_auto_brightness': return { ...state, auto_brightness: command.auto_brightness }
-    // Turning a schedule off leaves the wall as it is; `releaseSchedule` forgets its window.
-    case 'set_schedule': return { ...state, schedules_off: scheduleSwitched(state.schedules_off, command.schedule, command.on) }
+    // The control saves the choice as the display's preference, and the runner's next tick starts it; nothing changes here.
+    case 'set_schedule': return state
+    case 'pause_schedule': return state.schedule === null ? state : { ...state, schedule: pausedRun(state.schedule, command.minutes === null ? null : ctx.now.getTime() + command.minutes * MINUTE_MS) }
+    case 'resume_schedule': return state.schedule === null ? state : { ...state, schedule: { ...state.schedule, paused_until: null, paused_by: null } }
+    // The control turns it into `schedule_anchor`, which it can work out and this can't.
+    case 'next_step': return state
+    case 'schedule_anchor': return state.schedule === null ? state : { ...state, schedule: { ...state.schedule, anchor: command.anchor, paused_until: null, paused_by: null } }
     // The service refuses an id that is not in the library before it gets here; if one does arrive, nothing changes.
     case 'set_layout': return ctx.layouts.some(layout => layout.id === command.layout) ? { ...state, view: 'custom', layout: command.layout } : state
-    case 'schedule_start': return startSchedule(state, command, ctx)
-    case 'schedule_end': return endSchedule(state, command)
+    case 'schedule_tick': return tickSchedule(state, command.tick, ctx)
+    case 'night_view': return nightView(state, command, ctx)
     case 'set_overlay': {
       const { overlay } = command
       if (overlay === null) return { ...state, overlay: null }
@@ -412,8 +467,8 @@ const CHANGES_THE_WALL: readonly ControlCommand['type'][] = ['set_view', 'next_v
 /**
  * Drops the share, with no restore, when someone changes the wall (a change
  * command, even to the view that is up) or when the view is no longer the photo
- * frame whatever moved it (a schedule window starting, the brightness policy's
- * night view). Done for every command, like `releaseSchedule`. A command that
+ * frame whatever moved it (the brightness policy's night view). Done for every
+ * command, like `rememberView`. A command that
  * puts a share up is never undone by its own step.
  */
 function releaseShared(after: DisplayState, command: ControlCommand): DisplayState {
@@ -423,14 +478,12 @@ function releaseShared(after: DisplayState, command: ControlCommand): DisplaySta
 
 /**
  * Forgets a `layout` that is not in the library any more, and puts the month view
- * in place of a custom view that has no layout to show. The schedule window goes
- * with it, as it no longer holds the wall.
+ * in place of a custom view that has no layout to show.
  */
 function dropDeadLayout(state: DisplayState, ctx: ControlContext): DisplayState {
   if (layoutOf(state, ctx) !== undefined) return state
   if (state.view !== 'custom' && state.layout === null) return state
-  const next = state.view === 'custom' ? { ...state, view: 'month' as const, layout: null } : { ...state, layout: null }
-  return releaseSchedule(next)
+  return state.view === 'custom' ? { ...state, view: 'month' as const, layout: null } : { ...state, layout: null }
 }
 
 /** When the pinned month goes back to following the current one, or null if nothing is pinned. */

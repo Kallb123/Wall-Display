@@ -891,7 +891,7 @@ type RawConfig = {
   alarm?: unknown
   timers?: { entities: { entity_id: string, displays?: string[] | undefined }[] } | undefined
   cameras: { id: string }[]
-  triggers: { id: string, displays?: string[] | undefined, actions: { type: string, camera?: string | null, schedule?: string }[] }[]
+  triggers: { id: string, displays?: string[] | undefined, actions: { type: string, camera?: string | null }[] }[]
 }
 
 // Checks that look across the whole file: unique ids, references that must
@@ -999,15 +999,11 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
     trigger.displays?.forEach((id, i) => {
       if (!displayIds.has(id)) issue(['triggers', index, 'displays', i], `unknown display "${id}" (must be the id of an entry in displays)`)
     })
-    const targets = config.displays.filter(display => trigger.displays === undefined || trigger.displays.includes(display.id))
     trigger.actions.forEach((action, i) => {
       if (action.type === 'set_camera' && typeof action.camera === 'string' && !cameraIds.has(action.camera)) {
         issue(['triggers', index, 'actions', i, 'camera'], `unknown camera "${action.camera}" (must be the id of an entry in cameras)`)
       }
-      if (action.type === 'set_schedule' && action.schedule !== undefined) {
-        const without = targets.filter(display => !display.schedules.some(schedule => schedule.id === action.schedule))
-        if (without.length > 0) issue(['triggers', index, 'actions', i, 'schedule'], `display "${without[0]!.id}" has no schedule "${action.schedule}"`)
-      }
+      // A set_schedule names a library schedule, which lives in the database: an unknown one is refused when the trigger fires.
     })
   })
 

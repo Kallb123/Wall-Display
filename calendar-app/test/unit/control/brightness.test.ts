@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Command, DisplayState } from '../../../shared/display'
+import type { Command, DisplayState, ScheduleRun } from '../../../shared/display'
 import type { PoliciesConfig } from '../../../server/config/schema'
 import { createBrightnessPolicy, curveBrightness, darkAfter, nextBrightness, smoothLux } from '../../../server/control/brightness'
 import type { BrightnessPolicy } from '../../../server/control/brightness'
@@ -269,7 +269,9 @@ function setup(options: { config?: Overrides, state?: Partial<DisplayState>, dis
   const applied = () => control.applyCommand.mock.calls
   /** The commands that were of this type. */
   const appliedOf = (type: Command['type']) => applied().filter(([, command]) => command.type === type).map(([displayId, command]) => [displayId, command])
-  return { policy, bus, control, log, change, state, applied, appliedOf, states }
+  /** The view commands, ordinary and the policy's night ones, in order. */
+  const viewsOf = () => applied().filter(([, command]) => command.type === 'set_view' || command.type === 'night_view').map(([displayId, command]) => [displayId, command])
+  return { policy, bus, control, log, change, state, applied, appliedOf, viewsOf, states }
 }
 
 /** Makes the next `times` commands of this type fail, as a database that is locked would. Others go through. */
@@ -298,6 +300,8 @@ afterEach(() => {
 
 const brightness = (value: number): Command => ({ type: 'set_brightness', brightness: value })
 const view = (name: 'month' | 'week' | 'agenda' | 'photo' | 'night'): Command => ({ type: 'set_view', view: name })
+const NIGHT_ON = { type: 'night_view', on: true } as const
+const nightOff = (returnView: 'month' | 'week' | 'agenda' | 'photo'): Command => ({ type: 'night_view', on: false, return_view: returnView })
 const SCREEN_OFF: Command = { type: 'set_screen', screen: 'off' }
 const SCREEN_ON: Command = { type: 'set_screen', screen: 'on' }
 const AUTO_OFF: Command = { type: 'set_auto_brightness', auto_brightness: false }
@@ -541,11 +545,11 @@ describe('the room getting dark: night_view', () => {
   const config: Overrides = { night_below_lux: 3, night_action: 'night_view' }
 
   it('shows the night view, and logs it', () => {
-    const { policy, appliedOf, state, log } = setup({ config })
+    const { policy, viewsOf, state, log } = setup({ config })
 
     policy.report('hallway', 2.4)
 
-    expect(appliedOf('set_view')).toEqual([['hallway', view('night')]])
+    expect(viewsOf()).toEqual([['hallway', NIGHT_ON]])
     expect(state().view).toBe('night')
     expect(log.info).toHaveBeenCalledWith('[brightness] hallway: the room is dark (2.4 lx), so the night view is shown')
   })
@@ -559,32 +563,32 @@ describe('the room getting dark: night_view', () => {
   })
 
   it('does not show it for a room that is not dark, at the threshold included', () => {
-    const { policy, appliedOf, log } = setup({ config })
+    const { policy, viewsOf, log } = setup({ config })
 
     policy.report('hallway', 3)
     policy.report('hallway', 150)
 
-    expect(appliedOf('set_view')).toEqual([])
+    expect(viewsOf()).toEqual([])
     expect(log.info).not.toHaveBeenCalled()
   })
 
   it('shows it once, however many dark readings follow', () => {
-    const { policy, appliedOf } = setup({ config })
+    const { policy, viewsOf } = setup({ config })
 
     policy.report('hallway', 2)
     policy.report('hallway', 1)
     policy.report('hallway', 0)
 
-    expect(appliedOf('set_view')).toHaveLength(1)
+    expect(viewsOf()).toHaveLength(1)
   })
 
   it('shows the view it was dark in again once the room is light', () => {
-    const { policy, appliedOf, state, log } = setup({ config, state: { view: 'agenda' } })
+    const { policy, viewsOf, state, log } = setup({ config, state: { view: 'agenda' } })
     policy.report('hallway', 1)
 
     policy.report('hallway', 6)
 
-    expect(appliedOf('set_view')).toEqual([['hallway', view('night')], ['hallway', view('agenda')]])
+    expect(viewsOf()).toEqual([['hallway', NIGHT_ON], ['hallway', nightOff('agenda')]])
     expect(state().view).toBe('agenda')
     expect(log.info).toHaveBeenLastCalledWith('[brightness] hallway: the room is light again (6.0 lx), so the agenda view is shown again')
   })
@@ -638,22 +642,22 @@ describe('the room getting dark: night_view', () => {
   })
 
   it('does not flicker between the views for a room hovering around the threshold', () => {
-    const { policy, appliedOf } = setup({ config })
+    const { policy, viewsOf } = setup({ config })
 
     for (const lux of [2.9, 3.1, 2.8, 4, 2.5, 5, 3.5]) policy.report('hallway', lux)
 
-    expect(appliedOf('set_view')).toEqual([['hallway', view('night')]])
+    expect(viewsOf()).toEqual([['hallway', NIGHT_ON]])
   })
 
   it('goes dark again after light, and puts the night view up again', () => {
-    const { policy, appliedOf, state } = setup({ config, state: { view: 'week' } })
+    const { policy, viewsOf, state } = setup({ config, state: { view: 'week' } })
 
     policy.report('hallway', 1)
     policy.report('hallway', 50)
     expect(state().view).toBe('week')
     policy.report('hallway', 1)
 
-    expect(appliedOf('set_view').map(([, command]) => command)).toEqual([view('night'), view('week'), view('night')])
+    expect(viewsOf().map(([, command]) => command)).toEqual([NIGHT_ON, nightOff('week'), NIGHT_ON])
   })
 
   it('goes back to the view it was in the last time it got dark, not the first', () => {
@@ -669,32 +673,32 @@ describe('the room getting dark: night_view', () => {
   })
 
   it('leaves a night view that someone else put up, and does not take it down when the room is light', () => {
-    const { policy, change, appliedOf, state } = setup({ config })
-    change(view('night'))
+    const { policy, change, viewsOf, state } = setup({ config })
+    change(NIGHT_ON)
 
     policy.report('hallway', 1)
     policy.report('hallway', 50)
 
-    expect(appliedOf('set_view')).toEqual([['hallway', view('night')]])
+    expect(viewsOf()).toEqual([['hallway', NIGHT_ON]])
     expect(state().view).toBe('night')
   })
 
   it('does not take the night view down when someone changed the view while it was dark', () => {
-    const { policy, change, appliedOf, state } = setup({ config, state: { view: 'agenda' } })
+    const { policy, change, viewsOf, state } = setup({ config, state: { view: 'agenda' } })
     policy.report('hallway', 1)
 
     change(view('week'))
     policy.report('hallway', 50)
 
     expect(state().view).toBe('week')
-    expect(appliedOf('set_view').map(([, command]) => command)).toEqual([view('night'), view('week')])
+    expect(viewsOf().map(([, command]) => command)).toEqual([NIGHT_ON, view('week')])
   })
 
   it('does not take down a night view that someone put up again after the policy\'s was changed', () => {
     const { policy, change, state } = setup({ config, state: { view: 'agenda' } })
     policy.report('hallway', 1)
     change(view('week'))
-    change(view('night'))
+    change(NIGHT_ON)
 
     policy.report('hallway', 50)
 
@@ -702,7 +706,7 @@ describe('the room getting dark: night_view', () => {
   })
 
   it('does nothing about the view when the policy is switched off while it is dark, and when it is light', () => {
-    const { policy, change, state, appliedOf } = setup({ config, state: { view: 'agenda' } })
+    const { policy, change, state, viewsOf } = setup({ config, state: { view: 'agenda' } })
     policy.report('hallway', 1)
 
     change(AUTO_OFF)
@@ -710,7 +714,7 @@ describe('the room getting dark: night_view', () => {
     change(AUTO_ON)
 
     expect(state().view).toBe('night')
-    expect(appliedOf('set_view').map(([, command]) => command)).toEqual([view('night')])
+    expect(viewsOf().map(([, command]) => command)).toEqual([NIGHT_ON])
   })
 
   it('sets the brightness too, from the dark end of the curve', () => {
@@ -722,17 +726,17 @@ describe('the room getting dark: night_view', () => {
   })
 
   it('does not put the night view up when the policy is off, and does not take the view down later', () => {
-    const { policy, appliedOf } = setup({ config, state: { auto_brightness: false } })
+    const { policy, viewsOf } = setup({ config, state: { auto_brightness: false } })
 
     policy.report('hallway', 1)
     policy.report('hallway', 50)
 
-    expect(appliedOf('set_view')).toEqual([])
+    expect(viewsOf()).toEqual([])
   })
 
   it('logs a night view it could not show, and leaves the view alone when the light comes back', () => {
     const { policy, control, log, state, change } = setup({ config, state: { view: 'agenda' } })
-    failing(control, 'set_view', 'database is locked', 1)
+    failing(control, 'night_view', 'database is locked', 1)
 
     expect(() => policy.report('hallway', 1)).not.toThrow()
     change(view('week'))
@@ -744,7 +748,7 @@ describe('the room getting dark: night_view', () => {
 
   it('still sets the brightness when the night view could not be shown', () => {
     const { policy, control, state } = setup({ config })
-    failing(control, 'set_view', 'database is locked', 1)
+    failing(control, 'night_view', 'database is locked', 1)
 
     policy.report('hallway', 1)
 
@@ -754,7 +758,7 @@ describe('the room getting dark: night_view', () => {
   it('logs a view it could not put back, and does not throw', () => {
     const { policy, control, log } = setup({ config, state: { view: 'agenda' } })
     policy.report('hallway', 1)
-    failing(control, 'set_view', 'database is locked', 1)
+    failing(control, 'night_view', 'database is locked', 1)
 
     expect(() => policy.report('hallway', 50)).not.toThrow()
 
@@ -768,9 +772,9 @@ describe('the room getting dark: night_view', () => {
     none.policy.report('hallway', 0)
     unset.policy.report('hallway', 0)
 
-    expect(none.appliedOf('set_view')).toEqual([])
+    expect(none.viewsOf()).toEqual([])
     expect(none.appliedOf('set_screen')).toEqual([])
-    expect(unset.appliedOf('set_view')).toEqual([])
+    expect(unset.viewsOf()).toEqual([])
     expect(unset.appliedOf('set_screen')).toEqual([])
   })
 
@@ -800,6 +804,56 @@ describe('the room getting dark: night_view', () => {
     policy.report('hallway', 100)
 
     expect(state('hallway').view).toBe('month')
+  })
+})
+
+describe('the night view and a running schedule', () => {
+  const config: Overrides = { night_below_lux: 3, night_action: 'night_view' }
+  const running: ScheduleRun = { id: 'day', entry: 0, window_start: '2026-10-28T11:00:00.000Z', entry_ends_at: '2026-10-28T20:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false }
+  /** What the runner says at noon: the first step shows the week. */
+  const tick = { type: 'schedule_tick', tick: { schedule: 'day', entry: 0, window_start: running.window_start, entry_ends_at: running.entry_ends_at, kind: 'playlist', step: 1, wake_on_presence: false, show: { view: 'week', layout: null, photo_feed: null } } } as never
+
+  it('pauses the schedule for the night, so its ticks leave the night view up', () => {
+    const { policy, change, state } = setup({ config, state: { view: 'agenda', schedule: running } })
+
+    policy.report('hallway', 1)
+    expect(state()).toMatchObject({ view: 'night', schedule: { paused_by: 'night', paused_until: null } })
+
+    change(tick)
+    expect(state()).toMatchObject({ view: 'night', schedule: { paused_by: 'night', step: 1 } })
+  })
+
+  it('ends the pause when the light comes back, so the next tick shows the step', () => {
+    const { policy, change, state, viewsOf } = setup({ config, state: { view: 'agenda', schedule: running } })
+    policy.report('hallway', 1)
+    change(tick)
+
+    policy.report('hallway', 50)
+    expect(state().schedule).toMatchObject({ paused_by: null, paused_until: null })
+    expect(viewsOf().at(-1)).toEqual(['hallway', nightOff('agenda')])
+
+    change(tick)
+    expect(state()).toMatchObject({ view: 'week', schedule: { step: 1, paused_by: null } })
+  })
+
+  it('does not take the pause off a pause made by hand while it was dark', () => {
+    const { policy, change, state } = setup({ config, state: { view: 'agenda', schedule: running } })
+    policy.report('hallway', 1)
+
+    change(view('week'))
+    policy.report('hallway', 50)
+
+    expect(state()).toMatchObject({ view: 'week', schedule: { paused_by: 'manual' } })
+  })
+
+  it('leaves a schedule alone that is not running: the night view and the view before it come back as without one', () => {
+    const { policy, state } = setup({ config, state: { view: 'agenda' } })
+
+    policy.report('hallway', 1)
+    expect(state()).toMatchObject({ view: 'night', schedule: null })
+    policy.report('hallway', 50)
+
+    expect(state()).toMatchObject({ view: 'agenda', schedule: null })
   })
 })
 
@@ -1070,7 +1124,7 @@ describe('switched off and on', () => {
   })
 
   it('knows the room has got light while it was off, so it does not act on the night when it is switched on', () => {
-    const { policy, change, appliedOf, state } = setup({ config: { night_below_lux: 3, night_action: 'night_view' } })
+    const { policy, change, viewsOf, state } = setup({ config: { night_below_lux: 3, night_action: 'night_view' } })
     policy.report('hallway', 1)
     expect(state().view).toBe('night')
 
@@ -1080,7 +1134,7 @@ describe('switched off and on', () => {
 
     // It left the night view as it was when it was switched off, and has nothing to go back to.
     expect(state().view).toBe('night')
-    expect(appliedOf('set_view').map(([, command]) => command)).toEqual([view('night')])
+    expect(viewsOf().map(([, command]) => command)).toEqual([NIGHT_ON])
     expect(state().brightness).toBe(88)
   })
 
@@ -1227,7 +1281,7 @@ describe('setConfig', () => {
   })
 
   it('forgets the room was dark when night_below_lux is removed, and takes no night action', () => {
-    const { policy, state, appliedOf } = setup({ config: { night_below_lux: 3, night_action: 'night_view' } })
+    const { policy, state, viewsOf } = setup({ config: { night_below_lux: 3, night_action: 'night_view' } })
     policy.report('hallway', 1)
     expect(state().view).toBe('night')
 
@@ -1237,7 +1291,7 @@ describe('setConfig', () => {
 
     // Still on the night view: the policy no longer knows about dark or light, so it neither undoes nor redoes it.
     expect(state().view).toBe('night')
-    expect(appliedOf('set_view')).toHaveLength(1)
+    expect(viewsOf()).toHaveLength(1)
   })
 
   it('starts judging dark again when a threshold is added back', () => {

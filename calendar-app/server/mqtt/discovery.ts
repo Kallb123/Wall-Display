@@ -1,6 +1,6 @@
 import { PHOTO_SOURCES, SCREEN_STATES, VIEWS } from '../../shared/display'
-import { AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, OFFLINE, ONLINE, onOffPayload, scheduleTopic, SHARED_STATE_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, topicFor } from './topics'
-import type { CommandTopic, ScheduleSuffix, StateTopic } from './topics'
+import { AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, OFFLINE, ONLINE, onOffPayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_NONE, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_STEP_TOPIC, SHARED_STATE_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, topicFor } from './topics'
+import type { CommandTopic, StateTopic } from './topics'
 
 // What Home Assistant needs to show a display as a device (MQTT discovery,
 // architecture §7.3): one config message per entity. Pure: no I/O. client.ts
@@ -19,18 +19,21 @@ export interface DiscoveryMessage {
 export interface DiscoveryOptions {
   /** Home Assistant's discovery prefix, `homeassistant` unless the config says otherwise. */
   prefix: string
-  /** The schedules are the display's built-in ones (config order): each gets a switch. */
-  display: { id: string, name: string, schedules?: readonly { id: string, name: string }[] }
+  display: { id: string, name: string }
   /** How many displays the config has. With one the device is "Wall Calendar", and with more it is "Wall Calendar <display name>", so they can be told apart. */
   displayCount: number
   /** The names of the custom layouts, by name: the options of the Layout select. Home Assistant rejects a select with no options, so with none the select is removed instead. */
   layouts?: readonly string[]
+  /** The names of the library schedules: the options of the Schedule select, after `None`. */
+  schedules?: readonly string[]
+  /** The ids of the YAML `schedules:` the display has. Each used to get a switch, so its retained config is cleared, which makes Home Assistant drop the switch. */
+  retiredSchedules?: readonly string[]
 }
 
 type Component = 'select' | 'sensor' | 'binary_sensor' | 'button' | 'switch' | 'number' | 'text'
 
 /** The topics that have a name in topics.ts, so renaming one stops this file building. */
-type KnownTopic = CommandTopic | StateTopic | typeof LAST_SYNC_TOPIC | typeof SPECIAL_DAY_TOPIC | typeof SPECIAL_DAY_ATTRIBUTES_TOPIC | typeof LAYOUT_SET_TOPIC | typeof LAYOUT_STATE_TOPIC | typeof MONITOR_INPUT_TOPIC | typeof SHARED_STATE_TOPIC
+type KnownTopic = CommandTopic | StateTopic | typeof LAST_SYNC_TOPIC | typeof SPECIAL_DAY_TOPIC | typeof SPECIAL_DAY_ATTRIBUTES_TOPIC | typeof LAYOUT_SET_TOPIC | typeof LAYOUT_STATE_TOPIC | typeof SCHEDULE_SET_TOPIC | typeof SCHEDULE_STATE_TOPIC | typeof SCHEDULE_PAUSED_SET_TOPIC | typeof SCHEDULE_PAUSED_STATE_TOPIC | typeof SCHEDULE_NEXT_TOPIC | typeof SCHEDULE_STEP_TOPIC | typeof MONITOR_INPUT_TOPIC | typeof SHARED_STATE_TOPIC
 
 interface Entity {
   component: Component
@@ -64,7 +67,7 @@ function switchPayloads(on: string, off: string): Record<string, string> {
   return { payload_on: on, payload_off: off, state_on: on, state_off: off }
 }
 
-function entitiesFor(topic: (suffix: KnownTopic | ScheduleSuffix) => string, schedules: readonly { id: string, name: string }[], layouts: readonly string[]): Entity[] {
+function entitiesFor(topic: (suffix: KnownTopic) => string, schedules: readonly string[], layouts: readonly string[]): Entity[] {
   const [screenOn, screenOff] = SCREEN_STATES
   const [on, off] = [onOffPayload(true), onOffPayload(false)]
 
@@ -242,15 +245,35 @@ function entitiesFor(topic: (suffix: KnownTopic | ScheduleSuffix) => string, sch
       icon: 'mdi:party-popper',
       config: { state_topic: topic(SPECIAL_DAY_TOPIC), json_attributes_topic: topic(SPECIAL_DAY_ATTRIBUTES_TOPIC) },
     },
-    // One switch per schedule. The topics are built from the id, so they are not `KnownTopic`s. The object id swaps
-    // hyphens for underscores, which Home Assistant allows in an entity id and a schedule id has instead of them.
-    ...schedules.map((schedule): Entity => ({
-      component: 'switch',
-      objectId: `schedule_${schedule.id.replaceAll('-', '_')}`,
-      name: `Schedule ${schedule.name}`,
+    {
+      component: 'select',
+      objectId: 'schedule',
+      name: 'Schedule',
       icon: 'mdi:calendar-clock',
-      config: { command_topic: topic(scheduleTopic(schedule.id, 'set')), state_topic: topic(scheduleTopic(schedule.id, 'state')), ...switchPayloads(on, off), entity_category: 'config' },
-    })),
+      // The state topic is empty when the display runs no schedule, which the template shows as the `None` option.
+      config: { command_topic: topic(SCHEDULE_SET_TOPIC), state_topic: topic(SCHEDULE_STATE_TOPIC), options: [SCHEDULE_NONE, ...schedules], value_template: `{{ value if value else '${SCHEDULE_NONE}' }}` },
+    },
+    {
+      component: 'switch',
+      objectId: 'schedule_paused',
+      name: 'Schedule paused',
+      icon: 'mdi:calendar-clock',
+      config: { command_topic: topic(SCHEDULE_PAUSED_SET_TOPIC), state_topic: topic(SCHEDULE_PAUSED_STATE_TOPIC), ...switchPayloads(on, off) },
+    },
+    {
+      component: 'button',
+      objectId: 'next_step',
+      name: 'Next step',
+      icon: 'mdi:skip-next',
+      config: { command_topic: topic(SCHEDULE_NEXT_TOPIC) },
+    },
+    {
+      component: 'sensor',
+      objectId: 'schedule_step',
+      name: 'Schedule step',
+      icon: 'mdi:playlist-play',
+      config: { state_topic: topic(SCHEDULE_STEP_TOPIC) },
+    },
   ]
 }
 
@@ -258,14 +281,14 @@ function entitiesFor(topic: (suffix: KnownTopic | ScheduleSuffix) => string, sch
  * Every discovery message for one display, in a fixed order: `<prefix>/<component>/wallcal_<display id>/<object id>/config`
  * with the config as JSON. Publish them retained, so Home Assistant has them even if it starts after the app.
  * The Layout select is there when there are custom layouts to choose from, and with none its config is published empty,
- * which removes it. A schedule removed from the config is not cleared: its switch stays in Home Assistant, unavailable or stale, until
- * it is deleted there (an empty retained message on its config topic would do it, but the app doesn't remember
- * which schedules it used to have). Each entity goes offline with the app (the availability topic and its last will), and all share one device.
+ * which removes it. The Schedule select always is: `None` is an option. The YAML schedules had a switch each, which the library
+ * replaced (docs/schedules-plan.md §1), so the configs of the ids in `retiredSchedules` go out empty and Home Assistant drops
+ * those switches. Each entity goes offline with the app (the availability topic and its last will), and all share one device.
  */
 export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[] {
-  const { prefix, display, displayCount, layouts = [] } = options
+  const { prefix, display, displayCount, layouts = [], schedules = [], retiredSchedules = [] } = options
   const node = `wallcal_${display.id}`
-  const topic = (suffix: KnownTopic | ScheduleSuffix): string => topicFor(display.id, suffix)
+  const topic = (suffix: KnownTopic): string => topicFor(display.id, suffix)
 
   const device = {
     identifiers: [node],
@@ -274,7 +297,10 @@ export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[]
     model: 'Wall Calendar',
   }
 
-  return entitiesFor(topic, display.schedules ?? [], layouts).map((entity) => {
+  // The object id the old schedule switches had: the id with hyphens swapped for underscores.
+  const retired = retiredSchedules.map((id): DiscoveryMessage => ({ topic: `${prefix}/switch/${node}/schedule_${id.replaceAll('-', '_')}/config`, payload: '' }))
+
+  const messages = entitiesFor(topic, schedules, layouts).map((entity) => {
     const configTopic = `${prefix}/${entity.component}/${node}/${entity.objectId}/config`
     if (entity.removed) return { topic: configTopic, payload: '' }
     const config = {
@@ -291,4 +317,7 @@ export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[]
     }
     return { topic: configTopic, payload: JSON.stringify(config) }
   })
+  // An old id can map to a live entity's topic (a schedule called "paused" had `schedule_paused`, which is the Schedule paused switch now), and that one stays.
+  const live = new Set(messages.map(message => message.topic))
+  return [...messages, ...retired.filter(message => !live.has(message.topic))]
 }

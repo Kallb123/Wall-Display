@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   entryOverlaps, MAX_ENTRIES, MAX_STEPS, scheduleActionSchema, scheduleAt, scheduleDaysSchema, scheduleEntrySchema, scheduleSchema,
-  scheduleStepSchema, screenTimetable,
+  scheduleStepSchema, screenTimetable, nextStepAnchor,
 } from '../../../shared/schedules'
 import type { ScheduleAt, ScheduleShape } from '../../../shared/schedules'
 
@@ -518,15 +518,17 @@ describe('scheduleAt: overlapping entries', () => {
 describe('scheduleAt: anchor', () => {
   // 06:30 to 09:00 BST, steps 300 s and 120 s, window opening at 05:30 UTC.
   const week: ScheduleShape = { entries: [playlist('06:30', '09:00', ALL, [300, 120])] }
+  const OPENED = at('2026-07-06T05:30:00Z')
+  const anchor = (when: string, windowStart: Date = OPENED) => ({ anchor: { window_start: windowStart, at: at(when) } })
 
   it('restarts the cycle from an anchor inside the window', () => {
     // Anchor 07:00 BST (06:00 UTC), asked at 07:03 BST: three minutes in, step 0.
-    const early = scheduleAt(week, TZ, at('2026-07-06T06:03:00Z'), { anchor: at('2026-07-06T06:00:00Z') })
+    const early = scheduleAt(week, TZ, at('2026-07-06T06:03:00Z'), anchor('2026-07-06T06:00:00Z'))
     expect(early.step).toBe(0)
     expect(iso(early.step_started_at)).toBe('2026-07-06T06:00:00.000Z')
     expect(iso(early.next_change_at)).toBe('2026-07-06T06:05:00.000Z')
     // Six minutes in: step 1, started at 07:05.
-    const later = scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), { anchor: at('2026-07-06T06:00:00Z') })
+    const later = scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), anchor('2026-07-06T06:00:00Z'))
     expect(later.step).toBe(1)
     expect(iso(later.step_started_at)).toBe('2026-07-06T06:05:00.000Z')
     expect(iso(later.next_change_at)).toBe('2026-07-06T06:07:00.000Z')
@@ -537,29 +539,56 @@ describe('scheduleAt: anchor', () => {
     expect(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z')).step).toBe(0)
   })
 
-  it('accepts an anchor equal to the window start or to the instant', () => {
-    const atStart = scheduleAt(week, TZ, at('2026-07-06T05:36:00Z'), { anchor: at('2026-07-06T05:30:00Z') })
-    expect(atStart.step).toBe(1)
-    const atInstant = scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), { anchor: at('2026-07-06T06:06:00Z') })
+  it('accepts an anchor at the window start, before it, or at the instant', () => {
+    expect(scheduleAt(week, TZ, at('2026-07-06T05:36:00Z'), anchor('2026-07-06T05:30:00Z')).step).toBe(1)
+    // Before the window opened: one minute after opening, counted from five minutes before it, is six minutes in.
+    expect(scheduleAt(week, TZ, at('2026-07-06T05:31:00Z'), anchor('2026-07-06T05:25:00Z')).step).toBe(1)
+    const atInstant = scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), anchor('2026-07-06T06:06:00Z'))
     expect(atInstant.step).toBe(0)
     expect(iso(atInstant.step_started_at)).toBe('2026-07-06T06:06:00.000Z')
   })
 
-  it('ignores an anchor before the window start', () => {
-    const answer = scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), { anchor: at('2026-07-06T05:00:00Z') })
-    expect(answer).toEqual(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z')))
-    // An anchor from the previous day's window is no use in today's.
-    expect(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), { anchor: at('2026-07-05T06:00:00Z') }))
+  it('ignores an anchor that belongs to another window', () => {
+    // The anchor was set in the previous day's window.
+    expect(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), anchor('2026-07-05T06:00:00Z', at('2026-07-05T05:30:00Z'))))
       .toEqual(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z')))
   })
 
   it('ignores an anchor after the instant', () => {
-    const answer = scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), { anchor: at('2026-07-06T06:30:00Z') })
+    const answer = scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), anchor('2026-07-06T06:30:00Z'))
     expect(answer).toEqual(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z')))
   })
 
   it('ignores a null anchor', () => {
     expect(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z'), { anchor: null })).toEqual(scheduleAt(week, TZ, at('2026-07-06T06:06:00Z')))
+  })
+})
+
+describe('nextStepAnchor', () => {
+  const week: ScheduleShape = { entries: [playlist('06:30', '09:00', ALL, [300, 120, 600])] }
+
+  it('starts the next step now, and goes round from the last to the first', () => {
+    // 06:31 BST: step 0. The next step is 1, which starts 300 s into the cycle.
+    const now = at('2026-07-06T05:31:00Z')
+    const first = nextStepAnchor(week, TZ, now)!
+    expect(iso(first.window_start)).toBe('2026-07-06T05:30:00.000Z')
+    expect(iso(first.at)).toBe('2026-07-06T05:26:00.000Z')
+    const moved = scheduleAt(week, TZ, now, { anchor: first })
+    expect(moved.step).toBe(1)
+    expect(iso(moved.step_started_at)).toBe(now.toISOString())
+    // Twice more: step 2, then round to step 0.
+    const second = nextStepAnchor(week, TZ, now, { anchor: first })!
+    expect(scheduleAt(week, TZ, now, { anchor: second }).step).toBe(2)
+    const third = nextStepAnchor(week, TZ, now, { anchor: second })!
+    const round = scheduleAt(week, TZ, now, { anchor: third })
+    expect(round.step).toBe(0)
+    expect(iso(round.step_started_at)).toBe(now.toISOString())
+  })
+
+  it('is null in a gap, on a screen-off entry and for a one-step playlist', () => {
+    expect(nextStepAnchor(week, TZ, at('2026-07-06T12:00:00Z'))).toBeNull()
+    expect(nextStepAnchor({ entries: [off('06:30', '09:00', ALL)] }, TZ, at('2026-07-06T06:00:00Z'))).toBeNull()
+    expect(nextStepAnchor({ entries: [playlist('06:30', '09:00', ALL, [600])] }, TZ, at('2026-07-06T06:00:00Z'))).toBeNull()
   })
 })
 

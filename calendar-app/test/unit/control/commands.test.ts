@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { displayStateSchema } from '../../../shared/display'
-import type { Command, DisplayState, View } from '../../../shared/display'
+import type { Command, DisplayState } from '../../../shared/display'
 import { defaultDisplayState, expireState, initialDisplayState, nextExpiry, reduceCommand } from '../../../server/control/commands'
 import type { ControlCommand, ControlContext } from '../../../server/control/commands'
 import type { LayoutSummary } from '../../../shared/layouts'
@@ -728,116 +728,12 @@ describe('nextExpiry', () => {
   })
 })
 
-describe('schedule windows', () => {
-  const start = (schedule: string, rule: number, view: View): ControlCommand => ({ type: 'schedule_start', schedule, rule, view })
-  const end = (schedule: string, rule: number): ControlCommand => ({ type: 'schedule_end', schedule, rule })
-  const run = (from: DisplayState, ...commands: ControlCommand[]) =>
-    commands.reduce((current, command) => reduceCommand(current, command, ctx()), from)
-
-  it('starts by showing the rule\'s view and remembering the one it replaced', () => {
-    expect(run(state({ view: 'month' }), start('mornings', 0, 'agenda'))).toMatchObject({
-      view: 'agenda',
-      schedule: { schedule: 'mornings', rule: 0, view: 'agenda', return_view: 'month' },
-    })
-  })
-
-  it('goes back to the remembered view when it ends', () => {
-    const next = run(state({ view: 'week' }), start('mornings', 0, 'agenda'), end('mornings', 0))
-
-    expect(next).toMatchObject({ view: 'week', schedule: null })
-  })
-
-  it('leaves a wall already on the rule\'s view alone, and so remembers nothing and does not move it at the end', () => {
-    const started = run(state({ view: 'agenda' }), start('mornings', 0, 'agenda'))
-
-    expect(started).toMatchObject({ view: 'agenda', schedule: null })
-    expect(run(started, end('mornings', 0)).view).toBe('agenda')
-  })
-
-  it('ignores a start for a schedule that is turned off', () => {
-    const off = state({ view: 'month', schedules_off: ['mornings'] })
-
-    expect(run(off, start('mornings', 0, 'agenda'))).toEqual(off)
-  })
-
-  it('lets a manual change end the window: its end then does nothing', () => {
-    const next = run(state({ view: 'month' }), start('mornings', 0, 'agenda'), { type: 'set_view', view: 'week' }, end('mornings', 0))
-
-    expect(next).toMatchObject({ view: 'week', schedule: null })
-  })
-
-  it('keeps the window when the view is set to the one it already shows', () => {
-    const next = run(state({ view: 'month' }), start('mornings', 0, 'agenda'), { type: 'set_view', view: 'agenda' })
-
-    expect(next.schedule).not.toBeNull()
-  })
-
-  it('ignores an end for another schedule or rule', () => {
-    const started = run(state({ view: 'month' }), start('mornings', 0, 'agenda'))
-
-    expect(run(started, end('daytime', 0))).toEqual(started)
-    expect(run(started, end('mornings', 1))).toEqual(started)
-  })
-
-  it('chains back-to-back windows, so the last end goes back to the view before the first', () => {
-    const second = run(state({ view: 'month' }), start('mornings', 0, 'agenda'), start('daytime', 0, 'photo'))
-
-    expect(second).toMatchObject({ view: 'photo', schedule: { schedule: 'daytime', view: 'photo', return_view: 'month' } })
-    // The first window's end now belongs to nobody.
-    expect(run(second, end('mornings', 0))).toEqual(second)
-    expect(run(second, end('daytime', 0))).toMatchObject({ view: 'month', schedule: null })
-  })
-
-  it('chains overlapping windows, whichever ends first', () => {
-    const both = run(state({ view: 'week' }), start('a', 0, 'agenda'), start('b', 0, 'photo'))
-
-    expect(run(both, end('a', 0))).toEqual(both)
-    expect(run(both, end('b', 0))).toMatchObject({ view: 'week', schedule: null })
-  })
-
-  it('does not chain onto a window a manual change already released', () => {
-    const next = run(state({ view: 'month' }), start('a', 0, 'agenda'), { type: 'set_view', view: 'week' }, start('b', 0, 'photo'))
-
-    expect(next.schedule).toMatchObject({ schedule: 'b', return_view: 'week' })
-  })
-
-  it('forgets the window when its schedule is turned off, leaving the wall as it is', () => {
-    const next = run(state({ view: 'month' }), start('mornings', 0, 'agenda'), { type: 'set_schedule', schedule: 'mornings', on: false })
-
-    expect(next).toMatchObject({ view: 'agenda', schedule: null, schedules_off: ['mornings'] })
-    expect(run(next, end('mornings', 0)).view).toBe('agenda')
-  })
-
-  it('keeps the window when another schedule is turned off', () => {
-    const next = run(state({ view: 'month' }), start('mornings', 0, 'agenda'), { type: 'set_schedule', schedule: 'other', on: false })
-
-    expect(next.schedule).not.toBeNull()
-  })
-
-  it('treats a policy changing the view, such as night_view, like a manual change', () => {
-    const next = run(state({ view: 'month' }), start('mornings', 0, 'agenda'), { type: 'set_view', view: 'photo' }, end('mornings', 0))
-
-    expect(next).toMatchObject({ view: 'photo', schedule: null })
-  })
-})
-
 describe('set_schedule', () => {
-  const set = (from: DisplayState, schedule: string, on: boolean) => reduceCommand(from, { type: 'set_schedule', schedule, on }, ctx())
-
-  it('turns a schedule off, keeping the list sorted without repeats', () => {
-    const next = set(set(set(state(), 'zebra', false), 'alpha', false), 'zebra', false)
-
-    expect(next.schedules_off).toEqual(['alpha', 'zebra'])
-  })
-
-  it('turns a schedule back on', () => {
-    expect(set(state({ schedules_off: ['alpha', 'zebra'] }), 'alpha', true).schedules_off).toEqual(['zebra'])
-  })
-
-  it('does nothing for a schedule that is already on', () => {
+  it('changes no state: the control saves the choice, and the runner\'s next tick starts it', () => {
     const before = state()
 
-    expect(set(before, 'alpha', true)).toEqual(before)
+    expect(reduceCommand(before, { type: 'set_schedule', schedule: 'alpha' }, ctx())).toEqual(before)
+    expect(reduceCommand(before, { type: 'set_schedule', schedule: null }, ctx())).toEqual(before)
   })
 })
 
@@ -1009,82 +905,6 @@ describe('custom layouts', () => {
       const fine = state({ view: 'custom', layout: 'kitchen' })
 
       expect(expireState(fine, withLayouts())).toBe(fine)
-    })
-
-    it('drops the schedule window along with a deleted layout', () => {
-      const shown = state({ view: 'custom', layout: 'kitchen', schedule: { schedule: 'evenings', rule: 0, view: 'custom', return_view: 'agenda', layout: 'kitchen', return_layout: null } })
-
-      expect(expireState(shown, withLayouts([board]))).toMatchObject({ view: 'month', schedule: null })
-    })
-  })
-
-  describe('schedule windows', () => {
-    const start = (view: View, layout?: string): ControlCommand => ({ type: 'schedule_start', schedule: 'evenings', rule: 0, view, ...(layout !== undefined && { layout }) })
-    const end: ControlCommand = { type: 'schedule_end', schedule: 'evenings', rule: 0 }
-    const play = (from: DisplayState, ...commands: ControlCommand[]) => commands.reduce((current, command) => run(current, command), from)
-
-    it('puts the layout up and remembers the view and layout from before', () => {
-      expect(play(state({ view: 'agenda', layout: 'slides' }), start('custom', 'kitchen'))).toMatchObject({
-        view: 'custom',
-        layout: 'kitchen',
-        schedule: { schedule: 'evenings', rule: 0, view: 'custom', return_view: 'agenda', layout: 'kitchen', return_layout: 'slides' },
-      })
-    })
-
-    it('goes back to the view and the layout from before when it ends', () => {
-      expect(play(state({ view: 'custom', layout: 'board' }), start('custom', 'kitchen'), end)).toMatchObject({ view: 'custom', layout: 'board', schedule: null })
-      expect(play(state({ view: 'agenda' }), start('custom', 'kitchen'), end)).toMatchObject({ view: 'agenda', layout: null, schedule: null })
-    })
-
-    it('leaves a wall already on that view and layout alone, but not one on another layout', () => {
-      const same = state({ view: 'custom', layout: 'kitchen' })
-
-      expect(play(same, start('custom', 'kitchen'))).toMatchObject({ view: 'custom', layout: 'kitchen', schedule: null })
-      expect(play(same, start('custom', 'board'))).toMatchObject({ layout: 'board', schedule: { return_view: 'custom', return_layout: 'kitchen' } })
-    })
-
-    it('starts nothing for a layout that is not in the library, or a custom rule with none', () => {
-      const before = state({ view: 'agenda' })
-
-      expect(play(before, start('custom', 'deleted'))).toMatchObject({ view: 'agenda', layout: null, schedule: null })
-      expect(play(before, start('custom'))).toMatchObject({ view: 'agenda', layout: null, schedule: null })
-    })
-
-    it('keeps the first return view and layout when one window follows another', () => {
-      const later: ControlCommand = { type: 'schedule_start', schedule: 'later', rule: 1, view: 'custom', layout: 'board' }
-      const chained = play(state({ view: 'agenda' }), start('custom', 'kitchen'), later)
-
-      expect(chained).toMatchObject({ view: 'custom', layout: 'board', schedule: { schedule: 'later', return_view: 'agenda', return_layout: null } })
-    })
-
-    it('lets another layout chosen by hand release the window, so its end does nothing', () => {
-      const manual = play(state({ view: 'agenda' }), start('custom', 'kitchen'), { type: 'set_layout', layout: 'board' })
-
-      expect(manual.schedule).toBeNull()
-      expect(play(manual, end)).toMatchObject({ view: 'custom', layout: 'board' })
-    })
-
-    it('keeps the window when the same layout is chosen again', () => {
-      expect(play(state({ view: 'agenda' }), start('custom', 'kitchen'), { type: 'set_layout', layout: 'kitchen' }).schedule).not.toBeNull()
-    })
-
-    it('carries the rule\'s photo feed on the window, and null when it names none', () => {
-      const withFeed: ControlCommand = { type: 'schedule_start', schedule: 'evenings', rule: 0, view: 'photo', photo_feed: 'mountains' }
-
-      expect(play(state({ view: 'month' }), withFeed).schedule).toMatchObject({ photo_feed: 'mountains' })
-      expect(play(state({ view: 'month' }), start('photo')).schedule).toMatchObject({ photo_feed: null })
-      expect(play(state({ view: 'month' }), withFeed, end).schedule).toBeNull()
-    })
-
-    it('opens a window for a feed even when the wall is already on that view, so the feed applies', () => {
-      const withFeed: ControlCommand = { type: 'schedule_start', schedule: 'evenings', rule: 0, view: 'photo', photo_feed: 'mountains' }
-
-      expect(play(state({ view: 'photo' }), withFeed)).toMatchObject({ view: 'photo', schedule: { photo_feed: 'mountains', return_view: 'photo' } })
-      expect(play(state({ view: 'photo' }), start('photo')).schedule).toBeNull()
-    })
-
-    it('records no layout for a window on a built-in view', () => {
-      expect(play(state({ view: 'month', layout: 'slides' }), start('agenda'))).toMatchObject({ layout: 'slides', schedule: { layout: null, return_layout: 'slides' } })
     })
   })
 })

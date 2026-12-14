@@ -637,5 +637,115 @@
       },
       "qos": 1
     }
+  },
+  {
+    "topic": "homeassistant/select/wallcal_hallway/schedule/config",
+    "payload": {
+      "name": "Schedule",
+      "unique_id": "wallcal_hallway_schedule",
+      "icon": "mdi:calendar-clock",
+      "command_topic": "wallcal/hallway/schedule/set",
+      "state_topic": "wallcal/hallway/schedule/state",
+      "options": [
+        "None"
+      ],
+      "value_template": "{{ value if value else 'None' }}",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
+  },
+  {
+    "topic": "homeassistant/switch/wallcal_hallway/schedule_paused/config",
+    "payload": {
+      "name": "Schedule paused",
+      "unique_id": "wallcal_hallway_schedule_paused",
+      "icon": "mdi:calendar-clock",
+      "command_topic": "wallcal/hallway/schedule/paused/set",
+      "state_topic": "wallcal/hallway/schedule/paused/state",
+      "payload_on": "ON",
+      "payload_off": "OFF",
+      "state_on": "ON",
+      "state_off": "OFF",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
+  },
+  {
+    "topic": "homeassistant/button/wallcal_hallway/next_step/config",
+    "payload": {
+      "name": "Next step",
+      "unique_id": "wallcal_hallway_next_step",
+      "icon": "mdi:skip-next",
+      "command_topic": "wallcal/hallway/schedule/next/set",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
+  },
+  {
+    "topic": "homeassistant/sensor/wallcal_hallway/schedule_step/config",
+    "payload": {
+      "name": "Schedule step",
+      "unique_id": "wallcal_hallway_schedule_step",
+      "icon": "mdi:playlist-play",
+      "state_topic": "wallcal/hallway/schedule/step/state",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
   }
 ]

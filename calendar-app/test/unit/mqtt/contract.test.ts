@@ -26,9 +26,9 @@ import {
   parseLayoutPayload,
   parsePresenceDetailPayload,
   parsePresencePayload,
+  parseSchedulePausedPayload,
   parseSchedulePayload,
   parseScreenInputPayload,
-  parseScheduleTopic,
   PI_BUTTON_TOPIC,
   PI_CAMERA_SET_TOPIC,
   PI_KIOSK_SET_TOPIC,
@@ -45,10 +45,17 @@ import {
   PI_SCREEN_TOPIC,
   PI_SCREEN_WALL_PAYLOAD,
   piScreenPayload,
-  SCHEDULE_SET_TEMPLATE,
-  SCHEDULE_STATE_TEMPLATE,
-  schedulePayloads,
-  scheduleTopic,
+  PI_SCREEN_SCHEDULE_TOPIC,
+  piScreenSchedulePayload,
+  SCHEDULE_NEXT_TOPIC,
+  SCHEDULE_PAUSED_SET_TOPIC,
+  SCHEDULE_PAUSED_STATE_TOPIC,
+  schedulePausedPayload,
+  SCHEDULE_SET_TOPIC,
+  SCHEDULE_STATE_TOPIC,
+  scheduleStatePayload,
+  SCHEDULE_STEP_TOPIC,
+  scheduleStepPayload,
   parseSharedPayload,
   SHARED_SET_TOPIC,
   SHARED_STATE_TOPIC,
@@ -144,8 +151,8 @@ describe('the contract file', () => {
   })
 
   it('gives invalid examples to every topic that has a closed set of payloads', () => {
-    // special_day/state is a free name, and photo/next and refresh take anything.
-    const open = ['special_day/state', 'photo/next', 'refresh', 'show_wall']
+    // special_day/state is a free name, and photo/next, refresh and schedule/next/set take anything.
+    const open = ['special_day/state', 'photo/next', 'refresh', 'show_wall', 'schedule/next/set']
 
     for (const [name, topic] of entries) {
       if (!open.includes(name)) expect(topic.invalid_examples.length, name).toBeGreaterThan(0)
@@ -161,18 +168,19 @@ describe('the contract file', () => {
 })
 
 describe('the topics', () => {
-  it('has the app\'s command topics, the layout and shared topics and the schedule switch template, and only those, going to the app', () => {
-    expect(namesWhere(topic => topic.direction === 'to_app')).toEqual(sorted([...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, SCHEDULE_SET_TEMPLATE]))
+  it('has the app\'s command topics, the layout, shared and schedule topics, and only those, going to the app', () => {
+    expect(namesWhere(topic => topic.direction === 'to_app')).toEqual(sorted([...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC]))
   })
 
   it('has the app\'s state, layout, availability, last sync, monitor input and special day topics (and its attributes) going out of the app, and only those', () => {
-    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
+    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_STEP_TOPIC, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
 
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
 
-  it('has pi/camera/set, pi/kiosk/set, pi/screen/set and pi/screen/route as the topics to publish to the pi agent, the screen topics retained and the camera and kiosk switches not', () => {
-    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual(['pi/camera/set', PI_KIOSK_SET_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC])
+  it('has pi/camera/set, pi/kiosk/set, pi/screen/set, pi/screen/route and pi/screen/schedule as the topics to publish to the pi agent, the screen topics and the timetable retained and the camera and kiosk switches not', () => {
+    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual(['pi/camera/set', PI_KIOSK_SET_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_SCHEDULE_TOPIC, PI_SCREEN_TOPIC])
+    expect(contract.topics[PI_SCREEN_SCHEDULE_TOPIC]!.retained).toBe(true)
     expect(contract.topics[PI_KIOSK_SET_TOPIC]!.retained).toBe(false)
     expect(contract.topics[PI_SCREEN_ROUTE_TOPIC]!.retained).toBe(true)
     expect(contract.topics[PI_SCREEN_TOPIC]!.retained).toBe(true)
@@ -191,8 +199,8 @@ describe('the topics', () => {
   })
 
   it('retains state, layout, availability, last sync and special day, and does not retain commands', () => {
-    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TEMPLATE, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
-    for (const name of [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, SCHEDULE_SET_TEMPLATE]) expect(contract.topics[name]!.retained, name).toBe(false)
+    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_STEP_TOPIC, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
+    for (const name of [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(false)
   })
 })
 
@@ -325,41 +333,67 @@ describe('the shared photo topics', () => {
 })
 
 describe('the schedule topics', () => {
-  const setName = SCHEDULE_SET_TEMPLATE
-  const stateName = SCHEDULE_STATE_TEMPLATE
+  const schedules = [
+    { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon' as const], from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'month' as const, seconds: 60 }, { view: 'custom' as const, layout: 'kitchen', seconds: 60 }] } }] },
+  ]
+  const layouts = [{ id: 'kitchen', name: 'Kitchen board', components: ['week' as const] }]
+  const run = { id: 'mornings', entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist' as const, step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false }
 
-  it('are filled in with an id the way the contract\'s template says', () => {
-    for (const [template, kind] of [[setName, 'set'], [stateName, 'state']] as const) {
-      expect(template).toContain('{schedule_id}')
-      expect(template.replace('{schedule_id}', 'daytime-photos')).toBe(scheduleTopic('daytime-photos', kind))
+  it('takes an id, a name, None or nothing on schedule/set: the app and the contract agree on every example and invalid example', () => {
+    const topic = contract.topics[SCHEDULE_SET_TOPIC]!
+
+    expect(topic.direction).toBe('to_app')
+    for (const payload of topic.examples) expect(contractAccepts(SCHEDULE_SET_TOPIC, payload), `example ${JSON.stringify(payload)}`).toBe(true)
+    for (const payload of topic.invalid_examples) {
+      expect(contractAccepts(SCHEDULE_SET_TOPIC, payload), `invalid example ${JSON.stringify(payload)}`).toBe(false)
+      expect(parseSchedulePayload(payload, schedules), `invalid example ${JSON.stringify(payload)}`).toMatchObject({ ok: false })
     }
+    for (const payload of ['mornings', 'Morning agenda', 'None', '']) expect(parseSchedulePayload(payload, schedules), JSON.stringify(payload)).toMatchObject({ ok: true })
   })
 
-  it('has a topic that parses back to the id it was made from', () => {
-    for (const id of ['mornings', 'daytime-photos', '7am', 'a']) {
-      expect(parseScheduleTopic(`wallcal/hallway/${scheduleTopic(id, 'set')}`)).toEqual({ displayId: 'hallway', scheduleId: id })
-    }
-  })
+  it('takes ON and OFF on schedule/paused/set, and the app parses every example and rejects every invalid example', () => {
+    const topic = contract.topics[SCHEDULE_PAUSED_SET_TOPIC]!
 
-  it('takes ON and OFF on the set topic, and the app parses every example and rejects every invalid example', () => {
-    const topic = contract.topics[setName]!
-
-    for (const payload of topic.examples) expect(parseSchedulePayload('mornings', payload), `example ${JSON.stringify(payload)}`).toMatchObject({ ok: true })
-    for (const payload of topic.invalid_examples) expect(parseSchedulePayload('mornings', payload), `invalid example ${JSON.stringify(payload)}`).toMatchObject({ ok: false })
+    for (const payload of topic.examples) expect(parseSchedulePausedPayload(payload), `example ${JSON.stringify(payload)}`).toMatchObject({ ok: true })
+    for (const payload of topic.invalid_examples) expect(parseSchedulePausedPayload(payload), `invalid example ${JSON.stringify(payload)}`).toMatchObject({ ok: false })
     for (const payload of ['ON', 'OFF', 'On', 'oFF', 'yes', 'ON\n', ' ON', '']) {
-      expect(parseSchedulePayload('mornings', payload).ok, JSON.stringify(payload)).toBe(contractAccepts(setName, payload))
+      expect(parseSchedulePausedPayload(payload).ok, JSON.stringify(payload)).toBe(contractAccepts(SCHEDULE_PAUSED_SET_TOPIC, payload))
     }
   })
 
-  it('publishes a payload that passes the state topic\'s schema for every schedule, on and off', () => {
-    const ids = ['mornings', 'daytime-photos']
+  it('takes anything on schedule/next/set', () => {
+    expect(contract.topics[SCHEDULE_NEXT_TOPIC]!.direction).toBe('to_app')
+    expect(contract.topics[SCHEDULE_NEXT_TOPIC]!.payload.encoding).toBe('any')
+  })
 
-    for (const schedules_off of [[], ['mornings'], ['daytime-photos'], ids]) {
-      const payloads = schedulePayloads({ ...defaultDisplayState(), schedules_off }, ids)
-
-      expect(Object.keys(payloads)).toEqual(ids.map(id => scheduleTopic(id, 'state')))
-      for (const payload of Object.values(payloads)) expect(contractAccepts(stateName, payload), payload).toBe(true)
+  it('publishes payloads that pass the state topics\' schemas', () => {
+    expect(contractAccepts(SCHEDULE_STATE_TOPIC, scheduleStatePayload('mornings', schedules))).toBe(true)
+    expect(contractAccepts(SCHEDULE_STATE_TOPIC, scheduleStatePayload(null, schedules))).toBe(true)
+    for (const paused_by of [null, 'manual' as const, 'night' as const]) {
+      const state = { ...defaultDisplayState(), schedule: { ...run, paused_by } }
+      expect(contractAccepts(SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload(state))).toBe(true)
+      expect(contractAccepts(SCHEDULE_STEP_TOPIC, scheduleStepPayload(state, schedules, layouts))).toBe(true)
     }
+    expect(contractAccepts(SCHEDULE_STEP_TOPIC, scheduleStepPayload({ schedule: { ...run, step: 1 } }, schedules, layouts))).toBe(true)
+    expect(contractAccepts(SCHEDULE_STEP_TOPIC, scheduleStepPayload({ schedule: null }, schedules, layouts))).toBe(true)
+    expect(contractAccepts(SCHEDULE_STEP_TOPIC, 'Screen off')).toBe(true)
+  })
+})
+
+describe('the pi agent\'s screen timetable', () => {
+  const topic = contract.topics[PI_SCREEN_SCHEDULE_TOPIC]!
+
+  it('goes to the pi agent, retained', () => {
+    expect([topic.direction, topic.retained]).toEqual(['to_pi', true])
+  })
+
+  it('passes the schema for no windows and for some, and every example is valid and every invalid example is not', () => {
+    const at = new Date('2026-10-28T12:00:00.000Z')
+    const windows = [{ start: new Date('2026-10-28T21:00:00.000Z'), end: new Date('2026-10-29T05:30:00.000Z'), wake_on_presence: true }]
+
+    for (const payload of [piScreenSchedulePayload([], at), piScreenSchedulePayload(windows, at)]) expect(contractAccepts(PI_SCREEN_SCHEDULE_TOPIC, payload), payload).toBe(true)
+    for (const payload of topic.examples) expect(contractAccepts(PI_SCREEN_SCHEDULE_TOPIC, payload), payload).toBe(true)
+    for (const payload of topic.invalid_examples) expect(contractAccepts(PI_SCREEN_SCHEDULE_TOPIC, payload), payload).toBe(false)
   })
 })
 

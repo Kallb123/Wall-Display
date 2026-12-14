@@ -22,7 +22,6 @@ describe('the display state schema', () => {
       layout: null,
       monitor_input: null,
       monitor_app: null,
-      schedules_off: [],
       schedule: null,
     })
   })
@@ -134,7 +133,12 @@ describe('the command schema', () => {
     [{ type: 'set_auto_presence', auto_presence: true }],
     [{ type: 'set_auto_brightness', auto_brightness: false }],
     [{ type: 'set_auto_brightness', auto_brightness: true }],
-    [{ type: 'set_schedule', schedule: 'daytime-photos', on: false }],
+    [{ type: 'set_schedule', schedule: 'daytime-photos' }],
+    [{ type: 'set_schedule', schedule: null }],
+    [{ type: 'pause_schedule', minutes: 30 }],
+    [{ type: 'pause_schedule', minutes: null }],
+    [{ type: 'resume_schedule' }],
+    [{ type: 'next_step' }],
     [{ type: 'set_overlay', overlay: { text: 'Bins out tonight' } }],
     [{ type: 'set_overlay', overlay: { text: 'Bins out tonight', icon: 'trash', ttl: 3600 } }],
     [{ type: 'set_overlay', overlay: null }],
@@ -152,6 +156,10 @@ describe('the command schema', () => {
     [{ type: 'preview_special_day', id: 'christmas', seconds: 600 }],
   ])('accepts %j', (command) => {
     expect(commandSchema.parse(command)).toEqual(command)
+  })
+
+  it('pauses a schedule until its next entry when pause_schedule names no minutes', () => {
+    expect(commandSchema.parse({ type: 'pause_schedule' })).toEqual({ type: 'pause_schedule', minutes: null })
   })
 
   it('trims an overlay text', () => {
@@ -182,10 +190,15 @@ describe('the command schema', () => {
     ['auto_presence missing', { type: 'set_auto_presence' }],
     ['a misspelt auto_presence', { type: 'set_auto_presence', auto_presense: true }],
     ['auto_brightness as a number', { type: 'set_auto_brightness', auto_brightness: 1 }],
-    ['a set_schedule without on', { type: 'set_schedule', schedule: 'mornings' }],
-    ['a set_schedule with a bad id', { type: 'set_schedule', schedule: 'Morning Agenda', on: true }],
-    ['the internal schedule_start', { type: 'schedule_start', schedule: 'mornings', rule: 0, view: 'agenda' }],
-    ['the internal schedule_end', { type: 'schedule_end', schedule: 'mornings', rule: 0 }],
+    ['a set_schedule with the old on key', { type: 'set_schedule', schedule: 'mornings', on: true }],
+    ['a set_schedule without a schedule', { type: 'set_schedule' }],
+    ['a set_schedule with a bad id', { type: 'set_schedule', schedule: 'Morning Agenda' }],
+    ['a pause_schedule for no minutes', { type: 'pause_schedule', minutes: 0 }],
+    ['a pause_schedule for more than a day', { type: 'pause_schedule', minutes: 1441 }],
+    ['a pause_schedule for part of a minute', { type: 'pause_schedule', minutes: 1.5 }],
+    ['the internal schedule_tick', { type: 'schedule_tick', tick: {} }],
+    ['the internal schedule_anchor', { type: 'schedule_anchor', anchor: { window_start: '2026-05-01T00:00:00.000Z', at: '2026-05-01T00:00:00.000Z' } }],
+    ['the internal night_view', { type: 'night_view', on: true }],
     ['an extra key on set_auto_brightness', { type: 'set_auto_brightness', auto_brightness: true, brightness: 50 }],
     ['a zero ttl', { type: 'set_overlay', overlay: { text: 'Hi', ttl: 0 } }],
     ['a ttl over a week', { type: 'set_overlay', overlay: { text: 'Hi', ttl: 604801 } }],

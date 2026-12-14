@@ -90,7 +90,7 @@ describe('discoveryMessages', () => {
     expect(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS })).toEqual(messages)
     expect(parsed.map(message => message.topic.split('/')[3])).toEqual([
       'view', 'layout', 'month', 'previous_month', 'next_month', 'this_month', 'week', 'previous_week', 'next_week', 'this_week', 'screen', 'photo_source',
-      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'show_wall', 'showing_wall', 'shared_photo', 'last_sync', 'special_day',
+      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'show_wall', 'showing_wall', 'shared_photo', 'last_sync', 'special_day', 'schedule', 'schedule_paused', 'next_step', 'schedule_step',
     ])
   })
 
@@ -233,7 +233,7 @@ describe('the entities', () => {
   it('has buttons whose press is a payload the app accepts', () => {
     const buttons = parsed.filter(message => message.topic.includes('/button/'))
 
-    expect(buttons.map(message => message.config.name)).toEqual(['Previous month', 'Next month', 'This month', 'Previous week', 'Next week', 'This week', 'Next photo', 'Refresh calendars', 'Show the wall'])
+    expect(buttons.map(message => message.config.name)).toEqual(['Previous month', 'Next month', 'This month', 'Previous week', 'Next week', 'This week', 'Next photo', 'Refresh calendars', 'Show the wall', 'Next step'])
     for (const { config } of buttons) {
       // Home Assistant sends PRESS when the config does not say.
       const press = (config.payload_press as string | undefined) ?? 'PRESS'
@@ -262,7 +262,7 @@ describe('the entities', () => {
   it('has switches that send and read the payloads their topics use', () => {
     const switches = parsed.filter(message => message.topic.includes('/switch/'))
 
-    expect(switches.map(message => message.config.name)).toEqual(['Screen', 'Auto presence', 'Auto brightness'])
+    expect(switches.map(message => message.config.name)).toEqual(['Screen', 'Auto presence', 'Auto brightness', 'Schedule paused'])
     for (const { config } of switches) {
       const setName = suffixOf(config.command_topic!, 'hallway')
       const stateName = suffixOf(config.state_topic!, 'hallway')
@@ -312,7 +312,7 @@ describe('the entities', () => {
   it('has sensors for the month, the last sync and the special day, which only read', () => {
     const sensors = parsed.filter(message => message.topic.includes('/sensor/'))
 
-    expect(sensors.map(message => message.config.name)).toEqual(['Month shown', 'Week shown', 'Last sync', 'Special day'])
+    expect(sensors.map(message => message.config.name)).toEqual(['Month shown', 'Week shown', 'Last sync', 'Special day', 'Schedule step'])
     for (const { config } of sensors) expect(config).not.toHaveProperty('command_topic')
     expect(config('month').state_topic).toBe('wallcal/hallway/month/state')
     expect(config('week').state_topic).toBe('wallcal/hallway/week/state')
@@ -389,59 +389,94 @@ describe('the birth topic', () => {
   })
 })
 
-describe('schedule switches', () => {
-  const schedules = [{ id: 'mornings', name: 'Morning agenda' }, { id: 'daytime-photos', name: 'Daytime photos' }]
-  const withSchedules = parse(discoveryMessages({ prefix: 'homeassistant', display: { ...hallway, schedules }, displayCount: 1, layouts: LAYOUTS }))
-  const added = withSchedules.slice(parsed.length)
+describe('the schedule entities', () => {
+  const NAMES = ['Morning agenda', 'Daytime photos']
+  const schedulePath = 'homeassistant/select/wallcal_hallway/schedule/config'
+  const withSchedules = discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS, schedules: NAMES })
+  const select = (names?: readonly string[]) => JSON.parse(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS, schedules: names }).find(message => message.topic === schedulePath)!.payload) as Config
 
-  it('adds one switch per schedule after the display\'s other entities, and changes none of them', () => {
-    expect(withSchedules.slice(0, parsed.length)).toEqual(parsed)
-    expect(added.map(message => message.topic)).toEqual([
-      'homeassistant/switch/wallcal_hallway/schedule_mornings/config',
-      'homeassistant/switch/wallcal_hallway/schedule_daytime_photos/config',
+  it('has a Schedule select with None first and then the library\'s names, in order', () => {
+    expect(select(NAMES)).toMatchObject({ name: 'Schedule', unique_id: 'wallcal_hallway_schedule', icon: 'mdi:calendar-clock', command_topic: 'wallcal/hallway/schedule/set', state_topic: 'wallcal/hallway/schedule/state', options: ['None', 'Morning agenda', 'Daytime photos'] })
+  })
+
+  it('is there, with only None, when the library is empty or not given, because None is always an option', () => {
+    expect(select([]).options).toEqual(['None'])
+    expect(select().options).toEqual(['None'])
+  })
+
+  it('has an option list that follows the library, and no other config changes with it', () => {
+    const fewer = discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS, schedules: ['Only'] })
+
+    expect(JSON.parse(fewer.find(message => message.topic === schedulePath)!.payload)).toMatchObject({ options: ['None', 'Only'] })
+    expect(fewer.filter(message => message.topic !== schedulePath)).toEqual(withSchedules.filter(message => message.topic !== schedulePath))
+  })
+
+  it('shows an empty state as None, as the select\'s own option', () => {
+    // Home Assistant would otherwise show an unknown state for a display that runs nothing.
+    expect(select(NAMES).value_template).toBe('{{ value if value else \'None\' }}')
+  })
+
+  it('sends a name the app takes on schedule/set, reading schedule/state', () => {
+    expect(contract.topics['schedule/set']!.direction).toBe('to_app')
+    expect(contract.topics['schedule/state']!.direction).toBe('from_app')
+    for (const option of select(NAMES).options as string[]) expect(accepts('schedule/set', option), option).toBe(true)
+  })
+
+  it('has a Schedule paused switch that sends and reads ON and OFF', () => {
+    const paused = config('schedule_paused')
+
+    expect(paused).toMatchObject({ name: 'Schedule paused', unique_id: 'wallcal_hallway_schedule_paused', command_topic: 'wallcal/hallway/schedule/paused/set', state_topic: 'wallcal/hallway/schedule/paused/state', payload_on: 'ON', payload_off: 'OFF', state_on: 'ON', state_off: 'OFF' })
+    for (const key of ['payload_on', 'payload_off']) expect(accepts('schedule/paused/set', paused[key] as string), key).toBe(true)
+    for (const key of ['state_on', 'state_off']) expect(accepts('schedule/paused/state', paused[key] as string), key).toBe(true)
+  })
+
+  it('has a Next step button on schedule/next/set, which takes any payload', () => {
+    expect(config('next_step')).toMatchObject({ name: 'Next step', command_topic: 'wallcal/hallway/schedule/next/set' })
+    expect(config('next_step')).not.toHaveProperty('state_topic')
+    expect(contract.topics['schedule/next/set']!.direction).toBe('to_app')
+  })
+
+  it('has a Schedule step sensor that only reads schedule/step/state', () => {
+    expect(config('schedule_step')).toMatchObject({ name: 'Schedule step', state_topic: 'wallcal/hallway/schedule/step/state' })
+    expect(config('schedule_step')).not.toHaveProperty('command_topic')
+    expect(contract.topics['schedule/step/state']!.direction).toBe('from_app')
+  })
+
+  it('keeps one display\'s schedule entities out of another\'s topics and ids', () => {
+    const kitchen = parse(discoveryMessages({ prefix: 'homeassistant', display: { id: 'kitchen', name: 'Kitchen' }, displayCount: 2, layouts: LAYOUTS, schedules: NAMES }))
+    const own = kitchen.filter(message => /\/(schedule|schedule_paused|next_step|schedule_step)\/config$/.test(message.topic))
+
+    expect(own.map(message => message.config.unique_id)).toEqual(['wallcal_kitchen_schedule', 'wallcal_kitchen_schedule_paused', 'wallcal_kitchen_next_step', 'wallcal_kitchen_schedule_step'])
+    expect(own[0]!.config.command_topic).toBe('wallcal/kitchen/schedule/set')
+  })
+})
+
+describe('the retired schedule switches', () => {
+  const retired = (ids: readonly string[]) => discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS, retiredSchedules: ids })
+
+  it('are cleared with an empty retained config at the topic each used, after the live entities, which are unchanged', () => {
+    const messages = retired(['mornings', 'daytime-photos'])
+
+    expect(messages.slice(0, -2)).toEqual(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS }))
+    expect(messages.slice(-2)).toEqual([
+      { topic: 'homeassistant/switch/wallcal_hallway/schedule_mornings/config', payload: '' },
+      { topic: 'homeassistant/switch/wallcal_hallway/schedule_daytime_photos/config', payload: '' },
     ])
   })
 
-  it('adds nothing for a display with no schedules, or an empty list', () => {
-    expect(parse(discoveryMessages({ prefix: 'homeassistant', display: { ...hallway, schedules: [] }, displayCount: 1, layouts: LAYOUTS }))).toEqual(parsed)
+  it('go under the discovery prefix and the display\'s node', () => {
+    const [message] = discoveryMessages({ prefix: 'ha', display: { id: 'kitchen', name: 'Kitchen' }, displayCount: 2, retiredSchedules: ['mornings'] }).slice(-1)
+
+    expect(message).toEqual({ topic: 'ha/switch/wallcal_kitchen/schedule_mornings/config', payload: '' })
   })
 
-  it('names each switch after the schedule, in the config category with a calendar icon', () => {
-    expect(added.map(message => message.config.name)).toEqual(['Schedule Morning agenda', 'Schedule Daytime photos'])
-    for (const { config } of added) expect(config).toMatchObject({ icon: 'mdi:calendar-clock', entity_category: 'config' })
+  it('add nothing for a display with none', () => {
+    expect(retired([])).toEqual(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS }))
   })
 
-  it('has a unique id made of the display id and the object id, which has no hyphens', () => {
-    expect(added.map(message => message.config.unique_id)).toEqual(['wallcal_hallway_schedule_mornings', 'wallcal_hallway_schedule_daytime_photos'])
-    expect(new Set(withSchedules.map(message => message.config.unique_id)).size).toBe(withSchedules.length)
-  })
+  it('never clear the Schedule paused switch, which a schedule once called "paused" would have shared a topic with', () => {
+    const messages = retired(['paused'])
 
-  it('sends ON and OFF to the schedule\'s set topic and reads them from its state topic, as the contract says', () => {
-    for (const [index, { config }] of added.entries()) {
-      const id = schedules[index]!.id
-
-      expect(config.command_topic).toBe(`wallcal/hallway/schedule/${id}/set`)
-      expect(config.state_topic).toBe(`wallcal/hallway/schedule/${id}/state`)
-      expect(contract.topics['schedule/{schedule_id}/set']!.direction).toBe('to_app')
-      expect(contract.topics['schedule/{schedule_id}/state']!.direction).toBe('from_app')
-      expect(config).toMatchObject({ payload_on: 'ON', payload_off: 'OFF', state_on: 'ON', state_off: 'OFF' })
-      for (const key of ['payload_on', 'payload_off']) expect(accepts('schedule/{schedule_id}/set', config[key] as string), key).toBe(true)
-      for (const key of ['state_on', 'state_off']) expect(accepts('schedule/{schedule_id}/state', config[key] as string), key).toBe(true)
-    }
-  })
-
-  it('goes offline with the app and belongs to the display\'s device, like every other entity', () => {
-    for (const { config } of added) {
-      expect(config.availability_topic).toBe('wallcal/hallway/availability')
-      expect(config.device.identifiers).toEqual(['wallcal_hallway'])
-      expect(config.qos).toBe(1)
-    }
-  })
-
-  it('keeps one display\'s schedules out of another\'s topics and ids', () => {
-    const kitchen = parse(discoveryMessages({ prefix: 'homeassistant', display: { id: 'kitchen', name: 'Kitchen', schedules }, displayCount: 2, layouts: LAYOUTS }))
-
-    expect(kitchen.slice(-2).map(message => message.config.unique_id)).toEqual(['wallcal_kitchen_schedule_mornings', 'wallcal_kitchen_schedule_daytime_photos'])
-    expect(kitchen.at(-1)!.config.command_topic).toBe('wallcal/kitchen/schedule/daytime-photos/set')
+    expect(messages.filter(message => message.topic === 'homeassistant/switch/wallcal_hallway/schedule_paused/config')).toEqual([expect.objectContaining({ payload: expect.stringContaining('Schedule paused') })])
   })
 })

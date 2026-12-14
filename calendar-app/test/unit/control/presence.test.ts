@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Command, DisplayState } from '../../../shared/display'
+import type { Command, DisplayState, ScheduleRun } from '../../../shared/display'
 import { defaultDisplayState, reduceCommand } from '../../../server/control/commands'
-import { createPresencePolicy, inQuietHours, QUIET_RECHECK_MS } from '../../../server/control/presence'
+import { createPresencePolicy, inQuietHours, QUIET_RECHECK_MS, scheduleKeepsScreen } from '../../../server/control/presence'
 import type { PresencePolicy } from '../../../server/control/presence'
 import { MAX_TIMER_MS } from '../../../server/control/service'
 import { createEventBus } from '../../../server/events/bus'
@@ -759,5 +759,91 @@ describe('photos shared to the wall', () => {
     vi.advanceTimersByTime(OFF_AFTER * MINUTE)
 
     expect(screen()).toBe('off')
+  })
+})
+
+describe('a schedule\'s screen-off window', () => {
+  const run = (over: Partial<ScheduleRun> = {}): ScheduleRun => ({
+    id: 'nights', entry: 0, window_start: '2026-10-28T11:00:00.000Z', entry_ends_at: '2026-10-28T20:00:00.000Z', kind: 'screen_off', step: null, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: true, ...over,
+  })
+
+  describe('scheduleKeepsScreen', () => {
+    it('holds the screen in a screen-off window that does not let presence wake it', () => {
+      expect(scheduleKeepsScreen({ schedule: run() })).toBe(true)
+    })
+
+    it('does not with no schedule, a playlist, a gap, or a window that lets presence wake the screen', () => {
+      expect(scheduleKeepsScreen({ schedule: null })).toBe(false)
+      expect(scheduleKeepsScreen({ schedule: run({ kind: 'playlist' }) })).toBe(false)
+      expect(scheduleKeepsScreen({ schedule: run({ kind: null, entry: null }) })).toBe(false)
+      expect(scheduleKeepsScreen({ schedule: run({ wake_on_presence: true }) })).toBe(false)
+    })
+
+    it('does not while the schedule is paused, by hand or by the night view', () => {
+      expect(scheduleKeepsScreen({ schedule: run({ paused_by: 'manual', paused_until: '2026-10-28T12:30:00.000Z' }) })).toBe(false)
+      expect(scheduleKeepsScreen({ schedule: run({ paused_by: 'night' }) })).toBe(false)
+    })
+  })
+
+  it('is not woken by someone coming into view', () => {
+    const { policy, applied, screen } = setup({ state: { screen: 'off', schedule: run() } })
+
+    policy.report('hallway', true)
+
+    expect(applied()).toEqual([])
+    expect(screen()).toBe('off')
+  })
+
+  it('is woken by someone coming into view when the entry lets presence wake it', () => {
+    const { policy, screen, log } = setup({ state: { screen: 'off', schedule: run({ wake_on_presence: true }) } })
+
+    policy.report('hallway', true)
+
+    expect(screen()).toBe('on')
+    expect(log.info).toHaveBeenCalled()
+  })
+
+  it('is woken by someone coming into view when the schedule is paused', () => {
+    const { policy, screen } = setup({ state: { screen: 'off', schedule: run({ paused_by: 'manual', paused_until: '2026-10-28T12:30:00.000Z' }) } })
+
+    policy.report('hallway', true)
+
+    expect(screen()).toBe('on')
+  })
+
+  it('does not turn the screen off when nobody is in view: it holds, and goes off once the window is over if nobody has come back', () => {
+    const { policy, applied, screen, change } = setup({ state: { schedule: run({ screen_off: false }) } })
+
+    policy.report('hallway', false)
+    vi.advanceTimersByTime(OFF_AFTER * MINUTE + QUIET_RECHECK_MS)
+    expect(applied()).toEqual([])
+    expect(screen()).toBe('on')
+
+    // The window is over: the runner's tick takes the entry away.
+    change({ type: 'schedule_tick', tick: { schedule: null, entry: null, window_start: null, entry_ends_at: null, kind: null, step: null, wake_on_presence: false, show: null } })
+    vi.advanceTimersByTime(QUIET_RECHECK_MS)
+
+    expect(applied().filter(([, command]) => command.type === 'set_screen')).toEqual([['hallway', SCREEN_OFF]])
+    expect(screen()).toBe('off')
+  })
+
+  it('turns the screen off for nobody in view when the schedule is paused', () => {
+    const { policy, screen } = setup({ state: { schedule: run({ screen_off: false, paused_by: 'manual', paused_until: '2026-10-28T13:00:00.000Z' }) } })
+
+    policy.report('hallway', false)
+    vi.advanceTimersByTime(OFF_AFTER * MINUTE)
+
+    expect(screen()).toBe('off')
+  })
+
+  it('has the screen turned on again at the window\'s end by the schedule\'s tick, not by presence', () => {
+    const { policy, change, screen } = setup({ state: { screen: 'off', schedule: run() } })
+    policy.report('hallway', true)
+    expect(screen()).toBe('off')
+
+    // The runner turns the screen on at the window's end; presence leaves it be.
+    change({ type: 'schedule_tick', tick: { schedule: 'nights', entry: null, window_start: null, entry_ends_at: null, kind: null, step: null, wake_on_presence: false, show: null } })
+
+    expect(screen()).toBe('on')
   })
 })

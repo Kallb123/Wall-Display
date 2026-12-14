@@ -1,4 +1,5 @@
-import type { Command, DisplayState, View } from '../../shared/display'
+import type { DisplayState, View } from '../../shared/display'
+import type { ControlCommand } from './commands'
 import type { PoliciesConfig } from '../config/schema'
 import type { EventBus } from '../events/bus'
 import type { DisplayControl } from './service'
@@ -149,7 +150,7 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
   }
 
   /** Applies a command and logs a failure, which does not stop what the caller goes on to do. `what` finishes "could not ...". Returns whether it was applied. */
-  function apply(displayId: string, command: Command, what: string): boolean {
+  function apply(displayId: string, command: ControlCommand, what: string): boolean {
     try {
       control.applyCommand(displayId, command)
       return true
@@ -189,7 +190,7 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
       // Before it is applied: applying emits `state.updated` first, which `onState` reads.
       watch.returnView = state.view
       log.info(`[brightness] ${displayId}: the room is dark (${lux} lx), so the night view is shown`)
-      if (!apply(displayId, { type: 'set_view', view: 'night' }, 'show the night view')) watch.returnView = null
+      if (!apply(displayId, { type: 'night_view', on: true }, 'show the night view')) watch.returnView = null
     } else if (config.night_action === 'screen_off') {
       if (state.screen !== 'on') return
       watch.turnedOff = true
@@ -208,7 +209,8 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
     watch.turnedOff = false
     if (returnView !== null && state.view === 'night') {
       log.info(`[brightness] ${displayId}: the room is light again (${lux} lx), so the ${returnView} view is shown again`)
-      apply(displayId, { type: 'set_view', view: returnView }, `show the ${returnView} view again`)
+      // With a schedule paused for the night, its step due now shows instead.
+      apply(displayId, { type: 'night_view', on: false, return_view: returnView }, `show the ${returnView} view again`)
     }
     if (turnedOff && state.screen === 'off') {
       log.info(`[brightness] ${displayId}: the room is light again (${lux} lx), so the screen is turned on`)

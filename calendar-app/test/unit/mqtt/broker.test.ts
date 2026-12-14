@@ -6,6 +6,7 @@ import { connectAsync } from 'mqtt'
 import type { MqttClient } from 'mqtt'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Command, DisplayState } from '../../../shared/display'
+import type { Schedule } from '../../../shared/schedules'
 import type { MqttConfig } from '../../../server/config/schema'
 import { defaultDisplayState, reduceCommand } from '../../../server/control/commands'
 import { createEventBus } from '../../../server/events/bus'
@@ -105,15 +106,22 @@ async function until(what: string, check: () => boolean, deadlineMs = DEADLINE_M
   }
 }
 
-function setup(url: string, options: { displays?: string[], schedules?: { id: string, name: string }[], config?: Partial<MqttConfig> } = {}) {
+function setup(url: string, options: { displays?: string[], schedules?: { id: string }[], library?: Schedule[], config?: Partial<MqttConfig> } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
   const states = new Map(displays.map(id => [id, defaultDisplayState()]))
+  // The schedule each display runs: `set_schedule` saves it as a preference, which the settings announce.
+  const chosen: Record<string, string | null> = {}
   const control = {
     getState: (displayId: string): DisplayState => states.get(displayId)!,
     weekStartOf: vi.fn((): 'monday' | 'sunday' => 'monday'),
     applyCommand: vi.fn((displayId: string, command: Command): DisplayState => {
+      if (command.type === 'set_schedule') {
+        chosen[displayId] = command.schedule
+        bus.emit('settings.updated', { displayIds: [displayId], shared: false })
+        return states.get(displayId)!
+      }
       const next = reduceCommand(states.get(displayId)!, command, { now: new Date(), timeZone: 'Europe/London', monthReturnMinutes: 15, weekStart: 'monday' })
       states.set(displayId, next)
       bus.emit('state.updated', { displayId, state: next })
@@ -124,6 +132,8 @@ function setup(url: string, options: { displays?: string[], schedules?: { id: st
     config: { url, client_id: 'wallcal', discovery: true, discovery_prefix: 'homeassistant', ...options.config },
     displays: displays.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1), schedules: options.schedules })),
     timeZone: 'Europe/London',
+    schedules: () => options.library ?? [],
+    schedule: displayId => chosen[displayId] ?? null,
     control,
     bus,
     // The shortest wait the jitter allows, to keep the reconnect tests quick.
@@ -224,31 +234,31 @@ describe('the bridge and a broker', () => {
     expect(ha.received[1]).toEqual({ topic: 'wallcal/hallway/view/state', payload: 'agenda', retain: false })
   })
 
-  it('turns a schedule off and on from its switch topic, and keeps its state on the broker, retained', async () => {
+  it('chooses a schedule by name from schedule/set, keeps its name on the broker retained, and keeps the screen timetable there', async () => {
     const broker = await startBroker()
-    const { control, states } = setup(broker.url, { schedules: [{ id: 'daytime-photos', name: 'Daytime photos' }] })
+    const nights: Schedule = { id: 'nights', name: 'Night owl', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '22:00', to: '06:00', action: { type: 'screen_off', wake_on_presence: true } }] }
+    const { control } = setup(broker.url, { library: [nights] })
     await until('the state to be published', () => allPublished(broker))
-    const ha = await probe(broker, 'wallcal/hallway/schedule/daytime-photos/state')
-    await until('the current state', () => ha.received.length === 1)
-    expect(ha.received[0]).toEqual({ topic: 'wallcal/hallway/schedule/daytime-photos/state', payload: 'ON', retain: true })
+    const early = await probe(broker, 'wallcal/hallway/pi/screen/schedule')
+    await until('the timetable', () => early.received.length === 1)
+    expect(early.received[0]).toMatchObject({ topic: 'wallcal/hallway/pi/screen/schedule', retain: true })
+    expect(JSON.parse(early.received[0]!.payload)).toMatchObject({ windows: [] })
+    const ha = await probe(broker, 'wallcal/hallway/schedule/state')
 
-    await ha.client.publishAsync('wallcal/hallway/schedule/daytime-photos/set', 'OFF', { qos: 1 })
+    await ha.client.publishAsync('wallcal/hallway/schedule/set', 'Night owl', { qos: 1 })
 
     await until('the command', () => control.applyCommand.mock.calls.length === 1)
-    expect(control.applyCommand).toHaveBeenCalledWith('hallway', { type: 'set_schedule', schedule: 'daytime-photos', on: false })
-    expect(states.get('hallway')!.schedules_off).toEqual(['daytime-photos'])
-    await until('OFF', () => ha.received.length === 2)
-    expect(ha.received[1]).toEqual({ topic: 'wallcal/hallway/schedule/daytime-photos/state', payload: 'OFF', retain: false })
+    expect(control.applyCommand).toHaveBeenCalledWith('hallway', { type: 'set_schedule', schedule: 'nights' })
+    await until('the name', () => ha.received.length === 1)
+    expect(ha.received[0]).toEqual({ topic: 'wallcal/hallway/schedule/state', payload: 'Night owl', retain: false })
+    await until('a new timetable', () => early.received.length === 2)
+    expect(JSON.parse(early.received[1]!.payload).windows.length).toBeGreaterThan(0)
 
-    // A subscriber that joins later is told the current state.
-    const late = await probe(broker, 'wallcal/hallway/schedule/+/state')
-    await until('the retained state', () => late.received.length === 1)
-    expect(late.received[0]).toEqual({ topic: 'wallcal/hallway/schedule/daytime-photos/state', payload: 'OFF', retain: true })
-
-    await ha.client.publishAsync('wallcal/hallway/schedule/daytime-photos/set', 'ON', { qos: 1 })
-    await until('ON', () => ha.received.length === 3)
-    expect(ha.received[2]!.payload).toBe('ON')
-    expect(states.get('hallway')!.schedules_off).toEqual([])
+    // A subscriber that joins later is told the current name and the current timetable.
+    const late = await probe(broker, 'wallcal/hallway/schedule/state', 'wallcal/hallway/pi/screen/schedule')
+    await until('the retained messages', () => late.received.length === 2)
+    expect(late.received.map(message => [message.topic, message.retain])).toEqual(expect.arrayContaining([['wallcal/hallway/schedule/state', true], ['wallcal/hallway/pi/screen/schedule', true]]))
+    expect(late.on('wallcal/hallway/schedule/state')[0]!.payload).toBe('Night owl')
   })
 
   it('answers a command for each display on its own connection, and no other display\'s', async () => {

@@ -64,6 +64,8 @@ let requests: { method: string, url: string, body: unknown, pin: string | null }
 /** What the next PUT answers with instead of applying, when set. */
 let refuse: (() => never) | null
 let pin: string | null
+/** The schedule library the pretend server answers /api/schedules with, or null for a server that can't. */
+let library: { id: string, name: string }[] | null
 
 function refusal(code: number, message: string, data?: unknown) {
   return Object.assign(new Error(`${code}`), { statusCode: code, data: { statusCode: code, message, data } })
@@ -91,6 +93,10 @@ function server(url: string, options: { method?: string, body?: unknown, headers
     return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: displayStateSchema.parse({}), sockets: { display: 1, remote: 0 }, mqtt: 'connected', mqtt_error: null, monitor: null, pi_screen_backend: null }]
   }
   if (url === '/api/settings/connections') return { mqtt: { configured: true, broker: 'mqtt://x', discovery: true, connected: 1, total: 1 }, homeassistant: { configured: false, state: 'unconfigured', error: null, checked_at: null } }
+  if (method === 'GET' && url === '/api/schedules') {
+    if (library === null) throw new TypeError('Failed to fetch')
+    return structuredClone(library).map(schedule => ({ ...schedule, entries: [] }))
+  }
   if (url === '/api/remote') return { pin_required: pin !== null }
   if (url === '/api/remote/pin') {
     if (sentPin !== pin) throw refusal(401, PIN_ERRORS.wrong)
@@ -134,6 +140,7 @@ beforeEach(() => {
   requests = []
   refuse = null
   pin = null
+  library = [{ id: 'kitchen-week', name: 'Kitchen week' }, { id: 'holiday', name: 'Holiday' }]
   localStorage.clear()
 })
 
@@ -450,6 +457,156 @@ describe('the display preferences', () => {
     expect(wrapper.find('[data-testid="pin-dialog"]').exists()).toBe(false)
     expect(puts().map(request => [request.pin, request.body])).toEqual([[null, { set: { theme: 'dark' } }], ['4821', { set: { theme: 'dark' } }]])
     expect(card.find('[data-testid="mark-changed"]').exists()).toBe(true)
+  })
+})
+
+describe('the schedule preferences', () => {
+  const select = (wrapper: Wrapper) => hallway(wrapper).find('[data-testid="schedule"]')
+  const options = (wrapper: Wrapper) => select(wrapper).findAll('option').map(option => [option.element.getAttribute('value'), option.text()])
+  const gets = () => requests.filter(request => request.method === 'GET' && request.url === '/api/schedules')
+
+  it('lists None and the library\'s schedules by name, with None chosen when the display runs none', async () => {
+    const wrapper = await open()
+
+    expect(options(wrapper)).toEqual([['', 'None'], ['kitchen-week', 'Kitchen week'], ['holiday', 'Holiday']])
+    expect((select(wrapper).element as HTMLSelectElement).value).toBe('')
+    expect(gets()).toHaveLength(1)
+  })
+
+  it('shows the schedule the display runs as chosen', async () => {
+    current = status({ displays: [entry('hallway', { schedule: 'holiday' }), entry('kitchen')] })
+    const wrapper = await open()
+
+    expect((select(wrapper).element as HTMLSelectElement).value).toBe('holiday')
+  })
+
+  it('saves the schedule chosen, as its id, in the display\'s preferences', async () => {
+    const wrapper = await open()
+
+    await select(wrapper).setValue('holiday')
+    expect(hallway(wrapper).find('[data-testid="save"]').attributes('disabled')).toBeUndefined()
+    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { schedule: 'holiday' } }, pin: null }])
+    expect((select(wrapper).element as HTMLSelectElement).value).toBe('holiday')
+    expect(hallway(wrapper).find('[data-pref="schedule"] [data-testid="mark-changed"]').text()).toBe('Changed')
+  })
+
+  it('saves None as null', async () => {
+    current = status({ displays: [entry('hallway', { schedule: 'holiday' }), entry('kitchen')] })
+    const wrapper = await open()
+
+    await select(wrapper).setValue('')
+    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { schedule: null } }, pin: null }])
+  })
+
+  it('does not save the schedule when it is chosen and then put back', async () => {
+    const wrapper = await open()
+
+    await select(wrapper).setValue('holiday')
+    await select(wrapper).setValue('')
+
+    expect(hallway(wrapper).find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps a schedule that has left the library as a (deleted) choice, so the form does not hide what is saved', async () => {
+    current = status({ displays: [entry('hallway', { schedule: 'gone' }), entry('kitchen')] })
+    const wrapper = await open()
+
+    expect(options(wrapper)).toEqual([['', 'None'], ['kitchen-week', 'Kitchen week'], ['holiday', 'Holiday'], ['gone', 'gone (deleted)']])
+    expect((select(wrapper).element as HTMLSelectElement).value).toBe('gone')
+  })
+
+  it('lists only None and the schedule in force when the library can\'t be read, without calling it deleted', async () => {
+    library = null
+    current = status({ displays: [entry('hallway', { schedule: 'holiday' }), entry('kitchen')] })
+    const wrapper = await open()
+
+    expect(options(wrapper)).toEqual([['', 'None'], ['holiday', 'holiday']])
+    expect(hallway(wrapper).find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('says a refused schedule under its field', async () => {
+    const wrapper = await open()
+    refuse = () => {
+      throw refusal(400, 'Preferences not saved', { fields: { schedule: 'is not a schedule in the library' } })
+    }
+
+    await select(wrapper).setValue('holiday')
+    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(hallway(wrapper).find('[data-pref="schedule"] [data-testid="field-error"]').text()).toBe('is not a schedule in the library')
+  })
+
+  it('resets the schedule to the config\'s, which is none', async () => {
+    current = status({ displays: [entry('hallway', { schedule: 'holiday' }, ['schedule']), entry('kitchen')] })
+    const wrapper = await open()
+
+    expect(hallway(wrapper).find('[data-pref="schedule"] [data-testid="reset"]').attributes('aria-label')).toBe('Reset Schedule to none')
+    await hallway(wrapper).find('[data-pref="schedule"] [data-testid="reset"]').trigger('click')
+    await flushPromises()
+
+    expect(puts().at(-1)!.body).toEqual({ reset: ['schedule'] })
+  })
+
+  describe('Schedule resumes after', () => {
+    const box = (wrapper: Wrapper) => hallway(wrapper).find('[data-testid="resume_after_minutes"]')
+
+    it('shows the minutes in force, as a number from 1 to 1440', async () => {
+      const wrapper = await open()
+
+      expect((box(wrapper).element as HTMLInputElement).value).toBe('30')
+      expect(box(wrapper).attributes('type')).toBe('number')
+      expect(box(wrapper).attributes('min')).toBe('1')
+      expect(box(wrapper).attributes('max')).toBe('1440')
+    })
+
+    it('saves a change', async () => {
+      const wrapper = await open()
+
+      await box(wrapper).setValue('45')
+      await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+      await flushPromises()
+
+      expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { resume_after_minutes: 45 } }, pin: null }])
+    })
+
+    it('saves the schedule and the minutes together', async () => {
+      const wrapper = await open()
+
+      await select(wrapper).setValue('kitchen-week')
+      await box(wrapper).setValue('10')
+      await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+      await flushPromises()
+
+      expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { schedule: 'kitchen-week', resume_after_minutes: 10 } }, pin: null }])
+    })
+
+    it('sends a blank box as null, for the server to turn away in its own words', async () => {
+      const wrapper = await open()
+      refuse = () => {
+        throw refusal(400, 'Preferences not saved', { fields: { resume_after_minutes: 'must be a whole number of minutes from 1 to 1440' } })
+      }
+
+      await box(wrapper).setValue('')
+      await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+      await flushPromises()
+
+      expect(puts()[0]!.body).toEqual({ set: { resume_after_minutes: null } })
+      expect(hallway(wrapper).find('[data-pref="resume_after_minutes"] [data-testid="field-error"]').text()).toBe('must be a whole number of minutes from 1 to 1440')
+    })
+
+    it('words a changed value for its reset button in minutes', async () => {
+      current = status({ displays: [entry('hallway', { resume_after_minutes: 45 }, ['resume_after_minutes']), entry('kitchen')] })
+      const wrapper = await open()
+
+      expect(hallway(wrapper).find('[data-pref="resume_after_minutes"] [data-testid="reset"]').attributes('aria-label')).toBe('Reset Schedule resumes after to 30 min')
+    })
   })
 })
 

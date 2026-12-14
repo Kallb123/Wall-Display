@@ -68,6 +68,16 @@ async function republish() {
   }
 }
 
+/** The schedule library, by name, for each display's Schedule choice. Read once, with the preferences. */
+const schedules = ref<{ id: string, name: string }[] | null>(null)
+onMounted(async () => {
+  try {
+    schedules.value = (await $fetch<{ id: string, name: string }[]>('/api/schedules')).map(({ id, name }) => ({ id, name }))
+  } catch {
+    // The choice then lists only None and the schedule chosen now.
+  }
+})
+
 /** The preferences as the server has them, or null until they have been read. */
 const preferences = ref<PreferencesStatus | null>(null)
 const preferencesFailed = ref(false)
@@ -271,6 +281,7 @@ function overlayOf(display: DisplayStatus) {
         <SettingsDisplayPreferencesForm
           :entry="entryFor(display.id)!"
           :alarm-configured="preferences!.alarm_configured"
+          :schedules="schedules"
           :saving="savingScopes[displayScope(display.id)] ?? false"
           :errors="refusals[displayScope(display.id)] ?? NO_ERRORS"
           @submit="savePreferences(displayScope(display.id), $event)"

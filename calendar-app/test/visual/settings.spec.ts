@@ -152,6 +152,8 @@ const hallwayPreferences: DisplayPreferences = {
   takeover_art: 'behind',
   night_text: 'none',
   orientation: 'auto',
+  schedule: null,
+  resume_after_minutes: 30,
 }
 
 const sharedPreferences: SharedPreferences = {
@@ -172,9 +174,9 @@ const preferences: PreferencesStatus = {
     {
       id: 'kitchen',
       name: 'Kitchen',
-      values: { ...hallwayPreferences, theme: 'dark', style: 'classic', styles: {}, week_start: 'sunday', night_text: 'first_event', orientation: 'portrait' },
+      values: { ...hallwayPreferences, theme: 'dark', style: 'classic', styles: {}, week_start: 'sunday', night_text: 'first_event', orientation: 'portrait', schedule: 'kitchen-week', resume_after_minutes: 15 },
       config: { ...hallwayPreferences, style: 'classic', styles: {} },
-      changed: ['theme', 'week_start', 'night_text', 'orientation'],
+      changed: ['theme', 'week_start', 'night_text', 'orientation', 'schedule', 'resume_after_minutes'],
     },
   ],
   shared: {
@@ -244,6 +246,7 @@ async function playSettings(page: Page, status: ConnectionsStatus = connections,
   await page.route('**/api/settings/photos', route => route.fulfill({ json: photosStatus }))
   await page.route('**/api/photo-pools', route => route.fulfill({ json: photoPools }))
   await page.route('**/api/settings/preferences', route => route.fulfill({ json: preferences }))
+  await page.route('**/api/schedules', route => route.fulfill({ json: [{ id: 'kitchen-week', name: 'Kitchen week', entries: [] }, { id: 'holiday', name: 'Holiday', entries: [] }] }))
   await page.route('**/api/remote', route => route.fulfill({ json: { pin_required: pinRequired } }))
 }
 

@@ -5,6 +5,7 @@ import App from '~/app.vue'
 import CalendarsPage from '~/pages/settings/calendars.vue'
 import DisplaysPage from '~/pages/settings/displays.vue'
 import PhotosPage from '~/pages/settings/photos.vue'
+import SchedulesPage from '~/pages/settings/schedules.vue'
 import SetupPage from '~/pages/settings/setup.vue'
 import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
@@ -129,6 +130,7 @@ let displays: DisplayStatus[]
 let status: ConnectionsStatus
 let photos: PhotosSettingsStatus
 let setup: SetupStatus
+let schedules: { id: string, name: string, entries: unknown[] }[]
 let people: PeopleStatus
 let pin: string | null
 let lockedOut: boolean
@@ -181,7 +183,8 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/setup') return structuredClone(setup)
     if (url === '/api/settings/people') return structuredClone(people)
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
-    if (url === '/api/special-days' || url === '/api/special-day-scenes') return []
+    if (url === '/api/special-days' || url === '/api/special-day-scenes' || url === '/api/layouts') return []
+    if (url === '/api/schedules') return structuredClone(schedules)
     if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }]
     throw refusal(404, `Not found: ${url}`)
   }
@@ -231,6 +234,7 @@ beforeEach(() => {
   status = connections()
   photos = photosStatus()
   setup = setupStatus()
+  schedules = [{ id: 'kitchen-week', name: 'Kitchen week', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } }] }]
   people = { people: [
     { id: 'mum', name: 'Mum', values: { colour: '#C67139', initial: 'M' }, config: { colour: '#C67139', initial: 'M' }, changed: [] },
     { id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' }, config: { colour: '#5F94C4', initial: 'T' }, changed: [] },
@@ -257,16 +261,17 @@ describe('the settings shell', () => {
     ['/settings/calendars', 'Calendars'],
     ['/settings/photos', 'Photos'],
     ['/settings/special-days', 'Special days'],
+    ['/settings/schedules', 'Schedules'],
     ['/settings/displays', 'Displays'],
     ['/settings/setup', 'Setup'],
-  ])('shows the seven tabs, with the one for %s marked as the current page', async (route, active) => {
+  ])('shows the eight tabs, with the one for %s marked as the current page', async (route, active) => {
     const wrapper = await mountAt(App, route)
 
     expect(wrapper.find('h1').text()).toBe('Settings')
     const tabs = wrapper.findAll('nav a')
-    expect(tabs.map(tab => tab.text())).toEqual(['Calendars', 'Photos', 'Special days', 'Layouts', 'Stars', 'Displays', 'Setup'])
+    expect(tabs.map(tab => tab.text())).toEqual(['Calendars', 'Photos', 'Special days', 'Layouts', 'Schedules', 'Stars', 'Displays', 'Setup'])
     expect(tabs.filter(tab => tab.attributes('aria-current') === 'page').map(tab => tab.text())).toEqual([active])
-    expect(tabs.map(tab => tab.attributes('href'))).toEqual(['/settings/calendars', '/settings/photos', '/settings/special-days', '/settings/layouts', '/settings/stars', '/settings/displays', '/settings/setup'])
+    expect(tabs.map(tab => tab.attributes('href'))).toEqual(['/settings/calendars', '/settings/photos', '/settings/special-days', '/settings/layouts', '/settings/schedules', '/settings/stars', '/settings/displays', '/settings/setup'])
   })
 
   it('shows the tab\'s page below the tabs', async () => {
@@ -281,6 +286,24 @@ describe('the settings shell', () => {
 
     const calendarsTab = await mountAt(App, '/settings/calendars')
     expect(calendarsTab.findAll('[data-testid="calendar-card"]')).toHaveLength(1)
+  })
+
+  it('shows the Schedules tab\'s page, with the library, below the tabs', async () => {
+    const wrapper = await mountAt(App, '/settings/schedules')
+
+    expect(wrapper.find('[data-testid="schedules-page"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="schedules-manager"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="schedule-row"]').map(row => row.attributes('data-id'))).toEqual(['kitchen-week'])
+    expect((wrapper.find('[data-testid="schedule-name"]').element as HTMLInputElement).value).toBe('Kitchen week')
+    expect(wrapper.find('nav a[aria-current="page"]').text()).toBe('Schedules')
+    expect(gets('/api/schedules')).toHaveLength(1)
+  })
+
+  it('mounts the Schedules page on its own, with its intro', async () => {
+    const wrapper = await mountAt(SchedulesPage, '/settings/schedules')
+
+    expect(wrapper.find('[data-testid="schedules-page"]').text()).toContain('Choose which schedule a display runs on the Displays tab.')
+    expect(wrapper.findAll('[data-testid="schedule-row"]')).toHaveLength(1)
   })
 
   it('opens /settings on the Calendars tab', async () => {

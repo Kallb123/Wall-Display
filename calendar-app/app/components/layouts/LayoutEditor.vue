@@ -219,7 +219,7 @@ function confirmDelete() {
           Name {{ nameError }}
         </p>
         <p v-if="saved" class="sd-hint" data-testid="layout-id">
-          Its id is <code>{{ saved.id }}</code>, which a schedule in config.yaml uses to show it.
+          Its id is <code>{{ saved.id }}</code>, which the HTTP API and Home Assistant use to show it.
         </p>
       </div>
 

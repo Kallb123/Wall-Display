@@ -107,7 +107,7 @@ export function duplicateLayout(db: Db, id: string, now: Date): CustomLayout | n
   })
 }
 
-/** Deletes a layout. False if there was none. Whether a schedule still names it is the caller's check, because that lives in the config. */
+/** Deletes a layout. False if there was none. Whether a schedule still names it is the caller's check (server/layouts/checks.ts). */
 export function deleteLayout(db: Db, id: string): boolean {
   return db.delete(customLayouts).where(eq(customLayouts.id, id)).returning({ id: customLayouts.id }).all().length > 0
 }

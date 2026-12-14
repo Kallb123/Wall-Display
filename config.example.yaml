@@ -223,6 +223,11 @@ displays:
     # the view from before the window (if nobody has changed it), and a view
     # chosen by hand lasts until the next start or end. Each schedule gets a
     # switch in Home Assistant ("Schedule <name>") to turn it off, for a holiday.
+    # These are being replaced by the schedule library (docs/schedules-plan.md):
+    # on the first start they are copied into it once as "<name> (from config)",
+    # and the display's schedule (below) is set to that copy.
+    # schedule: null # the id of a library schedule this display runs
+    # resume_after_minutes: 30 # how long a view chosen by hand holds the wall
     schedules:
       - id: mornings
         name: Morning agenda

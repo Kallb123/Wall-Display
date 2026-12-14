@@ -27,6 +27,8 @@ const displayValues: DisplayPreferences = {
   takeover_art: 'behind',
   night_text: 'none',
   orientation: 'auto',
+  schedule: null,
+  resume_after_minutes: 30,
 }
 
 const sharedValues: SharedPreferences = {

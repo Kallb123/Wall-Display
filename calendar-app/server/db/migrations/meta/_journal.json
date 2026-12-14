@@ -141,6 +141,13 @@
       "when": 1797109750896,
       "tag": "0019_special_day_takeover_lead",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797204574087,
+      "tag": "0020_schedules",
+      "breakpoints": true
     }
   ]
 }

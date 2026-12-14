@@ -48,6 +48,8 @@ export function readDisplayPreferences(display: DisplayConfig): DisplayPreferenc
     takeover_art: display.takeover_art,
     night_text: display.night_text,
     orientation: display.orientation,
+    schedule: display.schedule,
+    resume_after_minutes: display.resume_after_minutes,
   }
 }
 
@@ -87,6 +89,8 @@ const displaySchemas: Record<DisplayPreferenceKey, z.ZodType> = {
   takeover_art: displayFields.takeover_art,
   night_text: displayFields.night_text,
   orientation: displayFields.orientation,
+  schedule: displayFields.schedule,
+  resume_after_minutes: displayFields.resume_after_minutes,
 }
 
 const sharedSchemas: Record<SharedPreferenceKey, z.ZodType> = {

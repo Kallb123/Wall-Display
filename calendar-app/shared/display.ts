@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { addDays, dayOfWeek, todayIn } from './dates'
 import type { CustomLayout } from './layouts'
+import type { Schedule } from './schedules'
 import type { SpecialDaysResolution } from './special-days'
 import type { StarChart } from './stars'
 import { STYLES } from './styles'
@@ -540,6 +541,8 @@ export type ServerMessage =
   | { type: 'settings.updated', display_id: string, settings: DisplaySettings }
   /** To every socket when the custom layouts change (PR 5.17), and to a new socket on connect. The whole library, by name. */
   | { type: 'layouts.updated', layouts: CustomLayout[] }
+  /** To every socket when the schedules change (PR P.2). The whole library, by name. */
+  | { type: 'schedules.updated', schedules: Schedule[] }
   /** To every socket when the star chart changes (PR 5.20), and to a new socket on connect. The whole chart, as `GET /api/stars` has it. */
   | { type: 'stars.updated', stars: StarChart }
 

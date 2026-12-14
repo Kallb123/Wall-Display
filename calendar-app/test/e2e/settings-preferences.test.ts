@@ -60,8 +60,8 @@ describe('the preferences API', async () => {
       {
         id: 'hallway',
         name: 'Hallway',
-        values: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto' },
-        config: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto' },
+        values: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', schedule: null, resume_after_minutes: 30 },
+        config: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', schedule: null, resume_after_minutes: 30 },
         changed: [],
       },
     ])

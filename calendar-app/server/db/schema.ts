@@ -375,6 +375,35 @@ export const customLayouts = sqliteTable('custom_layouts', {
 ])
 
 /**
+ * The shared library of schedules (docs/schedules-plan.md, PR P.2): a name and
+ * a week of entries, as JSON in the shape of `Schedule['entries']` in
+ * shared/schedules.ts. The id is a slug of the name. The unique index on the
+ * lower-cased name keeps Home Assistant's select, which uses names as its
+ * options, unambiguous.
+ */
+export const schedules = sqliteTable('schedules', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  entries: text('entries').notNull(),
+  createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()),
+}, table => [
+  uniqueIndex('schedules_name_idx').on(sql`lower(${table.name})`),
+])
+
+/**
+ * Which displays have had their `schedules:` from config.yaml copied into the
+ * library (PR P.2), so the import runs once per display and never again, even
+ * if the YAML changes or the schedule is later edited or deleted.
+ */
+export const scheduleImports = sqliteTable('schedule_imports', {
+  displayId: text('display_id').primaryKey(),
+  /** The library schedule made from it, or null when nothing could be kept. */
+  scheduleId: text('schedule_id'),
+  importedAt: timestamp('imported_at').notNull().$defaultFn(() => new Date()),
+})
+
+/**
  * Photo pools made on the settings page's Photos tab: a name and several
  * sources (Unsplash searches, collections and topics, Immich albums, config
  * feeds). `id` is a slug of the name, and is what a layout's `photo_feed` holds,
@@ -450,6 +479,8 @@ export type PreferenceOverrideRow = typeof preferenceOverrides.$inferSelect
 export type NewPreferenceOverrideRow = typeof preferenceOverrides.$inferInsert
 export type CustomLayoutRow = typeof customLayouts.$inferSelect
 export type NewCustomLayoutRow = typeof customLayouts.$inferInsert
+export type ScheduleRow = typeof schedules.$inferSelect
+export type NewScheduleRow = typeof schedules.$inferInsert
 export type PhotoPoolRow = typeof photoPools.$inferSelect
 export type NewPhotoPoolRow = typeof photoPools.$inferInsert
 export type StarChartPersonRow = typeof starChartPeople.$inferSelect

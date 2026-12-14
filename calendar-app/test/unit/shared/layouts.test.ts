@@ -582,3 +582,73 @@ describe('the style pane option', () => {
     expect(isStyledComponent('photo')).toBe(false)
   })
 })
+
+describe('layers (issue 184)', () => {
+  /** A week in the rows, with the agenda floating on a layer at the top right. */
+  const layered = (tile: Record<string, unknown> = {}): CustomLayoutInput => ({
+    name: 'Layered',
+    landscape: { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'agenda', x: 4, y: 0, width: 2, height: 2, ...tile } as never] }] },
+    portrait: { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'agenda', x: 0, y: 4, width: 2, height: 2 }] }] },
+    options: {},
+  })
+
+  it('accepts tiles on layers, and a layout without layers as before', () => {
+    expect(problem(layered())).toBeUndefined()
+    expect(problem(photoWeek)).toBeUndefined()
+  })
+
+  it('counts a tile\'s component as shown, in the summary and the questions', () => {
+    expect(layoutComponents(layered())).toEqual(['week', 'agenda'])
+    expect(layoutSummary({ id: 'x', ...layered(), photo_feed: null }).components).toEqual(['week', 'agenda'])
+  })
+
+  it('keeps a tile inside the layer\'s cells', () => {
+    expect(problem(layered({ x: 5 }))).toBe('landscape.layers.0.tiles.0.width: must keep the tile inside the 6 columns')
+    expect(problem(layered({ y: 5 }))).toBe('landscape.layers.0.tiles.0.height: must keep the tile inside the 6 rows')
+    expect(problem(layered({ x: 6 }))).toMatch(/^landscape\.layers\.0\.tiles\.0\.x: must be from 0 to 5/)
+    expect(problem(layered({ width: 0 }))).toMatch(/^landscape\.layers\.0\.tiles\.0\.width: must be from 1 to 6/)
+  })
+
+  it('refuses tiles that overlap in one layer, and allows them on different layers', () => {
+    const input = layered()
+    input.landscape.layers![0]!.tiles.push({ component: 'photo', x: 5, y: 1, width: 1, height: 1 })
+    input.portrait.layers![0]!.tiles.push({ component: 'photo', x: 0, y: 0, width: 1, height: 1 })
+    expect(problem(input)).toBe('landscape.layers.0.tiles.1: must not overlap agenda in the same layer')
+
+    input.landscape.layers = [input.landscape.layers![0]!, { tiles: [input.landscape.layers![0]!.tiles.pop()!] }]
+    expect(problem(input)).toBeUndefined()
+  })
+
+  it('refuses a component in the rows and on a layer, an empty layer, and too many layers', () => {
+    const twice = layered()
+    twice.landscape.layers![0]!.tiles[0]!.component = 'week'
+    expect(problem(twice)).toBe('landscape.layers.0.tiles.0.component: must not be used twice (week is already in the landscape arrangement)')
+
+    const empty = layered()
+    empty.landscape.layers!.push({ tiles: [] })
+    expect(problem(empty)).toBe('landscape.layers.1.tiles: must have at least one tile')
+
+    const many = layered()
+    many.landscape.layers = [0, 1, 2, 3].map(y => ({ tiles: [{ component: 'agenda' as const, x: 0, y, width: 1, height: 1 }] }))
+    expect(problem(many)).toBe('landscape.layers: must have at most 3 layers')
+  })
+
+  it('wants the same components in both arrangements, counting the layers', () => {
+    const input = layered()
+    input.portrait = { rows: [row(1, ['week', 1])] }
+    expect(problem(input)).toBe('portrait: must show the same components as landscape (they differ on agenda)')
+  })
+
+  it('needs a grid on a days tile, as on a days pane', () => {
+    const input = layered({ component: 'days' })
+    input.portrait.layers![0]!.tiles[0]!.component = 'days'
+    expect(problem(input)).toBe('landscape.layers.0.tiles.0.grid: must have a grid (rows, columns and start) on a days pane')
+    expect(layoutDayGrids({ rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'days', x: 0, y: 0, width: 1, height: 1, grid: DEFAULT_DAY_GRID }] }] })).toEqual([DEFAULT_DAY_GRID])
+  })
+
+  it('turns the layers on their side with the rows', () => {
+    const turned = transposeArrangement(layered().landscape)
+    expect(turned.layers).toEqual([{ tiles: [{ component: 'agenda', x: 0, y: 4, width: 2, height: 2 }] }])
+    expect(transposeArrangement({ rows: [row(1, ['week', 1])] })).not.toHaveProperty('layers')
+  })
+})

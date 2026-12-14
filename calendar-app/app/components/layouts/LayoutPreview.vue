@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
 import { CalendarDays, CalendarRange, Images, LayoutGrid, ListTodo, Rows3, Star } from 'lucide-vue-next'
-import type { LayoutArrangement, LayoutComponent, LayoutPane } from '../../../shared/layouts'
+import { LAYER_COLUMNS, LAYER_ROWS } from '../../../shared/layouts'
+import type { LayoutArrangement, LayoutComponent, LayoutPane, LayoutTile } from '../../../shared/layouts'
 import { COMPONENT_LABELS } from '~/utils/layoutEditor'
 
 // A small picture of one arrangement, in the proportions of the wall (16:9, or
@@ -9,6 +10,8 @@ import { COMPONENT_LABELS } from '~/utils/layoutEditor'
 // and marked with the icon of the view it holds. It is only a sketch, not the
 // views themselves. In the editor a pane can be tapped to select it; in the
 // list it is a thumbnail, with the names left out because they would not fit.
+// A layer's tiles (issue 184) are drawn over the rows on the layer's grid of
+// cells, raised with a shadow, the higher layers over the lower.
 
 const props = withDefaults(defineProps<{
   arrangement: LayoutArrangement
@@ -36,11 +39,19 @@ const ICONS: Record<LayoutComponent, Component> = {
 }
 
 /** The rows and columns of tiles a pane's sketch draws faintly: the day grid's, or the star chart's cards. */
-const shapeOf = (pane: LayoutPane): { rows: number, columns: number } | undefined => pane.grid ?? pane.star_grid
+const shapeOf = (pane: LayoutPane | LayoutTile): { rows: number, columns: number } | undefined => pane.grid ?? pane.star_grid
 
-const summary = computed(() => props.arrangement.rows
-  .map(row => row.panes.map(pane => COMPONENT_LABELS[pane.component]).join(' and '))
-  .join(', then '))
+/** Every layer's tiles, with the layer they are on (1 for the lowest). */
+const tiles = computed(() => (props.arrangement.layers ?? []).flatMap((layer, index) => layer.tiles.map(tile => ({ tile, layer: index + 1 }))))
+
+const summary = computed(() => {
+  const rows = props.arrangement.rows
+    .map(row => row.panes.map(pane => COMPONENT_LABELS[pane.component]).join(' and '))
+    .join(', then ')
+  const layers = (props.arrangement.layers ?? [])
+    .map((layer, index) => `layer ${index + 1}: ${layer.tiles.map(tile => COMPONENT_LABELS[tile.component]).join(' and ')}`)
+  return [rows, ...layers].join('; with ')
+})
 </script>
 
 <template>
@@ -81,11 +92,44 @@ const summary = computed(() => props.arrangement.rows
         <span v-else-if="labels && pane.star_grid" class="caption">{{ pane.star_grid.rows }} × {{ pane.star_grid.columns }} people</span>
       </component>
     </div>
+    <div
+      v-if="tiles.length > 0"
+      class="layers"
+      :style="{ gridTemplateColumns: `repeat(${LAYER_COLUMNS}, 1fr)`, gridTemplateRows: `repeat(${LAYER_ROWS}, 1fr)` }"
+    >
+      <component
+        :is="interactive ? 'button' : 'div'"
+        v-for="{ tile, layer } in tiles"
+        :key="tile.component"
+        class="pane tile"
+        :class="{ selected: selected === tile.component, photo: tile.component === 'photo' }"
+        :style="{ gridColumn: `${tile.x + 1} / span ${tile.width}`, gridRow: `${tile.y + 1} / span ${tile.height}`, zIndex: layer }"
+        :type="interactive ? 'button' : undefined"
+        :aria-pressed="interactive ? selected === tile.component : undefined"
+        :aria-label="interactive ? `${COMPONENT_LABELS[tile.component]} tile on layer ${layer}` : undefined"
+        :data-component="tile.component"
+        :data-layer="layer"
+        data-testid="preview-tile"
+        @click="interactive && emit('select', tile.component)"
+      >
+        <span
+          v-if="shapeOf(tile)"
+          class="tiles"
+          aria-hidden="true"
+          :style="{ gridTemplateRows: `repeat(${shapeOf(tile)!.rows}, 1fr)`, gridTemplateColumns: `repeat(${shapeOf(tile)!.columns}, 1fr)` }"
+        >
+          <i v-for="n in shapeOf(tile)!.rows * shapeOf(tile)!.columns" :key="n" />
+        </span>
+        <AppIcon :icon="ICONS[tile.component]" :size="labels ? 20 : 12" />
+        <span v-if="labels" class="name">{{ COMPONENT_LABELS[tile.component] }}</span>
+      </component>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .preview {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -199,6 +243,35 @@ button.pane {
 .pane:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* The layers' cells, over the rows; only the tiles take taps, so the rows show and work through the gaps. */
+.layers {
+  position: absolute;
+  inset: 4px;
+  display: grid;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.thumb .layers {
+  inset: 2px;
+  gap: 2px;
+}
+
+.pane.tile {
+  pointer-events: auto;
+  border-color: var(--line);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 30%);
+}
+
+.thumb .pane.tile {
+  box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+}
+
+.pane.tile.selected {
+  border-color: var(--accent);
+  background: color-mix(in oklch, var(--accent) 18%, var(--surface));
 }
 
 .name {

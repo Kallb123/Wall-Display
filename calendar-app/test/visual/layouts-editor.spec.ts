@@ -50,6 +50,19 @@ test.describe('the settings tab', () => {
     await expect(page).toHaveScreenshot('layouts-settings-portrait.png', { fullPage: true })
   })
 
+  test('floats a pane on a layer over the rows', async ({ page }) => {
+    await page.clock.setFixedTime(NOW)
+    await playLayouts(page)
+    await page.goto('/settings/layouts')
+    await expect(page.getByTestId('layout-editor')).toBeVisible()
+    await page.getByTestId('layer-up').click()
+    await page.getByTestId('move-right').click()
+    await expect(page.getByTestId('pane-place')).toHaveText('layer 1 of 1')
+    await fontsReady(page)
+
+    await expect(page.getByTestId('layout-editor')).toHaveScreenshot('layouts-settings-layer.png')
+  })
+
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 } })
 

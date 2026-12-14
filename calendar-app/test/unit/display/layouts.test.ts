@@ -236,3 +236,34 @@ describe('the star chart pane', () => {
     expect(paneFit('stars', { width: 5000, height: 5000 }, undefined, undefined, { rows: 1, columns: 1 }).scale).toBe(1)
   })
 })
+
+describe('layer tiles (issue 184)', () => {
+  const layered: LayoutArrangement = {
+    rows: [row(1, ['week', 1])],
+    layers: [
+      { tiles: [{ component: 'agenda', x: 4, y: 0, width: 2, height: 3 }] },
+      { tiles: [{ component: 'photo', x: 1, y: 1, width: 1, height: 1 }] },
+    ],
+  }
+
+  it('places tiles on the layer\'s cells over the rows, which keep the whole stage', () => {
+    const boxes = layoutPanes(layered, LANDSCAPE)
+
+    expect(boxes.map(({ component, x, y, width, height, layer }) => [component, x, y, width, height, layer])).toEqual([
+      ['week', 0, 0, 2560, 1440, 0],
+      ['agenda', 1707, 0, 853, 720, 1],
+      ['photo', 427, 240, 426, 240, 2],
+    ])
+  })
+
+  it('rounds a tile\'s corners except the stage\'s own', () => {
+    const [, agenda, photo] = layoutPanes(layered, LANDSCAPE)
+    expect(agenda!.rounded).toEqual({ topLeft: true, topRight: false, bottomRight: true, bottomLeft: true })
+    expect(photo!.rounded).toEqual({ topLeft: true, topRight: true, bottomRight: true, bottomLeft: true })
+  })
+
+  it('counts a photo tile at the top right for the offline badge', () => {
+    const top: LayoutArrangement = { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'photo', x: 5, y: 0, width: 1, height: 1 }] }] }
+    expect(photoPillAtTopRight(layoutPanes(top, LANDSCAPE), LANDSCAPE.width, ['top-right'])).toBe(true)
+  })
+})

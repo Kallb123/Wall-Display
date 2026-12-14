@@ -530,6 +530,33 @@ describe('the layouts editor', () => {
     expect(wrapper.find('[data-testid="layouts-note"]').text()).toBe('Saved.')
   })
 
+  it('floats a pane on a layer, moves and sizes it in cells, and saves the layers', async () => {
+    const wrapper = await mountManager()
+    const place = () => wrapper.find('[data-testid="pane-place"]').text()
+
+    // The kitchen's photo is selected to begin with, in the rows: it can be raised, not lowered.
+    expect(place()).toBe('row 1 of 1')
+    expect(wrapper.find('[data-testid="layer-down"]').attributes('disabled')).toBeDefined()
+    await click(wrapper, 'layer-up')
+
+    expect(place()).toBe('layer 1 of 1')
+    expect(wrapper.find('[data-testid="layer-label"]').text()).toBe('Layer 1')
+    expect(wrapper.findAll('[data-testid="preview-tile"]').map(tile => tile.attributes('data-component'))).toEqual(['photo'])
+    // The week is now alone in the rows, so it cannot float too.
+    await click(wrapper, 'move-right')
+    await click(wrapper, 'wider')
+    await submit(wrapper)
+
+    const body = writes[0]!.body as { landscape: LayoutArrangement, portrait: LayoutArrangement }
+    expect(customLayoutInputSchema.safeParse(body).success).toBe(true)
+    expect(body.landscape).toEqual({ rows: arrangement([1, ['week', 3]]).rows, layers: [{ tiles: [{ component: 'photo', x: 1, y: 0, width: 3, height: 2 }] }] })
+    expect(body.portrait).toEqual(kitchen().portrait)
+
+    await wrapper.find('[data-testid="layout-editor"] [data-component="week"]').trigger('click')
+    expect(wrapper.find('[data-testid="layer-up"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="toggle-week"]').attributes('disabled')).toBeDefined()
+  })
+
   it('edits the portrait arrangement on its own, and sizes with the buttons', async () => {
     const wrapper = await mountManager()
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { CalendarDays, Images, LayoutGrid, Monitor, PartyPopper, SlidersHorizontal, Smartphone, Star } from 'lucide-vue-next'
+import { CalendarClock, CalendarDays, Images, LayoutGrid, Monitor, PartyPopper, SlidersHorizontal, Smartphone, Star } from 'lucide-vue-next'
 import type { ConnectionsStatus } from '../../shared/settings'
 import { homeAssistantChip, mqttChip } from '~/utils/settings'
 import type { ChipStatus } from '~/utils/settings'
@@ -31,6 +31,7 @@ const TABS: { to: string, label: string, icon: Component }[] = [
   { to: '/settings/photos', label: 'Photos', icon: Images },
   { to: '/settings/special-days', label: 'Special days', icon: PartyPopper },
   { to: '/settings/layouts', label: 'Layouts', icon: LayoutGrid },
+  { to: '/settings/schedules', label: 'Schedules', icon: CalendarClock },
   { to: '/settings/stars', label: 'Stars', icon: Star },
   { to: '/settings/displays', label: 'Displays', icon: Monitor },
   { to: '/settings/setup', label: 'Setup', icon: SlidersHorizontal },
@@ -151,15 +152,15 @@ const homeAssistant = computed(() => chip(({ homeassistant }) => homeAssistantCh
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 
 .tab {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 48px;
-  padding: 0 22px;
+  padding: 0 16px;
   border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--text);

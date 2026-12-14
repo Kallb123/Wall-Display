@@ -40,7 +40,9 @@ async function openSchedules(page: Page) {
   await playSchedules(page)
   await page.goto('/settings/schedules')
   await expect(page.getByTestId('schedule-editor')).toBeVisible()
+  // The time zone and the photo feeds come from their own requests: wait for both, so the shot never catches the page between them.
   await expect(page.getByTestId('schedule-now')).toContainText('Right now this shows')
+  await expect(page.getByTestId('step-feed').first()).toBeVisible()
   await fontsReady(page)
 }
 
@@ -71,7 +73,8 @@ test.describe('the settings tab', () => {
     test('looks right', async ({ page }) => {
       await openSchedules(page)
 
-      await expect(page).toHaveScreenshot('schedules-settings-phone-dark.png', { fullPage: true })
+      // The top of the page: the tabs as they wrap on a phone, the list and the start of the editor. The laptop shot has the whole editor.
+      await expect(page).toHaveScreenshot('schedules-settings-phone-dark.png')
     })
   })
 })

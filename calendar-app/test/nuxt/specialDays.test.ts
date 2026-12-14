@@ -1295,8 +1295,8 @@ describe('starter scenes', () => {
 
     await click(wrapper, 'add-starter-scene')
     const starters = findAll(wrapper, 'starter')
-    expect(starters.map(row => row.attributes('data-id'))).toEqual(['birthday', 'christmas', 'easter'])
-    expect(starters.map(row => row.find('.name').text())).toEqual(['Birthday', 'Christmas', 'Easter'])
+    expect(starters.map(row => row.attributes('data-id'))).toEqual(['birthday', 'christmas', 'easter', 'fireworks', 'new-year'])
+    expect(starters.map(row => row.find('.name').text())).toEqual(['Birthday', 'Christmas', 'Easter', 'Fireworks', 'New Year'])
     expect(starters[1]!.find('.palette').text()).toBe('Frost palette')
     expect(starters[1]!.find('img').attributes('src')).toBe('/special-days/starters/christmas.svg')
 

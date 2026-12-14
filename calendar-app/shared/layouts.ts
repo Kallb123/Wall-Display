@@ -86,9 +86,41 @@ export interface LayoutRow {
   panes: LayoutPane[]
 }
 
-/** The rows of one orientation, top to bottom. */
+/**
+ * Layers (issue 184): panes that float over the rows, so a small tile can sit
+ * over part of a bigger view without the rows below moving. A layer is a grid of
+ * `LAYER_COLUMNS` by `LAYER_ROWS` cells laid over the whole stage, and each of
+ * its tiles covers a block of whole cells. Tiles in one layer never overlap;
+ * each layer is drawn over the rows and over the layers before it. Where a layer
+ * has no tile, what is under it shows through.
+ */
+export const LAYER_COLUMNS = 6
+export const LAYER_ROWS = 6
+/** The most layers an arrangement may have over its rows. */
+export const MAX_LAYOUT_LAYERS = 3
+
+/** One pane of a layer: a component over the cells from (`x`, `y`), `width` cells across and `height` down, counted from the top left. */
+export interface LayoutTile {
+  component: LayoutComponent
+  x: number
+  y: number
+  width: number
+  height: number
+  /** As on a pane: required on a `days` tile and not allowed on any other. */
+  grid?: DayGrid
+  /** As on a pane: required on a `stars` tile and not allowed on any other. */
+  star_grid?: StarGrid
+}
+
+/** A layer of tiles over the rows. */
+export interface LayoutLayer {
+  tiles: LayoutTile[]
+}
+
+/** The rows of one orientation, top to bottom, and the layers over them, bottom to top. A layout without layers leaves `layers` out. */
 export interface LayoutArrangement {
   rows: LayoutRow[]
+  layers?: LayoutLayer[]
 }
 
 /**
@@ -128,6 +160,18 @@ export const PANE_CORNER_KEYS = ['time_corner', 'date_corner', 'forecast_corner'
 export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 
 /**
+ * How big an overlay of the photo frame is drawn (issue 185), smallest to
+ * largest. `m` is the size it has always had; the others scale it up or down
+ * (`OVERLAY_SIZE_SCALES`, in `app/utils/photoOverlay.ts`).
+ */
+export const OVERLAY_SIZES = ['xxs', 'xs', 's', 'm', 'l', 'xl', 'xxl'] as const
+export type OverlaySize = (typeof OVERLAY_SIZES)[number]
+
+/** The pane options that are a size: how big the photo frame's time, weather, date, forecast and photo date are each drawn. */
+export const PANE_SIZE_KEYS = ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'] as const
+export type PaneSizeKey = (typeof PANE_SIZE_KEYS)[number]
+
+/**
  * The pane option that is a style (PR 5.7a): `display` follows the wall's
  * style for the pane's component, `soft` or `classic` fixes it. It applies to
  * the six styled components and not to the photo (`isStyledComponent`).
@@ -135,12 +179,12 @@ export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 export type PaneStyleOption = { style: PaneStyle }
 
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & PaneStyleOption>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption>
 
 /** The options a view draws by: every key present. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & PaneStyleOption
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption
 
-/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, and no date, no forecast and no photo date. */
+/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, and no date, no forecast and no photo date. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   show_title: true,
   show_sidebar: true,
@@ -160,6 +204,11 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   date_corner: 'auto',
   forecast_corner: 'auto',
   photo_date_corner: 'auto',
+  time_size: 'm',
+  weather_size: 'm',
+  date_size: 'm',
+  forecast_size: 'm',
+  photo_date_size: 'm',
   style: 'display',
 }
 
@@ -183,6 +232,17 @@ export const PANE_CORNERS: Record<LayoutComponent, readonly PaneCornerKey[]> = {
   days: [],
   stars: [],
   photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner'],
+}
+
+/** Which size options apply to which component: only the photo frame has overlays to size. */
+export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
+  month: [],
+  week: [],
+  week_parts: [],
+  agenda: [],
+  days: [],
+  stars: [],
+  photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'],
 }
 
 /** The options of a layout, by component. They are shared by both arrangements: they are style, where a day grid's shape is geometry. */
@@ -256,10 +316,37 @@ const rowSchema = z.strictObject({
     .max(MAX_LAYOUT_PANES_PER_ROW, `must have at most ${MAX_LAYOUT_PANES_PER_ROW} panes`),
 })
 
+const cell = (max: number) => z.number()
+  .int('must be a whole number')
+  .min(0, `must be from 0 to ${max - 1}`)
+  .max(max - 1, `must be from 0 to ${max - 1}`)
+
+const span = (max: number) => z.number()
+  .int('must be a whole number')
+  .min(1, `must be from 1 to ${max}`)
+  .max(max, `must be from 1 to ${max}`)
+
+const tileSchema = z.strictObject({
+  component: paneSchema.shape.component,
+  x: cell(LAYER_COLUMNS),
+  y: cell(LAYER_ROWS),
+  width: span(LAYER_COLUMNS),
+  height: span(LAYER_ROWS),
+  grid: gridSchema.optional(),
+  star_grid: starGridSchema.optional(),
+})
+
+const layerSchema = z.strictObject({
+  tiles: z.array(tileSchema).min(1, 'must have at least one tile'),
+})
+
 const arrangementSchema = z.strictObject({
   rows: z.array(rowSchema)
     .min(1, 'must have at least one row')
     .max(MAX_LAYOUT_ROWS, `must have at most ${MAX_LAYOUT_ROWS} rows`),
+  layers: z.array(layerSchema)
+    .max(MAX_LAYOUT_LAYERS, `must have at most ${MAX_LAYOUT_LAYERS} layers`)
+    .optional(),
 })
 
 const nameSchema = z.string().trim().min(1, 'must not be empty').max(MAX_LAYOUT_NAME, `must be at most ${MAX_LAYOUT_NAME} characters`)
@@ -267,6 +354,8 @@ const nameSchema = z.string().trim().min(1, 'must not be empty').max(MAX_LAYOUT_
 const optionFlag = z.boolean({ error: 'must be true or false' }).optional()
 
 const cornerOption = z.enum(OVERLAY_CORNERS, { error: `must be ${OVERLAY_CORNERS.slice(0, -1).join(', ')} or ${OVERLAY_CORNERS.at(-1)}` }).optional()
+
+const sizeOption = z.enum(OVERLAY_SIZES, { error: `must be ${OVERLAY_SIZES.slice(0, -1).join(', ')} or ${OVERLAY_SIZES.at(-1)}` }).optional()
 
 const styleOption = z.enum(PANE_STYLES, { error: `must be ${PANE_STYLES.slice(0, -1).join(', ')} or ${PANE_STYLES.at(-1)}` }).optional()
 
@@ -289,6 +378,11 @@ const paneOptionsSchema = z.strictObject({
   date_corner: cornerOption,
   forecast_corner: cornerOption,
   photo_date_corner: cornerOption,
+  time_size: sizeOption,
+  weather_size: sizeOption,
+  date_size: sizeOption,
+  forecast_size: sizeOption,
+  photo_date_size: sizeOption,
   style: styleOption,
 })
 
@@ -312,32 +406,57 @@ const inputShape = {
   photo_feed: photoFeedIdSchema.nullable().optional().transform(feed => feed ?? null),
 }
 
-/** Every component of an arrangement, in the order they are drawn (rows top to bottom, panes left to right). */
-function panesOf(arrangement: LayoutArrangement): LayoutPane[] {
-  return arrangement.rows.flatMap(row => row.panes)
+/** Every pane and tile of an arrangement, in the order they are drawn (rows top to bottom, panes left to right, then each layer's tiles). */
+function panesOf(arrangement: LayoutArrangement): Array<LayoutPane | LayoutTile> {
+  return [...arrangement.rows.flatMap(row => row.panes), ...(arrangement.layers ?? []).flatMap(layer => layer.tiles)]
 }
 
-/** The rules that cut across fields: no component twice in an arrangement, the same components in both, a grid on the day grid pane only, a star grid on the star chart pane only, and options only where they apply. */
+/** Whether two tiles cover any cell in common. */
+export function tilesOverlap(a: Pick<LayoutTile, 'x' | 'y' | 'width' | 'height'>, b: Pick<LayoutTile, 'x' | 'y' | 'width' | 'height'>): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+/** Every pane or tile of an arrangement with the path to it, for the checks. */
+function placesOf(arrangement: LayoutArrangement): Array<{ pane: LayoutPane | LayoutTile, path: (string | number)[] }> {
+  return [
+    ...arrangement.rows.flatMap((row, r) => row.panes.map((pane, p) => ({ pane, path: ['rows', r, 'panes', p] }))),
+    ...(arrangement.layers ?? []).flatMap((layer, l) => layer.tiles.map((pane, t) => ({ pane, path: ['layers', l, 'tiles', t] }))),
+  ]
+}
+
+/** The rules that cut across fields: no component twice in an arrangement (rows and layers together), the same components in both, a grid on the day grid pane only, a star grid on the star chart pane only, layer tiles inside the stage and not overlapping, and options only where they apply. */
 function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void {
   const sets = {} as Record<'landscape' | 'portrait', Set<LayoutComponent>>
   for (const which of ['landscape', 'portrait'] as const) {
     const seen = new Set<LayoutComponent>()
-    value[which].rows.forEach((row, r) => row.panes.forEach((pane, p) => {
+    for (const { pane, path } of placesOf(value[which])) {
       if (seen.has(pane.component)) {
-        ctx.addIssue({ code: 'custom', path: [which, 'rows', r, 'panes', p, 'component'], message: `must not be used twice (${pane.component} is already in the ${which} arrangement)` })
+        ctx.addIssue({ code: 'custom', path: [which, ...path, 'component'], message: `must not be used twice (${pane.component} is already in the ${which} arrangement)` })
       }
       seen.add(pane.component)
       if (pane.component === 'days' && !pane.grid) {
-        ctx.addIssue({ code: 'custom', path: [which, 'rows', r, 'panes', p, 'grid'], message: 'must have a grid (rows, columns and start) on a days pane' })
+        ctx.addIssue({ code: 'custom', path: [which, ...path, 'grid'], message: 'must have a grid (rows, columns and start) on a days pane' })
       }
       if (pane.component !== 'days' && pane.grid) {
-        ctx.addIssue({ code: 'custom', path: [which, 'rows', r, 'panes', p, 'grid'], message: `must not be set on a ${pane.component} pane, only on a days pane` })
+        ctx.addIssue({ code: 'custom', path: [which, ...path, 'grid'], message: `must not be set on a ${pane.component} pane, only on a days pane` })
       }
       if (pane.component === 'stars' && !pane.star_grid) {
-        ctx.addIssue({ code: 'custom', path: [which, 'rows', r, 'panes', p, 'star_grid'], message: 'must have a star grid (rows and columns) on a stars pane' })
+        ctx.addIssue({ code: 'custom', path: [which, ...path, 'star_grid'], message: 'must have a star grid (rows and columns) on a stars pane' })
       }
       if (pane.component !== 'stars' && pane.star_grid) {
-        ctx.addIssue({ code: 'custom', path: [which, 'rows', r, 'panes', p, 'star_grid'], message: `must not be set on a ${pane.component} pane, only on a stars pane` })
+        ctx.addIssue({ code: 'custom', path: [which, ...path, 'star_grid'], message: `must not be set on a ${pane.component} pane, only on a stars pane` })
+      }
+    }
+    ;(value[which].layers ?? []).forEach((layer, l) => layer.tiles.forEach((tile, t) => {
+      if (tile.x + tile.width > LAYER_COLUMNS) {
+        ctx.addIssue({ code: 'custom', path: [which, 'layers', l, 'tiles', t, 'width'], message: `must keep the tile inside the ${LAYER_COLUMNS} columns` })
+      }
+      if (tile.y + tile.height > LAYER_ROWS) {
+        ctx.addIssue({ code: 'custom', path: [which, 'layers', l, 'tiles', t, 'height'], message: `must keep the tile inside the ${LAYER_ROWS} rows` })
+      }
+      const clash = layer.tiles.slice(0, t).find(other => tilesOverlap(tile, other))
+      if (clash) {
+        ctx.addIssue({ code: 'custom', path: [which, 'layers', l, 'tiles', t], message: `must not overlap ${clash.component} in the same layer` })
       }
     }))
     sets[which] = seen
@@ -360,6 +479,11 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
     }
     for (const key of PANE_CORNER_KEYS) {
       if (set[key] !== undefined && !PANE_CORNERS[component].includes(key)) {
+        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
+      }
+    }
+    for (const key of PANE_SIZE_KEYS) {
+      if (set[key] !== undefined && !PANE_SIZES[component].includes(key)) {
         ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
       }
     }
@@ -445,11 +569,22 @@ export const viewShowsMonth = (view: View, layout: HasComponents | null | undefi
   view === 'month' || (view === 'custom' && !!layout && layoutShowsMonth(layout))
 
 /** A pane carried to the other orientation with a new `size`. A day grid or a star chart turns with it, so its rows and columns swap (a day grid's start is kept). */
-function turnedPane(pane: LayoutPane, size: number): LayoutPane {
+function turnedPane(pane: LayoutPane | LayoutTile, size: number): LayoutPane {
   const turned: LayoutPane = { component: pane.component, size }
   if (pane.grid) turned.grid = { rows: pane.grid.columns, columns: pane.grid.rows, start: pane.grid.start }
   if (pane.star_grid) turned.star_grid = { rows: pane.star_grid.columns, columns: pane.star_grid.rows }
   return turned
+}
+
+/** A layer tile turned on its side for the other orientation: its cells mirrored across the diagonal, so a tile at the top right of a landscape wall goes to the bottom left of a portrait one, as rows become columns. */
+function turnedTile(tile: LayoutTile): LayoutTile {
+  const { component, grid, star_grid } = turnedPane(tile, MIN_LAYOUT_SIZE)
+  return { component, x: tile.y, y: tile.x, width: tile.height, height: tile.width, ...(grid && { grid }), ...(star_grid && { star_grid }) }
+}
+
+/** The layers of an arrangement turned on their side, as `transposeArrangement` turns its rows. */
+function turnedLayers(arrangement: LayoutArrangement): Pick<LayoutArrangement, 'layers'> {
+  return arrangement.layers?.length ? { layers: arrangement.layers.map(layer => ({ tiles: layer.tiles.map(turnedTile) })) } : {}
 }
 
 /**
@@ -459,15 +594,17 @@ function turnedPane(pane: LayoutPane, size: number): LayoutPane {
  * panes becomes a column of rows, and a column of rows becomes one row. A true
  * grid takes its j-th pane of every row as the j-th portrait row (that row is as
  * tall as the largest of them, and each pane is as wide as its old row was
- * tall). Always valid, with the same components.
+ * tall). Layer tiles are mirrored across the diagonal (`turnedTile`). Always
+ * valid, with the same components.
  */
 export function transposeArrangement(arrangement: LayoutArrangement): LayoutArrangement {
   const { rows } = arrangement
+  const layers = turnedLayers(arrangement)
   if (rows.length === 1) {
-    return { rows: rows[0]!.panes.map(pane => ({ size: pane.size, panes: [turnedPane(pane, MIN_LAYOUT_SIZE)] })) }
+    return { rows: rows[0]!.panes.map(pane => ({ size: pane.size, panes: [turnedPane(pane, MIN_LAYOUT_SIZE)] })), ...layers }
   }
   if (rows.every(row => row.panes.length === 1)) {
-    return { rows: [{ size: MIN_LAYOUT_SIZE, panes: rows.map(row => turnedPane(row.panes[0]!, row.size)) }] }
+    return { rows: [{ size: MIN_LAYOUT_SIZE, panes: rows.map(row => turnedPane(row.panes[0]!, row.size)) }], ...layers }
   }
   const columns = Math.max(...rows.map(row => row.panes.length))
   const turned: LayoutRow[] = []
@@ -482,5 +619,5 @@ export function transposeArrangement(arrangement: LayoutArrangement): LayoutArra
     }
     turned.push({ size: tallest, panes })
   }
-  return { rows: turned }
+  return { rows: turned, ...layers }
 }

@@ -1,3 +1,4 @@
+import { LAYER_COLUMNS, LAYER_ROWS } from '../../shared/layouts'
 import type { DayGrid, LayoutArrangement, LayoutComponent, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
 import type { Corner } from './burnIn'
 import type { Stage } from './views'
@@ -21,6 +22,8 @@ export interface PaneBox {
   y: number
   width: number
   height: number
+  /** 0 for a pane of the rows; 1 and up for a tile of a layer over them, the higher drawn over the lower. */
+  layer: number
   /** Only the photo frame uses it: a card on the stage has its inner corners rounded, as the week and photo view's does. */
   rounded: RoundedCorners
   /** Only the day grid has one: copied from the pane. */
@@ -45,15 +48,64 @@ function split(total: number, weights: readonly number[]): number[] {
   return lengths
 }
 
+/** Which corners of a box are rounded: all but the ones that are corners of the stage. */
+function roundedCorners(x: number, y: number, width: number, height: number, stage: { width: number, height: number }): RoundedCorners {
+  const top = y === 0
+  const left = x === 0
+  const right = x + width === stage.width
+  const bottom = y + height === stage.height
+  return { topLeft: !(top && left), topRight: !(top && right), bottomRight: !(bottom && right), bottomLeft: !(bottom && left) }
+}
+
 /**
  * The panes of an arrangement on a stage. Rows share the stage's height by
  * their weights and the panes of a row share its width by theirs, with no gaps
  * (the views have their own padding), and the last row and pane take the
  * remainder so everything tiles exactly. A corner is rounded unless both of its
  * edges lie on the stage's border, which makes a photo pane above the week
- * round its lower corners, as the week and photo view does.
+ * round its lower corners, as the week and photo view does. The tiles of the
+ * layers follow, bottom layer first (`layerTiles`).
  */
 export function layoutPanes(arrangement: LayoutArrangement, stage: { width: number, height: number }): PaneBox[] {
+  return [...rowPanes(arrangement, stage), ...layerTiles(arrangement, stage)]
+}
+
+/**
+ * The tiles of an arrangement's layers on a stage. The stage is cut into
+ * `LAYER_COLUMNS` by `LAYER_ROWS` cells, in whole pixels that tile it exactly,
+ * and a tile covers its cells. Its corners are rounded as a pane's are.
+ */
+export function layerTiles(arrangement: LayoutArrangement, stage: { width: number, height: number }): PaneBox[] {
+  if (!arrangement.layers?.length) return []
+  const columnEdges = edges(split(stage.width, Array.from({ length: LAYER_COLUMNS }, () => 1)))
+  const rowEdges = edges(split(stage.height, Array.from({ length: LAYER_ROWS }, () => 1)))
+  return arrangement.layers.flatMap((layer, index) => layer.tiles.map((tile) => {
+    const x = columnEdges[tile.x]!
+    const y = rowEdges[tile.y]!
+    const width = columnEdges[tile.x + tile.width]! - x
+    const height = rowEdges[tile.y + tile.height]! - y
+    return {
+      component: tile.component,
+      x,
+      y,
+      width,
+      height,
+      layer: index + 1,
+      rounded: roundedCorners(x, y, width, height, stage),
+      ...(tile.grid && { grid: tile.grid }),
+      ...(tile.star_grid && { starGrid: tile.star_grid }),
+    }
+  }))
+}
+
+/** The running edges of lengths laid end to end, from 0 to their total. */
+function edges(lengths: readonly number[]): number[] {
+  const result = [0]
+  for (const length of lengths) result.push(result.at(-1)! + length)
+  return result
+}
+
+function rowPanes(arrangement: LayoutArrangement, stage: { width: number, height: number }): PaneBox[] {
   const heights = split(stage.height, arrangement.rows.map(row => row.size))
   const boxes: PaneBox[] = []
   let y = 0
@@ -63,17 +115,14 @@ export function layoutPanes(arrangement: LayoutArrangement, stage: { width: numb
     let x = 0
     row.panes.forEach((pane, paneIndex) => {
       const width = widths[paneIndex]!
-      const top = y === 0
-      const left = x === 0
-      const right = x + width === stage.width
-      const bottom = y + height === stage.height
       boxes.push({
         component: pane.component,
         x,
         y,
         width,
         height,
-        rounded: { topLeft: !(top && left), topRight: !(top && right), bottomRight: !(bottom && right), bottomLeft: !(bottom && left) },
+        layer: 0,
+        rounded: roundedCorners(x, y, width, height, stage),
         ...(pane.grid && { grid: pane.grid }),
         ...(pane.star_grid && { starGrid: pane.star_grid }),
       })

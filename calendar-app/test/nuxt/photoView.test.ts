@@ -754,6 +754,21 @@ describe('the overlays a layout chooses', () => {
     expect(view.wrapper.find('[data-testid="photo-date"]').exists()).toBe(false)
   })
 
+  it('draws each overlay at the size the layout chose, and the standard size with no zoom', async () => {
+    answers = [gives(A)]
+    const zoom = (view: Awaited<ReturnType<typeof open>>, id: string) => (view.wrapper.find(`[data-testid="${id}"]`).element as HTMLElement).style.zoom
+    const standard = await open(overlays({ show_date: true }))
+    expect(zoom(standard, 'photo-clock')).toBe('')
+    expect(zoom(standard, 'photo-weather')).toBe('')
+    expect(zoom(standard, 'photo-date')).toBe('')
+
+    answers = [gives(A)]
+    const sized = await open(overlays({ show_date: true, time_size: 'xxl', weather_size: 'xs', date_size: 'l' }))
+    expect(zoom(sized, 'photo-clock')).toBe('1.8')
+    expect(zoom(sized, 'photo-weather')).toBe('0.65')
+    expect(zoom(sized, 'photo-date')).toBe('1.25')
+  })
+
   it('shows the date in the display\'s zone, in the time\'s pill when they share a corner', async () => {
     answers = [gives(A)]
     const view = await open(overlays({ show_date: true }, { photoCorner: 'top-right' }))

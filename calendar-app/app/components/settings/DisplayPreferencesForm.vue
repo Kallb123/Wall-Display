@@ -38,6 +38,8 @@ const props = defineProps<{
   saving: boolean
   /** A message per refused key, from a 400. */
   errors: Record<string, string>
+  /** The schedule library, for the Schedule choice. Null or left out while it is not known. */
+  schedules?: readonly { id: string, name: string }[] | null
 }>()
 
 const emit = defineEmits<{
@@ -74,7 +76,11 @@ function discard() {
 
 const id = (key: string) => `${props.entry.id}-${key}`
 const changed = (key: DisplayPreferenceKey) => props.entry.changed.includes(key)
-const configText = (key: DisplayPreferenceKey) => preferenceText(key, props.entry.config[key])
+const configText = (key: DisplayPreferenceKey) => {
+  // A schedule is named rather than shown by its id, where the library is known.
+  if (key === 'schedule' && props.entry.config.schedule) return props.schedules?.find(schedule => schedule.id === props.entry.config.schedule)?.name ?? props.entry.config.schedule
+  return preferenceText(key, props.entry.config[key])
+}
 const invalid = (key: string) => Boolean(props.errors[key])
 const describedby = (key: string, hint = false) => [hint ? `pref-${props.entry.id}-${key}-hint` : null, props.errors[key] ? `pref-${props.entry.id}-${key}-error` : null].filter(Boolean).join(' ') || undefined
 
@@ -87,6 +93,24 @@ const EVENING_HOURS = Array.from({ length: 22 }, (_, hour) => hour + 2)
 function setViewStyle(component: StyledComponent, value: string) {
   const { [component]: _before, ...others } = draft.value.styles
   draft.value.styles = value === '' ? others : { ...others, [component]: value as Style }
+}
+
+/** The Schedule choice's options: None, the library by name, and the one chosen now if it has left the library. */
+const scheduleOptions = computed(() => {
+  const list = props.schedules ?? []
+  const current = draft.value.schedule
+  const options = [{ value: '', label: 'None' }, ...list.map(schedule => ({ value: schedule.id, label: schedule.name }))]
+  if (current && !list.some(schedule => schedule.id === current)) options.push({ value: current, label: props.schedules ? `${current} (deleted)` : current })
+  return options
+})
+
+function setSchedule(value: string) {
+  draft.value.schedule = value === '' ? null : value
+}
+
+function setResumeMinutes(event: Event) {
+  // A blank box is null, which the server turns away with a message of its own.
+  draft.value.resume_after_minutes = numberOrNull((event.target as HTMLInputElement).value) as number
 }
 
 function setMinutes(event: Event) {
@@ -387,6 +411,59 @@ function setMinutes(event: Event) {
             <span class="face">{{ NIGHT_TEXT_LABELS[value] }}</span>
           </label>
         </div>
+      </SettingsPreferenceField>
+
+      <SettingsPreferenceField
+        :scope="entry.id"
+        name="schedule"
+        label="Schedule"
+        :label-for="id('schedule')"
+        :changed="changed('schedule')"
+        :config-text="configText('schedule')"
+        hint="The schedule this display runs, from the Schedules tab. None leaves the wall as it is."
+        :error="errors.schedule"
+        @reset="reset('schedule')"
+      >
+        <span class="sd-select">
+          <select
+            :id="id('schedule')"
+            :value="draft.schedule ?? ''"
+            class="sd-input"
+            :aria-invalid="invalid('schedule')"
+            :aria-describedby="describedby('schedule', true)"
+            data-testid="schedule"
+            @change="setSchedule(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="option in scheduleOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
+          <AppIcon :icon="ChevronDown" :size="20" />
+        </span>
+      </SettingsPreferenceField>
+
+      <SettingsPreferenceField
+        :scope="entry.id"
+        name="resume_after_minutes"
+        label="Schedule resumes after"
+        :label-for="id('resume_after_minutes')"
+        :changed="changed('resume_after_minutes')"
+        :config-text="configText('resume_after_minutes')"
+        hint="Minutes a view chosen by hand stays before the schedule picks up again. It never holds past the end of the entry."
+        :error="errors.resume_after_minutes"
+        @reset="reset('resume_after_minutes')"
+      >
+        <input
+          :id="id('resume_after_minutes')"
+          class="sd-input"
+          type="number"
+          inputmode="numeric"
+          min="1"
+          max="1440"
+          :value="draft.resume_after_minutes ?? ''"
+          :aria-invalid="invalid('resume_after_minutes')"
+          :aria-describedby="describedby('resume_after_minutes', true)"
+          data-testid="resume_after_minutes"
+          @input="setResumeMinutes"
+        >
       </SettingsPreferenceField>
     </div>
 

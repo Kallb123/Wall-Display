@@ -1,8 +1,9 @@
-import { commandSchema, currentMonth, currentWeek, MONITOR_INPUTS, scheduleIdSchema } from '../../shared/display'
+import { commandSchema, currentMonth, currentWeek, MONITOR_INPUTS } from '../../shared/display'
 import type { Command, DisplayState, MonitorInput } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
 import { presenceDetailSchema } from '../../shared/presence'
 import type { PresenceDetail } from '../../shared/presence'
+import type { Schedule, ScreenOffWindow } from '../../shared/schedules'
 
 // The topics the app uses and what their payloads mean (architecture §7.3).
 // Pure: no I/O. contracts/mqtt.json is the same table for other programs, and
@@ -113,11 +114,35 @@ export const PI_KIOSK_SET_TOPIC = 'pi/kiosk/set'
 /** How bright the room is, in lux, from the Pi agent's light sensor: a non-negative number as text, such as `12.5`. Under `pi/` like the button and presence, and not a command topic: the `policies.auto_brightness` rules decide what it does. A reading is a measurement, so it is not retained: one replayed to a late subscriber is stale, and worse than none. The agent sends one when the light changes and at least every 30 seconds. */
 export const PI_ILLUMINANCE_TOPIC = 'pi/illuminance'
 
-/** The topic name of a schedule's switch command, as contracts/mqtt.json writes it. There is one per schedule in the display's config, so it is a template and not one of `COMMAND_TOPICS`. The payload is `ON` or `OFF`, and `set_schedule` is the command it becomes. */
-export const SCHEDULE_SET_TEMPLATE = 'schedule/{schedule_id}/set'
+/** Which library schedule the display runs (docs/schedules-plan.md §3): the schedule's id or exact name, which is what Home Assistant's select sends, or `None` (or empty) for none. Not one of `COMMAND_TOPICS`: the payload only means something with the library at hand (`parseSchedulePayload`), like `LAYOUT_SET_TOPIC`. */
+export const SCHEDULE_SET_TOPIC = 'schedule/set'
 
-/** The topic name of a schedule's state, as contracts/mqtt.json writes it. Retained, and a template like `SCHEDULE_SET_TEMPLATE`, so not one of `STATE_TOPICS`. */
-export const SCHEDULE_STATE_TEMPLATE = 'schedule/{schedule_id}/state'
+/** The name of the schedule the display runs, or empty when it runs none (or one that has gone). Retained, and not one of `STATE_TOPICS` for the same reason as `SCHEDULE_SET_TOPIC`: it needs the library to be told. */
+export const SCHEDULE_STATE_TOPIC = 'schedule/state'
+
+/** Pauses (`ON`, until the next entry) or resumes (`OFF`) the display's schedule. */
+export const SCHEDULE_PAUSED_SET_TOPIC = 'schedule/paused/set'
+
+/** `ON` while the schedule is paused (by hand or by the night view), `OFF` otherwise. Retained. */
+export const SCHEDULE_PAUSED_STATE_TOPIC = 'schedule/paused/state'
+
+/** Skips to the schedule's next step. Any payload does it, as `show_wall`'s does. */
+export const SCHEDULE_NEXT_TOPIC = 'schedule/next/set'
+
+/** What the schedule has on the wall now: the step's view (a custom layout by its name), `Screen off`, `Paused`, or empty. Retained. */
+export const SCHEDULE_STEP_TOPIC = 'schedule/step/state'
+
+/** What `schedule/step/state` carries while a screen-off entry is in force. */
+export const SCHEDULE_STEP_SCREEN_OFF = 'Screen off'
+
+/** What `schedule/step/state` carries while the schedule is paused. */
+export const SCHEDULE_STEP_PAUSED = 'Paused'
+
+/** What Home Assistant's Schedule select calls running no schedule. */
+export const SCHEDULE_NONE = 'None'
+
+/** The screen-off windows the Pi agent should keep (docs/schedules-plan.md §4.3): a JSON object `{ windows: [{ start, end, wake_on_presence }], generated_at }`. It is for the agent, so under `pi/`, and retained so an agent that starts later has it. */
+export const PI_SCREEN_SCHEDULE_TOPIC = 'pi/screen/schedule'
 
 /** `online` while connected. The broker publishes `offline` if the app dies (the last will). */
 export const AVAILABILITY_TOPIC = 'availability'
@@ -140,26 +165,6 @@ export function parseCommandTopic(topic: string): { displayId: string, suffix: C
   if (root !== TOPIC_ROOT || !displayId) return null
   const suffix = rest.join('/')
   return isCommandTopic(suffix) ? { displayId, suffix } : null
-}
-
-/** A schedule topic's suffix, such as `schedule/mornings/set`. */
-export type ScheduleSuffix = `schedule/${string}/${'set' | 'state'}`
-
-/** What stands for the schedule id in a template topic name. */
-const SCHEDULE_ID_PLACEHOLDER = '{schedule_id}'
-
-/** The topic suffix of one of the two schedule templates, filled in: `scheduleTopic('mornings', 'set')` is `schedule/mornings/set`. Goes in `topicFor` like any other suffix. */
-export function scheduleTopic(scheduleId: string, kind: 'set' | 'state'): ScheduleSuffix {
-  return (kind === 'set' ? SCHEDULE_SET_TEMPLATE : SCHEDULE_STATE_TEMPLATE).replace(SCHEDULE_ID_PLACEHOLDER, scheduleId) as ScheduleSuffix
-}
-
-/** The display id and schedule id of a full `wallcal/<display id>/schedule/<schedule id>/set` topic, or null if it isn't one. An id that is not a schedule id (upper case, say) is not one either, so it is never looked up. */
-export function parseScheduleTopic(topic: string): { displayId: string, scheduleId: string } | null {
-  const parts = topic.split('/')
-  if (parts.length !== 5) return null
-  const [root, displayId, kind, scheduleId = '', verb] = parts
-  if (root !== TOPIC_ROOT || !displayId || kind !== 'schedule' || verb !== 'set') return null
-  return scheduleIdSchema.safeParse(scheduleId).success ? { displayId, scheduleId } : null
 }
 
 function isCommandTopic(suffix: string): suffix is CommandTopic {
@@ -308,10 +313,19 @@ export function parseSharedPayload(payload: string): ParsedMessage {
   return { ok: true, command: parsed.data }
 }
 
-/** Turns a schedule's `set` payload into a `set_schedule` command: `ON` turns the schedule on and `OFF` off, exactly, like the policies' switches. `reason` is safe to log, like `parseCommandPayload`'s: it names the topic as the contract does and quotes at most 60 characters of the payload. */
-export function parseSchedulePayload(scheduleId: string, payload: string): ParsedMessage {
-  if (payload !== 'ON' && payload !== 'OFF') return { ok: false, reason: `${scheduleTopic(scheduleId, 'set')}: must be ON or OFF (got ${quote(payload)})` }
-  return { ok: true, command: { type: 'set_schedule', schedule: scheduleId, on: ON_OFF[payload] } }
+/** Turns a `schedule/set` payload into a `set_schedule` command. The payload is a library schedule's exact name or its id, looked up in `schedules` (a name first, as the select in Home Assistant sends one), or `None` or empty for none. `reason` is safe to log, like `parseCommandPayload`'s. */
+export function parseSchedulePayload(payload: string, schedules: readonly Pick<Schedule, 'id' | 'name'>[]): ParsedMessage {
+  if (payload.trim() === '' || payload === SCHEDULE_NONE) return { ok: true, command: { type: 'set_schedule', schedule: null } }
+  const found = schedules.find(schedule => schedule.name === payload) ?? schedules.find(schedule => schedule.id === payload)
+  if (!found) return { ok: false, reason: `${SCHEDULE_SET_TOPIC}: must be the id or exact name of a schedule, or ${SCHEDULE_NONE} (got ${quote(payload)})` }
+  return { ok: true, command: { type: 'set_schedule', schedule: found.id } }
+}
+
+/** Turns a `schedule/paused/set` payload into a command: `ON` pauses until the next entry, `OFF` resumes. Exactly, like the policies' switches. */
+export function parseSchedulePausedPayload(payload: string): ParsedMessage {
+  if (payload === 'ON') return { ok: true, command: { type: 'pause_schedule', minutes: null } }
+  if (payload === 'OFF') return { ok: true, command: { type: 'resume_schedule' } }
+  return { ok: false, reason: `${SCHEDULE_PAUSED_SET_TOPIC}: must be ON or OFF (got ${quote(payload)})` }
 }
 
 /** The gesture a `pi/button` payload names, or null for anything else. An exact match, like the contract: `Single` and `single ` are not gestures. */
@@ -388,9 +402,36 @@ export function statePayloads(state: DisplayState, now: Date, timeZone: string, 
   }
 }
 
-/** The payload of each schedule's `schedule/<id>/state`, keyed by that topic's suffix: `ON` unless the id is in `state.schedules_off`. `scheduleIds` are the schedules in the display's config, so an id left in `schedules_off` after it was removed from the config is not published. */
-export function schedulePayloads(state: DisplayState, scheduleIds: readonly string[]): Record<string, string> {
-  return Object.fromEntries(scheduleIds.map(id => [scheduleTopic(id, 'state'), onOffPayload(!state.schedules_off.includes(id))]))
+/** What `schedule/state` carries: the name of the library schedule the display runs (its `schedule` preference, `scheduleId`), empty when there is none or it is no longer in `schedules`. */
+export function scheduleStatePayload(scheduleId: string | null, schedules: readonly Pick<Schedule, 'id' | 'name'>[]): string {
+  return schedules.find(schedule => schedule.id === scheduleId)?.name ?? ''
+}
+
+/** What `schedule/paused/state` carries: `ON` while the schedule is paused, `OFF` otherwise. */
+export function schedulePausedPayload(state: Pick<DisplayState, 'schedule'>): string {
+  return onOffPayload((state.schedule?.paused_by ?? null) !== null)
+}
+
+/** What `schedule/step/state` carries: `Paused` while paused, `Screen off` in a screen-off entry, a playlist step's view (as the View select shows views, and a custom layout by its name), or empty in a gap, with no schedule, or when the step can't be found. */
+export function scheduleStepPayload(state: Pick<DisplayState, 'schedule'>, schedules: readonly Pick<Schedule, 'id' | 'entries'>[], layouts: readonly LayoutSummary[]): string {
+  const run = state.schedule
+  if (!run) return ''
+  if (run.paused_by !== null) return SCHEDULE_STEP_PAUSED
+  if (run.kind === 'screen_off') return SCHEDULE_STEP_SCREEN_OFF
+  if (run.kind !== 'playlist' || run.entry === null || run.step === null) return ''
+  const action = schedules.find(schedule => schedule.id === run.id)?.entries[run.entry]?.action
+  const step = action?.type === 'playlist' ? action.steps[run.step] : undefined
+  if (!step) return ''
+  if (step.view !== 'custom') return step.view
+  return layouts.find(layout => layout.id === step.layout)?.name ?? step.view
+}
+
+/** What `pi/screen/schedule` carries: the windows as ISO 8601 UTC instants, and when the timetable was made. */
+export function piScreenSchedulePayload(windows: readonly ScreenOffWindow[], generatedAt: Date): string {
+  return JSON.stringify({
+    windows: windows.map(window => ({ start: window.start.toISOString(), end: window.end.toISOString(), wake_on_presence: window.wake_on_presence })),
+    generated_at: generatedAt.toISOString(),
+  })
 }
 
 /** What `layout/state` carries: the name of the layout the display is set to show, empty when there is none or it is no longer in `layouts`. It stays while the view is something else, as the setting does. */

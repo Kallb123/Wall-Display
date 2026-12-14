@@ -1,4 +1,4 @@
-import type { OverlayCorner, ResolvedPaneOptions } from '../../shared/layouts'
+import type { OverlayCorner, OverlaySize, ResolvedPaneOptions } from '../../shared/layouts'
 import { dodgeOverlay } from './burnIn'
 import type { Corner } from './burnIn'
 
@@ -80,4 +80,31 @@ export function joinedEdges(pills: readonly { corner: Corner, width: number }[],
     if (left === undefined || right === undefined) return false
     return paneWidth - 2 * inset - left - right < PILL_JOIN_GAP
   })
+}
+
+/**
+ * How much each overlay size scales what the photo frame draws (issue 185): `m`
+ * is the size the overlays have always had. Steps of about a quarter, so each is
+ * a clear change from the next without the ends being silly: XXS is half the
+ * standard size, and XXL not quite twice it.
+ */
+export const OVERLAY_SIZE_SCALES: Record<OverlaySize, number> = {
+  xxs: 0.5,
+  xs: 0.65,
+  s: 0.8,
+  m: 1,
+  l: 1.25,
+  xl: 1.5,
+  xxl: 1.8,
+}
+
+/**
+ * The style that draws an overlay at `size`: a CSS `zoom`, so its text, icons,
+ * gaps and the space it takes in the pill all scale together, and the pill (and
+ * any bar joining it to its neighbour) is measured at the size it is drawn.
+ * Nothing at the standard size, so the standard pills are drawn as they always were.
+ */
+export function overlaySizeStyle(size: OverlaySize): { zoom: number } | undefined {
+  const scale = OVERLAY_SIZE_SCALES[size]
+  return scale === 1 ? undefined : { zoom: scale }
 }

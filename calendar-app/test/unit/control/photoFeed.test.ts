@@ -13,7 +13,7 @@ const layouts: LayoutSummary[] = [
   { id: 'board', name: 'Board', components: ['month'], photo_feed: null },
 ]
 
-const window = { schedule: 'daytime', rule: 0, view: 'photo', return_view: 'month', layout: null, return_layout: null, photo_feed: null } as const
+const window = { id: 'daytime', entry: 0, window_start: '2026-05-01T08:00:00.000Z', entry_ends_at: '2026-05-01T18:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false } as const
 
 function state(overrides: Partial<DisplayState> = {}): DisplayState {
   return displayStateSchema.parse({ photo_source: 'immich', ...overrides })
@@ -24,8 +24,8 @@ describe('photoFeedPreferences', () => {
     expect(photoFeedPreferences(state({ view: 'photo', photo_source: 'local' }), layouts)).toEqual(['local'])
   })
 
-  it('puts the schedule window first, then the layout, then the display\'s choice', () => {
-    const shown = state({ view: 'custom', layout: 'kitchen', schedule: { ...window, view: 'custom', layout: 'kitchen', photo_feed: 'garden' } })
+  it('puts the step first, then the layout, then the display\'s choice', () => {
+    const shown = state({ view: 'custom', layout: 'kitchen', schedule: { ...window, photo_feed: 'garden' } })
 
     expect(photoFeedPreferences(shown, layouts)).toEqual(['garden', 'mountains', 'immich'])
   })
@@ -45,7 +45,7 @@ describe('photoFeedPreferences', () => {
 })
 
 describe('photoFeedChanged', () => {
-  it('is true when a window with a feed begins on a photo view', () => {
+  it('is true when a step with a feed begins on a photo view', () => {
     const before = state({ view: 'photo' })
     const after = state({ view: 'photo', schedule: { ...window, photo_feed: 'garden' } })
 

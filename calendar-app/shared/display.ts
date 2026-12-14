@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { addDays, dayOfWeek, todayIn } from './dates'
 import type { CustomLayout } from './layouts'
+import type { Schedule } from './schedules'
 import type { SpecialDaysResolution } from './special-days'
 import type { StarChart } from './stars'
 import { STYLES } from './styles'
@@ -275,25 +276,37 @@ export const sharedStateSchema = z.strictObject({
 })
 
 /**
- * The schedule window that put the view on the wall (PR 5.4, architecture §7.8):
- * the schedule's id, the rule's index in its `rules`, the view the rule shows,
- * and the view to go back to when the window ends. For a custom view it also
- * holds the layout the rule put up and the layout to go back to (PR 5.17), and
- * any photo feed the rule asks for. It is null when no window
- * is in charge, and goes as soon as the view changes to anything else, so a
- * view chosen by hand is never undone.
+ * The library schedule a display runs, and where it is in it
+ * (docs/schedules-plan.md §2.4). The server's runner works the entry and step
+ * out from the clock (shared/schedules.ts `scheduleAt`) and records them here;
+ * the command handler keeps the pause and the "next step" anchor. Null when the
+ * display runs no schedule.
  */
-export const scheduleWindowSchema = z.strictObject({
-  schedule: scheduleIdSchema,
-  rule: z.number().int().min(0),
-  view: z.enum(VIEWS),
-  return_view: z.enum(VIEWS),
-  /** The layout the window put up, when its view is custom. */
-  layout: layoutIdSchema.nullable().default(null),
-  /** The state's `layout` from before the window, which the end puts back. */
-  return_layout: layoutIdSchema.nullable().default(null),
-  /** The photo feed the rule asked for while the window is in charge (a source such as unsplash, or a `photos.feeds` id), or null for none: the layout's, or the display's own, then decides. */
-  photo_feed: photoFeedIdSchema.nullable().default(null),
+export const scheduleRunSchema = z.strictObject({
+  /** The library schedule's id. */
+  id: scheduleIdSchema,
+  /** The entry in force, by its index, or null in a gap between entries. */
+  entry: z.number().int().min(0).nullable(),
+  /** When the entry's window opened, or null in a gap. It tells one window of an entry from the next. */
+  window_start: z.iso.datetime().nullable(),
+  /** When the entry in force (or the gap) ends: its window's end, or the next window's start. Null with nothing ahead within the look-ahead. */
+  entry_ends_at: z.iso.datetime().nullable(),
+  /** What the entry in force does, or null in a gap. */
+  kind: z.enum(['playlist', 'screen_off']).nullable(),
+  /** The playlist step in force, by its index, or null. */
+  step: z.number().int().min(0).nullable(),
+  /** The step's photo feed while the step is on the wall (not paused), else null. §5.1 says what then decides. */
+  photo_feed: photoFeedIdSchema.nullable(),
+  /** For a screen-off entry: whether presence may wake the screen during it. */
+  wake_on_presence: z.boolean(),
+  /** Where "next step" restarted this window's cycle from, or null. */
+  anchor: z.strictObject({ window_start: z.iso.datetime(), at: z.iso.datetime() }).nullable(),
+  /** The schedule changes nothing until this instant. Null with `paused_by` night means until the room is light again. */
+  paused_until: z.iso.datetime().nullable(),
+  /** Who paused it: someone changing the wall (`manual`, which also ends at the next entry), the night view of auto brightness (`night`), or null when it isn't paused. */
+  paused_by: z.enum(['manual', 'night']).nullable(),
+  /** Whether this window's screen-off turned the screen off, so its end turns it on again. */
+  screen_off: z.boolean(),
 })
 
 export const displayStateSchema = z.object({
@@ -328,10 +341,8 @@ export const displayStateSchema = z.object({
   monitor_input: z.enum(MONITOR_INPUTS).nullable().default(null),
   /** The name of the monitor's app when the route reports one ("Netflix"). Nothing sets it until the Home Assistant route (PR C.1a), which watches the monitor; it only means something with `monitor_input` `other`, and is null otherwise. */
   monitor_app: z.string().min(1).max(60).nullable().default(null),
-  /** The ids of this display's schedules that are turned off (from Home Assistant). A schedule not listed is on. Sorted, no repeats. */
-  schedules_off: z.array(scheduleIdSchema).default([]),
-  /** The schedule window in charge of the view, or null. Kept by the command handler. */
-  schedule: scheduleWindowSchema.nullable().default(null),
+  /** The schedule the display runs and where it is in it, or null. A state stored before PR P.3 held a window of the older YAML schedules here, which reads as null. */
+  schedule: scheduleRunSchema.nullable().catch(null).default(null),
 })
 
 export type MonitorInput = (typeof MONITOR_INPUTS)[number]
@@ -339,7 +350,7 @@ export type Overlay = z.output<typeof overlaySchema>
 export type Preview = z.output<typeof previewSchema>
 export type CameraState = z.output<typeof cameraStateSchema>
 export type SharedState = z.output<typeof sharedStateSchema>
-export type ScheduleWindow = z.output<typeof scheduleWindowSchema>
+export type ScheduleRun = z.output<typeof scheduleRunSchema>
 export type DisplayState = z.output<typeof displayStateSchema>
 
 // Strict objects, so a typo in a command is rejected instead of ignored.
@@ -355,10 +366,19 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('set_photo_source'), photo_source: z.enum(PHOTO_SOURCES) }),
   z.strictObject({ type: z.literal('set_auto_presence'), auto_presence: z.boolean() }),
   z.strictObject({ type: z.literal('set_auto_brightness'), auto_brightness: z.boolean() }),
-  // Turns one of the display's built-in schedules on or off (PR 5.4). An id the display doesn't have is refused by the control service.
   // Puts a custom layout on the wall (PR 5.17). An id with no layout is refused by the control service.
   z.strictObject({ type: z.literal('set_layout'), layout: layoutIdSchema }),
-  z.strictObject({ type: z.literal('set_schedule'), schedule: scheduleIdSchema, on: z.boolean() }),
+  // Chooses the library schedule the display runs, or none with null (PR P.3). It is saved as the display's `schedule` preference. An id that is not in the library is refused by the control service.
+  z.strictObject({ type: z.literal('set_schedule'), schedule: scheduleIdSchema.nullable() }),
+  // Pauses the schedule for `minutes` (1 to 1440), or with null (the default) until the next entry. A pause always ends at the next entry.
+  z.strictObject({
+    type: z.literal('pause_schedule'),
+    minutes: z.number().int('must be a whole number').min(1, 'must be from 1 to 1440').max(1440, 'must be from 1 to 1440').nullable().default(null),
+  }),
+  // Ends a pause: the wall goes to the step that is due now.
+  z.strictObject({ type: z.literal('resume_schedule') }),
+  // Moves the playlist on to its next step now, and ends a pause. Nothing happens without a playlist of two or more steps in force.
+  z.strictObject({ type: z.literal('next_step') }),
   z.strictObject({
     type: z.literal('set_overlay'),
     // null clears the overlay.
@@ -418,7 +438,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .max(MAX_PREVIEW_SECONDS, `must be from ${MIN_PREVIEW_SECONDS} to ${MAX_PREVIEW_SECONDS}`)
       .default(DEFAULT_PREVIEW_SECONDS),
   }).refine(command => (command.id === undefined) !== (command.scene === undefined), { message: 'needs exactly one of id and scene' }),
-], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, set_layout, set_overlay, set_camera, set_presence_camera, set_kiosk, show_wall, photo_next, toggle_photo, refresh, reload, show_shared, end_shared or preview_special_day' })
+], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, pause_schedule, resume_schedule, next_step, set_layout, set_overlay, set_camera, set_presence_camera, set_kiosk, show_wall, photo_next, toggle_photo, refresh, reload, show_shared, end_shared or preview_special_day' })
 
 export type Command = z.output<typeof commandSchema>
 /** A command as it is sent, before the schema fills in the defaults (`set_camera`'s `seconds` and `wake`, say). */
@@ -540,6 +560,8 @@ export type ServerMessage =
   | { type: 'settings.updated', display_id: string, settings: DisplaySettings }
   /** To every socket when the custom layouts change (PR 5.17), and to a new socket on connect. The whole library, by name. */
   | { type: 'layouts.updated', layouts: CustomLayout[] }
+  /** To every socket when the schedules change (PR P.2). The whole library, by name. */
+  | { type: 'schedules.updated', schedules: Schedule[] }
   /** To every socket when the star chart changes (PR 5.20), and to a new socket on connect. The whole chart, as `GET /api/stars` has it. */
   | { type: 'stars.updated', stars: StarChart }
 

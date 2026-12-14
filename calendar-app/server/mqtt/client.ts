@@ -4,6 +4,9 @@ import type { DisplayState } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
 import { NO_PRESENCE, presenceDetailStatus } from '../../shared/presence'
 import type { PresenceDetail, PresenceStatus } from '../../shared/presence'
+import { screenTimetable } from '../../shared/schedules'
+import type { Schedule, ScreenOffWindow } from '../../shared/schedules'
+import { wallTimeOf, zonedWallTimeToUtc } from '../../shared/zoned-time'
 import { DEFAULT_BUTTON } from '../config/schema'
 import type { ButtonConfig, MqttConfig } from '../config/schema'
 import { buttonCommand } from '../control/button'
@@ -12,7 +15,7 @@ import type { DisplayControl } from '../control/service'
 import type { EventBus } from '../events/bus'
 import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
 import type { ScreenBackend } from './topics'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePayload, parseScreenInputPayload, parseScheduleTopic, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_KIOSK_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, schedulePayloads, scheduleTopic, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePausedPayload, parseSchedulePayload, parseScreenInputPayload, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_KIOSK_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, PI_SCREEN_SCHEDULE_TOPIC, piScreenSchedulePayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, scheduleStatePayload, SCHEDULE_STEP_TOPIC, scheduleStepPayload, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -34,8 +37,10 @@ import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStateP
 // it keeps in the display's state, and publishes that for Home Assistant on
 // `monitor_input/state`; `showWall()` switches the monitor back to the Pi's
 // input by sending `WALL` on `pi/screen/set`, not retained, when the bus says
-// someone asked (and not through the retained on/off, which stays as it is). Each of a display's built-in schedules (architecture §7.8) has a
-// switch topic in each direction: `schedule/<id>/set` in, `schedule/<id>/state` out. This file decides when to connect, retry and publish; the topics
+// someone asked (and not through the retained on/off, which stays as it is). The display's schedule from the library
+// (docs/schedules-plan.md §3) has a select (`schedule/set`, `schedule/state`), a pause switch,
+// a next step button and a step sensor, and the Pi agent is given the screen-off timetable
+// on `pi/screen/schedule` (on connect, when the schedules or settings change, and daily at 03:00). This file decides when to connect, retry and publish; the topics
 // and payloads are in topics.ts and discovery.ts, and the MQTT client itself
 // is injected, so a test drives it with a fake and fake timers. A broker that
 // is missing or down never stops the app: nothing here throws or waits for it.
@@ -65,14 +70,18 @@ const connectWithMqttJs = (url: string, options: IClientOptions): MqttLink => mq
 
 export interface MqttBridgeOptions {
   config: MqttConfig
-  /** The displays in the config: each one gets a connection. The name is what Home Assistant calls the device when there is more than one display. The schedules are the display's built-in ones: each gets a switch in Home Assistant and a pair of topics. */
-  displays: readonly { id: string, name: string, schedules?: readonly { id: string, name: string }[], monitor?: { track_input: boolean, power: boolean } | undefined }[]
+  /** The displays in the config: each one gets a connection. The name is what Home Assistant calls the device when there is more than one display. The schedules are the YAML `schedules:` the display has, which only matter because each used to have a switch: their retained discovery configs are cleared on connect. */
+  displays: readonly { id: string, name: string, schedules?: readonly { id: string }[], monitor?: { track_input: boolean, power: boolean } | undefined }[]
   /** When the last calendar sync succeeded, for `last_sync/state`. Called on every check, so it should be cheap. Default: never synced. */
   lastSync?: () => Date | null
   /** Today's special day, for `special_day/state` (its name) and `special_day/attributes` (its person's name): `name` is `null` when there is none (published as empty), `person` is `null` when it is linked to nobody, and the whole answer is `undefined` while that isn't known yet (not published). Called on every check, so it should be cheap. Default: not known. */
   specialDay?: () => { name: string | null, person: string | null } | undefined
   /** The custom layouts (PR 5.17), by name, for the Layout select and `layout/state`, and to read `layout/set` with. Called on every check, so it should be cheap. Default: none. */
   layouts?: () => readonly LayoutSummary[]
+  /** The schedule library, for the Schedule select, `schedule/state`, `schedule/step/state`, reading `schedule/set` and the screen timetable. Called on every check, so it should be cheap. Default: none. */
+  schedules?: () => readonly Schedule[]
+  /** The id of the library schedule the display runs (its `schedule` preference), or null for none. Called on every check, so it should be cheap. Default: none. */
+  schedule?: (displayId: string) => string | null
   /** The display time zone, which decides what the current month is. */
   timeZone: string
   /** What each gesture of the Pi agent's button does. Default: the config's defaults. */
@@ -136,6 +145,20 @@ export const STABLE_MS = 30_000
 /** `stop()` waits this long for the broker to take `offline`, and again for it to close the connection. */
 export const STOP_WAIT_MS = 1500
 
+/** How many days ahead `pi/screen/schedule` looks (docs/schedules-plan.md §4.3). */
+const TIMETABLE_DAYS = 8
+/** The time of day the timetable is made again, in the display time zone. */
+const TIMETABLE_HOUR = 3
+
+/** How long from `from` until the next 03:00 in `timeZone`, at least a second. */
+function msUntilNextRefresh(from: Date, timeZone: string): number {
+  const today = wallTimeOf(from, timeZone)
+  const next = (day: number): Date => zonedWallTimeToUtc({ year: today.year, month: today.month, day, hour: TIMETABLE_HOUR }, timeZone)
+  let at = next(today.day)
+  if (at.getTime() - from.getTime() < 1000) at = next(today.day + 1)
+  return at.getTime() - from.getTime()
+}
+
 const CONNECT_TIMEOUT_MS = 10_000
 const JITTER = 0.2
 
@@ -154,15 +177,17 @@ export function brokerName(url: string): string {
 interface Link {
   displayId: string
   displayName: string
-  /** The display's schedules, in config order. */
-  schedules: readonly { id: string, name: string }[]
+  /** The ids of the YAML schedules the display has, whose Home Assistant switches are cleared. */
+  retiredSchedules: readonly string[]
   /** The display's `monitor` block, if it has one: Home Assistant switches that monitor, so the bridge leaves it alone (and, with `track_input`, leaves what it shows to Home Assistant too). */
   monitor: { track_input: boolean, power: boolean } | undefined
   client: MqttLink | undefined
   state: MqttBridgeStatus['state']
   lastError: string | null
-  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `shared/state`, `pi/screen/set`, `pi/screen/route`, `monitor_input/state` and each `schedule/<id>/state`). Emptied on every connect, so a connect publishes everything. */
+  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `shared/state`, `pi/screen/set`, `pi/screen/route`, `monitor_input/state`, `schedule/state`, `schedule/paused/state` and `schedule/step/state`). Emptied on every connect, so a connect publishes everything. */
   published: Map<string, string>
+  /** The windows of the `pi/screen/schedule` this connection last published (the payload without its `generated_at`), or undefined before it has. Emptied on every connect. */
+  timetable: string | undefined
   /** Connections that failed or dropped since the last one that lasted `STABLE_MS`. */
   failures: number
   /** When the current connection came up, in ms. */
@@ -183,7 +208,7 @@ interface Link {
 }
 
 export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
-  const { config, timeZone, control, bus, connect = connectWithMqttJs, now = () => new Date(), random = Math.random, log = console, button = DEFAULT_BUTTON, presence, brightness, lastSync = () => null, specialDay = () => undefined, layouts = () => [] } = options
+  const { config, timeZone, control, bus, connect = connectWithMqttJs, now = () => new Date(), random = Math.random, log = console, button = DEFAULT_BUTTON, presence, brightness, lastSync = () => null, specialDay = () => undefined, layouts = () => [], schedules = () => [], schedule = () => null } = options
   const broker = brokerName(config.url)
   let stopped = false
   let stopping: Promise<void> | undefined
@@ -197,15 +222,16 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     return message
   }
 
-  const links: Link[] = options.displays.map(({ id, name, schedules = [], monitor }) => ({
+  const links: Link[] = options.displays.map(({ id, name, schedules: yaml = [], monitor }) => ({
     displayId: id,
     displayName: name,
-    schedules,
+    retiredSchedules: yaml.map(entry => entry.id),
     monitor,
     client: undefined,
     state: 'connecting',
     lastError: null,
     published: new Map(),
+    timetable: undefined,
     failures: 0,
     connectedAt: 0,
     reported: false,
@@ -236,9 +262,12 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   function publishDiscovery(link: Link): void {
     const messages = discoveryMessages({
       prefix: config.discovery_prefix,
-      display: { id: link.displayId, name: link.displayName, schedules: link.schedules },
+      display: { id: link.displayId, name: link.displayName },
       displayCount: links.length,
       layouts: layoutsNow(link).map(layout => layout.name),
+      schedules: schedulesNow(link).map(entry => entry.name),
+      // The YAML schedules had a switch each. They don't run any more, so Home Assistant is told to drop them.
+      retiredSchedules: link.retiredSchedules,
     })
     for (const { topic, payload } of messages) send(link, topic, topic, payload)
   }
@@ -250,6 +279,26 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     } catch (error) {
       log.error(`[mqtt] ${link.displayId}: could not read the custom layouts: ${describe(error)}`)
       return []
+    }
+  }
+
+  /** The schedule library, or none if the getter fails (logged), so the rest still goes out. */
+  function schedulesNow(link: Link): readonly Schedule[] {
+    try {
+      return schedules()
+    } catch (error) {
+      log.error(`[mqtt] ${link.displayId}: could not read the schedules: ${describe(error)}`)
+      return []
+    }
+  }
+
+  /** The id of the library schedule the display runs, or null for none or if the getter fails (logged). */
+  function scheduleIdNow(link: Link): string | null {
+    try {
+      return schedule(link.displayId)
+    } catch (error) {
+      log.error(`[mqtt] ${link.displayId}: could not read the display's schedule: ${describe(error)}`)
+      return null
     }
   }
 
@@ -287,9 +336,12 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       log.error(`[mqtt] ${link.displayId}: could not read the state: ${describe(error)}`)
       return
     }
+    const library = schedulesNow(link)
     const entries: [string, string][] = [
       ...Object.entries(statePayloads(state, now(), timeZone, control.weekStartOf(link.displayId))),
-      ...Object.entries(schedulePayloads(state, link.schedules.map(schedule => schedule.id))),
+      [SCHEDULE_STATE_TOPIC, scheduleStatePayload(scheduleIdNow(link), library)],
+      [SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload(state)],
+      [SCHEDULE_STEP_TOPIC, scheduleStepPayload(state, library, layoutsNow(link))],
       [PI_SCREEN_TOPIC, piScreenPayload(state)],
       [PI_SCREEN_ROUTE_TOPIC, piScreenRoutePayload(link.monitor)],
       [LAYOUT_STATE_TOPIC, layoutStatePayload(state, layoutsNow(link))],
@@ -306,6 +358,31 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
   }
 
+  /**
+   * Publishes the screen-off windows of the next days to the Pi agent, retained (an agent that starts later has them).
+   * A timetable with the same windows as the last one is not sent again unless `force` is set (connecting, and the
+   * daily one, whose look-ahead has moved on).
+   */
+  function publishTimetable(link: Link, force = false): void {
+    if (link.state !== 'connected') return
+    const at = now()
+    const library = schedulesNow(link)
+    const id = scheduleIdNow(link)
+    const chosen = library.find(entry => entry.id === id)
+    let windows: ScreenOffWindow[]
+    try {
+      windows = chosen ? screenTimetable(chosen, timeZone, at, TIMETABLE_DAYS) : []
+    } catch (error) {
+      log.error(`[mqtt] ${link.displayId}: could not work out the screen timetable: ${describe(error)}`)
+      return
+    }
+    const payload = piScreenSchedulePayload(windows, at)
+    const key = JSON.stringify((JSON.parse(payload) as { windows: unknown }).windows)
+    if (!force && link.timetable === key) return
+    link.timetable = key
+    send(link, topicFor(link.displayId, PI_SCREEN_SCHEDULE_TOPIC), PI_SCREEN_SCHEDULE_TOPIC, payload, () => { link.timetable = undefined })
+  }
+
   function onConnect(link: Link): void {
     if (stopped) return
     const client = link.client!
@@ -315,14 +392,11 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     link.connectedAt = now().getTime()
     link.reported = false
     link.published.clear()
+    link.timetable = undefined
 
     publish(link, AVAILABILITY_TOPIC, ONLINE)
     if (config.discovery) publishDiscovery(link)
-    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => topicFor(link.displayId, suffix))
-    // One wildcard rather than a topic per schedule: a switch published for an id the display doesn't have (a typo, or a
-    // schedule since removed from the config) then gets a warning, where a topic per schedule would drop it silently.
-    // Without schedules there is nothing to switch, so nothing is subscribed.
-    if (link.schedules.length > 0) topics.push(topicFor(link.displayId, scheduleTopic('+', 'set')))
+    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC, SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => topicFor(link.displayId, suffix))
     // Home Assistant's birth message is how it asks for the configs again after a restart.
     if (config.discovery) topics.push(birthTopic(config.discovery_prefix))
     client.subscribe(topics, { qos: 1 }, (error, granted) => {
@@ -335,6 +409,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       if (refused.length > 0) log.warn(`[mqtt] ${link.displayId}: the broker refused the subscription to ${refused.join(', ')}`)
     })
     publishState(link)
+    publishTimetable(link, true)
   }
 
   function onClose(link: Link): void {
@@ -514,17 +589,26 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
   }
 
-  /** A schedule's switch from Home Assistant. Retained messages are ignored like every other set topic's, and an id the display doesn't have is warned about and ignored. */
-  function onSchedule(link: Link, topic: string, scheduleId: string, payload: string, retained: boolean): void {
+  /** The schedule chosen in Home Assistant's select, or published by hand: a library schedule's id or exact name, or `None`. Retained messages are ignored like every other set topic's, and one that names no schedule is warned about and ignored. */
+  function onSchedule(link: Link, topic: string, payload: string, retained: boolean): void {
     if (retained) {
       log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
       return
     }
-    if (!link.schedules.some(schedule => schedule.id === scheduleId)) {
-      log.warn(`[mqtt] ${link.displayId}: ignored a message: ${topic}: the display has no schedule ${JSON.stringify(scheduleId)}`)
+    apply(link, parseSchedulePayload(payload, schedulesNow(link)), SCHEDULE_SET_TOPIC)
+  }
+
+  /** The pause switch, and the next step button, whose payload is ignored. Retained messages are ignored like every other set topic's. */
+  function onScheduleControl(link: Link, topic: string, suffix: string, payload: string, retained: boolean): void {
+    if (retained) {
+      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
       return
     }
-    const parsed = parseSchedulePayload(scheduleId, payload)
+    apply(link, suffix === SCHEDULE_NEXT_TOPIC ? { ok: true, command: { type: 'next_step' } } : parseSchedulePausedPayload(payload), suffix)
+  }
+
+  /** Applies a parsed message's command, or says why it was ignored. */
+  function apply(link: Link, parsed: ReturnType<typeof parseSchedulePayload>, suffix: string): void {
     if (!parsed.ok) {
       log.warn(`[mqtt] ${link.displayId}: ignored a message: ${parsed.reason}`)
       return
@@ -532,7 +616,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     try {
       control.applyCommand(link.displayId, parsed.command)
     } catch (error) {
-      log.error(`[mqtt] ${link.displayId}: could not apply the command from ${scheduleTopic(scheduleId, 'set')}: ${describe(error)}`)
+      log.error(`[mqtt] ${link.displayId}: could not apply the command from ${suffix}: ${describe(error)}`)
     }
   }
 
@@ -581,10 +665,15 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       onShared(link, topic, payload.toString('utf8'), retained)
       return
     }
-    const parsedSchedule = parseScheduleTopic(topic)
-    if (parsedSchedule) {
-      if (parsedSchedule.displayId === link.displayId) onSchedule(link, topic, parsedSchedule.scheduleId, payload.toString('utf8'), retained)
+    if (topic === topicFor(link.displayId, SCHEDULE_SET_TOPIC)) {
+      onSchedule(link, topic, payload.toString('utf8'), retained)
       return
+    }
+    for (const suffix of [SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC]) {
+      if (topic === topicFor(link.displayId, suffix)) {
+        onScheduleControl(link, topic, suffix, payload.toString('utf8'), retained)
+        return
+      }
     }
     const parsedTopic = parseCommandTopic(topic)
     if (!parsedTopic || parsedTopic.displayId !== link.displayId) return
@@ -662,6 +751,24 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       publishState(link)
     }
   })
+  // The Schedule select's options are the schedule names, so the configs go out again, and the state and the timetable with them: a schedule may have been renamed, edited or deleted.
+  const unsubscribeSchedules = bus.on('schedules.updated', () => {
+    if (stopped) return
+    for (const link of links) {
+      if (link.state === 'connected' && config.discovery) publishDiscovery(link)
+      publishState(link)
+      publishTimetable(link)
+    }
+  })
+  // The display's `schedule` preference is a setting, so a save may have chosen another one (and the shared settings can't change it, but cost nothing to check).
+  const unsubscribeSettings = bus.on('settings.updated', ({ displayIds, shared }) => {
+    if (stopped) return
+    for (const link of links) {
+      if (!shared && !displayIds.includes(link.displayId)) continue
+      publishState(link)
+      publishTimetable(link)
+    }
+  })
   // Someone asked for the Pi agent's camera to be switched (the remote, or a trigger).
   const unsubscribeCamera = bus.on('presence_camera.set', ({ displayId, on }) => {
     if (!setCamera(displayId, on)) log.warn(`[mqtt] ${displayId}: could not switch the camera ${on ? 'on' : 'off'}: MQTT is not connected`)
@@ -676,6 +783,17 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     if (links.find(link => link.displayId === displayId)?.monitor) return
     if (!showWall(displayId)) log.warn(`[mqtt] ${displayId}: could not switch the monitor to the wall: MQTT is not connected`)
   })
+  // The timetable looks `TIMETABLE_DAYS` ahead from when it was made, so it is made again every day at 03:00 in the display time zone.
+  let timetableTimer: ReturnType<typeof setTimeout> | undefined
+  function planTimetable(): void {
+    if (stopped) return
+    timetableTimer = setTimeout(() => {
+      links.forEach(link => publishTimetable(link, true))
+      planTimetable()
+    }, msUntilNextRefresh(now(), timeZone))
+    timetableTimer.unref()
+  }
+  planTimetable()
   const recheck = setInterval(() => links.forEach(publishState), RECHECK_MS)
   recheck.unref()
 
@@ -779,6 +897,9 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
         unsubscribeSync()
         unsubscribeSpecialDays()
         unsubscribeLayouts()
+        unsubscribeSchedules()
+        unsubscribeSettings()
+        clearTimeout(timetableTimer)
         unsubscribeCamera()
         unsubscribeKiosk()
         unsubscribeWall()

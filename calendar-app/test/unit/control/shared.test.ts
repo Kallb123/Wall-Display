@@ -288,23 +288,19 @@ describe('the end of a share', () => {
     for (const command of others) expect(run(shown, command).shared).toEqual(shown.shared)
   })
 
-  it('goes without a restore when the view is moved off the photo frame by a schedule window', () => {
-    const shown = run(state({ view: 'agenda' }), show({ photos: [A, B] }))
-    const moved = run(shown, { type: 'schedule_start', schedule: 'mornings', rule: 0, view: 'week' })
-
-    expect(moved).toMatchObject({ view: 'week', shared: null })
-  })
-
   it('goes without a restore when the night view comes up', () => {
     const shown = run(state({ view: 'agenda' }), show({ photos: [A] }))
 
     expect(run(shown, { type: 'set_view', view: 'night' })).toMatchObject({ view: 'night', shared: null })
   })
 
-  it('survives a schedule window that shows the photo frame too', () => {
+  it('survives a schedule tick, which leaves the wall alone under a share', () => {
     const shown = run(state({ view: 'agenda' }), show({ photos: [A] }))
+    const tick = { schedule: 'mornings', entry: 0, window_start: '2026-05-01T06:00:00.000Z', entry_ends_at: '2026-05-01T08:00:00.000Z', kind: 'playlist' as const, step: 0, wake_on_presence: false, show: { view: 'week' as const, layout: null, photo_feed: null } }
+    const after = run(shown, { type: 'schedule_tick', tick })
 
-    expect(run(shown, { type: 'schedule_start', schedule: 'mornings', rule: 0, view: 'photo' }).shared).not.toBeNull()
+    expect(after.shared).toEqual(shown.shared)
+    expect(after.view).toBe(shown.view)
   })
 })
 

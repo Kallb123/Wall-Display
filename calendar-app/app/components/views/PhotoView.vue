@@ -10,7 +10,7 @@ import { eventLabel } from '~/utils/eventLabel'
 import { driftSeconds, photoDrift } from '~/utils/motion'
 import { nextEvent } from '~/utils/nextEvent'
 import { clipRect } from '~/utils/photoClip'
-import { joinedEdges, photoPills } from '~/utils/photoOverlay'
+import { joinedEdges, overlaySizeStyle, photoPills } from '~/utils/photoOverlay'
 import type { PillEdge } from '~/utils/photoOverlay'
 import { weatherIcon } from '~/utils/weather'
 import type { Corner } from '~/utils/burnIn'
@@ -74,7 +74,10 @@ import type { ViewProps } from '../../utils/views'
 // sit in, or `auto` for the walking corner. Overlays in the same corner share a
 // pill (`photoPills`); with all of them off there is no pill at all. A chosen
 // bottom corner moves to the top while the overlay banner shows, as the walking
-// one does. The next event, on a full-screen frame, rides under the clock. The
+// one does. Each overlay also has a size, XXS to XXL (issue 185), drawn as a
+// CSS zoom on just that overlay (`overlaySizeStyle`), so the pill grows or
+// shrinks round it and is measured as drawn. The next event, on a full-screen
+// frame, rides under the clock and keeps the standard size. The
 // full-screen frame and the week and photo view use the defaults: the time and
 // the weather in the walking corner, and no date and no forecast.
 //
@@ -756,23 +759,23 @@ function joinedHeight(corner: Corner): number | undefined {
       >
         <div class="pill-body">
         <div v-if="pill.time" class="line">
-          <span v-if="options.show_time" class="clock" data-testid="photo-clock">{{ time }}</span>
-          <span v-if="weatherNow" class="weather" :title="weatherNow.label ?? undefined" data-testid="photo-weather">
+          <span v-if="options.show_time" class="clock" :style="overlaySizeStyle(options.time_size)" data-testid="photo-clock">{{ time }}</span>
+          <span v-if="weatherNow" class="weather" :style="overlaySizeStyle(options.weather_size)" :title="weatherNow.label ?? undefined" data-testid="photo-weather">
             <AppIcon v-if="weatherNow.icon" :icon="weatherNow.icon" :size="pane ? 48 : 64" />
             <span v-if="weatherNow.temperature">{{ weatherNow.temperature }}</span>
           </span>
         </div>
 
-        <div v-if="pill.date" class="date" data-testid="photo-date">
+        <div v-if="pill.date" class="date" :style="overlaySizeStyle(options.date_size)" data-testid="photo-date">
           {{ date }}
         </div>
 
-        <div v-if="pill.photoDate && photoDate" class="taken" data-testid="photo-taken">
+        <div v-if="pill.photoDate && photoDate" class="taken" :style="overlaySizeStyle(options.photo_date_size)" data-testid="photo-taken">
           <AppIcon :icon="Camera" :size="pane ? 36 : 48" />
           <span data-testid="photo-taken-date">{{ photoDate }}</span>
         </div>
 
-        <div v-if="pill.forecast && forecast" class="forecast" data-testid="photo-forecast">
+        <div v-if="pill.forecast && forecast" class="forecast" :style="overlaySizeStyle(options.forecast_size)" data-testid="photo-forecast">
           <div v-if="forecast.tomorrow" class="tomorrow" data-testid="photo-forecast-tomorrow">
             Tomorrow
           </div>

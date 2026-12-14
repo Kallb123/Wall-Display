@@ -3,8 +3,9 @@ import type { CustomLayout, CustomLayoutInput } from '../../../shared/layouts'
 import { customLayouts } from '../../../server/db/schema'
 import { LayoutError } from '../../../server/layouts/errors'
 import { createLayoutsService } from '../../../server/layouts/service'
-import { schedulesUsingLayout } from '../../../server/layouts/checks'
+import { librarySchedulesUsingLayout, schedulesUsingLayout } from '../../../server/layouts/checks'
 import { createLayout, deleteLayout, duplicateLayout, getLayout, listLayouts, updateLayout } from '../../../server/layouts/store'
+import type { Schedule } from '../../../shared/schedules'
 import { migratedMemoryDb } from '../db/helpers'
 import type { AppConfig, PhotosConfig } from '../../../server/config/schema'
 import { configuredFeedIds, photoFeedRefusal } from '../../../server/layouts/feeds'
@@ -313,5 +314,31 @@ describe('schedulesUsingLayout', () => {
 
   it('is empty for a layout nothing names', () => {
     expect(schedulesUsingLayout(displays, 'hall')).toEqual([])
+  })
+})
+
+describe('librarySchedulesUsingLayout', () => {
+  const step = (view: string, layout?: string) => ({ view, ...(layout && { layout }), seconds: 60 })
+  const entry = (action: unknown) => ({ days: ['mon'], from: '07:00', to: '08:00', action })
+  const schedules = [
+    { id: 'a', name: 'Mornings', entries: [entry({ type: 'playlist', steps: [step('week'), step('custom', 'kitchen')] }), entry({ type: 'playlist', steps: [step('custom', 'kitchen')] })] },
+    { id: 'b', name: 'Off', entries: [entry({ type: 'screen_off', wake_on_presence: false })] },
+    { id: 'c', name: 'Hall', entries: [entry({ type: 'playlist', steps: [step('custom', 'hall')] })] },
+    { id: 'd', name: 'Evenings', entries: [entry({ type: 'playlist', steps: [step('custom', 'kitchen')] })] },
+  ] as unknown as Schedule[]
+
+  it('lists the name of each schedule with a custom step showing the layout, once', () => {
+    expect(librarySchedulesUsingLayout(schedules, 'kitchen')).toEqual(['Mornings', 'Evenings'])
+  })
+
+  it('ignores screen_off entries and other layouts, and is empty for a layout nothing shows', () => {
+    expect(librarySchedulesUsingLayout(schedules, 'hall')).toEqual(['Hall'])
+    expect(librarySchedulesUsingLayout(schedules, 'nothing')).toEqual([])
+    expect(librarySchedulesUsingLayout([], 'kitchen')).toEqual([])
+  })
+
+  it('ignores a step that is not a custom view even if it carries the layout id', () => {
+    const odd = [{ id: 'x', name: 'X', entries: [entry({ type: 'playlist', steps: [{ view: 'week', layout: 'kitchen', seconds: 60 }] })] }] as unknown as Schedule[]
+    expect(librarySchedulesUsingLayout(odd, 'kitchen')).toEqual([])
   })
 })

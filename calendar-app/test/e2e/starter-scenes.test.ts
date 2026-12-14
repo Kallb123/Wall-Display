@@ -38,7 +38,7 @@ describe('starter scenes', async () => {
   let first: SpecialDayScene
 
   it('serves each starter\'s tile for the picker, locked down like stored art', async () => {
-    for (const id of ['birthday', 'christmas', 'easter']) {
+    for (const id of ['birthday', 'christmas', 'easter', 'fireworks', 'new-year']) {
       const response = await fetch(starterTileUrl(id))
       expect(response.status).toBe(200)
       expect(response.headers.get('content-type')).toBe('image/svg+xml')

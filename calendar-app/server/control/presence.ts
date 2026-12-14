@@ -38,6 +38,17 @@ function minutesOf(time: string): number {
  * (the config refuses that, so it would be a mistake), is never quiet. The
  * time of day is read on the wall, so a clock change moves the window with it.
  */
+/**
+ * Whether the display's schedule is in a screen-off window that presence must
+ * leave alone (docs/schedules-plan.md §2.3): like quiet hours, in both
+ * directions, unless the entry lets presence wake the screen or the schedule is
+ * paused.
+ */
+export function scheduleKeepsScreen(state: Pick<DisplayState, 'schedule'>): boolean {
+  const run = state.schedule
+  return run !== null && run.kind === 'screen_off' && !run.wake_on_presence && run.paused_by === null
+}
+
 export function inQuietHours(now: Date, timeZone: string, quiet: { from: string, to: string } | undefined): boolean {
   if (!quiet) return false
   const from = minutesOf(quiet.from)
@@ -134,8 +145,8 @@ export function createPresencePolicy(options: PresencePolicyOptions): PresencePo
         wait(displayId, watch, Math.min(remaining, MAX_TIMER_MS))
         return
       }
-      // Nobody has been seen for long enough, but quiet hours keep the screen as it is. It goes off once they end, if the room is still empty.
-      if (inQuietHours(now(), timeZone, config.quiet_hours)) {
+      // Nobody has been seen for long enough, but quiet hours (or a schedule's screen-off window) keep the screen as it is. It goes off once they end, if the room is still empty.
+      if (inQuietHours(now(), timeZone, config.quiet_hours) || scheduleKeepsScreen(state)) {
         wait(displayId, watch, QUIET_RECHECK_MS)
         return
       }
@@ -164,8 +175,8 @@ export function createPresencePolicy(options: PresencePolicyOptions): PresencePo
     const state = control.getState(displayId)
     remember(watch, state)
     if (!state.auto_presence || state.screen !== 'off') return
-    // Quiet hours (a night's sleep, say) leave a dark screen dark.
-    if (inQuietHours(now(), timeZone, config.quiet_hours)) return
+    // Quiet hours (a night's sleep, say) leave a dark screen dark, and so does a schedule's screen-off window unless it lets presence wake it.
+    if (inQuietHours(now(), timeZone, config.quiet_hours) || scheduleKeepsScreen(state)) return
 
     log.info(`[presence] ${displayId}: someone is there, so the screen is turned on`)
     try {

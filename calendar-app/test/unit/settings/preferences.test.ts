@@ -33,6 +33,8 @@ describe('reading preferences from the config', () => {
       takeover_art: 'behind',
       night_text: 'none',
       orientation: 'auto',
+      schedule: null,
+      resume_after_minutes: 30,
     })
     expect(readDisplayPreferences(config.displays[1]!).theme).toBe('dark')
   })
@@ -94,6 +96,28 @@ describe('reading an update', () => {
     expect(parseDisplayUpdate({ set: { show_locations: false } })).toEqual({ ok: true, set: { show_locations: false }, reset: [] })
     expect(parseDisplayUpdate({ reset: ['show_locations'] })).toEqual({ ok: true, set: {}, reset: ['show_locations'] })
     expect(parseDisplayUpdate({ set: { show_locations: 'no' } })).toEqual({ ok: false, fields: { show_locations: 'must be a boolean' } })
+  })
+
+  it('saves a schedule id, or null for none, and a resume_after_minutes from 1 to 1440', () => {
+    expect(parseDisplayUpdate({ set: { schedule: 'weekdays', resume_after_minutes: 90 } })).toEqual({ ok: true, set: { schedule: 'weekdays', resume_after_minutes: 90 }, reset: [] })
+    expect(parseDisplayUpdate({ set: { schedule: null } })).toEqual({ ok: true, set: { schedule: null }, reset: [] })
+    expect(parseDisplayUpdate({ set: { resume_after_minutes: 1 } })).toMatchObject({ ok: true })
+    expect(parseDisplayUpdate({ set: { resume_after_minutes: 1440 } })).toMatchObject({ ok: true })
+    expect(parseDisplayUpdate({ reset: ['schedule', 'resume_after_minutes'] })).toEqual({ ok: true, set: {}, reset: ['schedule', 'resume_after_minutes'] })
+  })
+
+  it.each([
+    ['a resume_after_minutes of 0', { resume_after_minutes: 0 }, 'resume_after_minutes'],
+    ['a resume_after_minutes of 1441', { resume_after_minutes: 1441 }, 'resume_after_minutes'],
+    ['a resume_after_minutes with a fraction', { resume_after_minutes: 1.5 }, 'resume_after_minutes'],
+    ['a resume_after_minutes that is a string', { resume_after_minutes: '30' }, 'resume_after_minutes'],
+    ['a schedule with capitals', { schedule: 'Weekdays' }, 'schedule'],
+    ['a schedule with a space', { schedule: 'week days' }, 'schedule'],
+    ['an empty schedule', { schedule: '' }, 'schedule'],
+    ['a schedule that starts with a hyphen', { schedule: '-a' }, 'schedule'],
+    ['a schedule that is a number', { schedule: 3 }, 'schedule'],
+  ])('refuses %s', (_name, set, key) => {
+    expect(parseDisplayUpdate({ set })).toEqual({ ok: false, fields: { [key]: expect.any(String) } })
   })
 
   it('accepts null for the shared values the config can leave out', () => {
@@ -278,6 +302,23 @@ describe('style preferences', () => {
     expect(merged.displays[0]).toMatchObject({ style: 'classic', styles: { week: 'soft' } })
     expect(merged.displays[0]!.styles).not.toHaveProperty('month')
     expect(config.displays[0]!.styles).toEqual({ month: 'classic' })
+  })
+})
+
+describe('the schedule preferences in the config', () => {
+  it('reads a display\'s schedule and resume_after_minutes, and merges overrides over them', () => {
+    const config = parsedConfig({}, { schedule: 'weekdays', resume_after_minutes: 10 })
+
+    expect(readDisplayPreferences(config.displays[0]!)).toMatchObject({ schedule: 'weekdays', resume_after_minutes: 10 })
+    const merged = mergeOverrides(config, { displays: { hallway: { schedule: null, resume_after_minutes: 120 } }, shared: {} })
+    expect(merged.displays[0]).toMatchObject({ schedule: null, resume_after_minutes: 120 })
+    expect(config.displays[0]).toMatchObject({ schedule: 'weekdays', resume_after_minutes: 10 })
+  })
+
+  it('refuses a config with a bad schedule id or resume_after_minutes', () => {
+    expect(() => parsedConfig({}, { schedule: 'Bad Id' })).toThrow()
+    expect(() => parsedConfig({}, { resume_after_minutes: 0 })).toThrow()
+    expect(() => parsedConfig({}, { resume_after_minutes: 1441 })).toThrow()
   })
 })
 

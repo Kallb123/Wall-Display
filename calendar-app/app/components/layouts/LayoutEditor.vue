@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Copy, Minus, Monitor, Plus, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { DAY_GRID_STARTS, LAYOUT_COMPONENTS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, PANE_CORNERS, PANE_OPTIONS, paneOptions } from '../../../shared/layouts'
+import { DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, PaneCornerKey, PaneOptionKey } from '../../../shared/layouts'
+import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
-import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, PANE_CORNER_LABELS, componentsOf, editorErrors, findPane, inputOf, movePane, moveRow, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent } from '~/utils/layoutEditor'
-import type { MoveDirection, Orientation, PaneAt } from '~/utils/layoutEditor'
+import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPhotoFeed, toggleComponent } from '~/utils/layoutEditor'
+import type { MoveDirection, Orientation, PaneAt, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
 // The editor for one layout (PR 5.17): its name, the components it shows, and
@@ -17,6 +17,11 @@ import '~/assets/special-days-form.css'
 // manager above owns what happens to it (saving, deleting, asking the wall),
 // and says what the server answered through `busy` and `serverError`. Make a
 // new editor (a new `key`) for each layout shown.
+//
+// A pane can be lifted off the rows onto a layer (issue 184), where it floats
+// over them as a tile on a grid of cells: it is then moved a cell at a time and
+// sized in cells, and raised or lowered between the layers. Lowering it off the
+// first layer puts it back in the rows.
 
 const props = withDefaults(defineProps<{
   /** The layout being edited, or null for a new one. */
@@ -53,11 +58,20 @@ watch(isDirty, dirty => emit('dirty', dirty), { immediate: true })
 const arrangement = computed(() => draft.value[which.value])
 const components = computed(() => componentsOf(draft.value))
 /** The pane the controls act on: the one picked, or the first if it has gone. */
-const selected = computed<LayoutComponent>(() => picked.value && findPane(arrangement.value, picked.value) ? picked.value : arrangement.value.rows[0]!.panes[0]!.component)
-const at = computed<PaneAt>(() => findPane(arrangement.value, selected.value)!)
+const selected = computed<LayoutComponent>(() => picked.value && layerOf(arrangement.value, picked.value) !== null ? picked.value : arrangement.value.rows[0]!.panes[0]!.component)
+/** Where the selected pane is in the rows, or null when it is a tile on a layer. */
+const paneAt = computed<PaneAt | null>(() => findPane(arrangement.value, selected.value))
+/** Where the selected tile is on the layers, or null when it is a pane of the rows. */
+const tileAt = computed<TileAt | null>(() => paneAt.value ? null : findTile(arrangement.value, selected.value))
+const at = computed<Place>(() => paneAt.value ?? tileAt.value!)
+/** The selected tile itself, for its cells. */
+const tile = computed(() => tileAt.value ? arrangement.value.layers![tileAt.value.layer]!.tiles[tileAt.value.tile]! : null)
 const rowCount = computed(() => arrangement.value.rows.length)
-const paneSize = computed(() => arrangement.value.rows[at.value.row]!.panes[at.value.pane]!.size)
-const rowSize = computed(() => arrangement.value.rows[at.value.row]!.size)
+const layerCount = computed(() => arrangement.value.layers?.length ?? 0)
+/** The layer the selected pane is on: 0 for the rows. */
+const layer = computed(() => layerOf(arrangement.value, selected.value) ?? 0)
+const paneSize = computed(() => paneAt.value ? arrangement.value.rows[paneAt.value.row]!.panes[paneAt.value.pane]!.size : 0)
+const rowSize = computed(() => paneAt.value ? arrangement.value.rows[paneAt.value.row]!.size : 0)
 
 /** The selected pane's day grid in this arrangement, or null when it is not the days pane. */
 const dayGrid = computed(() => paneGrid(draft.value, which.value, at.value))
@@ -87,6 +101,11 @@ const cornerKeys = computed(() => PANE_CORNERS[selected.value])
 const pickCorner = (key: PaneCornerKey, value: string) => {
   draft.value = setPaneCorner(draft.value, selected.value, key, value as OverlayCorner)
 }
+/** The selected pane's size choices: how big each of the photo frame's overlays is. */
+const sizeKeys = computed(() => PANE_SIZES[selected.value])
+const pickSize = (key: PaneSizeKey, value: string) => {
+  draft.value = setPaneSize(draft.value, selected.value, key, value as OverlaySize)
+}
 
 /** Where the photo pane gets its photos: the feeds on offer, and which is chosen. A feed is picked by its place in the list, because null (the display's choice) is not a value an option can hold. */
 const feedOptions = computed(() => photoFeedOptions(props.photoFeeds ?? [], draft.value.photo_feed))
@@ -102,7 +121,8 @@ const canSave = computed(() => errors.value.length === 0 && isDirty.value && pro
 /** Whether the component can be switched on or off: the last one can't go, and the photo pane needs a photo source (unless it is already there). */
 function toggleDisabled(component: LayoutComponent): boolean {
   const on = components.value.includes(component)
-  if (on) return components.value.length === 1
+  // The last component can't go, nor the last pane of the rows under the layers.
+  if (on) return toggleComponent(draft.value, component, false) === draft.value
   return component === 'photo' && !props.photosConfigured
 }
 
@@ -110,20 +130,40 @@ function toggle(component: LayoutComponent) {
   draft.value = toggleComponent(draft.value, component, !components.value.includes(component))
 }
 
+/** The draft with the selected pane or tile moved one step, or the same draft when it cannot go that way. */
+const moved = (direction: MoveDirection) => paneAt.value
+  ? movePane(draft.value, which.value, paneAt.value, direction)
+  : moveTile(draft.value, which.value, tileAt.value!, direction)
 function move(direction: MoveDirection) {
-  draft.value = movePane(draft.value, which.value, at.value, direction)
+  draft.value = moved(direction)
 }
-const cannotMove = (direction: MoveDirection): boolean => movePane(draft.value, which.value, at.value, direction) === draft.value
+const cannotMove = (direction: MoveDirection): boolean => moved(direction) === draft.value
 
 const resizeWidth = (delta: 1 | -1) => {
-  draft.value = resizePane(draft.value, which.value, at.value, delta)
+  if (paneAt.value) draft.value = resizePane(draft.value, which.value, paneAt.value, delta)
 }
 const resizeHeight = (delta: 1 | -1) => {
-  draft.value = resizeRow(draft.value, which.value, at.value.row, delta)
+  if (paneAt.value) draft.value = resizeRow(draft.value, which.value, paneAt.value.row, delta)
 }
 const shiftRow = (direction: 'up' | 'down') => {
-  draft.value = moveRow(draft.value, which.value, at.value.row, direction)
+  if (paneAt.value) draft.value = moveRow(draft.value, which.value, paneAt.value.row, direction)
 }
+
+/** The draft with the selected tile one cell bigger or smaller, or the same draft when it cannot be. */
+const resizedTile = (side: 'width' | 'height', delta: 1 | -1) => tileAt.value ? resizeTile(draft.value, which.value, tileAt.value, side, delta) : draft.value
+const sizeTile = (side: 'width' | 'height', delta: 1 | -1) => {
+  draft.value = resizedTile(side, delta)
+}
+
+/** The draft with the selected pane one layer up (`1`) or down (`-1`), or the same draft when it cannot go. Raising off the top layer starts a new one. */
+const layered = (delta: 1 | -1) => moveToLayer(draft.value, which.value, selected.value, layer.value + delta)
+const shiftLayer = (delta: 1 | -1) => {
+  // Kept selected, since the first pane of the rows (what is selected when nothing is picked) may be the one that leaves them.
+  picked.value = selected.value
+  draft.value = layered(delta)
+}
+/** Where the selected pane is, in words: its row, or its layer. */
+const placeLabel = computed(() => layer.value === 0 ? `row ${(paneAt.value?.row ?? 0) + 1} of ${rowCount.value}` : `layer ${layer.value} of ${layerCount.value}`)
 
 const gridRows = (delta: 1 | -1) => {
   draft.value = starGrid.value
@@ -179,7 +219,7 @@ function confirmDelete() {
           Name {{ nameError }}
         </p>
         <p v-if="saved" class="sd-hint" data-testid="layout-id">
-          Its id is <code>{{ saved.id }}</code>, which a schedule in config.yaml uses to show it.
+          Its id is <code>{{ saved.id }}</code>, which the HTTP API and Home Assistant use to show it.
         </p>
       </div>
 
@@ -226,13 +266,13 @@ function confirmDelete() {
         @select="picked = $event"
       />
       <p class="sd-hint">
-        Tap a pane, then move or resize it. A wall shows the landscape or the portrait arrangement, whichever way up it is.
+        Tap a pane, then move or resize it. Raise a pane to float it on a layer over the others (up to {{ MAX_LAYOUT_LAYERS }}), on a grid of {{ LAYER_COLUMNS }} by {{ LAYER_ROWS }} cells. A wall shows the landscape or the portrait arrangement, whichever way up it is.
       </p>
 
       <div class="controls" role="group" :aria-label="`Move and resize the ${COMPONENT_LABELS[selected]} pane`" data-testid="pane-controls">
         <p class="selection">
           <strong>{{ COMPONENT_LABELS[selected] }}</strong>
-          <span>row {{ at.row + 1 }} of {{ rowCount }}</span>
+          <span data-testid="pane-place">{{ placeLabel }}</span>
         </p>
 
         <div class="group" role="group" aria-label="Move">
@@ -251,33 +291,66 @@ function confirmDelete() {
           </button>
         </div>
 
-        <div class="group" role="group" aria-label="Width">
-          <span class="group-label">Width {{ paneSize }}</span>
-          <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} narrower`" title="Narrower" :disabled="paneSize <= 1" data-testid="narrower" @click="resizeWidth(-1)">
-            <AppIcon :icon="Minus" :size="22" />
-          </button>
-          <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} wider`" title="Wider" :disabled="paneSize >= 4" data-testid="wider" @click="resizeWidth(1)">
-            <AppIcon :icon="Plus" :size="22" />
-          </button>
-        </div>
+        <template v-if="paneAt">
+          <div class="group" role="group" aria-label="Width">
+            <span class="group-label">Width {{ paneSize }}</span>
+            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} narrower`" title="Narrower" :disabled="paneSize <= 1" data-testid="narrower" @click="resizeWidth(-1)">
+              <AppIcon :icon="Minus" :size="22" />
+            </button>
+            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} wider`" title="Wider" :disabled="paneSize >= 4" data-testid="wider" @click="resizeWidth(1)">
+              <AppIcon :icon="Plus" :size="22" />
+            </button>
+          </div>
 
-        <div class="group" role="group" aria-label="Row height">
-          <span class="group-label">Row height {{ rowSize }}</span>
-          <button type="button" class="icon" aria-label="Make the row shorter" title="Shorter" :disabled="rowSize <= 1" data-testid="shorter" @click="resizeHeight(-1)">
-            <AppIcon :icon="Minus" :size="22" />
-          </button>
-          <button type="button" class="icon" aria-label="Make the row taller" title="Taller" :disabled="rowSize >= 4" data-testid="taller" @click="resizeHeight(1)">
-            <AppIcon :icon="Plus" :size="22" />
-          </button>
-        </div>
+          <div class="group" role="group" aria-label="Row height">
+            <span class="group-label">Row height {{ rowSize }}</span>
+            <button type="button" class="icon" aria-label="Make the row shorter" title="Shorter" :disabled="rowSize <= 1" data-testid="shorter" @click="resizeHeight(-1)">
+              <AppIcon :icon="Minus" :size="22" />
+            </button>
+            <button type="button" class="icon" aria-label="Make the row taller" title="Taller" :disabled="rowSize >= 4" data-testid="taller" @click="resizeHeight(1)">
+              <AppIcon :icon="Plus" :size="22" />
+            </button>
+          </div>
 
-        <div v-if="rowCount > 1" class="group" role="group" aria-label="Row order">
-          <span class="group-label">Row</span>
-          <button type="button" class="icon" aria-label="Move the row up" title="Row up" :disabled="at.row === 0" data-testid="row-up" @click="shiftRow('up')">
-            <AppIcon :icon="ArrowUp" :size="22" />
+          <div v-if="rowCount > 1" class="group" role="group" aria-label="Row order">
+            <span class="group-label">Row</span>
+            <button type="button" class="icon" aria-label="Move the row up" title="Row up" :disabled="paneAt.row === 0" data-testid="row-up" @click="shiftRow('up')">
+              <AppIcon :icon="ArrowUp" :size="22" />
+            </button>
+            <button type="button" class="icon" aria-label="Move the row down" title="Row down" :disabled="paneAt.row === rowCount - 1" data-testid="row-down" @click="shiftRow('down')">
+              <AppIcon :icon="ArrowDown" :size="22" />
+            </button>
+          </div>
+        </template>
+        <template v-else-if="tile">
+          <div class="group" role="group" aria-label="Width">
+            <span class="group-label">Width {{ tile.width }}/{{ LAYER_COLUMNS }}</span>
+            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} narrower`" title="Narrower" :disabled="resizedTile('width', -1) === draft" data-testid="narrower" @click="sizeTile('width', -1)">
+              <AppIcon :icon="Minus" :size="22" />
+            </button>
+            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} wider`" title="Wider" :disabled="resizedTile('width', 1) === draft" data-testid="wider" @click="sizeTile('width', 1)">
+              <AppIcon :icon="Plus" :size="22" />
+            </button>
+          </div>
+
+          <div class="group" role="group" aria-label="Height">
+            <span class="group-label">Height {{ tile.height }}/{{ LAYER_ROWS }}</span>
+            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} shorter`" title="Shorter" :disabled="resizedTile('height', -1) === draft" data-testid="shorter" @click="sizeTile('height', -1)">
+              <AppIcon :icon="Minus" :size="22" />
+            </button>
+            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} taller`" title="Taller" :disabled="resizedTile('height', 1) === draft" data-testid="taller" @click="sizeTile('height', 1)">
+              <AppIcon :icon="Plus" :size="22" />
+            </button>
+          </div>
+        </template>
+
+        <div class="group" role="group" aria-label="Layer">
+          <span class="group-label" data-testid="layer-label">{{ layer === 0 ? 'Rows' : `Layer ${layer}` }}</span>
+          <button type="button" class="icon" :aria-label="layer === 1 ? `Put ${COMPONENT_LABELS[selected]} back in the rows` : `Lower ${COMPONENT_LABELS[selected]} a layer`" title="Lower" :disabled="layered(-1) === draft" data-testid="layer-down" @click="shiftLayer(-1)">
+            <AppIcon :icon="SendToBack" :size="22" />
           </button>
-          <button type="button" class="icon" aria-label="Move the row down" title="Row down" :disabled="at.row === rowCount - 1" data-testid="row-down" @click="shiftRow('down')">
-            <AppIcon :icon="ArrowDown" :size="22" />
+          <button type="button" class="icon" :aria-label="layer === 0 ? `Float ${COMPONENT_LABELS[selected]} on a layer over the rows` : `Raise ${COMPONENT_LABELS[selected]} a layer`" title="Raise" :disabled="layered(1) === draft" data-testid="layer-up" @click="shiftLayer(1)">
+            <AppIcon :icon="BringToFront" :size="22" />
           </button>
         </div>
       </div>
@@ -391,9 +464,30 @@ function confirmDelete() {
             </span>
           </label>
         </div>
+        <div v-if="sizeKeys.length > 0" class="corners sizes" data-testid="overlay-sizes">
+          <label v-for="key in sizeKeys" :key="key" class="group corner" :data-testid="`size-${key}`">
+            <span class="group-label">{{ PANE_SIZE_LABELS[key] }}</span>
+            <span class="sd-select">
+              <select
+                :value="optionValues[key]"
+                class="sd-input"
+                :disabled="paneSizeDisabled(key, optionValues)"
+                :data-testid="`option-${key}`"
+                @change="pickSize(key, ($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
+                  {{ OVERLAY_SIZE_LABELS[size] }}
+                </option>
+              </select>
+              <AppIcon :icon="ChevronDown" :size="22" />
+            </span>
+          </label>
+        </div>
         <p class="sd-hint option-hint">
           These apply to the landscape and the portrait arrangement alike.<template v-if="cornerKeys.length > 0">
             Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
+          </template><template v-if="sizeKeys.length > 0">
+            M is the standard size.
           </template><template v-if="selected === 'photo' && photoFeeds">
             Default photos come from whatever the display is set to.
           </template>

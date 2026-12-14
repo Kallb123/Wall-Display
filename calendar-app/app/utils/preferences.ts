@@ -56,7 +56,7 @@ export function preferenceText(key: string, value: unknown): string {
     case 'burn_in': case 'show_locations': return value ? 'on' : 'off'
     case 'motion': return MOTION_LABELS[value as Motion] ?? String(value)
     case 'takeover_art': return TAKEOVER_ART_LABELS[value as TakeoverArtPlace] ?? String(value)
-    case 'month_return_minutes': case 'off_after_minutes': return `${value} min`
+    case 'month_return_minutes': case 'off_after_minutes': case 'resume_after_minutes': return `${value} min`
     case 'photo_interval_seconds': case 'smoothing_seconds': return `${value} s`
     case 'night_below_lux': case 'night_above_lux': return `${value} lux`
     case 'week_hours': {

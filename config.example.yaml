@@ -207,22 +207,25 @@ displays:
     #   wall_source: HDMI
     #   power: false # default false
     #   track_input: true # default true
-    # Optional built-in schedules: rules that put a view on the wall for part of
-    # the day. Each schedule has an id (letters, digits, - and _), an optional
-    # name (default: the id) and rules. A rule is a view, from and to ("HH:MM",
-    # in `timezone`, which must differ) and days. days is every_day (default),
+    # Schedules are now kept in the schedule library (settings page, Schedules
+    # tab) and chosen per display. The `schedules:` below are no longer run:
+    # on the first start with the library they are copied into it once, as
+    # "<display name> (from config)" (each rule an entry with one step that
+    # lasts the whole window), and the display's schedule is set to that copy.
+    # After that this key is not used, and changing it does nothing; it can be
+    # removed. The format is kept here for that copy.
+    # A schedule has an id (letters, digits, - and _), an optional name
+    # (default: the id) and rules. A rule is a view, from and to ("HH:MM", in
+    # `timezone`, which must differ) and days. days is every_day (default),
     # weekdays, weekends or a list such as [mon, wed, fri]. from later than to
     # wraps past midnight, and days is then the day the window starts. A rule
     # that needs the photo frame (view: photo) needs the photos block below, and
-    # may add photo_feed to show one feed of it while the window is in charge (a
-    # source such as unsplash, or the id of an entry of photos.feeds); without
-    # one the display's own photo source is shown.
+    # may add photo_feed to show one feed of it (a source such as unsplash, or
+    # the id of an entry of photos.feeds).
     # view: custom shows one of the custom layouts built on the settings page
     # (Layouts tab) and needs the layout's id, which that page shows.
-    # The rules act only at their start and end: at the end the wall goes back to
-    # the view from before the window (if nobody has changed it), and a view
-    # chosen by hand lasts until the next start or end. Each schedule gets a
-    # switch in Home Assistant ("Schedule <name>") to turn it off, for a holiday.
+    # schedule: null # the id of a library schedule this display runs
+    # resume_after_minutes: 30 # how long a view chosen by hand pauses the schedule
     schedules:
       - id: mornings
         name: Morning agenda

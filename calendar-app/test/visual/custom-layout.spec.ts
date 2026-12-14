@@ -43,6 +43,14 @@ const grid = layout(
   { rows: [row(1, ['month', 1], ['week', 1]), row(1, ['agenda', 1], ['week_parts', 1])] },
 )
 
+// A week across the whole wall with the agenda floating over its right-hand end on a layer (issue 184),
+// and in portrait the agenda over the bottom of the week.
+const layered = layout(
+  'layered',
+  { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'agenda', x: 4, y: 1, width: 2, height: 4 }] }] },
+  { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'agenda', x: 1, y: 4, width: 4, height: 2 }] }] },
+)
+
 const dayGrid = (id: string, rows: number, columns: number, start: 'today' | 'week'): CustomLayout => {
   const arrangement: LayoutArrangement = { rows: [{ size: 1, panes: [{ component: 'days', size: 1, grid: { rows, columns, start } }] }] }
   return layout(id, arrangement, arrangement)
@@ -118,6 +126,15 @@ const photoDated = layout(
   { rows: [row(1, ['photo', 2], ['agenda', 1])] },
   { rows: [row(2, ['photo', 1]), row(1, ['agenda', 1])] },
   { photo: { show_photo_date: true, photo_date_corner: 'bottom-right' } },
+)
+
+// Overlay sizes (issue 185): beside the agenda, an XXL clock with an XS weather
+// in the walking corner (top left), and an XS date on its own at the bottom left.
+const photoSized = layout(
+  'photo-sized',
+  { rows: [row(1, ['photo', 2], ['agenda', 1])] },
+  { rows: [row(2, ['photo', 1]), row(1, ['agenda', 1])] },
+  { photo: { show_date: true, date_corner: 'bottom-left', time_size: 'xxl', weather_size: 'xs', date_size: 'xs' } },
 )
 
 // The star chart (architecture §4.8b). The frozen clock is Wednesday 28 October,
@@ -238,6 +255,20 @@ test.describe('landscape', () => {
     await open(page, 'kitchen', photoWeekAgenda)
 
     await expect(page).toHaveScreenshot('custom-photo-week-agenda-dark.png')
+  })
+
+  test('the agenda floating on a layer over a full-width week, light theme', async ({ page }) => {
+    await open(page, 'hallway', layered)
+
+    await expect(page.getByTestId('layout-pane-week')).toHaveCSS('width', '2560px')
+    await expect(page.getByTestId('layout-pane-agenda')).toHaveAttribute('data-layer', '1')
+    await expect(page).toHaveScreenshot('custom-layered-light.png')
+  })
+
+  test('the agenda on a layer, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', layered)
+
+    await expect(page).toHaveScreenshot('custom-layered-dark.png')
   })
 
   test('a two by two grid of month, week, agenda and the week by part of day, scaled to fit', async ({ page }) => {
@@ -370,6 +401,18 @@ test.describe('the photo frame\'s overlays', () => {
     await expect(pills.nth(1).getByTestId('photo-taken-date')).toHaveText('14 July 2019')
     await expect(page).toHaveScreenshot('custom-photo-dated-light.png')
   })
+
+  test('an XXL clock beside an XS weather, and an XS date, beside the agenda', async ({ page, request }) => {
+    await openWithPhoto(page, 'hallway', photoSized, await photoNamed(request, 'local:sunset-landscape.jpg'))
+    await settle(page)
+
+    const pills = page.getByTestId('layout-pane-photo').getByTestId('photo-pill')
+    await expect(pills).toHaveCount(2)
+    await expect(pills.nth(0).getByTestId('photo-clock')).toHaveCSS('zoom', '1.8')
+    await expect(pills.nth(0).getByTestId('photo-weather')).toHaveCSS('zoom', '0.65')
+    await expect(pills.nth(1).getByTestId('photo-date')).toHaveCSS('zoom', '0.65')
+    await expect(page).toHaveScreenshot('custom-photo-sized-light.png')
+  })
 })
 
 test.describe('portrait', () => {
@@ -387,6 +430,12 @@ test.describe('portrait', () => {
     await open(page, 'kitchen', photoWeekAgenda)
 
     await expect(page).toHaveScreenshot('custom-photo-week-agenda-portrait-dark.png')
+  })
+
+  test('the agenda on a layer over the bottom of the week', async ({ page }) => {
+    await open(page, 'hallway', layered)
+
+    await expect(page).toHaveScreenshot('custom-layered-portrait-light.png')
   })
 
   test('the grid', async ({ page }) => {

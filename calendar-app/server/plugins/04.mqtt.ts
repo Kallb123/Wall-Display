@@ -62,6 +62,9 @@ export default defineNitroPlugin(async (nitroApp) => {
     bus: useEventBus(),
     lastSync: () => lastSyncAt(useDb()),
     layouts: () => useLayouts().summaries(),
+    // The library, and the one the display runs (an effective preference, so read from the config each time).
+    schedules: () => useSchedules().get(),
+    schedule: displayId => settings.config().displays.find(display => display.id === displayId)?.schedule ?? null,
     // Looked up each time: the special days plugin starts after this one.
     specialDay: () => {
       const resolution = useSpecialDays()?.get()

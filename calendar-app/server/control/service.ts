@@ -19,8 +19,8 @@ import { loadDisplayState, saveDisplayState } from './store'
 
 export interface DisplayControlOptions {
   db: Db
-  /** The displays in the config: the only ids that have state. `schedules` are the only ids `set_schedule` accepts (none if left out). */
-  displays: readonly (Pick<DisplayConfig, 'id' | 'month_return_minutes' | 'week_start'> & { schedules?: readonly { id: string }[], initial_state?: InitialStateConfig | undefined })[]
+  /** The displays in the config: the only ids that have state. `resume_after_minutes` is how long a view chosen by hand pauses the schedule (default 30). */
+  displays: readonly (Pick<DisplayConfig, 'id' | 'month_return_minutes' | 'week_start'> & { resume_after_minutes?: number, initial_state?: InitialStateConfig | undefined })[]
   /** The display time zone, which decides what the current month is. */
   timeZone: string
   bus: EventBus
@@ -38,6 +38,12 @@ export interface DisplayControlOptions {
   sharedPhotoExists?: (id: string) => boolean
   /** The length in ms of a shared video, asked for each id of a `show_shared` so its turn in the share is long enough; null for a still. Default: always null. */
   sharedDurationMs?: (id: string) => number | null
+  /** Whether the library has a schedule with this id: what `set_schedule` may name. Default: none. */
+  scheduleExists?: (scheduleId: string) => boolean
+  /** Saves the display's choice of schedule (its `schedule` preference), for `set_schedule`. Default: nothing. */
+  chooseSchedule?: (displayId: string, scheduleId: string | null) => void
+  /** The anchor that moves the display's playlist on a step now, for `next_step`, or null when there is none to move. Default: always null. */
+  nextStepAnchor?: (displayId: string) => { window_start: string, at: string } | null
   /** Forces a sync of every calendar. Called, not awaited, for `refresh`; a rejection is logged. */
   refresh: () => Promise<unknown>
   /** For tests. Default: the real time. */
@@ -50,9 +56,9 @@ export interface DisplayControl {
   hasDisplay: (displayId: string) => boolean
   /** The current state. Throws `UnknownDisplayError` for an id that isn't in the config. */
   getState: (displayId: string) => DisplayState
-  /** Whether the display has a built-in schedule with this id. False for an unknown display. */
-  hasSchedule: (displayId: string, scheduleId: string) => boolean
-  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` the display has no schedule for, `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config, and `UnknownSharedPhotoError` for a `show_shared` that names a photo that isn't stored. A `show_shared` also emits `photo.next` and `wall.show`. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`, and a `show_wall` the same as `wall.show` (also for a `set_camera` that puts a camera up). */
+  /** Whether the library has a schedule with this id, which `set_schedule` may name. */
+  hasSchedule: (scheduleId: string) => boolean
+  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` that names a schedule that isn't in the library (a `set_schedule` is saved through `chooseSchedule` and changes no state itself; a `next_step` is applied as the anchor `nextStepAnchor` gives), `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config, and `UnknownSharedPhotoError` for a `show_shared` that names a photo that isn't stored. A `show_shared` also emits `photo.next` and `wall.show`. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`, and a `show_wall` the same as `wall.show` (also for a `set_camera` that puts a camera up). */
   applyCommand: (displayId: string, command: ControlCommand) => DisplayState
   /** Moves the display's share on to its next photo, the photo rotation's tick (`shared_advance`). Does nothing when the display has no share, and logs rather than throws. */
   advanceShared: (displayId: string) => void
@@ -61,7 +67,7 @@ export interface DisplayControl {
   /**
    * Changes the display's month return timeout and week start, which takes effect at once: the state is settled (a month or week pinned longer ago than the new limit reverts now, a pinned week moves to the first day of its week, and the change is stored and broadcast like any other) and the timer is re-armed for the new limit. Throws `UnknownDisplayError`.
    */
-  updateDisplay: (displayId: string, update: { month_return_minutes: number, week_start: 'monday' | 'sunday' }) => void
+  updateDisplay: (displayId: string, update: { month_return_minutes: number, week_start: 'monday' | 'sunday', resume_after_minutes?: number }) => void
   /**
    * Replaces the custom layouts (by name), which takes effect at once: every display is settled, so one showing a layout that was deleted falls back to the month view, and the change is stored and broadcast like any other.
    */
@@ -78,8 +84,8 @@ export class UnknownDisplayError extends Error {
 }
 
 export class UnknownScheduleError extends Error {
-  constructor(readonly displayId: string, readonly scheduleId: string) {
-    super(`Display "${displayId}" has no schedule "${scheduleId}"`)
+  constructor(readonly scheduleId: string) {
+    super(`Unknown schedule "${scheduleId}"`)
     this.name = 'UnknownScheduleError'
   }
 }
@@ -109,10 +115,10 @@ export class UnknownSharedPhotoError extends Error {
 export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
 export function createDisplayControl(options: DisplayControlOptions): DisplayControl {
-  const { db, timeZone, bus, photosConfigured = () => true, photoIntervalSeconds = () => 60, shareHoldMinutes = () => 5, sharedPhotoExists = () => true, sharedDurationMs = () => null, refresh, now = () => new Date(), log = console } = options
+  const { db, timeZone, bus, photosConfigured = () => true, photoIntervalSeconds = () => 60, shareHoldMinutes = () => 5, sharedPhotoExists = () => true, sharedDurationMs = () => null, scheduleExists = () => false, chooseSchedule = () => {}, nextStepAnchor = () => null, refresh, now = () => new Date(), log = console } = options
   const monthReturnMinutes = new Map(options.displays.map(display => [display.id, display.month_return_minutes]))
   const weekStarts = new Map(options.displays.map(display => [display.id, display.week_start]))
-  const scheduleIds = new Map(options.displays.map(display => [display.id, new Set((display.schedules ?? []).map(schedule => schedule.id))]))
+  const resumeAfterMinutes = new Map(options.displays.map(display => [display.id, display.resume_after_minutes ?? 30]))
   const initialStates = new Map(options.displays.map(display => [display.id, display.initial_state]))
   let layouts: readonly LayoutSummary[] = options.layouts ?? []
   const cameras: readonly CameraSummary[] = options.cameras ?? []
@@ -121,7 +127,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
   let stopped = false
 
   function contextFor(displayId: string): ControlContext {
-    return { now: now(), timeZone, monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras, photoIntervalSeconds: photoIntervalSeconds(), shareHoldMinutes: shareHoldMinutes(), sharedDurationMs }
+    return { now: now(), timeZone, monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, resumeAfterMinutes: resumeAfterMinutes.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras, photoIntervalSeconds: photoIntervalSeconds(), shareHoldMinutes: shareHoldMinutes(), sharedDurationMs }
   }
 
   function assertKnown(displayId: string): void {
@@ -192,14 +198,25 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       assertKnown(displayId)
       return weekStarts.get(displayId)!
     },
-    hasSchedule: (displayId, scheduleId) => scheduleIds.get(displayId)?.has(scheduleId) ?? false,
+    hasSchedule: scheduleId => scheduleExists(scheduleId),
     getState(displayId) {
       assertKnown(displayId)
       return settle(displayId)
     },
     applyCommand(displayId, command) {
       assertKnown(displayId)
-      if (command.type === 'set_schedule' && !scheduleIds.get(displayId)!.has(command.schedule)) throw new UnknownScheduleError(displayId, command.schedule)
+      if (command.type === 'set_schedule') {
+        if (command.schedule !== null && !scheduleExists(command.schedule)) throw new UnknownScheduleError(command.schedule)
+        // A preference, not state: the runner ticks when the settings say it changed.
+        chooseSchedule(displayId, command.schedule)
+        return settle(displayId)
+      }
+      if (command.type === 'next_step') {
+        const anchor = nextStepAnchor(displayId)
+        if (anchor === null) return settle(displayId)
+        commit(displayId, reduceCommand(settle(displayId), { type: 'schedule_anchor', anchor }, contextFor(displayId)))
+        return states.get(displayId)!
+      }
       if (command.type === 'set_layout' && !layouts.some(layout => layout.id === command.layout)) throw new UnknownLayoutError(command.layout)
       if (command.type === 'set_camera' && command.camera !== null && !cameras.some(camera => camera.id === command.camera)) throw new UnknownCameraError(command.camera)
       if (command.type === 'show_shared') {
@@ -241,6 +258,7 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       assertKnown(displayId)
       monthReturnMinutes.set(displayId, update.month_return_minutes)
       weekStarts.set(displayId, update.week_start)
+      if (update.resume_after_minutes !== undefined) resumeAfterMinutes.set(displayId, update.resume_after_minutes)
       settle(displayId)
       // A commit has re-armed it already; otherwise the timer still counts for the old limit.
       schedule(displayId)

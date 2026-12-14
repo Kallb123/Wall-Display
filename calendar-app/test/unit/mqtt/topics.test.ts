@@ -14,8 +14,8 @@ import {
   parsePresenceDetailPayload,
   parseIlluminancePayload,
   parsePresencePayload,
+  parseSchedulePausedPayload,
   parseSchedulePayload,
-  parseScheduleTopic,
   PI_BUTTON_TOPIC,
   PI_CAMERA_SET_TOPIC,
   PI_CAMERA_STATE_TOPIC,
@@ -32,10 +32,17 @@ import {
   parseScreenInputPayload,
   screenInputPayloadReason,
   presencePayloadReason,
-  SCHEDULE_SET_TEMPLATE,
-  SCHEDULE_STATE_TEMPLATE,
-  schedulePayloads,
-  scheduleTopic,
+  PI_SCREEN_SCHEDULE_TOPIC,
+  piScreenSchedulePayload,
+  SCHEDULE_NEXT_TOPIC,
+  SCHEDULE_PAUSED_SET_TOPIC,
+  SCHEDULE_PAUSED_STATE_TOPIC,
+  schedulePausedPayload,
+  SCHEDULE_SET_TOPIC,
+  SCHEDULE_STATE_TOPIC,
+  scheduleStatePayload,
+  SCHEDULE_STEP_TOPIC,
+  scheduleStepPayload,
   parseSharedPayload,
   SHARED_SET_TOPIC,
   SHARED_STATE_TOPIC,
@@ -517,77 +524,145 @@ describe('statePayloads', () => {
   })
 })
 
+const LIBRARY = [
+  { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon' as const], from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'month' as const, seconds: 60 }, { view: 'custom' as const, layout: 'kitchen', seconds: 60 }, { view: 'photo' as const, seconds: 60 }] } }, { days: ['mon' as const], from: '22:00', to: '06:00', action: { type: 'screen_off' as const, wake_on_presence: false } }] },
+  { id: 'nights', name: 'Nights', entries: [] },
+]
+const KITCHEN = [{ id: 'kitchen', name: 'Kitchen board', components: ['week' as const] }]
+
+function running(overrides: Partial<NonNullable<DisplayState['schedule']>> = {}): DisplayState {
+  return state({ schedule: { id: 'mornings', entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides } })
+}
+
 describe('the schedule topics', () => {
-  it('names the templates as the contract does, and fills in an id', () => {
-    expect(SCHEDULE_SET_TEMPLATE).toBe('schedule/{schedule_id}/set')
-    expect(SCHEDULE_STATE_TEMPLATE).toBe('schedule/{schedule_id}/state')
-    expect(scheduleTopic('daytime-photos', 'set')).toBe('schedule/daytime-photos/set')
-    expect(scheduleTopic('daytime-photos', 'state')).toBe('schedule/daytime-photos/state')
-    expect(topicFor('hallway', scheduleTopic('mornings', 'set'))).toBe('wallcal/hallway/schedule/mornings/set')
-  })
-
-  it('is not one of the fixed command topics', () => {
-    expect(parseCommandTopic('wallcal/hallway/schedule/mornings/set')).toBeNull()
-  })
-})
-
-describe('parseScheduleTopic', () => {
-  it('gives the display id and the schedule id', () => {
-    expect(parseScheduleTopic('wallcal/hallway/schedule/mornings/set')).toEqual({ displayId: 'hallway', scheduleId: 'mornings' })
-    expect(parseScheduleTopic('wallcal/kitchen/schedule/daytime-photos/set')).toEqual({ displayId: 'kitchen', scheduleId: 'daytime-photos' })
-    expect(parseScheduleTopic('wallcal/hallway/schedule/7am/set')).toEqual({ displayId: 'hallway', scheduleId: '7am' })
-  })
-
-  it.each([
-    'wallcal/hallway/schedule/mornings/state',
-    'wallcal/hallway/schedule/mornings',
-    'wallcal/hallway/schedule/mornings/set/more',
-    'wallcal/hallway/schedule//set',
-    'wallcal/hallway/schedule/Mornings/set',
-    'wallcal/hallway/schedule/-mornings/set',
-    'wallcal/hallway/schedule/morn ings/set',
-    'wallcal/hallway/schedule/+/set',
-    'wallcal//schedule/mornings/set',
-    'wallcal/hallway/schedules/mornings/set',
-    'other/hallway/schedule/mornings/set',
-    'schedule/mornings/set',
-  ])('is null for %s', (topic) => {
-    expect(parseScheduleTopic(topic)).toBeNull()
+  it('are under the display, and none is a fixed command topic', () => {
+    expect(topicFor('hallway', SCHEDULE_SET_TOPIC)).toBe('wallcal/hallway/schedule/set')
+    expect(topicFor('hallway', SCHEDULE_STATE_TOPIC)).toBe('wallcal/hallway/schedule/state')
+    expect(topicFor('hallway', SCHEDULE_PAUSED_SET_TOPIC)).toBe('wallcal/hallway/schedule/paused/set')
+    expect(topicFor('hallway', SCHEDULE_PAUSED_STATE_TOPIC)).toBe('wallcal/hallway/schedule/paused/state')
+    expect(topicFor('hallway', SCHEDULE_NEXT_TOPIC)).toBe('wallcal/hallway/schedule/next/set')
+    expect(topicFor('hallway', SCHEDULE_STEP_TOPIC)).toBe('wallcal/hallway/schedule/step/state')
+    expect(topicFor('hallway', PI_SCREEN_SCHEDULE_TOPIC)).toBe('wallcal/hallway/pi/screen/schedule')
+    for (const topic of [SCHEDULE_SET_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC]) expect(parseCommandTopic(`wallcal/hallway/${topic}`)).toBeNull()
+    expect(STATE_TOPICS).not.toContain(SCHEDULE_STATE_TOPIC)
   })
 })
 
 describe('parseSchedulePayload', () => {
-  it('turns ON and OFF into set_schedule', () => {
-    expect(parseSchedulePayload('mornings', 'ON')).toEqual({ ok: true, command: { type: 'set_schedule', schedule: 'mornings', on: true } })
-    expect(parseSchedulePayload('daytime-photos', 'OFF')).toEqual({ ok: true, command: { type: 'set_schedule', schedule: 'daytime-photos', on: false } })
+  it('takes a schedule\'s exact name, as the select in Home Assistant sends it', () => {
+    expect(parseSchedulePayload('Morning agenda', LIBRARY)).toEqual({ ok: true, command: { type: 'set_schedule', schedule: 'mornings' } })
   })
 
-  it.each(['on', 'off', 'On', 'true', '1', '', ' ON', 'ON\n', 'toggle'])('rejects %j', (payload) => {
-    expect(parseSchedulePayload('mornings', payload)).toMatchObject({ ok: false })
+  it('takes a schedule\'s id, and a name before an id', () => {
+    expect(parseSchedulePayload('nights', LIBRARY)).toEqual({ ok: true, command: { type: 'set_schedule', schedule: 'nights' } })
+    const clash = [{ id: 'a', name: 'b' }, { id: 'b', name: 'c' }]
+    expect(parseSchedulePayload('b', clash)).toEqual({ ok: true, command: { type: 'set_schedule', schedule: 'a' } })
+  })
+
+  it('takes None, and nothing, as no schedule', () => {
+    for (const payload of ['None', '', '  ']) expect(parseSchedulePayload(payload, LIBRARY), JSON.stringify(payload)).toEqual({ ok: true, command: { type: 'set_schedule', schedule: null } })
+  })
+
+  it.each(['morning agenda', 'Morning agenda ', 'none', 'gone', 'mornings,nights'])('rejects %j, which names no schedule', (payload) => {
+    expect(parseSchedulePayload(payload, LIBRARY)).toMatchObject({ ok: false })
+  })
+
+  it('rejects everything when the library is empty, except None', () => {
+    expect(parseSchedulePayload('Morning agenda', [])).toMatchObject({ ok: false })
+    expect(parseSchedulePayload('None', [])).toMatchObject({ ok: true })
   })
 
   it('has a reason that names the topic and quotes the payload, cut at 60 characters, on one line', () => {
-    const short = parseSchedulePayload('mornings', 'yes')
-    const long = parseSchedulePayload('mornings', `${'x'.repeat(80)}\n\u001b[31m`)
+    const short = parseSchedulePayload('gone', LIBRARY)
+    const long = parseSchedulePayload(`${'x'.repeat(80)}\n\u001b[31m`, LIBRARY)
 
-    expect(short).toEqual({ ok: false, reason: 'schedule/mornings/set: must be ON or OFF (got "yes")' })
+    expect(short).toEqual({ ok: false, reason: 'schedule/set: must be the id or exact name of a schedule, or None (got "gone")' })
     if (long.ok) throw new Error('accepted')
-    expect(long.reason).toBe(`schedule/mornings/set: must be ON or OFF (got "${'x'.repeat(60)}…")`)
+    expect(long.reason).toContain(`(got "${'x'.repeat(60)}…")`)
     expect(long.reason).not.toContain('\n')
   })
 })
 
-describe('schedulePayloads', () => {
-  it('gives each configured schedule ON unless it is in schedules_off', () => {
-    expect(schedulePayloads(state({ schedules_off: ['daytime-photos'] }), ['mornings', 'daytime-photos'])).toEqual({
-      'schedule/mornings/state': 'ON',
-      'schedule/daytime-photos/state': 'OFF',
+describe('parseSchedulePausedPayload', () => {
+  it('turns ON into pausing until the next entry, and OFF into resuming', () => {
+    expect(parseSchedulePausedPayload('ON')).toEqual({ ok: true, command: { type: 'pause_schedule', minutes: null } })
+    expect(parseSchedulePausedPayload('OFF')).toEqual({ ok: true, command: { type: 'resume_schedule' } })
+  })
+
+  it.each(['on', 'off', 'On', 'true', '1', '', ' ON', 'ON\n', 'toggle'])('rejects %j', (payload) => {
+    expect(parseSchedulePausedPayload(payload)).toMatchObject({ ok: false })
+  })
+
+  it('has a reason that names the topic and quotes the payload', () => {
+    expect(parseSchedulePausedPayload('yes')).toEqual({ ok: false, reason: 'schedule/paused/set: must be ON or OFF (got "yes")' })
+  })
+})
+
+describe('scheduleStatePayload', () => {
+  it('is the name of the schedule the display runs', () => {
+    expect(scheduleStatePayload('mornings', LIBRARY)).toBe('Morning agenda')
+  })
+
+  it('is empty with no schedule, or one that is not in the library', () => {
+    expect(scheduleStatePayload(null, LIBRARY)).toBe('')
+    expect(scheduleStatePayload('gone', LIBRARY)).toBe('')
+    expect(scheduleStatePayload('mornings', [])).toBe('')
+  })
+})
+
+describe('schedulePausedPayload', () => {
+  it('is ON while paused by hand or by the night view, and OFF otherwise', () => {
+    expect(schedulePausedPayload(running({ paused_by: 'manual' }))).toBe('ON')
+    expect(schedulePausedPayload(running({ paused_by: 'night' }))).toBe('ON')
+    expect(schedulePausedPayload(running())).toBe('OFF')
+  })
+
+  it('is OFF with no schedule', () => {
+    expect(schedulePausedPayload(state())).toBe('OFF')
+  })
+})
+
+describe('scheduleStepPayload', () => {
+  it('is the view of the step in force', () => {
+    expect(scheduleStepPayload(running({ step: 0 }), LIBRARY, KITCHEN)).toBe('month')
+    expect(scheduleStepPayload(running({ step: 2 }), LIBRARY, KITCHEN)).toBe('photo')
+  })
+
+  it('is the layout\'s name for a custom step, and custom when the layout has gone', () => {
+    expect(scheduleStepPayload(running({ step: 1 }), LIBRARY, KITCHEN)).toBe('Kitchen board')
+    expect(scheduleStepPayload(running({ step: 1 }), LIBRARY, [])).toBe('custom')
+  })
+
+  it('is Screen off in a screen-off entry', () => {
+    expect(scheduleStepPayload(running({ entry: 1, kind: 'screen_off', step: null }), LIBRARY, KITCHEN)).toBe('Screen off')
+  })
+
+  it('is Paused while paused, whatever the entry is', () => {
+    expect(scheduleStepPayload(running({ paused_by: 'manual' }), LIBRARY, KITCHEN)).toBe('Paused')
+    expect(scheduleStepPayload(running({ paused_by: 'night', entry: 1, kind: 'screen_off', step: null }), LIBRARY, KITCHEN)).toBe('Paused')
+  })
+
+  it('is empty in a gap, with no schedule, and when the step or schedule can\'t be found', () => {
+    expect(scheduleStepPayload(running({ entry: null, kind: null, step: null, window_start: null }), LIBRARY, KITCHEN)).toBe('')
+    expect(scheduleStepPayload(state(), LIBRARY, KITCHEN)).toBe('')
+    expect(scheduleStepPayload(running({ step: 9 }), LIBRARY, KITCHEN)).toBe('')
+    expect(scheduleStepPayload(running({ entry: 7 }), LIBRARY, KITCHEN)).toBe('')
+    expect(scheduleStepPayload(running(), [], KITCHEN)).toBe('')
+  })
+})
+
+describe('piScreenSchedulePayload', () => {
+  it('is the windows as ISO instants with the time it was made', () => {
+    const windows = [{ start: new Date('2026-10-28T21:00:00Z'), end: new Date('2026-10-29T05:30:00Z'), wake_on_presence: true }]
+
+    expect(JSON.parse(piScreenSchedulePayload(windows, new Date('2026-10-28T12:00:00Z')))).toEqual({
+      windows: [{ start: '2026-10-28T21:00:00.000Z', end: '2026-10-29T05:30:00.000Z', wake_on_presence: true }],
+      generated_at: '2026-10-28T12:00:00.000Z',
     })
   })
 
-  it('gives nothing for a display without schedules, and leaves out an id that is no longer configured', () => {
-    expect(schedulePayloads(state(), [])).toEqual({})
-    expect(schedulePayloads(state({ schedules_off: ['gone'] }), ['mornings'])).toEqual({ 'schedule/mornings/state': 'ON' })
+  it('has an empty list of windows for none', () => {
+    expect(JSON.parse(piScreenSchedulePayload([], new Date('2026-10-28T12:00:00Z')))).toEqual({ windows: [], generated_at: '2026-10-28T12:00:00.000Z' })
   })
 })
 

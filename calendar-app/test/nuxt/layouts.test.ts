@@ -452,6 +452,24 @@ describe('the layouts editor', () => {
     expect((writes[0]!.body as { options: unknown }).options).toEqual({ photo: { show_photo_date: true, photo_date_corner: 'bottom-right' } })
   })
 
+  it('sizes each of the photo frame\'s overlays, offering a size only for one that is shown', async () => {
+    const wrapper = await mountManager()
+    const select = (key: string) => wrapper.find(`[data-testid="option-${key}"]`)
+
+    expect(wrapper.find('[data-testid="size-time_size"]').text()).toContain('Time size')
+    expect((select('time_size').element as HTMLSelectElement).value).toBe('m')
+    expect(select('time_size').findAll('option').map(option => option.text())).toEqual(['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL'])
+    expect(select('date_size').attributes('disabled')).toBeDefined()
+
+    await select('time_size').setValue('xxl')
+    await click(wrapper, 'option-show_date')
+    expect(select('date_size').attributes('disabled')).toBeUndefined()
+    await select('date_size').setValue('xs')
+
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ photo: { time_size: 'xxl', show_date: true, date_size: 'xs' } })
+  })
+
   it('chooses the photo feed beside the photo pane\'s options, and leaves the choice out where the feeds are not known', async () => {
     const feeds = [
       { id: 'unsplash', name: 'Unsplash', source: 'unsplash' },

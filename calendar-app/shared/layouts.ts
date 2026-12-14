@@ -160,6 +160,18 @@ export const PANE_CORNER_KEYS = ['time_corner', 'date_corner', 'forecast_corner'
 export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 
 /**
+ * How big an overlay of the photo frame is drawn (issue 185), smallest to
+ * largest. `m` is the size it has always had; the others scale it up or down
+ * (`OVERLAY_SIZE_SCALES`, in `app/utils/photoOverlay.ts`).
+ */
+export const OVERLAY_SIZES = ['xxs', 'xs', 's', 'm', 'l', 'xl', 'xxl'] as const
+export type OverlaySize = (typeof OVERLAY_SIZES)[number]
+
+/** The pane options that are a size: how big the photo frame's time, weather, date, forecast and photo date are each drawn. */
+export const PANE_SIZE_KEYS = ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'] as const
+export type PaneSizeKey = (typeof PANE_SIZE_KEYS)[number]
+
+/**
  * The pane option that is a style (PR 5.7a): `display` follows the wall's
  * style for the pane's component, `soft` or `classic` fixes it. It applies to
  * the six styled components and not to the photo (`isStyledComponent`).
@@ -167,12 +179,12 @@ export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 export type PaneStyleOption = { style: PaneStyle }
 
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & PaneStyleOption>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption>
 
 /** The options a view draws by: every key present. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & PaneStyleOption
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption
 
-/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, and no date, no forecast and no photo date. */
+/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, and no date, no forecast and no photo date. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   show_title: true,
   show_sidebar: true,
@@ -192,6 +204,11 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   date_corner: 'auto',
   forecast_corner: 'auto',
   photo_date_corner: 'auto',
+  time_size: 'm',
+  weather_size: 'm',
+  date_size: 'm',
+  forecast_size: 'm',
+  photo_date_size: 'm',
   style: 'display',
 }
 
@@ -215,6 +232,17 @@ export const PANE_CORNERS: Record<LayoutComponent, readonly PaneCornerKey[]> = {
   days: [],
   stars: [],
   photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner'],
+}
+
+/** Which size options apply to which component: only the photo frame has overlays to size. */
+export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
+  month: [],
+  week: [],
+  week_parts: [],
+  agenda: [],
+  days: [],
+  stars: [],
+  photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'],
 }
 
 /** The options of a layout, by component. They are shared by both arrangements: they are style, where a day grid's shape is geometry. */
@@ -327,6 +355,8 @@ const optionFlag = z.boolean({ error: 'must be true or false' }).optional()
 
 const cornerOption = z.enum(OVERLAY_CORNERS, { error: `must be ${OVERLAY_CORNERS.slice(0, -1).join(', ')} or ${OVERLAY_CORNERS.at(-1)}` }).optional()
 
+const sizeOption = z.enum(OVERLAY_SIZES, { error: `must be ${OVERLAY_SIZES.slice(0, -1).join(', ')} or ${OVERLAY_SIZES.at(-1)}` }).optional()
+
 const styleOption = z.enum(PANE_STYLES, { error: `must be ${PANE_STYLES.slice(0, -1).join(', ')} or ${PANE_STYLES.at(-1)}` }).optional()
 
 const paneOptionsSchema = z.strictObject({
@@ -348,6 +378,11 @@ const paneOptionsSchema = z.strictObject({
   date_corner: cornerOption,
   forecast_corner: cornerOption,
   photo_date_corner: cornerOption,
+  time_size: sizeOption,
+  weather_size: sizeOption,
+  date_size: sizeOption,
+  forecast_size: sizeOption,
+  photo_date_size: sizeOption,
   style: styleOption,
 })
 
@@ -444,6 +479,11 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
     }
     for (const key of PANE_CORNER_KEYS) {
       if (set[key] !== undefined && !PANE_CORNERS[component].includes(key)) {
+        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
+      }
+    }
+    for (const key of PANE_SIZE_KEYS) {
+      if (set[key] !== undefined && !PANE_SIZES[component].includes(key)) {
         ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
       }
     }

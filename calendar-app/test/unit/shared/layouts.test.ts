@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, layoutShowsStars, LAYOUT_COMPONENTS, PANE_CORNERS, PANE_OPTIONS, PANE_OPTION_KEYS, customLayoutInputSchema, customLayoutSchema, layoutComponents, layoutHas, layoutIdSchema, layoutShowsCalendar,
+  DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, layoutShowsStars, LAYOUT_COMPONENTS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_OPTION_KEYS, PANE_SIZES, PANE_SIZE_KEYS, customLayoutInputSchema, customLayoutSchema, layoutComponents, layoutHas, layoutIdSchema, layoutShowsCalendar,
   layoutDayGrids, layoutPhotoFeed, layoutShowsMonth, layoutShowsPhotos, layoutShowsWeek, layoutSummary, paneOptions, transposeArrangement, viewShowsMonth, viewShowsPhotos, viewShowsWeek,
 } from '../../../shared/layouts'
 import { isStyledComponent } from '../../../shared/styles'
@@ -469,6 +469,21 @@ describe('pane options', () => {
     expect(problem(withOptions({ photo: { photo_date_corner: 'middle' } }))).toBe('options.photo.photo_date_corner: must be auto, top-left, top-right, bottom-left or bottom-right')
     expect(problem(withOptions({ week: { show_photo_date: true } }))).toBe('options.week.show_photo_date: must not be set on a week pane')
     expect(problem(withOptions({ week: { photo_date_corner: 'top-left' } }))).toBe('options.week.photo_date_corner: must not be set on a week pane')
+  })
+
+  it('draws the photo frame\'s overlays at the standard size unless the layout says otherwise, and takes a size on a photo pane only', () => {
+    expect(OVERLAY_SIZES).toEqual(['xxs', 'xs', 's', 'm', 'l', 'xl', 'xxl'])
+    expect(PANE_SIZE_KEYS).toEqual(['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'])
+    expect(PANE_SIZES.photo).toEqual([...PANE_SIZE_KEYS])
+    for (const component of LAYOUT_COMPONENTS.filter(component => component !== 'photo')) expect(PANE_SIZES[component]).toEqual([])
+    expect(Object.keys(PANE_SIZES)).toEqual([...LAYOUT_COMPONENTS])
+    expect(paneOptions(null, 'photo')).toMatchObject({ time_size: 'm', weather_size: 'm', date_size: 'm', forecast_size: 'm', photo_date_size: 'm' })
+    const options = { photo: { show_date: true, time_size: 'xxl', weather_size: 'xs', date_size: 'xxs', forecast_size: 'l', photo_date_size: 's' } }
+    expect(problem(withOptions(options))).toBeUndefined()
+    expect(customLayoutInputSchema.parse(withOptions(options)).options).toEqual(options)
+    expect(paneOptions(customLayoutInputSchema.parse(withOptions(options)), 'photo')).toMatchObject({ time_size: 'xxl', weather_size: 'xs', date_size: 'xxs' })
+    expect(problem(withOptions({ photo: { time_size: 'huge' } }))).toBe('options.photo.time_size: must be xxs, xs, s, m, l, xl or xxl')
+    expect(problem(withOptions({ week: { date_size: 'l' } }))).toBe('options.week.date_size: must not be set on a week pane')
   })
 
   it('rounds the photo pane\'s corners unless the layout says otherwise, and takes the option on a photo pane only', () => {

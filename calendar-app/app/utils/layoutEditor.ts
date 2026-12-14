@@ -1,9 +1,9 @@
-import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, PANE_CORNERS, PANE_OPTIONS, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
+import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, PaneCornerKey, PaneOptionKey, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
+import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
 
 // What the layout editor does to the layout it is editing (architecture §7.6,
 // PR 5.17): turning a component on or off, moving a pane, making a pane or a
@@ -104,6 +104,37 @@ export function paneCornerDisabled(key: PaneCornerKey, options: ResolvedPaneOpti
   if (key === 'forecast_corner') return !options.show_forecast
   if (key === 'photo_date_corner') return !options.show_photo_date
   return key === 'time_corner' ? !options.show_time && !options.show_weather : !options.show_date
+}
+
+/** The words the editor uses for each size option. */
+export const PANE_SIZE_LABELS: Record<PaneSizeKey, string> = {
+  time_size: 'Time size',
+  weather_size: 'Weather size',
+  date_size: 'Date size',
+  forecast_size: 'Forecast size',
+  photo_date_size: 'Photo date size',
+}
+
+/** The words the editor uses for each size, as on a clothes label. */
+export const OVERLAY_SIZE_LABELS: Record<OverlaySize, string> = {
+  xxs: 'XXS',
+  xs: 'XS',
+  s: 'S',
+  m: 'M',
+  l: 'L',
+  xl: 'XL',
+  xxl: 'XXL',
+}
+
+/** Whether the editor shows a size choice out of reach: there is nothing to size when what it sizes is off. */
+export function paneSizeDisabled(key: PaneSizeKey, options: ResolvedPaneOptions): boolean {
+  switch (key) {
+    case 'time_size': return !options.show_time
+    case 'weather_size': return !options.show_weather
+    case 'date_size': return !options.show_date
+    case 'forecast_size': return !options.show_forecast
+    case 'photo_date_size': return !options.show_photo_date
+  }
 }
 
 /** A copy that shares nothing with the original, so an edit can't reach back into it. */
@@ -358,6 +389,21 @@ export function setPaneOption(input: CustomLayoutInput, component: LayoutCompone
  */
 export function setPaneCorner(input: CustomLayoutInput, component: LayoutComponent, key: PaneCornerKey, value: OverlayCorner): CustomLayoutInput {
   if (!PANE_CORNERS[component].includes(key) || !componentsOf(input).includes(component)) return input
+  const current = input.options[component] ?? {}
+  if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
+  const set: PaneOptions = value === DEFAULT_PANE_OPTIONS[key] ? withoutKey(current, key) : { ...current, [key]: value }
+  const options = Object.keys(set).length > 0 ? { ...input.options, [component]: set } : withoutKey(input.options, component)
+  return { ...input, options }
+}
+
+/**
+ * Sets how big one of a component's overlays is drawn, as `setPaneCorner` does
+ * for where it sits: only a size that differs from the default is kept, and an
+ * option that does not apply, or a component the input does not show, changes
+ * nothing.
+ */
+export function setPaneSize(input: CustomLayoutInput, component: LayoutComponent, key: PaneSizeKey, value: OverlaySize): CustomLayoutInput {
+  if (!PANE_SIZES[component].includes(key) || !componentsOf(input).includes(component)) return input
   const current = input.options[component] ?? {}
   if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
   const set: PaneOptions = value === DEFAULT_PANE_OPTIONS[key] ? withoutKey(current, key) : { ...current, [key]: value }

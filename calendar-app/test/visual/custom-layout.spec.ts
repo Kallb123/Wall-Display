@@ -128,6 +128,15 @@ const photoDated = layout(
   { photo: { show_photo_date: true, photo_date_corner: 'bottom-right' } },
 )
 
+// Overlay sizes (issue 185): beside the agenda, an XXL clock with an XS weather
+// in the walking corner (top left), and an XS date on its own at the bottom left.
+const photoSized = layout(
+  'photo-sized',
+  { rows: [row(1, ['photo', 2], ['agenda', 1])] },
+  { rows: [row(2, ['photo', 1]), row(1, ['agenda', 1])] },
+  { photo: { show_date: true, date_corner: 'bottom-left', time_size: 'xxl', weather_size: 'xs', date_size: 'xs' } },
+)
+
 // The star chart (architecture §4.8b). The frozen clock is Wednesday 28 October,
 // so the week is Monday 26 October to Sunday 1 November. Isla counts the week
 // against a goal of 6 and has beaten it, Theo counts days against a goal of 3
@@ -391,6 +400,18 @@ test.describe('the photo frame\'s overlays', () => {
     await expect(pills.nth(1)).toHaveAttribute('data-corner', 'bottom-right')
     await expect(pills.nth(1).getByTestId('photo-taken-date')).toHaveText('14 July 2019')
     await expect(page).toHaveScreenshot('custom-photo-dated-light.png')
+  })
+
+  test('an XXL clock beside an XS weather, and an XS date, beside the agenda', async ({ page, request }) => {
+    await openWithPhoto(page, 'hallway', photoSized, await photoNamed(request, 'local:sunset-landscape.jpg'))
+    await settle(page)
+
+    const pills = page.getByTestId('layout-pane-photo').getByTestId('photo-pill')
+    await expect(pills).toHaveCount(2)
+    await expect(pills.nth(0).getByTestId('photo-clock')).toHaveCSS('zoom', '1.8')
+    await expect(pills.nth(0).getByTestId('photo-weather')).toHaveCSS('zoom', '0.65')
+    await expect(pills.nth(1).getByTestId('photo-date')).toHaveCSS('zoom', '0.65')
+    await expect(page).toHaveScreenshot('custom-photo-sized-light.png')
   })
 })
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, customLayoutInputSchema } from '../../../shared/layouts'
 import type { CustomLayoutInput, LayoutArrangement, LayoutComponent } from '../../../shared/layouts'
-import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS } from '../../../app/utils/layoutEditor'
+import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_SIZE_LABELS, paneSizeDisabled, setPaneSize } from '../../../app/utils/layoutEditor'
 
 const arrangement = (...rows: [number, ...[LayoutComponent, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component, size: paneSize })) })),
@@ -516,6 +516,33 @@ describe('pane options', () => {
     // Only the photo frame has corners, and only when it is shown.
     expect(setPaneCorner(input, 'week', 'time_corner', 'top-left')).toBe(input)
     expect(setPaneCorner(newLayoutInput('X'), 'photo', 'time_corner', 'top-left').options).toEqual({})
+  })
+
+  it('sets how big the photo frame\'s overlays are, keeping only what differs from the default', () => {
+    const input = toggleComponent(newLayoutInput('X'), 'photo', true)
+    const next = setPaneSize(input, 'photo', 'time_size', 'xl')
+
+    expect(next.options).toEqual({ photo: { time_size: 'xl' } })
+    valid(next)
+    expect(setPaneSize(next, 'photo', 'time_size', 'm').options).toEqual({})
+    expect(setPaneSize(next, 'photo', 'time_size', 'xl')).toBe(next)
+    // Only the photo frame has sizes, and only when it is shown.
+    expect(setPaneSize(input, 'week', 'date_size', 'xs')).toBe(input)
+    expect(setPaneSize(newLayoutInput('X'), 'photo', 'time_size', 'xs').options).toEqual({})
+  })
+
+  it('offers a size only for an overlay that is shown, and labels them', () => {
+    const options = { ...DEFAULT_PANE_OPTIONS }
+    expect(paneSizeDisabled('time_size', options)).toBe(false)
+    expect(paneSizeDisabled('weather_size', options)).toBe(false)
+    expect(paneSizeDisabled('time_size', { ...options, show_time: false })).toBe(true)
+    expect(paneSizeDisabled('weather_size', { ...options, show_weather: false })).toBe(true)
+    expect(paneSizeDisabled('date_size', options)).toBe(true)
+    expect(paneSizeDisabled('date_size', { ...options, show_date: true })).toBe(false)
+    expect(paneSizeDisabled('forecast_size', { ...options, show_forecast: true })).toBe(false)
+    expect(paneSizeDisabled('photo_date_size', options)).toBe(true)
+    expect(PANE_SIZE_LABELS.photo_date_size).toBe('Photo date size')
+    expect(Object.values(OVERLAY_SIZE_LABELS)).toEqual(['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL'])
   })
 
   it('offers a corner only for an overlay that is shown, and the time\'s for the weather alone', () => {

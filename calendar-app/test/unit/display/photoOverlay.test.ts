@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
+import { DEFAULT_PANE_OPTIONS, OVERLAY_SIZES } from '../../../shared/layouts'
 import type { ResolvedPaneOptions } from '../../../shared/layouts'
-import { PILL_JOIN_GAP, joinedEdges, overlayCorner, photoPills } from '../../../app/utils/photoOverlay'
+import { OVERLAY_SIZE_SCALES, PILL_JOIN_GAP, joinedEdges, overlayCorner, overlaySizeStyle, photoPills } from '../../../app/utils/photoOverlay'
 
 const options = (changes: Partial<ResolvedPaneOptions> = {}): ResolvedPaneOptions => ({ ...DEFAULT_PANE_OPTIONS, ...changes })
 
@@ -124,5 +124,16 @@ describe('joinedEdges', () => {
     // 1920 - 96 - 1600 = 224 apart; 1700 - 96 - 1600 = 4 apart.
     expect(joinedEdges(pills, 1920, 48)).toEqual([])
     expect(joinedEdges(pills, 1700, 48)).toEqual(['top'])
+  })
+})
+
+describe('overlaySizeStyle', () => {
+  it('leaves the standard size alone and zooms the rest, smallest to largest', () => {
+    expect(overlaySizeStyle('m')).toBeUndefined()
+    expect(overlaySizeStyle('xxs')).toEqual({ zoom: 0.5 })
+    expect(overlaySizeStyle('xxl')).toEqual({ zoom: 1.8 })
+    const scales = OVERLAY_SIZES.map(size => OVERLAY_SIZE_SCALES[size])
+    expect(scales).toEqual([...scales].sort((a, b) => a - b))
+    expect(new Set(scales).size).toBe(OVERLAY_SIZES.length)
   })
 })

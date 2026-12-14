@@ -2,11 +2,11 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, PANE_CORNERS, PANE_OPTIONS, paneOptions } from '../../../shared/layouts'
+import { DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, PaneCornerKey, PaneOptionKey } from '../../../shared/layouts'
+import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
-import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, PANE_CORNER_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent } from '~/utils/layoutEditor'
+import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPhotoFeed, toggleComponent } from '~/utils/layoutEditor'
 import type { MoveDirection, Orientation, PaneAt, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
@@ -100,6 +100,11 @@ const pickStyle = (value: PaneStyle) => {
 const cornerKeys = computed(() => PANE_CORNERS[selected.value])
 const pickCorner = (key: PaneCornerKey, value: string) => {
   draft.value = setPaneCorner(draft.value, selected.value, key, value as OverlayCorner)
+}
+/** The selected pane's size choices: how big each of the photo frame's overlays is. */
+const sizeKeys = computed(() => PANE_SIZES[selected.value])
+const pickSize = (key: PaneSizeKey, value: string) => {
+  draft.value = setPaneSize(draft.value, selected.value, key, value as OverlaySize)
 }
 
 /** Where the photo pane gets its photos: the feeds on offer, and which is chosen. A feed is picked by its place in the list, because null (the display's choice) is not a value an option can hold. */
@@ -459,9 +464,30 @@ function confirmDelete() {
             </span>
           </label>
         </div>
+        <div v-if="sizeKeys.length > 0" class="corners sizes" data-testid="overlay-sizes">
+          <label v-for="key in sizeKeys" :key="key" class="group corner" :data-testid="`size-${key}`">
+            <span class="group-label">{{ PANE_SIZE_LABELS[key] }}</span>
+            <span class="sd-select">
+              <select
+                :value="optionValues[key]"
+                class="sd-input"
+                :disabled="paneSizeDisabled(key, optionValues)"
+                :data-testid="`option-${key}`"
+                @change="pickSize(key, ($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
+                  {{ OVERLAY_SIZE_LABELS[size] }}
+                </option>
+              </select>
+              <AppIcon :icon="ChevronDown" :size="22" />
+            </span>
+          </label>
+        </div>
         <p class="sd-hint option-hint">
           These apply to the landscape and the portrait arrangement alike.<template v-if="cornerKeys.length > 0">
             Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
+          </template><template v-if="sizeKeys.length > 0">
+            M is the standard size.
           </template><template v-if="selected === 'photo' && photoFeeds">
             Default photos come from whatever the display is set to.
           </template>

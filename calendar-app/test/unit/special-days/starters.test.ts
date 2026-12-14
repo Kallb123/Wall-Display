@@ -22,8 +22,8 @@ const NOW = new Date('2026-11-11T12:00:00Z')
 const RASTER_TIMEOUT = 30_000
 
 describe('STARTER_SCENES', () => {
-  it('has birthday, Christmas and Easter, each with a unique id', () => {
-    expect(STARTER_SCENES.map(starter => starter.id)).toEqual(['birthday', 'christmas', 'easter'])
+  it('has birthday, Christmas, Easter, fireworks and New Year, each with a unique id', () => {
+    expect(STARTER_SCENES.map(starter => starter.id)).toEqual(['birthday', 'christmas', 'easter', 'fireworks', 'new-year'])
   })
 
   it.each(STARTER_SCENES.map(starter => [starter.id, starter] as const))('%s is a scene the API would accept as it is', (_id, starter) => {

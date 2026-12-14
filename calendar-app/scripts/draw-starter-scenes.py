@@ -2,8 +2,8 @@
 
 The SVGs in server/assets/starter-scenes/ are what ships, and can be edited by
 hand or in a drawing program. This script made them: shared helpers for the
-bunting, balloons, snowflakes, eggs and so on, and one function per scene, with
-the scattered confetti and snow from fixed seeds so a rerun gives the same
+bunting, balloons, snowflakes, eggs, fireworks and so on, and one function per
+scene, with the scattered confetti, snow and sparks from fixed seeds so a rerun gives the same
 files. Run it from calendar-app after changing a scene, or to draw a new one:
 
     python3 scripts/draw-starter-scenes.py
@@ -650,6 +650,341 @@ def easter():
     write('easter/full-portrait.svg', svg(1440, 2560, body, defs, comment='Easter, 1440×2560, transparent over the spring sky of backdrop-portrait.svg. Behind a portrait wall only the top strip beside the title, the margins and a band at the bottom show, so bunting runs right across the top, a blossom branch with hanging eggs fills the top right corner, flowering vines climb both margins and a strip of grass with eggs and flowers lines the bottom. Over the view, the same parts frame the calendar.'))
 
 
+# ---------------------------------------------------------------------------
+# Fireworks and New Year share these: bursts, rocket trails, sparks and sparkles.
+
+
+BURST_GLOW = ('    <radialGradient id="burst-glow" cx="0.5" cy="0.5" r="0.5">\n'
+              '      <stop offset="0" stop-color="#fff3c4" stop-opacity="0.3"/>\n'
+              '      <stop offset="1" stop-color="#fff3c4" stop-opacity="0"/>\n'
+              '    </radialGradient>\n')
+
+
+def firework(cx, cy, r, colours, rays=16, kind='peony', rot=0.0, glow=True):
+    """A burst of `r` radius: an outer ring of rays in the first colour and an inner one in the second.
+    `peony` rays end in a spark, `willow` rays droop as they fall, `ring` is sparks alone."""
+    outer, inner = colours[0], colours[1 % len(colours)]
+    out = f'    <circle cx="{n(cx)}" cy="{n(cy)}" r="{n(r * 1.05)}" fill="url(#burst-glow)"/>\n' if glow else ''
+    w = max(2.5, r * 0.045)
+    for k in range(rays):
+        a = math.radians(rot + k * 360 / rays)
+        ca, sa = math.cos(a), math.sin(a)
+        if kind == 'willow':
+            droop = r * 0.28
+            x0, y0 = cx + ca * r * 0.22, cy + sa * r * 0.22
+            qx, qy = cx + ca * r * 0.78, cy + sa * r * 0.78 - r * 0.08
+            x1, y1 = cx + ca * r * 0.9, cy + sa * r * 0.9 + droop
+            out += f'    <path d="M{n(x0)} {n(y0)} Q{n(qx)} {n(qy)} {n(x1)} {n(y1)}" fill="none" stroke="{outer}" stroke-width="{n(w)}" stroke-linecap="round"/>\n'
+            out += f'    <circle cx="{n(x1)}" cy="{n(y1 + r * 0.1)}" r="{n(w * 0.7)}" fill="{outer}" opacity="0.8"/>\n'
+            out += f'    <circle cx="{n(x1)}" cy="{n(y1 + r * 0.19)}" r="{n(w * 0.5)}" fill="{outer}" opacity="0.55"/>\n'
+        elif kind == 'ring':
+            out += f'    <circle cx="{n(cx + ca * r * 0.92)}" cy="{n(cy + sa * r * 0.92)}" r="{n(w * 1.25)}" fill="{outer}"/>\n'
+            out += f'    <circle cx="{n(cx + ca * r * 0.68)}" cy="{n(cy + sa * r * 0.68)}" r="{n(w * 0.8)}" fill="{outer}" opacity="0.7"/>\n'
+        else:
+            out += f'    <path d="M{n(cx + ca * r * 0.3)} {n(cy + sa * r * 0.3)} L{n(cx + ca * r * 0.82)} {n(cy + sa * r * 0.82)}" stroke="{outer}" stroke-width="{n(w)}" stroke-linecap="round"/>\n'
+            out += f'    <circle cx="{n(cx + ca * r * 0.96)}" cy="{n(cy + sa * r * 0.96)}" r="{n(w * 1.15)}" fill="{outer}"/>\n'
+    for k in range(rays // 2):
+        a = math.radians(rot + (k + 0.5) * 360 / (rays // 2))
+        ca, sa = math.cos(a), math.sin(a)
+        out += f'    <path d="M{n(cx + ca * r * 0.16)} {n(cy + sa * r * 0.16)} L{n(cx + ca * r * 0.48)} {n(cy + sa * r * 0.48)}" stroke="{inner}" stroke-width="{n(w * 0.85)}" stroke-linecap="round"/>\n'
+        out += f'    <circle cx="{n(cx + ca * r * 0.58)}" cy="{n(cy + sa * r * 0.58)}" r="{n(w * 0.9)}" fill="{inner}"/>\n'
+    out += f'    <circle cx="{n(cx)}" cy="{n(cy)}" r="{n(max(2.5, r * 0.07))}" fill="#fff3c4"/>\n'
+    return out
+
+
+def trail(x0, y0, x1, y1, colour, bend=30, width=5):
+    """A rocket's trail of dots, rising from (x0, y0) to just below a burst at (x1, y1), bending a little on the way."""
+    cx, cy = (x0 + x1) / 2 + bend, (y0 + y1) / 2
+    out = f'    <path d="M{n(x0)} {n(y0)} Q{n(cx)} {n(cy)} {n(x1)} {n(y1)}" fill="none" stroke="{colour}" stroke-width="{n(width)}" stroke-linecap="round" stroke-dasharray="1 14" opacity="0.7"/>\n'
+    out += f'    <circle cx="{n(x1)}" cy="{n(y1)}" r="{n(width * 0.9)}" fill="#fff3c4"/>\n'
+    return out
+
+
+def sparkle(cx, cy, r, colour, opacity=1.0):
+    """A four-pointed twinkle."""
+    return (f'    <path d="M{n(cx)} {n(cy - r)} Q{n(cx + r * 0.16)} {n(cy - r * 0.16)} {n(cx + r)} {n(cy)} Q{n(cx + r * 0.16)} {n(cy + r * 0.16)} {n(cx)} {n(cy + r)} '
+            f'Q{n(cx - r * 0.16)} {n(cy + r * 0.16)} {n(cx - r)} {n(cy)} Q{n(cx - r * 0.16)} {n(cy - r * 0.16)} {n(cx)} {n(cy - r)} Z" fill="{colour}" opacity="{n(opacity)}"/>\n')
+
+
+def sparks(rng, regions, count, colours):
+    """Sparks drifting down the margins: mostly dots, now and then a twinkle."""
+    out = ''
+    total = sum(r[4] for r in regions)
+    for _ in range(count):
+        pick = rng.uniform(0, total)
+        for x0, y0, x1, y1, wgt in regions:
+            if pick <= wgt:
+                break
+            pick -= wgt
+        x, y = rng.uniform(x0, x1), rng.uniform(y0, y1)
+        col = rng.choice(colours)
+        if rng.random() < 0.2:
+            out += sparkle(x, y, rng.uniform(8, 13), col, opacity=rng.uniform(0.7, 1.0))
+        else:
+            out += f'    <circle cx="{n(x)}" cy="{n(y)}" r="{n(rng.uniform(2.5, 5))}" fill="{col}" opacity="{n(rng.uniform(0.5, 0.95))}"/>\n'
+    return out
+
+
+def house(x, base, w, h, colour, window='#f6c544', lit=(True, False), chimney=True):
+    """A house in silhouette: a pitched roof, a chimney and two windows, either of them lit."""
+    wall = h * 0.58
+    out = f'    <rect x="{n(x)}" y="{n(base - wall)}" width="{n(w)}" height="{n(wall)}" fill="{colour}"/>\n'
+    if chimney:
+        out += f'    <rect x="{n(x + w * 0.66)}" y="{n(base - h * 0.98)}" width="{n(w * 0.12)}" height="{n(h * 0.3)}" fill="{colour}"/>\n'
+    out += f'    <path d="M{n(x - w * 0.08)} {n(base - wall + 1)} L{n(x + w / 2)} {n(base - h)} L{n(x + w * 1.08)} {n(base - wall + 1)} Z" fill="{colour}" stroke="{colour}" stroke-width="4" stroke-linejoin="round"/>\n'
+    for i, on in enumerate(lit):
+        wx = x + w * (0.2 if i == 0 else 0.6)
+        out += f'    <rect x="{n(wx)}" y="{n(base - wall * 0.7)}" width="{n(w * 0.2)}" height="{n(wall * 0.3)}" rx="2" fill="{window if on else "#ffffff"}" opacity="{0.9 if on else 0.08}"/>\n'
+    return out
+
+
+def round_tree(cx, base, h, colour):
+    """A lollipop tree in silhouette."""
+    out = f'    <rect x="{n(cx - h * 0.05)}" y="{n(base - h * 0.45)}" width="{n(h * 0.1)}" height="{n(h * 0.45)}" fill="{colour}"/>\n'
+    out += f'    <ellipse cx="{n(cx)}" cy="{n(base - h * 0.66)}" rx="{n(h * 0.3)}" ry="{n(h * 0.34)}" fill="{colour}"/>\n'
+    return out
+
+
+def flute(cx, base, h, tilt, glass='#d7e2ee', wine='#f6d36b', bid='flute'):
+    """A champagne flute standing at (cx, base), `h` tall, tilted by `tilt` degrees about its foot, with bubbles."""
+    w = h * 0.32
+    top, bowl_bot = base - h, base - h * 0.42
+    sx = w * 0.14
+
+    def side(y):
+        # The bowl's half-width at height y: straight sides narrowing from the rim to the bottom of the bowl.
+        t = (y - top) / (bowl_bot - top)
+        return w / 2 + (sx - w / 2) * t
+
+    out = f'    <g transform="rotate({n(tilt)} {n(cx)} {n(base)})">\n'
+    out += f'      <ellipse cx="{n(cx)}" cy="{n(base - 3)}" rx="{n(w * 0.6)}" ry="{n(max(3, h * 0.03))}" fill="{glass}"/>\n'
+    out += f'      <rect x="{n(cx - h * 0.018)}" y="{n(bowl_bot)}" width="{n(h * 0.036)}" height="{n(base - bowl_bot - 3)}" fill="{glass}"/>\n'
+    out += (f'      <path d="M{n(cx - w / 2)} {n(top)} L{n(cx + w / 2)} {n(top)} L{n(cx + sx)} {n(bowl_bot - h * 0.04)} '
+            f'Q{n(cx)} {n(bowl_bot + h * 0.03)} {n(cx - sx)} {n(bowl_bot - h * 0.04)} Z" fill="{glass}" opacity="0.55"/>\n')
+    ly = top + h * 0.12
+    out += (f'      <path d="M{n(cx - side(ly))} {n(ly)} L{n(cx + side(ly))} {n(ly)} L{n(cx + sx)} {n(bowl_bot - h * 0.04)} '
+            f'Q{n(cx)} {n(bowl_bot + h * 0.03)} {n(cx - sx)} {n(bowl_bot - h * 0.04)} Z" fill="{wine}"/>\n')
+    for fx, fy, fr in [(-0.08, 0.3, 0.022), (0.06, 0.4, 0.016), (-0.02, 0.48, 0.019), (0.1, 0.24, 0.014)]:
+        out += f'      <circle cx="{n(cx + fx * h)}" cy="{n(top + fy * h)}" r="{n(max(1.5, fr * h))}" fill="#ffffff" opacity="0.75"/>\n'
+    out += f'      <path d="M{n(cx - w / 2)} {n(top)} L{n(cx + w / 2)} {n(top)}" stroke="#ffffff" stroke-width="{n(max(2, h * 0.02))}" stroke-linecap="round" opacity="0.8"/>\n'
+    out += f'      <path d="M{n(cx - w * 0.32)} {n(top + h * 0.06)} L{n(cx - sx * 0.9)} {n(bowl_bot - h * 0.1)}" stroke="#ffffff" stroke-width="{n(max(2, h * 0.022))}" stroke-linecap="round" opacity="0.5"/>\n'
+    out += '    </g>\n'
+    return out
+
+
+def clinking(cx, base, h, glass='#d7e2ee', wine='#f6d36b', spark='#fff3c4'):
+    """Two flutes leaning in to touch rims over `cx`, with a twinkle where they meet."""
+    tilt = 15
+    w = h * 0.32
+    # Each foot is set out so that the rims, h up and leaning in, just overlap.
+    dx = h * math.sin(math.radians(tilt)) + w / 2 - w * 0.06
+    out = flute(cx - dx, base, h, tilt, glass, wine) + flute(cx + dx, base, h, -tilt, glass, wine)
+    top = base - h * math.cos(math.radians(tilt))
+    out += sparkle(cx, top - h * 0.16, h * 0.13, spark)
+    out += sparkle(cx - h * 0.2, top - h * 0.3, h * 0.06, spark, opacity=0.8)
+    out += sparkle(cx + h * 0.22, top - h * 0.26, h * 0.07, spark, opacity=0.8)
+    return out
+
+
+def clock(cx, cy, r, face='#f4f1e8', rim='#e3b94f', hands='#112d48'):
+    """A clock at midnight: both hands at twelve."""
+    out = f'    <circle cx="{n(cx)}" cy="{n(cy)}" r="{n(r)}" fill="{rim}"/>\n'
+    out += f'    <circle cx="{n(cx)}" cy="{n(cy)}" r="{n(r * 0.86)}" fill="{face}"/>\n'
+    for k in range(12):
+        a = math.radians(k * 30 - 90)
+        r0 = r * (0.62 if k % 3 == 0 else 0.7)
+        out += (f'    <path d="M{n(cx + math.cos(a) * r0)} {n(cy + math.sin(a) * r0)} L{n(cx + math.cos(a) * r * 0.76)} {n(cy + math.sin(a) * r * 0.76)}" '
+                f'stroke="{hands}" stroke-width="{n(r * (0.06 if k % 3 == 0 else 0.035))}" stroke-linecap="round" opacity="{1 if k % 3 == 0 else 0.6}"/>\n')
+    out += f'    <path d="M{n(cx)} {n(cy + r * 0.08)} L{n(cx)} {n(cy - r * 0.42)}" stroke="{hands}" stroke-width="{n(r * 0.09)}" stroke-linecap="round"/>\n'
+    out += f'    <path d="M{n(cx)} {n(cy + r * 0.1)} L{n(cx)} {n(cy - r * 0.6)}" stroke="{hands}" stroke-width="{n(r * 0.055)}" stroke-linecap="round"/>\n'
+    out += f'    <circle cx="{n(cx)}" cy="{n(cy)}" r="{n(r * 0.08)}" fill="{rim}"/>\n'
+    return out
+
+
+def star_garland(x0, x1, y, sag, count, colours, r=12, wire='#c9a24c'):
+    """A swag of thin gold wire with a star hanging on a thread from each point along it."""
+    a, b = (x0, y), (x1, y)
+    c = ((x0 + x1) / 2, y + 2 * sag)
+    out = f'    <path d="M{n(x0)} {n(y)} Q{n(c[0])} {n(c[1])} {n(x1)} {n(y)}" fill="none" stroke="{wire}" stroke-width="3" stroke-linecap="round"/>\n'
+    for i in range(count):
+        t = (i + 0.5) / count
+        px, py = quad(a, c, b, t)
+        drop = r * (1.0 if i % 2 == 0 else 2.0)
+        out += f'    <path d="M{n(px)} {n(py)} L{n(px)} {n(py + drop)}" stroke="{wire}" stroke-width="2" opacity="0.8"/>\n'
+        out += star(px, py + drop + r, r, colours[i % len(colours)], rot=(i * 13) % 30 - 15)
+    return out
+
+
+def ribbon(x0, x1, y, amp, period, colour, width=7, phase=0.0):
+    """A wavy streamer lying across, from x0 to x1."""
+    d = ''
+    steps = int((x1 - x0) / 10)
+    for i in range(steps + 1):
+        x = x0 + i * 10
+        yy = y + amp * math.sin((x - x0 + phase) / period * 2 * math.pi)
+        d += (f'M{n(x)} {n(yy)}' if i == 0 else f' L{n(x)} {n(yy)}')
+    return f'    <path d="{d}" fill="none" stroke="{colour}" stroke-width="{n(width)}" stroke-linecap="round" stroke-linejoin="round"/>\n'
+
+
+# ---------------------------------------------------------------------------
+# Fireworks: the `night` palette, so a deep plum sky. Nothing in it names an
+# occasion, so it suits Bonfire Night, a festival or any night to celebrate.
+
+BURSTS = ['#f6a06b', '#f6c544', '#f4a8c0', '#8fb8e0', '#b49ad8', '#9cc49a', '#fff3c4']
+ROOFS = '#22121f'
+
+
+def fireworks():
+    rng = random.Random(55)
+    # Tile.
+    t = firework(60, 56, 50, ['#f6a06b', '#f6c544'], rays=14, glow=False)
+    t += sparkle(104, 18, 10, '#fff3c4') + sparkle(16, 100, 8, '#f4a8c0')
+    write('fireworks/tile.svg', svg(120, 120, g(t), comment='A firework bursting. Square and transparent, for the corner of a calendar tile.'))
+
+    sky = ('    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">\n'
+           '      <stop offset="0" stop-color="#1e1022"/>\n'
+           '      <stop offset="0.6" stop-color="#2e1a2c"/>\n'
+           '      <stop offset="1" stop-color="#4a2c44"/>\n'
+           '    </linearGradient>\n')
+    write('fireworks/backdrop.svg', svg(2560, 1440, '  <rect width="2560" height="1440" fill="url(#sky)"/>\n', sky, comment='Fireworks, 2560×1440: the night sky alone. It stays behind the view, whichever side of it the rest of the art is drawn.'))
+    write('fireworks/backdrop-portrait.svg', svg(1440, 2560, '  <rect width="1440" height="2560" fill="url(#sky)"/>\n', sky, comment='Fireworks, 1440×2560: the night sky alone, for a portrait wall.'))
+
+    # Landscape.
+    body = g(sparks(rng, [
+        (2522, 110, 2556, 1380, 5),
+        (8, 170, 40, 1100, 3),
+        (700, 120, 742, 1380, 2),
+    ], 90, BURSTS))
+    # Little bursts along the top, above the day names.
+    top = ''
+    for i, x in enumerate(range(800, 2560, 150)):
+        top += firework(x, 22, 18 if i % 2 == 0 else 15, [BURSTS[i % 6], '#fff3c4'], rays=12, rot=i * 7, glow=False)
+        top += sparkle(x + 75, 14 + (i % 3) * 6, 7, '#fff3c4', opacity=0.8)
+    body += g(top)
+    # The show, in the corner below the today panel: bursts over a row of rooftops.
+    show = ''
+    show += firework(210, 1170, 100, ['#f6a06b', '#f6c544'], rays=18)
+    show += firework(540, 1150, 86, ['#f4a8c0', '#fff3c4'], rays=16, kind='willow', rot=8)
+    show += firework(390, 1270, 52, ['#8fb8e0', '#b49ad8'], rays=14, rot=5)
+    show += firework(668, 1262, 44, ['#9cc49a', '#f6c544'], rays=12, kind='ring')
+    show += firework(70, 1300, 40, ['#b49ad8', '#f4a8c0'], rays=12, rot=10)
+    show += trail(300, 1380, 394, 1322, '#fff3c4', bend=-14)
+    show += trail(620, 1370, 668, 1306, '#fff3c4', bend=10)
+    show += sparkle(380, 1110, 12, '#fff3c4') + sparkle(700, 1120, 9, '#f6c544') + sparkle(40, 1110, 10, '#f4a8c0')
+    # The far ridge runs the width of the wall, under the grid; the rooftops fill the corner.
+    show += '    <path d="M0 1440 L0 1404 Q400 1396 900 1408 Q1500 1420 2000 1410 Q2300 1404 2560 1412 L2560 1440 Z" fill="#2c1828"/>\n'
+    for x, w, h, lit in [(0, 70, 92, (True, False)), (90, 84, 110, (False, True)), (196, 64, 84, (True, True)), (432, 80, 104, (False, True)), (534, 66, 88, (True, False))]:
+        show += house(x, 1440, w, h, ROOFS, lit=lit)
+    show += round_tree(298, 1440, 120, ROOFS) + round_tree(360, 1440, 96, ROOFS) + round_tree(640, 1440, 108, ROOFS) + round_tree(712, 1440, 80, ROOFS)
+    body += g(show)
+    write('fireworks/full.svg', svg(2560, 1440, body, BURST_GLOW, comment='Fireworks, 2560×1440, transparent over the night sky of backdrop.svg. The top left, where the month title sits, is left clear. Bursts over a row of rooftops fill the corner below the today panel, little bursts run along the top and sparks drift down the margins.'))
+
+    # Portrait.
+    rng = random.Random(56)
+    body = g(sparks(rng, [
+        (560, 60, 860, 150, 2),
+        (1400, 170, 1438, 2490, 4),
+        (2, 170, 40, 2490, 4),
+    ], 120, BURSTS))
+    # Little bursts right across the top, above the title.
+    top = ''
+    for i, x in enumerate(range(40, 1440, 120)):
+        top += firework(x, 20, 15 if i % 2 == 0 else 12, [BURSTS[i % 6], '#fff3c4'], rays=12, rot=i * 7, glow=False)
+    body += g(top)
+    # Small bursts down both margins, with sparks between them.
+    edge = ''
+    for i, y in enumerate(range(260, 2460, 300)):
+        edge += firework(22, y, 19, [BURSTS[i % 6], '#fff3c4'], rays=12, rot=i * 9, glow=False)
+        edge += firework(1418, y + 150, 19, [BURSTS[(i + 3) % 6], '#fff3c4'], rays=12, rot=i * 11, glow=False)
+    body += g(edge)
+    # The show in the top right corner, beside the title.
+    corner = ''
+    corner += firework(1300, 80, 72, ['#f6a06b', '#f6c544'], rays=16)
+    corner += firework(1100, 66, 56, ['#f4a8c0', '#fff3c4'], rays=14, kind='willow', rot=6)
+    corner += firework(936, 96, 40, ['#8fb8e0', '#b49ad8'], rays=12, rot=4)
+    corner += firework(1410, 150, 26, ['#9cc49a', '#f6c544'], rays=10, kind='ring', glow=False)
+    corner += sparkle(1196, 136, 10, '#fff3c4') + sparkle(1018, 140, 8, '#f6c544') + sparkle(860, 50, 9, '#f4a8c0')
+    body += g(corner)
+    # Rooftops along the bottom.
+    ground = '    <path d="M0 2560 L0 2512 Q360 2502 720 2514 Q1080 2526 1440 2508 L1440 2560 Z" fill="#2c1828"/>\n'
+    for x, w, h, lit in [(0, 60, 70, (True, False)), (74, 52, 58, (False, True)), (1316, 56, 64, (True, True)), (1382, 58, 74, (False, True))]:
+        ground += house(x, 2560, w, h, ROOFS, lit=lit)
+    ground += round_tree(150, 2560, 70, ROOFS) + round_tree(1280, 2560, 64, ROOFS)
+    body += g(ground)
+    write('fireworks/full-portrait.svg', svg(1440, 2560, body, BURST_GLOW, comment='Fireworks, 1440×2560, transparent over the night sky of backdrop-portrait.svg. Behind a portrait wall only the top strip beside the title, the margins and a band at the bottom show, so little bursts run right across the top, the show fills the top right corner, small bursts and sparks run down both margins and rooftops line the bottom. Over the view, the same parts frame the calendar.'))
+
+
+# ---------------------------------------------------------------------------
+# New Year: the `frost` palette, so a deep blue midnight, in gold and silver.
+
+GOLD = ['#f6c544', '#e3b94f', '#fbe3a0', '#d7e2ee', '#ffffff', '#b5d8fd']
+
+
+def new_year():
+    rng = random.Random(2027)
+    # Tile.
+    t = clinking(60, 114, 82)
+    write('new-year/tile.svg', svg(120, 120, g(t), comment='Two glasses of fizz clinking. Square and transparent, for the corner of a calendar tile.'))
+
+    sky = ('    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">\n'
+           '      <stop offset="0" stop-color="#081526"/>\n'
+           '      <stop offset="0.6" stop-color="#0e2440"/>\n'
+           '      <stop offset="1" stop-color="#1a3a60"/>\n'
+           '    </linearGradient>\n')
+    write('new-year/backdrop.svg', svg(2560, 1440, '  <rect width="2560" height="1440" fill="url(#sky)"/>\n', sky, comment='New Year, 2560×1440: the midnight sky alone. It stays behind the view, whichever side of it the rest of the art is drawn.'))
+    write('new-year/backdrop-portrait.svg', svg(1440, 2560, '  <rect width="1440" height="2560" fill="url(#sky)"/>\n', sky, comment='New Year, 1440×2560: the midnight sky alone, for a portrait wall.'))
+
+    # Landscape.
+    body = g(confetti(rng, [
+        (2522, 110, 2556, 1380, 5),
+        (8, 170, 40, 1100, 3),
+        (700, 120, 742, 1380, 2),
+        (760, 1404, 2550, 1436, 6),
+    ], 90, GOLD, size=0.9))
+    body += g(sparkle(2538, 300, 14, '#fbe3a0') + sparkle(2540, 760, 12, '#ffffff', 0.8) + sparkle(2536, 1180, 15, '#fbe3a0')
+              + sparkle(24, 460, 12, '#ffffff', 0.8) + sparkle(22, 920, 13, '#fbe3a0') + sparkle(722, 620, 11, '#ffffff', 0.8))
+    body += g(star_garland(640, 1600, -4, 6, 12, ['#f6c544', '#d7e2ee', '#fbe3a0']) + star_garland(1600, 2560, -4, 6, 12, ['#d7e2ee', '#f6c544', '#fbe3a0']))
+    # Midnight, in the corner below the today panel: gold and silver bursts, the clock at twelve and two glasses clinking.
+    scene = ''
+    scene += firework(470, 1146, 84, ['#f6c544', '#ffffff'], rays=18)
+    scene += firework(660, 1220, 62, ['#d7e2ee', '#fbe3a0'], rays=14, kind='willow', rot=6)
+    scene += firework(300, 1230, 46, ['#fbe3a0', '#b5d8fd'], rays=12, kind='ring', rot=4)
+    scene += sparkle(600, 1100, 11, '#ffffff') + sparkle(320, 1120, 9, '#fbe3a0') + sparkle(708, 1330, 8, '#fbe3a0')
+    scene += '    <rect x="16" y="1392" width="724" height="60" rx="20" fill="#2a4a72"/>\n'
+    scene += clock(150, 1294, 96)
+    scene += clinking(470, 1392, 128)
+    scene += ribbon(40, 330, 1400, 6, 70, '#f6c544', width=6) + ribbon(560, 740, 1404, 6, 64, '#d7e2ee', width=6, phase=20)
+    body += g(scene)
+    write('new-year/full.svg', svg(2560, 1440, body, BURST_GLOW, comment='New Year, 2560×1440, transparent over the midnight sky of backdrop.svg. The top left, where the month title sits, is left clear. A clock at twelve, two glasses clinking and gold and silver bursts fill the corner below the today panel, a garland of stars hangs along the top and confetti falls in the margins.'))
+
+    # Portrait.
+    rng = random.Random(2028)
+    body = g(streamer(24, 170, 2500, 9, 220, ['#e3b94f', '#d7e2ee'], width=6)
+             + streamer(1416, 170, 2500, 9, 220, ['#d7e2ee', '#e3b94f'], width=6, phase=60))
+    body += g(confetti(rng, [
+        (1398, 170, 1438, 2500, 4),
+        (2, 170, 42, 2500, 4),
+        (20, 2512, 1420, 2556, 6),
+        (560, 100, 820, 150, 1),
+    ], 120, GOLD, size=1.0))
+    # A garland of stars right across the top, above the title.
+    body += g(star_garland(0, 720, -4, 3, 10, ['#f6c544', '#d7e2ee', '#fbe3a0'], r=11) + star_garland(720, 1440, -4, 3, 10, ['#d7e2ee', '#f6c544', '#fbe3a0'], r=11))
+    # Midnight in the top right corner, beside the title.
+    corner = ''
+    corner += firework(1140, 84, 62, ['#f6c544', '#ffffff'], rays=16)
+    corner += firework(940, 104, 40, ['#d7e2ee', '#fbe3a0'], rays=12, kind='willow', rot=4)
+    corner += clock(1336, 92, 56)
+    corner += sparkle(1232, 140, 10, '#fbe3a0') + sparkle(1040, 140, 8, '#ffffff') + sparkle(860, 60, 9, '#fbe3a0')
+    body += g(corner)
+    # Streamers lying along the bottom, with glasses in both corners.
+    ground = ribbon(80, 1360, 2534, 7, 90, '#f6c544', width=6) + ribbon(80, 1360, 2548, 6, 76, '#d7e2ee', width=6, phase=30)
+    ground += flute(24, 2556, 110, 6) + flute(1416, 2556, 110, -6)
+    body += g(ground)
+    write('new-year/full-portrait.svg', svg(1440, 2560, body, BURST_GLOW, comment='New Year, 1440×2560, transparent over the midnight sky of backdrop-portrait.svg. Behind a portrait wall only the top strip beside the title, the margins and a band at the bottom show, so a garland of stars runs right across the top, the clock at twelve and gold and silver bursts fill the top right corner, streamers and confetti run down both margins and more streamers, with a glass in each corner, line the bottom. Over the view, the same parts frame the calendar.'))
+
+
 birthday()
 christmas()
 easter()
+fireworks()
+new_year()

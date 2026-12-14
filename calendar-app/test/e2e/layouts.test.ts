@@ -106,6 +106,21 @@ describe('custom layouts', async () => {
     expect(await $fetch('/api/layouts')).toEqual([created])
   })
 
+  it('stores a layout\'s layers and gives them back, and refuses overlapping tiles', async () => {
+    const tile = { component: 'photo', x: 4, y: 0, width: 2, height: 2 }
+    const layered = {
+      name: 'Layered',
+      landscape: { rows: [{ size: 1, panes: [{ component: 'week', size: 1 }] }], layers: [{ tiles: [tile] }] },
+      portrait: { rows: [{ size: 1, panes: [{ component: 'week', size: 1 }] }], layers: [{ tiles: [{ ...tile, x: 0, y: 4 }] }] },
+    }
+    const made = await create(layered)
+    expect(made.landscape).toEqual(layered.landscape)
+    expect((await $fetch<CustomLayout[]>('/api/layouts')).find(layout => layout.id === made.id)).toMatchObject({ landscape: layered.landscape, portrait: layered.portrait })
+
+    const overlapping = { ...layered, landscape: { ...layered.landscape, layers: [{ tiles: [tile, { component: 'agenda', x: 5, y: 1, width: 1, height: 1 }] }] } }
+    await expect(update(made.id, overlapping)).rejects.toMatchObject(reason(400, 'must not overlap photo'))
+  })
+
   it('keeps a photo feed that is set up, and refuses one that is not with the ones that are', async () => {
     // The dev config sets up a local folder, whose feed is called `local`.
     const withFeed = await create({ ...kitchen, name: 'Feeds', photo_feed: 'local' })

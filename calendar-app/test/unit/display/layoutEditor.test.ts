@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, customLayoutInputSchema } from '../../../shared/layouts'
 import type { CustomLayoutInput, LayoutArrangement, LayoutComponent } from '../../../shared/layouts'
-import { componentsOf, editorErrors, findPane, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS } from '../../../app/utils/layoutEditor'
+import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS } from '../../../app/utils/layoutEditor'
 
 const arrangement = (...rows: [number, ...[LayoutComponent, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component, size: paneSize })) })),
@@ -657,5 +657,81 @@ describe('the star chart grid', () => {
     expect(resizeStarGridRows(input, 'landscape', { row: 0, pane: 0 }, 1)).toBe(input)
     expect(resizeGridRows(input, 'landscape', landscapeAt, 1)).toBe(input)
     expect(paneStarGrid(input, 'landscape', { row: 0, pane: 0 })).toBeNull()
+  })
+})
+
+describe('layers (issue 184)', () => {
+  it('floats a pane from the rows onto a new layer, at the first free 2 by 2 place', () => {
+    const next = moveToLayer(grid(), 'landscape', 'agenda', 1)
+
+    valid(next)
+    expect(shape(next.landscape)).toEqual([['photo', 'week']])
+    expect(next.landscape.layers).toEqual([{ tiles: [{ component: 'agenda', x: 0, y: 0, ...NEW_TILE }] }])
+    expect(next.portrait).toEqual(grid().portrait)
+    expect(findTile(next.landscape, 'agenda')).toEqual({ layer: 0, tile: 0 })
+    expect(layerOf(next.landscape, 'agenda')).toBe(1)
+    expect(layerOf(next.landscape, 'week')).toBe(0)
+  })
+
+  it('keeps a pane\'s day grid when it floats, and puts it back in the rows', () => {
+    const input = toggleComponent(grid(), 'days', true)
+    const floated = moveToLayer(input, 'landscape', 'days', 1)
+    expect(paneGrid(floated, 'landscape', findTile(floated.landscape, 'days')!)).toEqual(DEFAULT_DAY_GRID)
+
+    const back = moveToLayer(floated, 'landscape', 'days', 0)
+    valid(back)
+    expect(back.landscape).not.toHaveProperty('layers')
+    expect(paneGrid(back, 'landscape', findPane(back.landscape, 'days')!)).toEqual(DEFAULT_DAY_GRID)
+  })
+
+  it('raises a tile onto a new layer keeping its cells, up to the most layers, and not off a layer it is alone on', () => {
+    let input = moveToLayer(grid(), 'landscape', 'agenda', 1)
+    expect(moveToLayer(input, 'landscape', 'agenda', 2)).toBe(input)
+
+    input = moveToLayer(input, 'landscape', 'week', 1)
+    expect(input.landscape.layers![0]!.tiles.map(tile => [tile.component, tile.x, tile.y])).toEqual([['agenda', 0, 0], ['week', 2, 0]])
+    input = moveToLayer(input, 'landscape', 'week', 2)
+    expect(input.landscape.layers!.map(layer => layer.tiles.map(tile => [tile.component, tile.x, tile.y]))).toEqual([[['agenda', 0, 0]], [['week', 2, 0]]])
+    expect(moveToLayer(input, 'landscape', 'week', 4)).toBe(input)
+  })
+
+  it('will not empty the rows', () => {
+    const input = same(arrangement([1, ['week', 1]], [1, ['agenda', 1]]))
+    const floated = moveToLayer(input, 'landscape', 'agenda', 1)
+    expect(moveToLayer(floated, 'landscape', 'week', 1)).toBe(floated)
+  })
+
+  it('moves and sizes a tile a cell at a time, inside the layer and off its other tiles', () => {
+    let input = moveToLayer(moveToLayer(grid(), 'landscape', 'agenda', 1), 'landscape', 'week', 1)
+    const agenda = findTile(input.landscape, 'agenda')!
+    expect(moveTile(input, 'landscape', agenda, 'left')).toBe(input)
+    expect(moveTile(input, 'landscape', agenda, 'right')).toBe(input)
+    input = moveTile(input, 'landscape', agenda, 'down')
+    expect(input.landscape.layers![0]!.tiles[0]).toMatchObject({ x: 0, y: 1 })
+
+    expect(resizeTile(input, 'landscape', agenda, 'height', 1).landscape.layers![0]!.tiles[0]).toMatchObject({ height: 3 })
+    input = resizeTile(input, 'landscape', agenda, 'width', -1)
+    expect(resizeTile(input, 'landscape', agenda, 'width', -1)).toBe(input)
+    valid(input)
+  })
+
+  it('takes a component out of the layers when it is switched off, dropping the empty layer', () => {
+    const floated = moveToLayer(grid(), 'landscape', 'agenda', 1)
+    const off = toggleComponent(floated, 'agenda', false)
+    valid(off)
+    expect(off.landscape).not.toHaveProperty('layers')
+    expect(componentsOf(floated)).toEqual(['week', 'agenda', 'photo'])
+  })
+
+  it('will not switch off the last pane of the rows while a tile floats over them', () => {
+    const input = moveToLayer(same(arrangement([1, ['week', 1], ['agenda', 1]])), 'landscape', 'agenda', 1)
+    expect(toggleComponent({ ...input, portrait: input.landscape }, 'week', false)).toEqual({ ...input, portrait: input.landscape })
+  })
+
+  it('turns the layers with the rows when the portrait starts again from landscape', () => {
+    const floated = moveToLayer(grid(), 'landscape', 'agenda', 1)
+    const reset = resetPortrait(floated)
+    valid(reset)
+    expect(reset.portrait.layers).toEqual([{ tiles: [{ component: 'agenda', x: 0, y: 0, width: 2, height: 2 }] }])
   })
 })

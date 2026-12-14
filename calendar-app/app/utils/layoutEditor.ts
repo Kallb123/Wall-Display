@@ -1,9 +1,9 @@
-import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYOUT_COMPONENTS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, PANE_CORNERS, PANE_OPTIONS, customLayoutInputSchema, transposeArrangement } from '../../shared/layouts'
+import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, PANE_CORNERS, PANE_OPTIONS, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutPane, OverlayCorner, PaneCornerKey, PaneOptionKey, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
+import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, PaneCornerKey, PaneOptionKey, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
 
 // What the layout editor does to the layout it is editing (architecture §7.6,
 // PR 5.17): turning a component on or off, moving a pane, making a pane or a
@@ -24,6 +24,29 @@ export interface PaneAt {
 }
 
 export type MoveDirection = 'left' | 'right' | 'up' | 'down'
+
+/** Where a layer tile is: its layer (counted from 0, the lowest layer) and its place in that layer. */
+export interface TileAt {
+  layer: number
+  tile: number
+}
+
+/** A pane of the rows or a tile of a layer. */
+export type Place = PaneAt | TileAt
+
+const isTileAt = (at: Place): at is TileAt => 'layer' in at
+
+/** The pane or tile at `at` in the arrangement, or undefined. */
+function holderAt(arrangement: LayoutArrangement, at: Place): LayoutPane | LayoutTile | undefined {
+  return isTileAt(at) ? arrangement.layers?.[at.layer]?.tiles[at.tile] : arrangement.rows[at.row]?.panes[at.pane]
+}
+
+/** The input with the pane or tile at `at` in one arrangement changed by `change`, which works on a copy. */
+function withHolder(input: CustomLayoutInput, which: Orientation, at: Place, change: (holder: LayoutPane | LayoutTile) => void): CustomLayoutInput {
+  const arrangement = copy(input[which])
+  change(holderAt(arrangement, at)!)
+  return withArrangement(input, which, arrangement)
+}
 
 /** The words the editor and the previews use for each component. */
 export const COMPONENT_LABELS: Record<LayoutComponent, string> = {
@@ -122,10 +145,29 @@ export function findPane(arrangement: LayoutArrangement, component: LayoutCompon
   return null
 }
 
-/** The components the input shows. Both arrangements hold the same ones. */
+/** Where `component` is in the arrangement's layers, or null if it is not on one. */
+export function findTile(arrangement: LayoutArrangement, component: LayoutComponent): TileAt | null {
+  for (const [layer, { tiles }] of (arrangement.layers ?? []).entries()) {
+    const tile = tiles.findIndex(candidate => candidate.component === component)
+    if (tile !== -1) return { layer, tile }
+  }
+  return null
+}
+
+/** The components the input shows, in its rows or on its layers. Both arrangements hold the same ones. */
 export function componentsOf(input: CustomLayoutInput): LayoutComponent[] {
-  const used = new Set(input.landscape.rows.flatMap(row => row.panes.map(pane => pane.component)))
+  const used = new Set([
+    ...input.landscape.rows.flatMap(row => row.panes.map(pane => pane.component)),
+    ...(input.landscape.layers ?? []).flatMap(layer => layer.tiles.map(tile => tile.component)),
+  ])
   return LAYOUT_COMPONENTS.filter(component => used.has(component))
+}
+
+/** The arrangement with `layers` tidied: empty layers dropped, and the key left out when none are left, so a layout without layers is stored as it always was. */
+function withLayers(arrangement: LayoutArrangement, layers: LayoutLayer[]): LayoutArrangement {
+  const kept = layers.filter(layer => layer.tiles.length > 0)
+  const { layers: _dropped, ...rest } = arrangement
+  return kept.length > 0 ? { ...rest, layers: kept } : rest
 }
 
 /** A new pane for `component`: the day grid and the star chart start with their defaults, turned on its side in portrait like a transposed arrangement. */
@@ -145,8 +187,9 @@ function newPane(which: Orientation, component: LayoutComponent): LayoutPane {
 /**
  * Puts a component in, or takes it out of, both arrangements. A new one goes at
  * the end of the last row, or in a row of its own below if that row is full.
- * Taking one out drops a row it leaves empty. The last component cannot be
- * taken out: a layout must show something.
+ * Taking one out drops a row or a layer it leaves empty. The last component
+ * cannot be taken out (a layout must show something), nor the last pane of the
+ * rows of either arrangement, which the layers float over.
  */
 export function toggleComponent(input: CustomLayoutInput, component: LayoutComponent, on: boolean): CustomLayoutInput {
   const present = componentsOf(input)
@@ -163,6 +206,9 @@ export function toggleComponent(input: CustomLayoutInput, component: LayoutCompo
     } else {
       for (const row of rows) row.panes = row.panes.filter(pane => pane.component !== component)
       next[which].rows = rows.filter(row => row.panes.length > 0)
+      // The rows are what the layers float over, so they must keep a pane.
+      if (next[which].rows.length === 0) return input
+      next[which] = withLayers(next[which], (next[which].layers ?? []).map(layer => ({ tiles: layer.tiles.filter(tile => tile.component !== component) })))
     }
   }
   if (!on) next.options = withoutKey(next.options, component)
@@ -190,7 +236,7 @@ export function movePane(input: CustomLayoutInput, which: Orientation, from: Pan
     if (!other) return input
     row.panes[to] = pane
     row.panes[from.pane] = other
-    return withArrangement(input, which, { rows })
+    return withArrangement(input, which, { ...input[which], rows })
   }
 
   const step = direction === 'up' ? -1 : 1
@@ -206,7 +252,7 @@ export function movePane(input: CustomLayoutInput, which: Orientation, from: Pan
     if (step < 0) rows.unshift(added)
     else rows.push(added)
   }
-  return withArrangement(input, which, { rows: rows.filter(candidate => candidate.panes.length > 0) })
+  return withArrangement(input, which, { ...input[which], rows: rows.filter(candidate => candidate.panes.length > 0) })
 }
 
 /** Makes a pane wider (`delta` 1) or narrower (−1) against its row, within the allowed sizes. */
@@ -215,7 +261,7 @@ export function resizePane(input: CustomLayoutInput, which: Orientation, at: Pan
   if (!pane || clamp(pane.size + delta) === pane.size) return input
   const rows = copy(input[which].rows)
   rows[at.row]!.panes[at.pane]!.size = clamp(pane.size + delta)
-  return withArrangement(input, which, { rows })
+  return withArrangement(input, which, { ...input[which], rows })
 }
 
 /** Makes a row taller (`delta` 1) or shorter (−1) against the other rows, within the allowed sizes. */
@@ -224,7 +270,7 @@ export function resizeRow(input: CustomLayoutInput, which: Orientation, row: num
   if (!current || clamp(current.size + delta) === current.size) return input
   const rows = copy(input[which].rows)
   rows[row]!.size = clamp(current.size + delta)
-  return withArrangement(input, which, { rows })
+  return withArrangement(input, which, { ...input[which], rows })
 }
 
 /** Swaps a row with the one above or below it. */
@@ -233,63 +279,59 @@ export function moveRow(input: CustomLayoutInput, which: Orientation, row: numbe
   const rows = copy(input[which].rows)
   if (!rows[row] || !rows[to]) return input
   ;[rows[row], rows[to]] = [rows[to]!, rows[row]!]
-  return withArrangement(input, which, { rows })
+  return withArrangement(input, which, { ...input[which], rows })
 }
 
-/** The day grid of the pane at `at`, or null if it is not a day grid. */
-export function paneGrid(input: CustomLayoutInput, which: Orientation, at: PaneAt): DayGrid | null {
-  return input[which].rows[at.row]?.panes[at.pane]?.grid ?? null
+/** The day grid of the pane or tile at `at`, or null if it is not a day grid. */
+export function paneGrid(input: CustomLayoutInput, which: Orientation, at: Place): DayGrid | null {
+  return holderAt(input[which], at)?.grid ?? null
 }
 
-/** Changes the day grid of the pane at `at` in one arrangement, handing back the same input when nothing would change. */
-function withGrid(input: CustomLayoutInput, which: Orientation, at: PaneAt, change: (grid: DayGrid) => DayGrid): CustomLayoutInput {
+/** Changes the day grid of the pane or tile at `at` in one arrangement, handing back the same input when nothing would change. */
+function withGrid(input: CustomLayoutInput, which: Orientation, at: Place, change: (grid: DayGrid) => DayGrid): CustomLayoutInput {
   const current = paneGrid(input, which, at)
   if (!current) return input
   const next = change({ ...current })
   if (next.rows === current.rows && next.columns === current.columns && next.start === current.start) return input
-  const rows = copy(input[which].rows)
-  rows[at.row]!.panes[at.pane]!.grid = next
-  return withArrangement(input, which, { rows })
+  return withHolder(input, which, at, (holder) => { holder.grid = next })
 }
 
 /** Gives a day grid one more (`delta` 1) or one fewer (−1) row, within the limits. */
-export function resizeGridRows(input: CustomLayoutInput, which: Orientation, at: PaneAt, delta: 1 | -1): CustomLayoutInput {
+export function resizeGridRows(input: CustomLayoutInput, which: Orientation, at: Place, delta: 1 | -1): CustomLayoutInput {
   return withGrid(input, which, at, grid => ({ ...grid, rows: Math.min(MAX_DAY_GRID_ROWS, Math.max(MIN_DAY_GRID_ROWS, grid.rows + delta)) }))
 }
 
 /** Gives a day grid one more (`delta` 1) or one fewer (−1) column, within the limits. */
-export function resizeGridColumns(input: CustomLayoutInput, which: Orientation, at: PaneAt, delta: 1 | -1): CustomLayoutInput {
+export function resizeGridColumns(input: CustomLayoutInput, which: Orientation, at: Place, delta: 1 | -1): CustomLayoutInput {
   return withGrid(input, which, at, grid => ({ ...grid, columns: Math.min(MAX_DAY_GRID_COLUMNS, Math.max(MIN_DAY_GRID_COLUMNS, grid.columns + delta)) }))
 }
 
 /** Sets where a day grid starts: today, or the first day of the week. */
-export function setGridStart(input: CustomLayoutInput, which: Orientation, at: PaneAt, start: DayGridStart): CustomLayoutInput {
+export function setGridStart(input: CustomLayoutInput, which: Orientation, at: Place, start: DayGridStart): CustomLayoutInput {
   return withGrid(input, which, at, grid => ({ ...grid, start }))
 }
 
-/** The star chart grid of the pane at `at`, or null if it is not a star chart. */
-export function paneStarGrid(input: CustomLayoutInput, which: Orientation, at: PaneAt): StarGrid | null {
-  return input[which].rows[at.row]?.panes[at.pane]?.star_grid ?? null
+/** The star chart grid of the pane or tile at `at`, or null if it is not a star chart. */
+export function paneStarGrid(input: CustomLayoutInput, which: Orientation, at: Place): StarGrid | null {
+  return holderAt(input[which], at)?.star_grid ?? null
 }
 
-/** Changes the star grid of the pane at `at` in one arrangement, handing back the same input when nothing would change. */
-function withStarGrid(input: CustomLayoutInput, which: Orientation, at: PaneAt, change: (grid: StarGrid) => StarGrid): CustomLayoutInput {
+/** Changes the star grid of the pane or tile at `at` in one arrangement, handing back the same input when nothing would change. */
+function withStarGrid(input: CustomLayoutInput, which: Orientation, at: Place, change: (grid: StarGrid) => StarGrid): CustomLayoutInput {
   const current = paneStarGrid(input, which, at)
   if (!current) return input
   const next = change({ ...current })
   if (next.rows === current.rows && next.columns === current.columns) return input
-  const rows = copy(input[which].rows)
-  rows[at.row]!.panes[at.pane]!.star_grid = next
-  return withArrangement(input, which, { rows })
+  return withHolder(input, which, at, (holder) => { holder.star_grid = next })
 }
 
 /** Gives a star chart one more (`delta` 1) or one fewer (−1) row of people, within the limits. */
-export function resizeStarGridRows(input: CustomLayoutInput, which: Orientation, at: PaneAt, delta: 1 | -1): CustomLayoutInput {
+export function resizeStarGridRows(input: CustomLayoutInput, which: Orientation, at: Place, delta: 1 | -1): CustomLayoutInput {
   return withStarGrid(input, which, at, grid => ({ ...grid, rows: Math.min(MAX_STAR_GRID_ROWS, Math.max(MIN_STAR_GRID_ROWS, grid.rows + delta)) }))
 }
 
 /** Gives a star chart one more (`delta` 1) or one fewer (−1) column of people, within the limits. */
-export function resizeStarGridColumns(input: CustomLayoutInput, which: Orientation, at: PaneAt, delta: 1 | -1): CustomLayoutInput {
+export function resizeStarGridColumns(input: CustomLayoutInput, which: Orientation, at: Place, delta: 1 | -1): CustomLayoutInput {
   return withStarGrid(input, which, at, grid => ({ ...grid, columns: Math.min(MAX_STAR_GRID_COLUMNS, Math.max(MIN_STAR_GRID_COLUMNS, grid.columns + delta)) }))
 }
 
@@ -368,6 +410,110 @@ export function photoFeedOptions(feeds: readonly PhotoFeedChoice[], current: str
   }
   if (current && !feeds.some(feed => feed.id === current)) options.push({ value: current, label: `${current} (not set up)` })
   return options
+}
+
+/** The tile size a pane lifted from the rows onto a layer starts at, in cells. */
+export const NEW_TILE = { width: 2, height: 2 } as const
+
+/** The first place, row by row from the top left, where a tile of this size fits in the layer without overlapping its other tiles, or null. */
+function freeSpot(tiles: readonly LayoutTile[], width: number, height: number): { x: number, y: number } | null {
+  for (let y = 0; y + height <= LAYER_ROWS; y++) {
+    for (let x = 0; x + width <= LAYER_COLUMNS; x++) {
+      if (!tiles.some(tile => tilesOverlap(tile, { x, y, width, height }))) return { x, y }
+    }
+  }
+  return null
+}
+
+/** The pane or tile of `component` in the arrangement, with its grids, or null. */
+function placed(arrangement: LayoutArrangement, component: LayoutComponent): LayoutPane | LayoutTile | null {
+  return arrangement.rows.flatMap(row => row.panes).find(pane => pane.component === component)
+    ?? (arrangement.layers ?? []).flatMap(layer => layer.tiles).find(tile => tile.component === component)
+    ?? null
+}
+
+/** Which layer `component` is on in the arrangement: 0 for the rows, 1 and up for a layer over them, or null when it is not there. */
+export function layerOf(arrangement: LayoutArrangement, component: LayoutComponent): number | null {
+  if (findPane(arrangement, component)) return 0
+  const at = findTile(arrangement, component)
+  return at ? at.layer + 1 : null
+}
+
+/**
+ * Moves a component to another layer of one arrangement: `to` is 0 for the
+ * rows, 1 and up for a layer over them, and one more than there are layers
+ * (up to `MAX_LAYOUT_LAYERS`) for a new layer on top. Onto the rows it goes at
+ * the end of the last row, or in a new row below if that row is full. Onto a
+ * layer it keeps its cells if they are free there, or takes the first free
+ * place of the same size (`NEW_TILE` when it comes from the rows), or of one
+ * cell. The rows must keep at least one pane. A move that cannot be done hands
+ * back the same input.
+ */
+export function moveToLayer(input: CustomLayoutInput, which: Orientation, component: LayoutComponent, to: number): CustomLayoutInput {
+  const arrangement = input[which]
+  const from = layerOf(arrangement, component)
+  const layerCount = arrangement.layers?.length ?? 0
+  if (from === null || from === to || to < 0 || to > Math.min(layerCount + 1, MAX_LAYOUT_LAYERS)) return input
+  const source = placed(arrangement, component)!
+  const grids = { ...(source.grid && { grid: source.grid }), ...(source.star_grid && { star_grid: source.star_grid }) }
+
+  let rows = copy(arrangement.rows)
+  const layers = copy(arrangement.layers ?? [])
+  if (from === 0) {
+    for (const row of rows) row.panes = row.panes.filter(pane => pane.component !== component)
+    rows = rows.filter(row => row.panes.length > 0)
+    if (rows.length === 0) return input
+  } else {
+    layers[from - 1]!.tiles = layers[from - 1]!.tiles.filter(tile => tile.component !== component)
+  }
+
+  if (to === 0) {
+    const pane: LayoutPane = { component, size: MIN_LAYOUT_SIZE, ...copy(grids) }
+    const last = rows.at(-1)!
+    if (last.panes.length < MAX_LAYOUT_PANES_PER_ROW) last.panes.push(pane)
+    else if (rows.length < MAX_LAYOUT_ROWS) rows.push({ size: MIN_LAYOUT_SIZE, panes: [pane] })
+    else return input
+  } else {
+    if (to > layers.length) layers.push({ tiles: [] })
+    const target = layers[to - 1]!
+    const size = 'x' in source ? source : NEW_TILE
+    const here = 'x' in source && !target.tiles.some(tile => tilesOverlap(tile, source)) ? { x: source.x, y: source.y } : null
+    const spot = here ?? freeSpot(target.tiles, size.width, size.height)
+    const small = spot ? null : freeSpot(target.tiles, 1, 1)
+    if (!spot && !small) return input
+    target.tiles.push({ component, ...(spot ? { ...spot, width: size.width, height: size.height } : { ...small!, width: 1, height: 1 }), ...copy(grids) })
+  }
+  const next = withLayers({ ...arrangement, rows }, layers)
+  // Raising the only tile of the top layer onto a new layer changes nothing once the empty layer is dropped.
+  if (JSON.stringify(next) === JSON.stringify(arrangement)) return input
+  return withArrangement(input, which, next)
+}
+
+/** The tile at `at` changed by `change`, if the result stays inside the layer's cells and off its other tiles; otherwise the same input. */
+function withTile(input: CustomLayoutInput, which: Orientation, at: TileAt, change: (tile: LayoutTile) => LayoutTile): CustomLayoutInput {
+  const layer = input[which].layers?.[at.layer]
+  const tile = layer?.tiles[at.tile]
+  if (!layer || !tile) return input
+  const next = change({ ...tile })
+  const inside = next.x >= 0 && next.y >= 0 && next.width >= 1 && next.height >= 1 && next.x + next.width <= LAYER_COLUMNS && next.y + next.height <= LAYER_ROWS
+  if (!inside || layer.tiles.some((other, index) => index !== at.tile && tilesOverlap(other, next))) return input
+  if (next.x === tile.x && next.y === tile.y && next.width === tile.width && next.height === tile.height) return input
+  const layers = copy(input[which].layers!)
+  layers[at.layer]!.tiles[at.tile] = next
+  return withArrangement(input, which, { ...input[which], layers })
+}
+
+const STEPS: Record<MoveDirection, { x: number, y: number }> = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, up: { x: 0, y: -1 }, down: { x: 0, y: 1 } }
+
+/** Moves a layer tile one cell, if it stays inside the layer and off its other tiles. */
+export function moveTile(input: CustomLayoutInput, which: Orientation, at: TileAt, direction: MoveDirection): CustomLayoutInput {
+  const step = STEPS[direction]
+  return withTile(input, which, at, tile => ({ ...tile, x: tile.x + step.x, y: tile.y + step.y }))
+}
+
+/** Makes a layer tile one cell wider or narrower (`'width'`), or taller or shorter (`'height'`), growing right and down, if it stays inside the layer and off its other tiles. */
+export function resizeTile(input: CustomLayoutInput, which: Orientation, at: TileAt, side: 'width' | 'height', delta: 1 | -1): CustomLayoutInput {
+  return withTile(input, which, at, tile => ({ ...tile, [side]: tile[side] + delta }))
 }
 
 /** Throws away the portrait arrangement and makes it again from the landscape one. */

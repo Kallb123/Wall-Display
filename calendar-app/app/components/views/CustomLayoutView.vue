@@ -42,6 +42,11 @@ import WeekView from './WeekView.vue'
 // beside it is photo and not the ground. The pane is then clipped to an outline
 // (`paneClipPath`) rather than by its own box, which takes in the bleed and keeps
 // the rounded corners where they are, and the view does not clip to the stage.
+//
+// A layer's tiles (issue 184) float over the rows: each is a pane like any
+// other, but stacked above the rows by its layer, with every corner rounded that
+// is not the stage's, the ground under it so it is opaque, and a soft shadow so
+// it reads as lifted. The rows under a tile do not move.
 // A boolean prop that is left out is false to Vue, but a clip plays when `mediaPlays` is left out (utils/views.ts), so it is given no default instead.
 const props = withDefaults(defineProps<ViewProps>(), { mediaPlays: undefined })
 
@@ -98,7 +103,8 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
     top: `${box.y}px`,
     width: `${box.width}px`,
     height: `${box.height}px`,
-    ...(box.component === 'photo' && (bleeds(bleed)
+    ...(box.layer > 0 && { zIndex: box.layer }),
+    ...((box.component === 'photo' || box.layer > 0) && (bleeds(bleed)
       ? { clipPath: paneClipPath(box.width, box.height, rounded, bleed), '--bleed': `${Math.max(bleed.top, bleed.right, bleed.bottom, bleed.left)}px` }
       : { borderRadius: [rounded.topLeft, rounded.topRight, rounded.bottomRight, rounded.bottomLeft].map(round => round ? `${PANE_RADIUS}px` : '0').join(' ') })),
   }
@@ -111,9 +117,10 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
       v-for="{ box, fit, options, bleed, styles, view } in panes"
       :key="box.component"
       class="pane"
-      :class="{ photo: box.component === 'photo', bleeding: bleeds(bleed) }"
+      :class="{ photo: box.component === 'photo', bleeding: bleeds(bleed), tile: box.layer > 0 }"
       :style="boxStyle(box, bleed, options.rounded_corners)"
       :data-testid="`layout-pane-${box.component}`"
+      :data-layer="box.layer > 0 ? box.layer : undefined"
     >
       <div
         class="virtual-stage"
@@ -144,6 +151,16 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
 }
 
 .pane.photo {
+  background: var(--tile);
+}
+
+/* A layer's tile, over the rows: opaque, and lifted off them a little. */
+.pane.tile {
+  background: var(--bg);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 28%);
+}
+
+.pane.tile.photo {
   background: var(--tile);
 }
 

@@ -295,3 +295,24 @@ describe('CustomLayoutView with no layout', () => {
     expect(wrapper.find('[data-testid="custom-layout-view"]').exists()).toBe(false)
   })
 })
+
+describe('CustomLayoutView with layers (issue 184)', () => {
+  it('draws a layer\'s tile over the rows, in its cells, and leaves the rows as they were', async () => {
+    const wrapper = await open('landscape', {
+      layout: layout({
+        landscape: { rows: [{ size: 1, panes: [{ component: 'week', size: 1 }] }], layers: [{ tiles: [{ component: 'agenda', x: 4, y: 0, width: 2, height: 3 }] }] },
+        portrait: { rows: [{ size: 1, panes: [{ component: 'week', size: 1 }] }], layers: [{ tiles: [{ component: 'agenda', x: 0, y: 4, width: 3, height: 2 }] }] },
+      }),
+    })
+
+    expect(style(wrapper, 'week')).toContain('width: 2560px')
+    expect(style(wrapper, 'week')).toContain('height: 1440px')
+    const agenda = wrapper.find('[data-testid="layout-pane-agenda"]')
+    expect(agenda.attributes('data-layer')).toBe('1')
+    expect(agenda.classes()).toContain('tile')
+    expect(style(wrapper, 'agenda')).toContain('left: 1707px')
+    expect(style(wrapper, 'agenda')).toContain('z-index: 1')
+    expect(wrapper.find('[data-testid="layout-pane-agenda"] [data-testid="agenda-view"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="layout-pane-week"]').attributes('data-layer')).toBeUndefined()
+  })
+})

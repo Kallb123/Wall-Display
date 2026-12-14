@@ -61,7 +61,7 @@ async function showStarter(page: Page, id: string, display: string, orientation?
   // After playServer's own route for the fixture art, so this one is asked first.
   await page.route(url => url.pathname.startsWith('/special-days/starter-'), async (route) => {
     const name = new URL(route.request().url()).pathname.slice('/special-days/'.length)
-    const match = name.match(/^starter-([a-z]+)-(tile|full|full-portrait|backdrop|backdrop-portrait)\.svg$/)
+    const match = name.match(/^starter-([a-z-]+?)-(tile|full|full-portrait|backdrop|backdrop-portrait)\.svg$/)
     if (!match) return route.fulfill({ status: 404 })
     await route.fulfill({ path: join(ASSETS, match[1]!, `${match[2]}.svg`), contentType: 'image/svg+xml' })
   })
@@ -71,10 +71,10 @@ async function showStarter(page: Page, id: string, display: string, orientation?
   await expect(page.getByTestId('tile-art')).toHaveAttribute('src', `/special-days/starter-${id}-tile.svg`)
 }
 
-const GREETINGS: Record<string, string> = { birthday: 'Happy birthday, Isla!', christmas: 'Merry Christmas!', easter: 'Happy Easter!' }
+const GREETINGS: Record<string, string> = { 'birthday': 'Happy birthday, Isla!', 'christmas': 'Merry Christmas!', 'easter': 'Happy Easter!', 'fireworks': 'Time to celebrate!', 'new-year': 'Happy New Year!' }
 
 test.describe('landscape', () => {
-  for (const [id, display] of [['birthday', 'hallway'], ['birthday', 'kitchen'], ['christmas', 'hallway'], ['easter', 'hallway']] as const) {
+  for (const [id, display] of [['birthday', 'hallway'], ['birthday', 'kitchen'], ['christmas', 'hallway'], ['easter', 'hallway'], ['fireworks', 'hallway'], ['new-year', 'hallway']] as const) {
     test(`${id} takes over the month on the ${display}`, async ({ page }) => {
       await showStarter(page, id, display)
       await expect(page.getByTestId('greeting')).toHaveText(GREETINGS[id]!)
@@ -86,7 +86,7 @@ test.describe('landscape', () => {
 test.describe('portrait', () => {
   test.use({ viewport: { width: 1440, height: 2560 } })
 
-  for (const id of ['birthday', 'christmas', 'easter']) {
+  for (const id of ['birthday', 'christmas', 'easter', 'fireworks', 'new-year']) {
     test(`${id} takes over the portrait month`, async ({ page }) => {
       await showStarter(page, id, 'hallway', 'portrait')
       await expect(page.getByTestId('stage')).toHaveAttribute('data-orientation', 'portrait')
@@ -94,8 +94,8 @@ test.describe('portrait', () => {
     })
   }
 
-  // Each starter's full art is clear but for its decorations, and Christmas's and Easter's skies are their backdrops, which stay behind the view: so over the view the decorations frame the calendar and none of it is hidden.
-  for (const id of ['birthday', 'christmas', 'easter']) {
+  // Each starter's full art is clear but for its decorations, and every sky (all but Birthday's, which has none) is a backdrop, which stays behind the view: so over the view the decorations frame the calendar and none of it is hidden.
+  for (const id of ['birthday', 'christmas', 'easter', 'fireworks', 'new-year']) {
     test(`${id} takes over the portrait month with its art over the view`, async ({ page }) => {
       await showStarter(page, id, 'hallway', 'portrait', 'over')
       await expect(page.getByTestId('takeover-full')).toHaveAttribute('data-place', 'over')

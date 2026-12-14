@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <!-- Two glasses of fizz clinking. Square and transparent, for the corner of a calendar tile. -->
+  <g>
+    <g transform="rotate(15 27.2 114)">
+      <ellipse cx="27.2" cy="111" rx="15.7" ry="3" fill="#d7e2ee"/>
+      <rect x="25.8" y="79.6" width="3" height="31.4" fill="#d7e2ee"/>
+      <path d="M14.1 32 L40.4 32 L30.9 76.3 Q27.2 82 23.6 76.3 Z" fill="#d7e2ee" opacity="0.55"/>
+      <path d="M16.1 41.8 L38.4 41.8 L30.9 76.3 Q27.2 82 23.6 76.3 Z" fill="#f6d36b"/>
+      <circle cx="20.7" cy="56.6" r="1.8" fill="#ffffff" opacity="0.75"/>
+      <circle cx="32.2" cy="64.8" r="1.5" fill="#ffffff" opacity="0.75"/>
+      <circle cx="25.6" cy="71.4" r="1.6" fill="#ffffff" opacity="0.75"/>
+      <circle cx="35.4" cy="51.7" r="1.5" fill="#ffffff" opacity="0.75"/>
+      <path d="M14.1 32 L40.4 32" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+      <path d="M18.8 36.9 L23.9 71.4" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+    </g>
+    <g transform="rotate(-15 92.8 114)">
+      <ellipse cx="92.8" cy="111" rx="15.7" ry="3" fill="#d7e2ee"/>
+      <rect x="91.3" y="79.6" width="3" height="31.4" fill="#d7e2ee"/>
+      <path d="M79.6 32 L105.9 32 L96.4 76.3 Q92.8 82 89.1 76.3 Z" fill="#d7e2ee" opacity="0.55"/>
+      <path d="M81.6 41.8 L103.9 41.8 L96.4 76.3 Q92.8 82 89.1 76.3 Z" fill="#f6d36b"/>
+      <circle cx="86.2" cy="56.6" r="1.8" fill="#ffffff" opacity="0.75"/>
+      <circle cx="97.7" cy="64.8" r="1.5" fill="#ffffff" opacity="0.75"/>
+      <circle cx="91.1" cy="71.4" r="1.6" fill="#ffffff" opacity="0.75"/>
+      <circle cx="101" cy="51.7" r="1.5" fill="#ffffff" opacity="0.75"/>
+      <path d="M79.6 32 L105.9 32" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+      <path d="M84.4 36.9 L89.5 71.4" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+    </g>
+    <path d="M60 11 Q61.7 20 70.7 21.7 Q61.7 23.4 60 32.3 Q58.3 23.4 49.3 21.7 Q58.3 20 60 11 Z" fill="#fff3c4" opacity="1"/>
+    <path d="M43.6 5.3 Q44.4 9.4 48.5 10.2 Q44.4 11 43.6 15.1 Q42.8 11 38.7 10.2 Q42.8 9.4 43.6 5.3 Z" fill="#fff3c4" opacity="0.8"/>
+    <path d="M78 7.7 Q79 12.6 83.8 13.5 Q79 14.4 78 19.2 Q77.1 14.4 72.3 13.5 Q77.1 12.6 78 7.7 Z" fill="#fff3c4" opacity="0.8"/>
+  </g>
+</svg>

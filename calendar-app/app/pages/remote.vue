@@ -337,6 +337,7 @@ function hideCamera() {
           :run="state?.schedule ?? null"
           :schedules="schedules"
           :layouts="layouts"
+          :override-days="overrideDaysOf(socket.overrideDays.value, state?.schedule?.id)"
           :time-zone="settings!.timezone"
           :send="send"
         />

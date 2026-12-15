@@ -385,6 +385,8 @@ export const schedules = sqliteTable('schedules', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   entries: text('entries').notNull(),
+  /** The date overrides, in priority order, as JSON (PR P.9). */
+  overrides: text('overrides').notNull().default('[]'),
   createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
   updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()),
 }, table => [

@@ -392,6 +392,7 @@ describe('useDisplaySocket schedules', () => {
   const schedule: Schedule = {
     id: 'kitchen-week',
     name: 'Kitchen week',
+    overrides: [],
     entries: [{ days: ['mon', 'tue'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }] } }],
   }
 
@@ -445,16 +446,47 @@ describe('useDisplaySocket schedules', () => {
     scope.stop()
   })
 
+  it('keeps the override days a schedules message carries, and {} for a missing or bad one', () => {
+    const { socket, scope, fake } = open()
+    expect(socket.overrideDays.value).toBeUndefined()
+
+    fake.push({ type: 'schedules.updated', schedules: [schedule], override_days: { 'kitchen-week': { birthdays: ['2026-12-20', '2027-03-04'] } } })
+    expect(socket.overrideDays.value).toEqual({ 'kitchen-week': { birthdays: ['2026-12-20', '2027-03-04'] } })
+
+    // A server from before P.9 sends none.
+    fake.push({ type: 'schedules.updated', schedules: [schedule] })
+    expect(socket.overrideDays.value).toEqual({})
+
+    fake.push({ type: 'schedules.updated', schedules: [schedule], override_days: { 'kitchen-week': { birthdays: ['2026-12-20'] } } })
+    for (const bad of ['text', null, 7, [], { 'kitchen-week': 'x' }, { 'kitchen-week': { birthdays: 'x' } }, { 'kitchen-week': { birthdays: ['20 Dec'] } }]) {
+      fake.push({ type: 'schedules.updated', schedules: [schedule], override_days: bad })
+      expect(socket.overrideDays.value, JSON.stringify(bad)).toEqual({})
+      fake.push({ type: 'schedules.updated', schedules: [schedule], override_days: { 'kitchen-week': { birthdays: ['2026-12-20'] } } })
+    }
+    scope.stop()
+  })
+
+  it('leaves the override days alone when the schedules do not parse', () => {
+    const { socket, scope, fake } = open()
+    fake.push({ type: 'schedules.updated', schedules: [schedule], override_days: { 'kitchen-week': { birthdays: ['2026-12-20'] } } })
+
+    fake.push({ type: 'schedules.updated', schedules: 'none', override_days: {} })
+
+    expect(socket.overrideDays.value).toEqual({ 'kitchen-week': { birthdays: ['2026-12-20'] } })
+    scope.stop()
+  })
+
   it('forgets them when the display changes', async () => {
     const id = ref<string | null>('hallway')
     const scope = effectScope()
     const socket = scope.run(() => useDisplaySocket(id))!
-    FakeSocket.all.at(-1)!.push({ type: 'schedules.updated', schedules: [schedule] })
+    FakeSocket.all.at(-1)!.push({ type: 'schedules.updated', schedules: [schedule], override_days: { 'kitchen-week': { birthdays: ['2026-12-20'] } } })
 
     id.value = 'kitchen'
     await nextTick()
 
     expect(socket.schedules.value).toBeUndefined()
+    expect(socket.overrideDays.value).toBeUndefined()
     scope.stop()
   })
 })

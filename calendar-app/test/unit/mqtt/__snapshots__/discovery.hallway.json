@@ -747,5 +747,30 @@
       },
       "qos": 1
     }
+  },
+  {
+    "topic": "homeassistant/sensor/wallcal_hallway/schedule_override/config",
+    "payload": {
+      "name": "Schedule override",
+      "unique_id": "wallcal_hallway_schedule_override",
+      "icon": "mdi:calendar-star",
+      "state_topic": "wallcal/hallway/schedule/override/state",
+      "availability_topic": "wallcal/hallway/availability",
+      "payload_available": "online",
+      "payload_not_available": "offline",
+      "device": {
+        "identifiers": [
+          "wallcal_hallway"
+        ],
+        "name": "Wall Calendar",
+        "manufacturer": "Wall Display",
+        "model": "Wall Calendar"
+      },
+      "origin": {
+        "name": "Wall Calendar",
+        "url": "https://github.com/kallb123/wall-display"
+      },
+      "qos": 1
+    }
   }
 ]

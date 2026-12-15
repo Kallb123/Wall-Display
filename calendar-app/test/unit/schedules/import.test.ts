@@ -42,6 +42,7 @@ describe('scheduleFromConfig', () => {
       input: {
         name: 'Hallway (from config)',
         entries: [{ days: WEEKDAYS, from: '07:00', to: '09:00', action: { type: 'playlist', steps: [{ view: 'week', seconds: 7200 }] } }],
+        overrides: [],
       },
       dropped: [],
     })

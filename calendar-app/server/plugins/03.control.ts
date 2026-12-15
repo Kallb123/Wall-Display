@@ -60,6 +60,8 @@ export default defineNitroPlugin((nitroApp) => {
     displays: () => settings.config().displays.map(display => ({ id: display.id, schedule: display.schedule })),
     schedules: () => useSchedules().get(),
     layoutIds: () => useLayouts().get().map(layout => layout.id),
+    // The dates a special-day override covers are read from the special days at each tick.
+    overrideDays: schedule => useOverrideDays(schedule),
     timeZone: config.timezone,
     control,
   })
@@ -96,6 +98,9 @@ export default defineNitroPlugin((nitroApp) => {
     }),
     // An edited schedule takes effect at once.
     bus.on('schedules.updated', () => runner.tickAll()),
+    // A special day that moved, or the day changing, can start or end an override.
+    bus.on('special_days.updated', () => runner.tickAll()),
+    bus.on('special_days.changed', () => runner.tickAll()),
     bus.on('state.updated', ({ displayId, state }) => {
       hub.sendToDisplay(displayId, { type: 'state.updated', display_id: displayId, state })
       tickSoon(displayId)

@@ -54,6 +54,8 @@ import {
   SCHEDULE_SET_TOPIC,
   SCHEDULE_STATE_TOPIC,
   scheduleStatePayload,
+  SCHEDULE_OVERRIDE_TOPIC,
+  scheduleOverridePayload,
   SCHEDULE_STEP_TOPIC,
   scheduleStepPayload,
   parseSharedPayload,
@@ -173,7 +175,7 @@ describe('the topics', () => {
   })
 
   it('has the app\'s state, layout, availability, last sync, monitor input and special day topics (and its attributes) going out of the app, and only those', () => {
-    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_STEP_TOPIC, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
+    const published = [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_STEP_TOPIC, SCHEDULE_OVERRIDE_TOPIC, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]
 
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
@@ -199,7 +201,7 @@ describe('the topics', () => {
   })
 
   it('retains state, layout, availability, last sync and special day, and does not retain commands', () => {
-    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_STEP_TOPIC, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
+    for (const name of [...STATE_TOPICS, LAYOUT_STATE_TOPIC, SHARED_STATE_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_STEP_TOPIC, SCHEDULE_OVERRIDE_TOPIC, AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, MONITOR_INPUT_TOPIC, SPECIAL_DAY_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(true)
     for (const name of [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SHARED_SET_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC]) expect(contract.topics[name]!.retained, name).toBe(false)
   })
 })
@@ -334,10 +336,10 @@ describe('the shared photo topics', () => {
 
 describe('the schedule topics', () => {
   const schedules = [
-    { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon' as const], from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'month' as const, seconds: 60 }, { view: 'custom' as const, layout: 'kitchen', seconds: 60 }] } }] },
+    { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon' as const], from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'month' as const, seconds: 60 }, { view: 'custom' as const, layout: 'kitchen', seconds: 60 }] } }], overrides: [{ id: 'christmas', name: 'Christmas Day', dates: { type: 'yearly' as const, month: 12, day: 25 }, mode: 'replace_day' as const, entries: [{ from: '00:00', to: '00:00', action: { type: 'screen_off' as const, wake_on_presence: false } }] }] },
   ]
   const layouts = [{ id: 'kitchen', name: 'Kitchen board', components: ['week' as const] }]
-  const run = { id: 'mornings', entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist' as const, step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false }
+  const run = { id: 'mornings', override: null, entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist' as const, step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false }
 
   it('takes an id, a name, None or nothing on schedule/set: the app and the contract agree on every example and invalid example', () => {
     const topic = contract.topics[SCHEDULE_SET_TOPIC]!
@@ -377,6 +379,12 @@ describe('the schedule topics', () => {
     expect(contractAccepts(SCHEDULE_STEP_TOPIC, scheduleStepPayload({ schedule: { ...run, step: 1 } }, schedules, layouts))).toBe(true)
     expect(contractAccepts(SCHEDULE_STEP_TOPIC, scheduleStepPayload({ schedule: null }, schedules, layouts))).toBe(true)
     expect(contractAccepts(SCHEDULE_STEP_TOPIC, 'Screen off')).toBe(true)
+    const inOverride = { ...defaultDisplayState(), schedule: { ...run, override: 'christmas' } }
+    expect(scheduleOverridePayload(inOverride, schedules)).toBe('Christmas Day')
+    expect(contractAccepts(SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload(inOverride, schedules))).toBe(true)
+    expect(contractAccepts(SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload({ schedule: null }, schedules))).toBe(true)
+    for (const payload of contract.topics[SCHEDULE_OVERRIDE_TOPIC]!.examples) expect(contractAccepts(SCHEDULE_OVERRIDE_TOPIC, payload), JSON.stringify(payload)).toBe(true)
+    for (const payload of contract.topics[SCHEDULE_OVERRIDE_TOPIC]!.invalid_examples) expect(contractAccepts(SCHEDULE_OVERRIDE_TOPIC, payload), JSON.stringify(payload)).toBe(false)
   })
 })
 

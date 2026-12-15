@@ -1,6 +1,6 @@
 import type { DisplayState, ScheduleRun, View } from './display'
-import { scheduleAt } from './schedules'
-import type { Schedule, ScheduleAnchor, ScheduleRun as EvaluatorRun } from './schedules'
+import { entryAt, scheduleAt } from './schedules'
+import type { OverrideDays, Schedule, ScheduleAnchor, ScheduleRun as EvaluatorRun } from './schedules'
 
 // One tick of a display's schedule (docs/schedules-plan.md §2.3), shared by
 // the server's runner (server/control/runner.ts, PR P.3) and the wall's own
@@ -14,6 +14,8 @@ import type { Schedule, ScheduleAnchor, ScheduleRun as EvaluatorRun } from './sc
 export interface ScheduleTick {
   /** The schedule's id, or null when the display runs none (or the one it names is not in the library). */
   schedule: string | null
+  /** The id of the override whose entry is in force, or null for the week's (or a gap). */
+  override: string | null
   entry: number | null
   window_start: string | null
   entry_ends_at: string | null
@@ -24,7 +26,7 @@ export interface ScheduleTick {
   show: { view: View, layout: string | null, photo_feed: string | null } | null
 }
 
-export const NO_SCHEDULE_TICK: ScheduleTick = { schedule: null, entry: null, window_start: null, entry_ends_at: null, kind: null, step: null, wake_on_presence: false, show: null }
+export const NO_SCHEDULE_TICK: ScheduleTick = { schedule: null, override: null, entry: null, window_start: null, entry_ends_at: null, kind: null, step: null, wake_on_presence: false, show: null }
 
 /** The parts of the state's run the evaluator reads. */
 export function evaluatorRun(run: ScheduleRun | null): EvaluatorRun {
@@ -49,17 +51,17 @@ export interface EvaluatedSchedule {
  * gives the tick that ends any run. A custom step whose layout is not in
  * `layoutIds` shows nothing.
  */
-export function evaluateSchedule(schedule: Schedule | undefined, timeZone: string, at: Date, run: ScheduleRun | null, layoutIds: readonly string[]): EvaluatedSchedule {
+export function evaluateSchedule(schedule: Schedule | undefined, timeZone: string, at: Date, run: ScheduleRun | null, layoutIds: readonly string[], overrideDays: OverrideDays = {}): EvaluatedSchedule {
   if (schedule === undefined) return { tick: NO_SCHEDULE_TICK, nextAt: null, missingLayout: null }
   const own = run?.id === schedule.id ? run : null
-  const answer = scheduleAt(schedule, timeZone, at, evaluatorRun(own))
+  const answer = scheduleAt(schedule, timeZone, at, evaluatorRun(own), overrideDays)
   // When the entry (or the gap) in force ends: in a gap, nothing but a window starting changes the bare answer.
-  const entryEnds = answer.window?.end ?? scheduleAt(schedule, timeZone, at).next_change_at
+  const entryEnds = answer.window?.end ?? scheduleAt(schedule, timeZone, at, {}, overrideDays).next_change_at
   let show: ScheduleTick['show'] = null
   let wake = false
   let missingLayout: string | null = null
   if (answer.entry !== null) {
-    const action = schedule.entries[answer.entry]!.action
+    const action = entryAt(schedule, answer)!.action
     if (action.type === 'screen_off') wake = action.wake_on_presence
     if (action.type === 'playlist' && answer.step !== null) {
       const step = action.steps[answer.step]!
@@ -70,6 +72,7 @@ export function evaluateSchedule(schedule: Schedule | undefined, timeZone: strin
   return {
     tick: {
       schedule: schedule.id,
+      override: answer.override === null ? null : schedule.overrides[answer.override]!.id,
       entry: answer.entry,
       window_start: iso(answer.window?.start ?? null),
       entry_ends_at: iso(entryEnds),
@@ -100,6 +103,7 @@ export function applyScheduleTick(state: DisplayState, tick: ScheduleTick, now: 
   const sameWindow = previous !== null && previous.window_start === tick.window_start
   let run: ScheduleRun = {
     id: tick.schedule,
+    override: tick.override,
     entry: tick.entry,
     window_start: tick.window_start,
     entry_ends_at: tick.entry_ends_at,

@@ -160,7 +160,7 @@ describe('scheduleSchema', () => {
   })
 
   it('refuses unknown keys', () => {
-    expect(scheduleSchema.safeParse(validSchedule({ overrides: [] })).success).toBe(false)
+    expect(scheduleSchema.safeParse(validSchedule({ colour: 'red' })).success).toBe(false)
   })
 
   function spread(count: number): Entry[] {
@@ -264,7 +264,7 @@ describe('scheduleAt: gaps', () => {
     // Monday 6 July 05:00 BST, an hour and a half before the window opens at 06:30 BST.
     const answer = scheduleAt(week, TZ, at('2026-07-06T04:00:00Z'))
     expect(answer).toEqual({
-      entry: null, kind: null, window: null, step: null, step_started_at: null, paused: false,
+      override: null, entry: null, kind: null, window: null, step: null, step_started_at: null, paused: false,
       next_change_at: at('2026-07-06T05:30:00Z'),
     })
   })
@@ -278,7 +278,7 @@ describe('scheduleAt: gaps', () => {
 
   it('answers everything null for a schedule with no entries', () => {
     expect(scheduleAt({ entries: [] }, TZ, at('2026-07-06T04:00:00Z'))).toEqual({
-      entry: null, kind: null, window: null, step: null, step_started_at: null, paused: false, next_change_at: null,
+      override: null, entry: null, kind: null, window: null, step: null, step_started_at: null, paused: false, next_change_at: null,
     })
   })
 

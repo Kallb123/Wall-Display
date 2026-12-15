@@ -1,7 +1,7 @@
 import type { Ref } from 'vue'
 import type { DisplayState } from '../../shared/display'
 import { applyScheduleTick, evaluateSchedule } from '../../shared/schedule-tick'
-import type { Schedule } from '../../shared/schedules'
+import type { OverrideDays, Schedule } from '../../shared/schedules'
 
 /** The longest the wall waits before it looks at the clock again, so a clock that jumps (or a machine that slept) is caught within a minute. */
 export const OFFLINE_SCHEDULE_MAX_WAIT_MS = 60_000
@@ -15,6 +15,8 @@ export interface ScheduleRunnerSources {
   timeZone: () => string | null
   /** The ids of the custom layouts the wall knows. */
   layoutIds: () => readonly string[]
+  /** The dates the server resolved for the running schedule's special-day overrides (PR P.9), or `{}`. */
+  overrideDays?: () => OverrideDays
 }
 
 /**
@@ -47,7 +49,7 @@ export function useScheduleRunner(state: Ref<DisplayState>, sources: ScheduleRun
     const at = new Date()
     let nextAt: Date | null = null
     try {
-      const evaluated = evaluateSchedule(schedule, timeZone, at, run, sources.layoutIds())
+      const evaluated = evaluateSchedule(schedule, timeZone, at, run, sources.layoutIds(), sources.overrideDays?.() ?? {})
       nextAt = evaluated.nextAt
       const next = applyScheduleTick(state.value, evaluated.tick, at)
       if (JSON.stringify(next) !== JSON.stringify(state.value)) state.value = next
@@ -59,7 +61,7 @@ export function useScheduleRunner(state: Ref<DisplayState>, sources: ScheduleRun
   }
 
   // Taking over, handing back, a new library, settings or run: look again now. The state's own changes (its run's step, the view) don't restart it.
-  watch([sources.active, sources.schedules, sources.timeZone, sources.layoutIds, () => state.value.schedule?.id ?? null], tick, { immediate: true })
+  watch([sources.active, sources.schedules, sources.timeZone, sources.layoutIds, () => sources.overrideDays?.(), () => state.value.schedule?.id ?? null], tick, { immediate: true })
   onScopeDispose(disarm)
 
   return { tick }

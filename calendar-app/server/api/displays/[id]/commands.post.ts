@@ -1,6 +1,6 @@
 import { commandSchema } from '../../../../shared/display'
 import type { DisplayState } from '../../../../shared/display'
-import { UnknownCameraError, UnknownLayoutError, UnknownScheduleError, UnknownSharedPhotoError } from '../../../control/service'
+import { InvalidScheduleUntilError, UnknownCameraError, UnknownLayoutError, UnknownScheduleError, UnknownSharedPhotoError } from '../../../control/service'
 import { getMqttBridge } from '../../../mqtt/state'
 import { getScene } from '../../../special-days/scenes'
 import { getSpecialDay } from '../../../special-days/store'
@@ -58,6 +58,7 @@ export default defineEventHandler(async (event): Promise<DisplayState> => {
   } catch (error) {
     // The library can change between a check and the command, so the service has the last word.
     if (error instanceof UnknownLayoutError || error instanceof UnknownCameraError || error instanceof UnknownSharedPhotoError || error instanceof UnknownScheduleError) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: error.message })
+    if (error instanceof InvalidScheduleUntilError) throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: error.message })
     throw error
   }
 })

@@ -90,7 +90,7 @@ describe('discoveryMessages', () => {
     expect(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS })).toEqual(messages)
     expect(parsed.map(message => message.topic.split('/')[3])).toEqual([
       'view', 'layout', 'month', 'previous_month', 'next_month', 'this_month', 'week', 'previous_week', 'next_week', 'this_week', 'screen', 'photo_source',
-      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'show_wall', 'showing_wall', 'shared_photo', 'last_sync', 'special_day', 'schedule', 'schedule_paused', 'next_step', 'schedule_step',
+      'brightness', 'auto_presence', 'auto_brightness', 'message', 'next_photo', 'refresh', 'show_wall', 'showing_wall', 'shared_photo', 'last_sync', 'special_day', 'schedule', 'schedule_paused', 'next_step', 'schedule_step', 'schedule_override',
     ])
   })
 
@@ -312,7 +312,7 @@ describe('the entities', () => {
   it('has sensors for the month, the last sync and the special day, which only read', () => {
     const sensors = parsed.filter(message => message.topic.includes('/sensor/'))
 
-    expect(sensors.map(message => message.config.name)).toEqual(['Month shown', 'Week shown', 'Last sync', 'Special day', 'Schedule step'])
+    expect(sensors.map(message => message.config.name)).toEqual(['Month shown', 'Week shown', 'Last sync', 'Special day', 'Schedule step', 'Schedule override'])
     for (const { config } of sensors) expect(config).not.toHaveProperty('command_topic')
     expect(config('month').state_topic).toBe('wallcal/hallway/month/state')
     expect(config('week').state_topic).toBe('wallcal/hallway/week/state')
@@ -442,11 +442,18 @@ describe('the schedule entities', () => {
     expect(contract.topics['schedule/step/state']!.direction).toBe('from_app')
   })
 
+  it('has a Schedule override sensor that only reads schedule/override/state', () => {
+    expect(config('schedule_override')).toMatchObject({ name: 'Schedule override', state_topic: 'wallcal/hallway/schedule/override/state' })
+    expect(config('schedule_override')).not.toHaveProperty('command_topic')
+    expect(contract.topics['schedule/override/state']!.direction).toBe('from_app')
+    expect(contract.topics['schedule/override/state']!.retained).toBe(true)
+  })
+
   it('keeps one display\'s schedule entities out of another\'s topics and ids', () => {
     const kitchen = parse(discoveryMessages({ prefix: 'homeassistant', display: { id: 'kitchen', name: 'Kitchen' }, displayCount: 2, layouts: LAYOUTS, schedules: NAMES }))
-    const own = kitchen.filter(message => /\/(schedule|schedule_paused|next_step|schedule_step)\/config$/.test(message.topic))
+    const own = kitchen.filter(message => /\/(schedule|schedule_paused|next_step|schedule_step|schedule_override)\/config$/.test(message.topic))
 
-    expect(own.map(message => message.config.unique_id)).toEqual(['wallcal_kitchen_schedule', 'wallcal_kitchen_schedule_paused', 'wallcal_kitchen_next_step', 'wallcal_kitchen_schedule_step'])
+    expect(own.map(message => message.config.unique_id)).toEqual(['wallcal_kitchen_schedule', 'wallcal_kitchen_schedule_paused', 'wallcal_kitchen_next_step', 'wallcal_kitchen_schedule_step', 'wallcal_kitchen_schedule_override'])
     expect(own[0]!.config.command_topic).toBe('wallcal/kitchen/schedule/set')
   })
 })

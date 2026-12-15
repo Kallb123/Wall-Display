@@ -92,7 +92,7 @@ describe('schedules', async () => {
     const created = await response.json() as Schedule
 
     expect(response.status).toBe(201)
-    expect(created).toEqual({ id: 'weekdays', ...weekdays })
+    expect(created).toEqual({ id: 'weekdays', ...weekdays, overrides: [] })
     expect(await $fetch('/api/schedules')).toEqual([created])
   })
 
@@ -154,7 +154,7 @@ describe('schedules', async () => {
   it('PUT /api/schedules/:id replaces the schedule and keeps its id', async () => {
     const edited = { name: 'Week days', entries: [{ ...morning, from: '06:30' }] }
 
-    expect(await update('weekdays', edited)).toEqual({ id: 'weekdays', ...edited })
+    expect(await update('weekdays', edited)).toEqual({ id: 'weekdays', ...edited, overrides: [] })
   })
 
   it('POST /api/schedules/:id/duplicate answers 201 with a copy', async () => {
@@ -255,5 +255,80 @@ describe('schedules', async () => {
 
     expect((await raw('DELETE', `/api/schedules/${using.id}`)).status).toBe(204)
     expect((await raw('DELETE', `/api/layouts/${layout.id}`)).status).toBe(204)
+  })
+
+  describe('date overrides', () => {
+    const allDayOff = { from: '00:00', to: '00:00', action: { type: 'screen_off', wake_on_presence: false } }
+    const override = (id: string, dates: unknown, over: Record<string, unknown> = {}) => ({ id, name: `Override ${id}`, dates, mode: 'replace_day', entries: [allDayOff], ...over })
+    const withOverrides = (name: string, ...overrides: unknown[]) => ({ name, entries: [], overrides })
+
+    it('stores overrides, and gives them back as they were sent', async () => {
+      const dates = [{ type: 'date', date: '2026-12-25' }, { type: 'range', from: '2027-07-20', to: '2027-08-03' }, { type: 'yearly', month: 2, day: 29 }]
+      const created = await create(withOverrides('Dated', ...dates.map((one, index) => override(`d${index}`, one))))
+
+      expect(created.overrides.map(item => item.dates)).toEqual(dates)
+      expect((await $fetch<Schedule[]>('/api/schedules')).find(item => item.id === created.id)!.overrides).toEqual(created.overrides)
+      expect((await raw('DELETE', `/api/schedules/${created.id}`)).status).toBe(204)
+    })
+
+    it('answers a bad override with a 400 that names the field', async () => {
+      await expect(create(withOverrides('Bad', override('a', { type: 'date', date: '2026-02-30' })))).rejects.toMatchObject(reason(400, 'overrides.0.dates.date'))
+      await expect(create(withOverrides('Bad', override('a', { type: 'special_day' })))).rejects.toMatchObject(reason(400, 'overrides.0.dates'))
+      await expect(create(withOverrides('Bad', override('a', { type: 'date', date: '2026-12-25' }), override('a', { type: 'date', date: '2026-12-26' })))).rejects.toMatchObject(reason(400, 'overrides.1.id'))
+      await expect(create(withOverrides('Bad', override('a', { type: 'date', date: '2026-12-25' }, { entries: [{ ...allDayOff, from: '07:00', to: '09:00' }, { ...allDayOff, from: '08:00', to: '10:00' }] })))).rejects.toMatchObject(reason(400, 'overrides.0.entries.1'))
+    })
+
+    it('refuses a special-day override that names a special day or scene that does not exist', async () => {
+      await expect(create(withOverrides('Ghost', override('a', { type: 'special_day', special_day: 'no-such-day' })))).rejects.toMatchObject(reason(400, 'overrides.0.dates.special_day "no-such-day" is not a special day'))
+      await expect(create(withOverrides('Ghost', override('a', { type: 'date', date: '2026-12-25' }), override('b', { type: 'special_day', scene: 'no-such-scene' })))).rejects.toMatchObject(reason(400, 'overrides.1.dates.scene "no-such-scene" is not a special day scene'))
+    })
+
+    it('checks the steps of an override like the week\'s, with the path into the override', async () => {
+      const playlist = (steps: unknown[]) => override('a', { type: 'date', date: '2026-12-25' }, { entries: [{ from: '07:00', to: '08:00', action: { type: 'playlist', steps } }] })
+
+      await expect(create(withOverrides('Steps', playlist([{ view: 'week', seconds: 60 }, { view: 'custom', layout: 'nope', seconds: 60 }])))).rejects.toMatchObject(reason(400, 'overrides.0.entries.0.action.steps.1.layout "nope" is not a layout'))
+      await expect(create(withOverrides('Steps', playlist([{ view: 'photo', photo_feed: 'nope', seconds: 60 }])))).rejects.toMatchObject(reason(400, 'overrides.0.entries.0.action.steps.0.photo_feed "nope"'))
+      expect((await $fetch<Schedule[]>('/api/schedules')).some(item => item.name === 'Steps')).toBe(false)
+    })
+
+    // These three build on each other: a special day and a scene, a schedule that follows them, then deleting them.
+    let dayId = ''
+    let sceneId = ''
+    let followerId = ''
+
+    it('sends override_days with the library on connect, and again when a special day moves', async () => {
+      sceneId = (await send<{ id: string }>('POST', '/api/special-day-scenes', { name: 'Override scene', lead: 'week', takeover: true, palette: 'sage' })).id
+      dayId = (await send<{ id: string }>('POST', '/api/special-days', { name: 'Override day', month: 12, day: 25, repeat: 'yearly', scene_id: null })).id
+      const created = await create(withOverrides('Follower', override('day', { type: 'special_day', special_day: dayId }), override('scene', { type: 'special_day', scene: sceneId }), override('plain', { type: 'yearly', month: 1, day: 1 })))
+      followerId = created.id
+
+      const hallway = connect('display=hallway&role=display')
+      await hallway.opened
+      const first = await hallway.next(message => isSchedules(message) && message.schedules.some(item => item.id === created.id)) as { override_days?: Record<string, Record<string, string[]>> }
+
+      const days = first.override_days![created.id]!
+      expect(days.day!.length).toBeGreaterThanOrEqual(1)
+      for (const date of days.day!) expect(date).toMatch(/^\d{4}-12-25$/)
+      // No special day uses the scene yet, and the other kinds of dates need nothing.
+      expect(days).toEqual({ day: days.day, scene: [] })
+
+      const seen = hallway.messages.length
+      await send('PUT', `/api/special-days/${dayId}`, { name: 'Override day', month: 1, day: 6, repeat: 'yearly', scene_id: null })
+      const moved = await hallway.next(message => isSchedules(message) && message.override_days?.[created.id]?.day?.every(date => date.endsWith('-01-06')) === true, seen) as { override_days: Record<string, Record<string, string[]>> }
+      expect(moved.override_days[created.id]!.day!.length).toBeGreaterThanOrEqual(1)
+      hallway.socket.close()
+    })
+
+    it('DELETE of a special day or a scene an override follows is a 409 naming the schedule and the override', async () => {
+      await expect(send('DELETE', `/api/special-days/${dayId}`)).rejects.toMatchObject(reason(409, 'schedule "Follower"'))
+      await expect(send('DELETE', `/api/special-day-scenes/${sceneId}`)).rejects.toMatchObject(reason(409, 'schedule "Follower"'))
+      await expect(send('DELETE', `/api/special-day-scenes/${sceneId}?detach=true`)).rejects.toMatchObject(reason(409, 'schedule "Follower"'))
+    })
+
+    it('lets them go once the schedule no longer follows them', async () => {
+      expect((await raw('DELETE', `/api/schedules/${followerId}`)).status).toBe(204)
+      expect((await raw('DELETE', `/api/special-days/${dayId}`)).status).toBe(204)
+      expect((await raw('DELETE', `/api/special-day-scenes/${sceneId}`)).status).toBe(204)
+    })
   })
 })

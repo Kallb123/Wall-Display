@@ -174,6 +174,44 @@ describe('schedule commands', async () => {
     }
   })
 
+  it('POST set_schedule with until runs that schedule until then, and leaves the display\'s own choice alone', async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString()
+
+    const answer = await command({ type: 'set_schedule', schedule: id, until })
+
+    expect(answer.schedule_until).toEqual({ schedule: id, until })
+    expect(await preference()).toBeNull()
+    const state = await stateWhen(current => current.schedule?.id === id)
+    expect(state.schedule_until).toEqual({ schedule: id, until })
+  })
+
+  it('POST set_schedule without until ends the until and chooses as before', async () => {
+    await command({ type: 'set_schedule', schedule: null })
+
+    expect((await getState()).schedule_until).toBeNull()
+    expect(await preference()).toBeNull()
+    await stateWhen(current => current.schedule === null)
+  })
+
+  it('POST set_schedule refuses an until in the past, more than 30 days ahead, not a time, or with no schedule', async () => {
+    await expect(command({ type: 'set_schedule', schedule: id, until: new Date(Date.now() - 1000).toISOString() })).rejects.toMatchObject(reason(400, 'until must be in the future'))
+    await expect(command({ type: 'set_schedule', schedule: id, until: new Date(Date.now() + 31 * 86_400_000).toISOString() })).rejects.toMatchObject(reason(400, 'at most 30 days ahead'))
+    await expect(command({ type: 'set_schedule', schedule: id, until: 'tomorrow' })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(command({ type: 'set_schedule', schedule: null, until: new Date(Date.now() + 1000).toISOString() })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(command({ type: 'set_schedule', schedule: 'nope', until: new Date(Date.now() + 1000).toISOString() })).rejects.toMatchObject(reason(404, 'Unknown schedule "nope"'))
+    expect((await getState()).schedule_until).toBeNull()
+  })
+
+  it('an until ends by itself, and the display goes back to its own schedule', async () => {
+    const until = new Date(Date.now() + 1500).toISOString()
+    await command({ type: 'set_schedule', schedule: id, until })
+    await stateWhen(current => current.schedule?.id === id)
+
+    const state = await stateWhen(current => current.schedule_until === null)
+
+    expect(state.schedule).toBeNull()
+  })
+
   it('a schedule deleted from the library while chosen is run no more', async () => {
     await command({ type: 'set_schedule', schedule: id })
     await stateWhen(current => current.schedule?.id === id)

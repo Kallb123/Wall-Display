@@ -284,7 +284,8 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
     case 'set_auto_presence': return { ...state, auto_presence: command.auto_presence }
     case 'set_auto_brightness': return { ...state, auto_brightness: command.auto_brightness }
     // The control saves the choice as the display's preference, and the runner's next tick starts it; nothing changes here.
-    case 'set_schedule': return state
+    // With `until` it runs that schedule until then (the service has checked the instant); without, it also ends an earlier "until".
+    case 'set_schedule': return { ...state, schedule_until: command.until === undefined || command.schedule === null ? null : { schedule: command.schedule, until: new Date(command.until).toISOString() } }
     case 'pause_schedule': return state.schedule === null ? state : { ...state, schedule: pausedRun(state.schedule, command.minutes === null ? null : ctx.now.getTime() + command.minutes * MINUTE_MS) }
     case 'resume_schedule': return state.schedule === null ? state : { ...state, schedule: { ...state.schedule, paused_until: null, paused_by: null } }
     // The control turns it into `schedule_anchor`, which it can work out and this can't.
@@ -470,6 +471,7 @@ function weekReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
  *   display's week start changed, it is moved to the first day of its week;
  * - an overlay goes at its `until`;
  * - a special day preview goes at its `until`;
+ * - the remote's "run this schedule until" goes at its `until`, and the display goes back to its own schedule;
  * - a camera goes at its `until`, turning the screen off again if it turned it on;
  * - a share goes at its `until`, putting the view back and turning the screen off again if it turned it on.
  *
@@ -517,6 +519,10 @@ export function expireState(state: DisplayState, ctx: ControlContext): DisplaySt
     next = { ...next, preview: null }
   }
 
+  if (state.schedule_until !== null && ctx.now.getTime() >= Date.parse(state.schedule_until.until)) {
+    next = { ...next, schedule_until: null }
+  }
+
   if (state.camera !== null && ctx.now.getTime() >= Date.parse(state.camera.until)) {
     next = closeCamera(next)
   }
@@ -541,6 +547,7 @@ export function nextExpiry(state: DisplayState, ctx: ControlContext): Date | nul
   if (weekReturns !== null) times.push(weekReturns.getTime())
   if (state.overlay?.until != null) times.push(Date.parse(state.overlay.until))
   if (state.preview !== null) times.push(Date.parse(state.preview.until))
+  if (state.schedule_until !== null) times.push(Date.parse(state.schedule_until.until))
   if (state.camera !== null) times.push(Date.parse(state.camera.until))
   if (state.shared?.until != null) times.push(Date.parse(state.shared.until))
   return times.length === 0 ? null : new Date(Math.min(...times))

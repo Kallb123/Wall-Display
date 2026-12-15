@@ -11,6 +11,8 @@ import type { SpecialDaysResolution } from '../../shared/special-days'
 import { weatherSnapshotSchema } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
 import { reconnectDelay } from '~/utils/backoff'
+import { parseScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
+import type { ScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
 
 export type SocketStatus = 'connecting' | 'open' | 'closed'
 
@@ -37,7 +39,10 @@ export interface DisplaySocketOptions {
  * parse is dropped whole, so the last good list stays. `stars` is the star
  * chart (PR 5.20), `undefined` until heard and kept the same way when a message
  * does not parse. `schedules` is the schedule library (`schedules.updated`,
- * sent whenever it changes; schedules P.5), kept the same way. `settings` is this display's own settings
+ * sent whenever it changes; schedules P.5), kept the same way. `overrideDays` is
+ * what that message carries for the date overrides (PR P.9): the dates each
+ * special-day override covers, by schedule and override id, `undefined` until
+ * heard and `{}` when a message's is missing or bad. `settings` is this display's own settings
  * (`settings.updated`, sent on connect and whenever the settings page changes
  * them), `undefined` until heard. `photoNext` counts the
  * `photo.next` messages for this display (the server's cue to show another
@@ -60,6 +65,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
   const layouts = ref<CustomLayout[] | undefined>(undefined)
   const stars = ref<StarChart | undefined>(undefined)
   const schedules = ref<Schedule[] | undefined>(undefined)
+  const overrideDays = ref<ScheduleOverrideDays | undefined>(undefined)
   const settings = ref<DisplaySettings | undefined>(undefined)
   const timers = ref<WallTimer[] | undefined>(undefined)
   const photoNext = ref(0)
@@ -114,7 +120,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       return
     }
     if (typeof message !== 'object' || message === null) return
-    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, settings: nextSettings, timers: nextTimers } = message as Record<string, unknown>
+    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, override_days: nextOverrideDays, settings: nextSettings, timers: nextTimers } = message as Record<string, unknown>
 
     if (type === 'state.updated' && from === id) {
       const parsed = displayStateSchema.safeParse(next)
@@ -144,7 +150,11 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
     } else if (type === 'schedules.updated') {
       // For every wall too. One bad schedule drops the whole message, as with the layouts.
       const parsed = scheduleSchema.array().safeParse(nextSchedules)
-      if (parsed.success) schedules.value = parsed.data
+      if (parsed.success) {
+        schedules.value = parsed.data
+        // A server from before P.9 sends none, and a bad one is as good as none: the wall then has no override days.
+        overrideDays.value = parseScheduleOverrideDays(nextOverrideDays)
+      }
     } else if (type === 'settings.updated' && from === id) {
       // This display's own settings, as the settings page changes them. One that is the wrong shape, or names another display, is ignored.
       const parsed = displaySettingsSchema.safeParse(nextSettings)
@@ -170,6 +180,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
     layouts.value = undefined
     stars.value = undefined
     schedules.value = undefined
+    overrideDays.value = undefined
     settings.value = undefined
     timers.value = undefined
     if (id) connect(id)
@@ -178,5 +189,5 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
 
   onScopeDispose(close)
 
-  return { status, state, weather, specialDays, alarm, layouts, stars, schedules, settings, timers, photoNext, opens }
+  return { status, state, weather, specialDays, alarm, layouts, stars, schedules, overrideDays, settings, timers, photoNext, opens }
 }

@@ -22,6 +22,7 @@ describe('the display state schema', () => {
       layout: null,
       monitor_input: null,
       monitor_app: null,
+      schedule_until: null,
       schedule: null,
     })
   })
@@ -135,6 +136,8 @@ describe('the command schema', () => {
     [{ type: 'set_auto_brightness', auto_brightness: true }],
     [{ type: 'set_schedule', schedule: 'daytime-photos' }],
     [{ type: 'set_schedule', schedule: null }],
+    [{ type: 'set_schedule', schedule: 'holiday', until: '2026-12-20T00:00:00Z' }],
+    [{ type: 'set_schedule', schedule: 'holiday', until: '2026-12-20T00:00:00+01:00' }],
     [{ type: 'pause_schedule', minutes: 30 }],
     [{ type: 'pause_schedule', minutes: null }],
     [{ type: 'resume_schedule' }],
@@ -193,6 +196,8 @@ describe('the command schema', () => {
     ['a set_schedule with the old on key', { type: 'set_schedule', schedule: 'mornings', on: true }],
     ['a set_schedule without a schedule', { type: 'set_schedule' }],
     ['a set_schedule with a bad id', { type: 'set_schedule', schedule: 'Morning Agenda' }],
+    ['a set_schedule with an until that is not a time', { type: 'set_schedule', schedule: 'holiday', until: 'tomorrow' }],
+    ['a set_schedule with an until and no schedule', { type: 'set_schedule', schedule: null, until: '2026-12-20T00:00:00Z' }],
     ['a pause_schedule for no minutes', { type: 'pause_schedule', minutes: 0 }],
     ['a pause_schedule for more than a day', { type: 'pause_schedule', minutes: 1441 }],
     ['a pause_schedule for part of a minute', { type: 'pause_schedule', minutes: 1.5 }],

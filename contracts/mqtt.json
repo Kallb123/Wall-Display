@@ -632,6 +632,26 @@
         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ]
     },
+    "schedule/override/state": {
+      "direction": "from_app",
+      "retained": true,
+      "description": "The name of the date override whose entry is in force on the display's schedule now (for example Christmas Day), or empty when the week's own entries are in force, in a gap, or with no schedule. Home Assistant's Schedule override sensor reads it.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "maxLength": 60
+        }
+      },
+      "examples": [
+        "Christmas Day",
+        "Summer holiday",
+        ""
+      ],
+      "invalid_examples": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    },
     "overlay/set": {
       "direction": "to_app",
       "retained": false,

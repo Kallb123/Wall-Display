@@ -19,6 +19,7 @@ function input(overrides: Partial<ScheduleInput> = {}): ScheduleInput {
       { days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '07:00', to: '09:00', action: { type: 'playlist', steps: [{ view: 'week', seconds: 60 }, { view: 'agenda', seconds: 30 }] } },
       { days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '22:00', to: '06:00', action: { type: 'screen_off', wake_on_presence: false } },
     ],
+    overrides: [],
     ...overrides,
   }
 }
@@ -47,6 +48,21 @@ describe('createSchedule and getSchedule', () => {
     expect(() => createSchedule(db, input({ name: 'WEEKDAYS' }), NOW)).toThrow(ScheduleError)
     expect(() => createSchedule(db, input({ name: 'weekdays' }), NOW)).toThrow('There is already a schedule called "weekdays"')
     expect(listSchedules(db)).toHaveLength(1)
+  })
+
+  it('stores the overrides as JSON in their order, and reads a row from before them as having none', () => {
+    const { db } = migratedMemoryDb()
+    const overrides: ScheduleInput['overrides'] = [
+      { id: 'a', name: 'A', dates: { type: 'special_day', scene: 'birthday' }, mode: 'on_top', entries: [{ from: '07:00', to: '09:00', action: { type: 'screen_off', wake_on_presence: false } }] },
+      { id: 'b', name: 'B', dates: { type: 'range', from: '2027-07-20', to: '2027-08-03' }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [{ view: 'week', seconds: 60 }] } }] },
+    ]
+    const created = createSchedule(db, input({ overrides }), NOW)
+
+    expect(created.overrides).toEqual(overrides)
+    expect(getSchedule(db, created.id)!.overrides).toEqual(overrides)
+    expect(updateSchedule(db, created.id, input({ overrides: [overrides[1]!, overrides[0]!] }), LATER)!.overrides.map(item => item.id)).toEqual(['b', 'a'])
+    db.insert(schedules).values({ id: 'old', name: 'Old', entries: '[]', createdAt: NOW, updatedAt: NOW }).run()
+    expect(getSchedule(db, 'old')!.overrides).toEqual([])
   })
 
   it('backs the check with a unique index on the lower-cased name', () => {

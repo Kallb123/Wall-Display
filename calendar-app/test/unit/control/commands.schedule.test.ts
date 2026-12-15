@@ -34,7 +34,7 @@ function state(overrides: Partial<DisplayState> = {}): DisplayState {
 
 /** A playlist step in force in the window that began at 11:00 and ends at 13:00. */
 function playlistTick(over: Partial<ScheduleTick> = {}): ScheduleTick {
-  return { schedule: 'day', entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, wake_on_presence: false, show: { view: 'agenda', layout: null, photo_feed: null }, ...over }
+  return { schedule: 'day', override: null, entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, wake_on_presence: false, show: { view: 'agenda', layout: null, photo_feed: null }, ...over }
 }
 
 /** A screen-off entry in force in the window that began at 11:00 and ends at 13:00. */
@@ -44,13 +44,13 @@ function offTick(over: Partial<ScheduleTick> = {}): ScheduleTick {
 
 /** A gap between entries, until 14:00. */
 function gapTick(over: Partial<ScheduleTick> = {}): ScheduleTick {
-  return { schedule: 'day', entry: null, window_start: null, entry_ends_at: NEXT_WINDOW, kind: null, step: null, wake_on_presence: false, show: null, ...over }
+  return { schedule: 'day', override: null, entry: null, window_start: null, entry_ends_at: NEXT_WINDOW, kind: null, step: null, wake_on_presence: false, show: null, ...over }
 }
 
 const tick = (value: ScheduleTick): ControlCommand => ({ type: 'schedule_tick', tick: value })
 
 function runOf(over: Partial<ScheduleRun> = {}): ScheduleRun {
-  return { id: 'day', entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...over }
+  return { id: 'day', override: null, entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...over }
 }
 
 /** Applies the commands one after another, each at `now`. */
@@ -108,7 +108,7 @@ describe('schedule_tick: a playlist step', () => {
     const next = run(playing(), tick(gapTick()))
 
     expect(next.view).toBe('agenda')
-    expect(next.schedule).toEqual(runOf({ entry: null, window_start: null, entry_ends_at: NEXT_WINDOW, kind: null, step: null }))
+    expect(next.schedule).toEqual(runOf({ override: null, entry: null, window_start: null, entry_ends_at: NEXT_WINDOW, kind: null, step: null }))
   })
 
   it('does not touch the screen for a playlist', () => {

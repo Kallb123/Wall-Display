@@ -66,6 +66,7 @@ const schedule: Schedule = {
     { days: ['mon', 'tue'], from: '09:00', to: '11:00', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 300 }, { view: 'photo', seconds: 300, photo_feed: 'mountains' }] } },
     { days: ['mon', 'tue'], from: '11:00', to: '12:00', action: { type: 'screen_off', wake_on_presence: true } },
   ],
+  overrides: [],
 }
 const entry: DisplayCache = {
   settings,
@@ -76,6 +77,7 @@ const entry: DisplayCache = {
   alarm: null,
   layouts: [],
   schedules: [],
+  override_days: {},
   stars: null,
   saved_at: '2026-10-28T09:41:00.000Z',
 }
@@ -239,10 +241,37 @@ describe('the display cache', () => {
   })
 })
 
+describe('the cached override days', () => {
+  const days = { morning: { birthdays: ['2026-12-20', '2027-03-04'] } }
+
+  it('gives back the override days that were saved', () => {
+    const storage = new FakeStorage()
+    saveCache(asStorage(storage), 'hallway', { ...entry, override_days: days })
+
+    expect(loadCache(asStorage(storage), 'hallway')?.override_days).toEqual(days)
+  })
+
+  it('loads an entry saved before override days, with none', () => {
+    const storage = new FakeStorage()
+    const { override_days: _none, ...older } = entry as typeof entry & { override_days?: unknown }
+    storage.setItem('wallcal:display:hallway', JSON.stringify(older))
+
+    expect(loadCache(asStorage(storage), 'hallway')?.override_days).toEqual({})
+  })
+
+  it('has none when what was saved is the wrong shape', () => {
+    const storage = new FakeStorage()
+    for (const bad of ['text', [], { morning: ['2026-12-20'] }, { morning: { birthdays: ['soon'] } }]) {
+      storage.setItem('wallcal:display:hallway', JSON.stringify({ ...entry, override_days: bad }))
+      expect(loadCache(asStorage(storage), 'hallway')?.override_days, JSON.stringify(bad)).toEqual({})
+    }
+  })
+})
+
 describe('the cached schedules', () => {
   it('gives back the schedule library that was saved', () => {
     const storage = new FakeStorage()
-    const other: Schedule = { id: 'night', name: 'Night', entries: [] }
+    const other: Schedule = { id: 'night', name: 'Night', entries: [], overrides: [] }
     saveCache(asStorage(storage), 'hallway', { ...entry, schedules: [schedule, other] })
 
     expect(loadCache(asStorage(storage), 'hallway')?.schedules).toEqual([schedule, other])

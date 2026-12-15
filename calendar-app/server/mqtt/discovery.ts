@@ -1,5 +1,5 @@
 import { PHOTO_SOURCES, SCREEN_STATES, VIEWS } from '../../shared/display'
-import { AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, OFFLINE, ONLINE, onOffPayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_NONE, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_STEP_TOPIC, SHARED_STATE_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, LAST_SYNC_TOPIC, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, OFFLINE, ONLINE, onOffPayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_NONE, SCHEDULE_OVERRIDE_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, SCHEDULE_STEP_TOPIC, SHARED_STATE_TOPIC, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, topicFor } from './topics'
 import type { CommandTopic, StateTopic } from './topics'
 
 // What Home Assistant needs to show a display as a device (MQTT discovery,
@@ -33,7 +33,7 @@ export interface DiscoveryOptions {
 type Component = 'select' | 'sensor' | 'binary_sensor' | 'button' | 'switch' | 'number' | 'text'
 
 /** The topics that have a name in topics.ts, so renaming one stops this file building. */
-type KnownTopic = CommandTopic | StateTopic | typeof LAST_SYNC_TOPIC | typeof SPECIAL_DAY_TOPIC | typeof SPECIAL_DAY_ATTRIBUTES_TOPIC | typeof LAYOUT_SET_TOPIC | typeof LAYOUT_STATE_TOPIC | typeof SCHEDULE_SET_TOPIC | typeof SCHEDULE_STATE_TOPIC | typeof SCHEDULE_PAUSED_SET_TOPIC | typeof SCHEDULE_PAUSED_STATE_TOPIC | typeof SCHEDULE_NEXT_TOPIC | typeof SCHEDULE_STEP_TOPIC | typeof MONITOR_INPUT_TOPIC | typeof SHARED_STATE_TOPIC
+type KnownTopic = CommandTopic | StateTopic | typeof LAST_SYNC_TOPIC | typeof SPECIAL_DAY_TOPIC | typeof SPECIAL_DAY_ATTRIBUTES_TOPIC | typeof LAYOUT_SET_TOPIC | typeof LAYOUT_STATE_TOPIC | typeof SCHEDULE_SET_TOPIC | typeof SCHEDULE_STATE_TOPIC | typeof SCHEDULE_PAUSED_SET_TOPIC | typeof SCHEDULE_PAUSED_STATE_TOPIC | typeof SCHEDULE_NEXT_TOPIC | typeof SCHEDULE_STEP_TOPIC | typeof SCHEDULE_OVERRIDE_TOPIC | typeof MONITOR_INPUT_TOPIC | typeof SHARED_STATE_TOPIC
 
 interface Entity {
   component: Component
@@ -273,6 +273,14 @@ function entitiesFor(topic: (suffix: KnownTopic) => string, schedules: readonly 
       name: 'Schedule step',
       icon: 'mdi:playlist-play',
       config: { state_topic: topic(SCHEDULE_STEP_TOPIC) },
+    },
+    {
+      component: 'sensor',
+      objectId: 'schedule_override',
+      name: 'Schedule override',
+      icon: 'mdi:calendar-star',
+      // Empty when no override is in charge, which Home Assistant shows as unknown.
+      config: { state_topic: topic(SCHEDULE_OVERRIDE_TOPIC) },
     },
   ]
 }

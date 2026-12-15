@@ -47,6 +47,7 @@ describe('the YAML schedules imported at boot', async () => {
         { days: ['mon', 'tue'], from: '07:00', to: '09:00', action: { type: 'playlist', steps: [{ view: 'week', seconds: 7200 }] } },
         { days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '22:00', to: '06:00', action: { type: 'playlist', steps: [{ view: 'night', seconds: 28800 }] } },
       ],
+      overrides: [],
     }])
   })
 

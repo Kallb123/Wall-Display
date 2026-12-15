@@ -17,6 +17,7 @@ const screenOff = (days: Weekday[], from: string, to: string): ScheduleEntry => 
 const kitchen: Schedule = {
   id: 'kitchen-week',
   name: 'Kitchen week',
+  overrides: [],
   entries: [
     playlist(WEEKDAYS_ONLY, '06:30', '08:30', step('agenda', 120), step('month', 180)),
     playlist(WEEKDAYS_ONLY, '08:30', '16:00', step('agenda', 600), step('month', 600)),
@@ -28,6 +29,7 @@ const LAYOUTS = [{ id: 'kitchen', name: 'Kitchen wall' }]
 
 const run = (changes: Partial<ScheduleRun> = {}): ScheduleRun => ({
   id: 'kitchen-week',
+  override: null,
   entry: 0,
   window_start: null,
   entry_ends_at: null,
@@ -80,7 +82,7 @@ describe('remoteScheduleStatus', () => {
   })
 
   it('names the step and the time left in a playlist, with the step after it', () => {
-    expect(status(WED_MONTH)).toEqual({ title: 'Month', detail: '3 min left, then Agenda', paused: null, canNext: true, canPause: true })
+    expect(status(WED_MONTH)).toEqual({ title: 'Month', detail: '3 min left, then Agenda', override: null, paused: null, canNext: true, canPause: true })
   })
 
   it('counts the minutes down with the clock, not the server\'s message', () => {
@@ -90,12 +92,12 @@ describe('remoteScheduleStatus', () => {
 
   it('works the same in summer time', () => {
     // 07:02 BST is 06:02 UTC, 32 minutes into the entry that opened at 06:30 BST.
-    expect(status('2026-07-15T06:02:00Z')).toEqual({ title: 'Month', detail: '3 min left, then Agenda', paused: null, canNext: true, canPause: true })
+    expect(status('2026-07-15T06:02:00Z')).toEqual({ title: 'Month', detail: '3 min left, then Agenda', override: null, paused: null, canNext: true, canPause: true })
   })
 
   it('reads against the clock for the last step before the window ends, and names what follows', () => {
     // The 08:30-16:00 entry ends 10 minutes into a cycle, so its last 10 minutes are an agenda step.
-    expect(status('2026-12-16T15:55:00Z')).toEqual({ title: 'Agenda', detail: 'until 16:00, then Photo frame', paused: null, canNext: true, canPause: true })
+    expect(status('2026-12-16T15:55:00Z')).toEqual({ title: 'Agenda', detail: 'until 16:00, then Photo frame', override: null, paused: null, canNext: true, canPause: true })
   })
 
   it('says the clock time in local time in summer', () => {
@@ -103,7 +105,7 @@ describe('remoteScheduleStatus', () => {
   })
 
   it('reads a single-step playlist against the clock, with the screen going off after it', () => {
-    expect(status('2026-12-16T18:00:00Z')).toEqual({ title: 'Photo frame', detail: 'until 22:30, then the screen goes off', paused: null, canNext: false, canPause: true })
+    expect(status('2026-12-16T18:00:00Z')).toEqual({ title: 'Photo frame', detail: 'until 22:30, then the screen goes off', override: null, paused: null, canNext: false, canPause: true })
   })
 
   it('says the wall stays as it is when a playlist ends into a gap', () => {
@@ -115,7 +117,7 @@ describe('remoteScheduleStatus', () => {
     // Without an anchor 07:02 is a month step; an anchor a minute back puts the cycle one minute in: agenda, 1 min left.
     const anchor = { window_start: '2026-12-16T06:30:00.000Z', at: '2026-12-16T07:01:00.000Z' }
 
-    expect(status(WED_MONTH, { anchor })).toEqual({ title: 'Agenda', detail: '1 min left, then Month', paused: null, canNext: true, canPause: true })
+    expect(status(WED_MONTH, { anchor })).toEqual({ title: 'Agenda', detail: '1 min left, then Month', override: null, paused: null, canNext: true, canPause: true })
   })
 
   it('ignores an anchor from another window', () => {
@@ -132,10 +134,10 @@ describe('remoteScheduleStatus', () => {
 
   it('says the screen is off until the entry ends, with the day when that is tomorrow', () => {
     const evening = status('2026-12-16T23:00:00Z')
-    expect(evening).toEqual({ title: 'Screen off', detail: 'until Thu 06:30', paused: null, canNext: false, canPause: true })
+    expect(evening).toEqual({ title: 'Screen off', detail: 'until Thu 06:30', override: null, paused: null, canNext: false, canPause: true })
 
     const early = status('2026-12-17T05:00:00Z')
-    expect(early).toEqual({ title: 'Screen off', detail: 'until 06:30', paused: null, canNext: false, canPause: true })
+    expect(early).toEqual({ title: 'Screen off', detail: 'until 06:30', override: null, paused: null, canNext: false, canPause: true })
   })
 
   it('gives the screen-off end in summer time', () => {
@@ -146,20 +148,20 @@ describe('remoteScheduleStatus', () => {
 
   it('says it is between entries in a gap, until the next one starts', () => {
     // Saturday midday: only the night's screen-off entry is left, so the wall is left as it is.
-    expect(status('2026-12-19T12:00:00Z')).toEqual({ title: 'Between entries', detail: 'The wall stays as it is until 22:30', paused: null, canNext: false, canPause: false })
+    expect(status('2026-12-19T12:00:00Z')).toEqual({ title: 'Between entries', detail: 'The wall stays as it is until 22:30', override: null, paused: null, canNext: false, canPause: false })
   })
 
   it('says the wall stays as it is with nothing ahead in a gap', () => {
     const empty: Schedule = { ...kitchen, entries: [] }
 
-    expect(status(WED_MONTH, {}, empty)).toEqual({ title: 'Between entries', detail: 'The wall stays as it is', paused: null, canNext: false, canPause: false })
+    expect(status(WED_MONTH, {}, empty)).toEqual({ title: 'Between entries', detail: 'The wall stays as it is', override: null, paused: null, canNext: false, canPause: false })
   })
 
   describe('paused', () => {
     it('says until when a manual pause ends, in the zone\'s clock', () => {
       const result = status('2026-12-16T10:00:00Z', { paused_by: 'manual', paused_until: '2026-12-16T10:12:00.000Z' })
 
-      expect(result).toEqual({ title: 'Paused', detail: 'until 10:12', paused: 'manual', canNext: true, canPause: false })
+      expect(result).toEqual({ title: 'Paused', detail: 'until 10:12', override: null, paused: 'manual', canNext: true, canPause: false })
     })
 
     it('says until the next entry when the pause has no time, or its time has gone', () => {
@@ -180,10 +182,45 @@ describe('remoteScheduleStatus', () => {
       expect(status('2026-12-16T10:00:00Z', { paused_by: 'night' })).toEqual({
         title: 'Paused for the night',
         detail: 'It picks up again when the room is light',
+        override: null,
         paused: 'night',
         canNext: true,
         canPause: false,
       })
+    })
+  })
+
+  describe('a date override in charge', () => {
+    const christmas: Schedule = {
+      ...kitchen,
+      overrides: [{
+        id: 'christmas',
+        name: 'Christmas Day',
+        dates: { type: 'yearly', month: 12, day: 25 },
+        mode: 'replace_day',
+        entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [step('photo', 600), step('month', 300)] } }],
+      }],
+    }
+    const onChristmas = (at: string, changes: Partial<ScheduleRun> = {}) => remoteScheduleStatus(run(changes), christmas, London, new Date(at), LAYOUTS)
+
+    it('names the override and reads the override\'s entry, not the week\'s entry with the same index', () => {
+      expect(onChristmas('2026-12-25T10:02:00Z')).toEqual({ title: 'Photo frame', detail: '8 min left, then Month', override: 'Christmas Day', paused: null, canNext: true, canPause: true })
+    })
+
+    it('names no override on another day', () => {
+      expect(onChristmas('2026-12-24T07:02:00Z')?.override).toBeNull()
+    })
+
+    it('uses the override days the server resolved for a special-day override', () => {
+      const birthdays: Schedule = { ...christmas, overrides: [{ ...christmas.overrides[0]!, id: 'birthdays', name: 'Birthdays', dates: { type: 'special_day', scene: 'birthday' } }] }
+      const at = new Date('2026-12-16T10:02:00Z')
+      expect(remoteScheduleStatus(run(), birthdays, London, at, LAYOUTS)?.override).toBeNull()
+      expect(remoteScheduleStatus(run(), birthdays, London, at, LAYOUTS, { birthdays: ['2026-12-16'] })).toMatchObject({ title: 'Photo frame', override: 'Birthdays' })
+    })
+
+    it('says the screen is off for an override\'s screen-off entry', () => {
+      const dark: Schedule = { ...christmas, overrides: [{ ...christmas.overrides[0]!, entries: [{ from: '23:00', to: '07:30', action: { type: 'screen_off', wake_on_presence: false } }] }] }
+      expect(remoteScheduleStatus(run(), dark, London, new Date('2026-12-25T23:30:00Z'), LAYOUTS)).toMatchObject({ title: 'Screen off', detail: 'until Sat 07:30', override: 'Christmas Day' })
     })
   })
 

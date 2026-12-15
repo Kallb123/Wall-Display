@@ -18,16 +18,18 @@ const playlist = (from: string, to: string, ...steps: ScheduleStep[]): ScheduleE
 const kitchen: Schedule = {
   id: 'kitchen-week',
   name: 'Kitchen week',
+  overrides: [],
   entries: [
     playlist('06:30', '08:30', step('agenda', 120), step('month', 180)),
     playlist('16:00', '22:30', step('photo', 300)),
     { days: [...WEEKDAYS], from: '22:30', to: '06:30', action: { type: 'screen_off', wake_on_presence: false } },
   ],
 }
-const holiday: Schedule = { id: 'holiday', name: 'Holiday', entries: [playlist('08:00', '20:00', step('photo', 600))] }
+const holiday: Schedule = { id: 'holiday', name: 'Holiday', overrides: [], entries: [playlist('08:00', '20:00', step('photo', 600))] }
 
 const run = (changes: Partial<ScheduleRun> = {}): ScheduleRun => ({
   id: 'kitchen-week',
+  override: null,
   entry: 0,
   window_start: null,
   entry_ends_at: null,
@@ -47,7 +49,7 @@ const PLAYLIST_AT = new Date('2026-12-16T07:02:00Z')
 const SINGLE_AT = new Date('2026-12-16T18:00:00Z')
 const SCREEN_OFF_AT = new Date('2026-12-16T23:00:00Z')
 
-type Props = { run: ScheduleRun | null, schedules: readonly Schedule[] | null }
+type Props = { run: ScheduleRun | null, schedules: readonly Schedule[] | null, overrideDays?: Record<string, readonly string[]> }
 let send: ReturnType<typeof vi.fn<(command: CommandInput) => Promise<boolean>>>
 
 async function mountSection(props: Props, now = PLAYLIST_AT) {
@@ -76,6 +78,22 @@ describe('the remote Schedule section', () => {
     expect(find(wrapper, 'schedule-title').text()).toBe('Month')
     expect(find(wrapper, 'schedule-detail').text()).toBe('3 min left, then Agenda')
     expect(find(wrapper, 'schedule-none').exists()).toBe(false)
+  })
+
+  it('names the date override in charge, only when there is one', async () => {
+    const plain = await mountSection({ run: run(), schedules: [kitchen] })
+    expect(find(plain, 'schedule-override').exists()).toBe(false)
+
+    const withOverride: Schedule = {
+      ...kitchen,
+      overrides: [{ id: 'birthdays', name: 'Birthdays', dates: { type: 'special_day', scene: 'birthday' }, mode: 'on_top', entries: [{ from: '06:00', to: '09:00', action: { type: 'playlist', steps: [step('photo', 600)] } }] }],
+    }
+    const without = await mountSection({ run: run(), schedules: [withOverride] })
+    expect(find(without, 'schedule-override').exists()).toBe(false)
+
+    const wrapper = await mountSection({ run: run({ override: 'birthdays' }), schedules: [withOverride], overrideDays: { birthdays: ['2026-12-16'] } })
+    expect(find(wrapper, 'schedule-title').text()).toBe('Photo frame')
+    expect(find(wrapper, 'schedule-override').text()).toBe('Birthdays')
   })
 
   it('says Starting, with no buttons, while the library has not arrived', async () => {

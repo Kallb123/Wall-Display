@@ -4,6 +4,7 @@ import type { DisplaySettings } from '../../../shared/display'
 import { loadCache, loadLastDisplayId, saveCache, saveLastDisplayId } from '../../../app/utils/displayCache'
 import type { DisplayCache } from '../../../app/utils/displayCache'
 import type { CustomLayout } from '../../../shared/layouts'
+import type { Schedule } from '../../../shared/schedules'
 import type { SpecialDaysResolution } from '../../../shared/special-days'
 import type { WeatherSnapshot } from '../../../shared/weather'
 
@@ -58,6 +59,14 @@ const layout: CustomLayout = {
   created_at: '2026-10-01T09:00:00.000Z',
   updated_at: '2026-10-01T09:00:00.000Z',
 }
+const schedule: Schedule = {
+  id: 'morning',
+  name: 'Morning',
+  entries: [
+    { days: ['mon', 'tue'], from: '09:00', to: '11:00', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 300 }, { view: 'photo', seconds: 300, photo_feed: 'mountains' }] } },
+    { days: ['mon', 'tue'], from: '11:00', to: '12:00', action: { type: 'screen_off', wake_on_presence: true } },
+  ],
+}
 const entry: DisplayCache = {
   settings,
   state: displayStateSchema.parse({ view: 'agenda', brightness: 40 }),
@@ -66,6 +75,7 @@ const entry: DisplayCache = {
   special_days: null,
   alarm: null,
   layouts: [],
+  schedules: [],
   stars: null,
   saved_at: '2026-10-28T09:41:00.000Z',
 }
@@ -226,6 +236,39 @@ describe('the display cache', () => {
     expect(saveCache(null, 'hallway', entry)).toBe(false)
     expect(loadCache(broken, 'hallway')).toBeNull()
     expect(saveCache(broken, 'hallway', entry)).toBe(false)
+  })
+})
+
+describe('the cached schedules', () => {
+  it('gives back the schedule library that was saved', () => {
+    const storage = new FakeStorage()
+    const other: Schedule = { id: 'night', name: 'Night', entries: [] }
+    saveCache(asStorage(storage), 'hallway', { ...entry, schedules: [schedule, other] })
+
+    expect(loadCache(asStorage(storage), 'hallway')?.schedules).toEqual([schedule, other])
+  })
+
+  it('loads an entry saved before there were schedules, with none', () => {
+    const storage = new FakeStorage()
+    const { schedules: _none, ...older } = entry
+    storage.setItem('wallcal:display:hallway', JSON.stringify(older))
+
+    expect(loadCache(asStorage(storage), 'hallway')?.schedules).toEqual([])
+  })
+
+  it('drops a schedule that no longer parses and keeps the rest', () => {
+    const storage = new FakeStorage()
+    const overlapping = { ...schedule, id: 'clash', entries: [schedule.entries[0], schedule.entries[0]] }
+    storage.setItem('wallcal:display:hallway', JSON.stringify({ ...entry, schedules: [{ id: 'broken' }, schedule, overlapping, 'text', null] }))
+
+    expect(loadCache(asStorage(storage), 'hallway')?.schedules).toEqual([schedule])
+  })
+
+  it('has none when what was saved is not a list', () => {
+    const storage = new FakeStorage()
+    storage.setItem('wallcal:display:hallway', JSON.stringify({ ...entry, schedules: { morning: schedule } }))
+
+    expect(loadCache(asStorage(storage), 'hallway')?.schedules).toEqual([])
   })
 })
 

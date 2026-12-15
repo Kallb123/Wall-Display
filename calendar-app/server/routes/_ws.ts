@@ -7,9 +7,9 @@ import { getSocketHub } from '../ws/hub'
 // gets the display's whole state, the weather, the special days, the next
 // alarm (each null when there is none yet), the display's kitchen timers (an
 // empty list when there is no `timers` block or nothing has been read yet), the
-// custom layouts, the star chart and the display's settings, then
+// custom layouts, the schedule library, the star chart and the display's settings, then
 // every `state.updated`, `events.updated`, `weather.updated`,
-// `special_days.updated`, `alarm.updated`, `timers.updated`, `layouts.updated`, `stars.updated` and `settings.updated` (the control,
+// `special_days.updated`, `alarm.updated`, `timers.updated`, `layouts.updated`, `schedules.updated`, `stars.updated` and `settings.updated` (the control,
 // weather, special days, alarm and settings plugins connect the event bus to the hub,
 // and the timers plugin sends to the hub itself).
 // The display shows the state and the remote shows what the display is
@@ -41,6 +41,9 @@ export default defineWebSocketHandler({
     peer.send(JSON.stringify(timers))
     const layouts: ServerMessage = { type: 'layouts.updated', layouts: useLayouts().get() }
     peer.send(JSON.stringify(layouts))
+    // The schedule library, so the wall can run its schedule while the server is out of reach (schedules P.6).
+    const schedules: ServerMessage = { type: 'schedules.updated', schedules: useSchedules().get() }
+    peer.send(JSON.stringify(schedules))
     const stars: ServerMessage = { type: 'stars.updated', stars: useStars().get() }
     peer.send(JSON.stringify(stars))
     const settings: ServerMessage = {

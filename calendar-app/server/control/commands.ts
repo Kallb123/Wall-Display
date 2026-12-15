@@ -3,19 +3,10 @@ import type { CameraSummary, Command, DisplayState, MonitorInput, MonthKey, Sche
 import { layoutShowsPhotos, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
 
-/** What the schedule runner (runner.ts) found the display's schedule doing now: `scheduleAt`'s answer, with the step's view to show. */
-export interface ScheduleTick {
-  /** The schedule's id, or null when the display runs none (or the one it names is not in the library). */
-  schedule: string | null
-  entry: number | null
-  window_start: string | null
-  entry_ends_at: string | null
-  kind: 'playlist' | 'screen_off' | null
-  step: number | null
-  wake_on_presence: boolean
-  /** What the step shows, or null when nothing is to be shown (a gap, a screen-off entry, or a step whose layout is not in the library). */
-  show: { view: View, layout: string | null, photo_feed: string | null } | null
-}
+import { applyScheduleTick } from '../../shared/schedule-tick'
+import type { ScheduleTick } from '../../shared/schedule-tick'
+
+export type { ScheduleTick }
 
 /**
  * The commands only the server sends for schedules (PR P.3): the runner's
@@ -247,41 +238,7 @@ function pauseOnChange(state: DisplayState, command: ControlCommand, ctx: Contro
  * - A different schedule, or none, starts afresh, leaving the wall as it is.
  */
 function tickSchedule(state: DisplayState, tick: ScheduleTick, ctx: ControlContext): DisplayState {
-  if (tick.schedule === null) return state.schedule === null ? state : { ...state, schedule: null }
-  const previous = state.schedule?.id === tick.schedule ? state.schedule : null
-  const sameWindow = previous !== null && previous.window_start === tick.window_start
-  let run: ScheduleRun = {
-    id: tick.schedule,
-    entry: tick.entry,
-    window_start: tick.window_start,
-    entry_ends_at: tick.entry_ends_at,
-    kind: tick.kind,
-    step: tick.step,
-    photo_feed: null,
-    wake_on_presence: tick.wake_on_presence,
-    anchor: sameWindow ? previous.anchor : null,
-    paused_until: previous?.paused_until ?? null,
-    paused_by: previous?.paused_by ?? null,
-    screen_off: sameWindow ? previous.screen_off : false,
-  }
-  const pauseOver = run.paused_by === 'manual' && (!sameWindow || (run.paused_until !== null && ctx.now.getTime() >= Date.parse(run.paused_until)))
-  if (pauseOver) run = { ...run, paused_until: null, paused_by: null }
-
-  let next: DisplayState = { ...state }
-  // The screen-off window the schedule turned the screen off for is over.
-  if (previous?.screen_off === true && !sameWindow && next.screen === 'off') next = { ...next, screen: 'on' }
-
-  if (run.paused_by === null) {
-    if (tick.kind === 'screen_off' && !sameWindow && next.screen === 'on') {
-      next = { ...next, screen: 'off' }
-      run = { ...run, screen_off: true }
-    }
-    if (tick.kind === 'playlist' && tick.show !== null) {
-      run = { ...run, photo_feed: tick.show.photo_feed }
-      if (next.shared === null) next = { ...next, view: tick.show.view, layout: tick.show.view === 'custom' ? tick.show.layout : next.layout }
-    }
-  }
-  return { ...next, schedule: run }
+  return applyScheduleTick(state, tick, ctx.now)
 }
 
 /** `night_view`, the auto brightness policy's night action (§7.7): the night view goes up and the schedule pauses until the room is light; then the pause ends and the step due shows, or without a schedule the view the policy remembered. */

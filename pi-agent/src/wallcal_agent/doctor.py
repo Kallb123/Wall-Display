@@ -19,6 +19,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
@@ -27,6 +28,7 @@ from paho.mqtt.client import CallbackAPIVersion
 from . import topics
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, env_keys, load_config
 from .devices import config_device_uses
+from .state import STATE_PATH, load_screen_schedule
 from .vision.protocol import MODEL_FILE_NAME, SOCKET_GROUP
 
 CONNECT_TIMEOUT_SECONDS = 3.0
@@ -189,6 +191,10 @@ class Probes:
     # Added for the monitor's power route: the retained pi/screen/route text (None if there is none), waiting up to the
     # given seconds for it.
     read_route: Callable[[Config, float], str | None] = _read_route
+    # Added for the screen timetable: the agent's state file, and the time now (aware, so `astimezone()` shows it in
+    # the machine's local time).
+    state_path: str = STATE_PATH
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 
 def _kind(path: str) -> str:
@@ -369,6 +375,43 @@ def check_screen_route(config: Config, probes: Probes) -> Result | None:
             "or monitor.power: false for this display in the app's config.",
         ),
     )
+
+
+def check_screen_timetable(config: Config, probes: Probes) -> Result | None:
+    """Shows the screen-off times the agent kept from the app (pi/screen/schedule), which its offline fallback follows.
+
+    None when the fallback is off: it is the only reader of the timetable. Otherwise always an INFO line, as a missing
+    timetable is not a fault: the app sends it over MQTT, and until it has the fallback has no times to follow.
+    """
+    if not config.fallback.enabled:
+        return None
+    label = "Screen timetable"
+    saved = load_screen_schedule(probes.state_path)
+    if saved is None:
+        return Result(INFO, label, "none kept yet (the app sends it over MQTT)")
+    windows = topics.parse_screen_schedule_payload(saved)
+    if windows is None:
+        return Result(INFO, label, f"the saved one in {probes.state_path} is not valid (the app sends a new one)")
+    if not windows:
+        return Result(INFO, label, "the app's schedule has no screen-off times")
+    now = probes.now()
+    kept = [window for window in windows if window.end > now]
+    if not kept:
+        return Result(INFO, label, "all kept screen-off times are past")
+    first = kept[0]
+
+    def local(moment: datetime) -> str:
+        return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+
+    if first.start <= now:
+        text = f"screen off now until {local(first.end)} (local time), {len(kept)} kept"
+    else:
+        text = (
+            f"the next screen-off time is {local(first.start)}\u2013{local(first.end)} (local time), {len(kept)} kept"
+        )
+    if first.wake_on_presence:
+        text += " (presence may wake it)"
+    return Result(INFO, label, text)
 
 
 def check_serial_console(uart_paths: Sequence[str], probes: Probes) -> Result | None:
@@ -565,6 +608,9 @@ def run_checks(config: Config, probes: Probes) -> list[Result]:
             others += 1
     if not others:
         results.append(Result(INFO, "Nothing else", "only MQTT is turned on, so there is nothing more to check"))
+    timetable = check_screen_timetable(config, probes)
+    if timetable is not None:
+        results.append(timetable)
     return results
 
 

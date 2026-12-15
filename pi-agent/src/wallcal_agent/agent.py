@@ -70,6 +70,13 @@ until its next deadline and hands the result to the screen worker, so the panel 
 While the agent is in charge the app's retained screen request is ignored (it is the app's last word from before it went
 away, and the broker replays it on every connect); it hands back the moment the app says it is online again.
 
+It also keeps the screen timetable (schedules P.8): the screen-off windows of the display's schedule, which the app
+publishes, retained, on pi/screen/schedule. The agent saves the newest in its state file, so a restart while the app is
+away still has it, and hands the policy the windows in its own monotonic time. While in charge the fallback turns the
+panel off as a window begins and on as it ends, whatever presence says, unless the window lets presence wake it. With
+no presence sensor the fallback still runs, for the timetable alone: on a wall with no sensor it is the only thing that
+turns the monitor off at night while the network is down.
+
 The camera has a switch, for the person who does not want it watching: `pi/camera/set` (ON or OFF, from Home Assistant)
 and `pi/camera/state`, retained, which says what the switch is. Both exist only when a camera input is configured. The
 choice is saved in a small file (state.py), so a restart or a power cut does not quietly switch the camera back on, and
@@ -103,7 +110,7 @@ from paho.mqtt.reasoncodes import ReasonCode
 from . import __version__, discovery, topics
 from .button import GestureDetector
 from .config import Config, PresenceInputConfig
-from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
+from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, WINDOW_OFF, WINDOW_ON, FallbackPolicy, Window
 from .fusion import Evidence, EvidenceInput, PresenceFusion, SwitchInput
 from .hardware import ButtonError, Hardware, LightError, PresenceError, PresenceInput, ScreenError
 from .kiosk_control import default_request_path, write_request
@@ -112,7 +119,7 @@ from .mqtt_input import MqttPresenceInput
 from .presence_record import PresenceRecorder
 from .presence_report import DISTANCE_TYPES, PresenceReporter
 from .presence_report import MIN_INTERVAL as PRESENCE_REPORT_INTERVAL
-from .state import STATE_PATH, load_camera_switch, save_camera_switch
+from .state import STATE_PATH, load_camera_switch, load_screen_schedule, save_camera_switch, save_screen_schedule
 
 logger = logging.getLogger(__name__)
 
@@ -309,13 +316,16 @@ class Agent:
         self._fallback_thread: threading.Thread | None = None
         self._fallback_cond = threading.Condition()
         self._fallback_stop = False
-        # Only set when the fallback is in use: it stays None when it is switched off or there is no presence sensor.
+        # Only set when the fallback is in use: it stays None when it is switched off.
         self._fallback: FallbackPolicy | None = None
         # Whether the app is up: connected, and the last availability heard on this connection was "online".
         self._app_up = False
         # The newest valid pi/screen/set, applied again at the hand-back. An app that never went away (it was the
         # Pi that lost the broker) does not publish it again, and the fallback may have switched the panel since.
         self._latest_request: bool | None = None
+        # The newest valid pi/screen/schedule payload, as saved, so a repeat (every reconnect replays it) is not saved
+        # again.
+        self._timetable_text: str | None = None
         # The newest valid pi/screen/route, so a repeat (every reconnect replays the retained one) is not warned about
         # again. Forgotten when the retained message is cleared.
         self._route: str | None = None
@@ -524,6 +534,8 @@ class Agent:
             self._feed_app(False)
             for name in topics.WATCHED:
                 client.subscribe(self._topic(name), qos=1)
+            # Retained, so the app's latest timetable arrives at once, even while the app is away.
+            client.subscribe(self._topic(topics.SCREEN_SCHEDULE), qos=1)
         # Retained, so the last request arrives straight away: an agent that starts late still obeys it.
         client.subscribe(self._topic(topics.SCREEN_SET), qos=1)
         # Retained too. It only ever produces a warning, so it is subscribed to whatever the back end is.
@@ -596,6 +608,8 @@ class Agent:
             self._on_camera_request(message.topic, text, message.retain)
         elif message.topic == self._topic(topics.KIOSK_SET):
             self._on_kiosk_request(message.topic, text, message.retain)
+        elif self._fallback is not None and message.topic == self._topic(topics.SCREEN_SCHEDULE):
+            self._on_screen_schedule(message.topic, text)
         elif message.topic in {self._topic(name) for name in topics.WATCHED}:
             self._on_app_availability(message.topic, text)
         elif (
@@ -1527,26 +1541,82 @@ class Agent:
             sensor.close()
 
     def _start_fallback(self) -> None:
-        """Starts the fallback, if it is switched on and there is a presence sensor to go on, and says which it is."""
+        """Starts the fallback, if it is switched on, with the saved screen timetable, and says what it goes on."""
         settings = self._config.fallback
         if not settings.enabled:
             logger.info("Offline fallback: off")
-            return
-        if self._presence_fusion is None:
-            logger.info("Offline fallback: off (needs sensors.presence)")
             return
         # The app counts as down from now, so a Pi that boots while the server is away still takes over in time.
         self._fallback = FallbackPolicy(
             timeout=settings.timeout_minutes * 60, off_after=settings.off_after_minutes * 60, now=self._clock()
         )
-        logger.info(
-            "Offline fallback: on (takes over after %d min without the app; screen off after %d min with nobody there)",
-            settings.timeout_minutes,
-            settings.off_after_minutes,
-        )
+        if self._presence_fusion is None:
+            logger.info(
+                "Offline fallback: on (takes over after %d min without the app; follows the screen-off times only, "
+                "as there is no presence sensor)",
+                settings.timeout_minutes,
+            )
+        else:
+            logger.info(
+                "Offline fallback: on (takes over after %d min without the app; screen off after %d min with nobody "
+                "there, and at the screen-off times)",
+                settings.timeout_minutes,
+                settings.off_after_minutes,
+            )
+        saved = load_screen_schedule(self._state_path)
+        if saved is not None:
+            windows = topics.parse_screen_schedule_payload(saved)
+            if windows is None:
+                logger.warning(
+                    "The saved screen timetable in %s is not valid; there is none until the app sends one",
+                    self._state_path,
+                )
+            else:
+                self._timetable_text = saved
+                self._give_timetable(windows)
         if self._use_fallback_worker:
             self._fallback_thread = threading.Thread(target=self._fallback_loop, name="wallcal-fallback", daemon=True)
             self._fallback_thread.start()
+
+    def _give_timetable(self, windows: tuple[topics.ScreenWindow, ...]) -> None:
+        """Hands the policy the windows in its own time: each UTC instant moved onto the monotonic clock as of now."""
+        with self._fallback_cond:
+            policy = self._fallback
+            if policy is None or self._fallback_stop:
+                return
+            now = self._clock()
+            wall = self._wall_clock().timestamp()
+            policy.timetable(
+                [
+                    Window(now + (w.start.timestamp() - wall), now + (w.end.timestamp() - wall), w.wake_on_presence)
+                    for w in windows
+                ],
+                now,
+            )
+            self._fallback_cond.notify_all()
+
+    def _on_screen_schedule(self, topic: str, text: str) -> None:
+        """Runs on paho's thread. Keeps the newest timetable: saved (if it changed), and handed to the policy. A bad one
+        is logged and ignored, and an empty text (the retained message cleared) is no timetable."""
+        windows: tuple[topics.ScreenWindow, ...] | None = (
+            () if text == "" else topics.parse_screen_schedule_payload(text)
+        )
+        if windows is None:
+            shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
+            logger.warning("Ignoring %s: not a screen timetable the contract allows: %r", topic, shown)
+            return
+        if text != self._timetable_text:
+            self._timetable_text = text
+            logger.info("Screen timetable: %d screen-off window%s", len(windows), "" if len(windows) == 1 else "s")
+            try:
+                save_screen_schedule(self._state_path, text)
+            except OSError as error:
+                logger.warning(
+                    "Could not save the screen timetable in %s (%s); it applies until a restart",
+                    self._state_path,
+                    error,
+                )
+        self._give_timetable(windows)
 
     def _feed_app(self, up: bool) -> None:
         """Tells the policy whether the app is up, and wakes the worker."""
@@ -1618,6 +1688,12 @@ class Agent:
                     "Offline fallback: nobody for %d minutes, turning the panel off", settings.off_after_minutes
                 )
                 self._request_panel(False)
+            elif action == WINDOW_OFF:
+                logger.info("Offline fallback: a screen-off time has begun, turning the panel off")
+                self._request_panel(False)
+            elif action == WINDOW_ON:
+                logger.info("Offline fallback: a screen-off time is over, turning the panel on")
+                self._request_panel(True)
 
     def _fallback_loop(self) -> None:
         """The worker thread: sleeps until the policy's next deadline or a new input, and stops when asked."""

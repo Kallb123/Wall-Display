@@ -31,11 +31,7 @@ FROM_PI_LATER: dict[str, str] = {
     # that there is nothing to publish, and the app reports the input as unknown.
     "pi/screen/input": "H.1 (does the monitor announce switching away?), then a pull request that publishes it",
 }
-TO_PI_LATER: dict[str, str] = {
-    # The app publishes the screen-off timetable of the schedule the display runs (schedules plan §4.3). The agent
-    # switches the screen from it in P.8.
-    "pi/screen/schedule": "P.8 (the agent keeps the screen on/off times of the display's schedule)",
-}
+TO_PI_LATER: dict[str, str] = {}
 
 TEMPERATURES = [-20.04, -0.04, 0, 0.05, 48.25, 48.35, 99.99, 105, -5.5, 0.0, 12.0, 1234.56]
 UPTIMES = [0, 0.9, 59.99, 60, 86400.5, 10**9]
@@ -1020,3 +1016,14 @@ def test_wifi_watchdog_steps_are_the_contracts(contract: dict[str, Any]) -> None
 def test_wifi_ssid_payloads_match_the_contract(contract: dict[str, Any], ssid: str) -> None:
     validator = Draft202012Validator(contract["topics"]["pi/wifi_ssid"]["payload"]["schema"])
     assert validator.is_valid(topics.wifi_ssid_payload(ssid))
+
+
+def test_every_example_timetable_is_read_and_no_invalid_one_is(contract: dict[str, Any]) -> None:
+    topic = contract["topics"][topics.SCREEN_SCHEDULE]
+
+    assert topic["direction"] == "to_pi"
+    assert topic["retained"] is True
+    for payload in topic["examples"]:
+        assert topics.parse_screen_schedule_payload(payload) is not None, payload
+    for payload in topic["invalid_examples"]:
+        assert topics.parse_screen_schedule_payload(payload) is None, payload

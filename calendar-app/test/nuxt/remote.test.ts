@@ -8,6 +8,7 @@ import type { Command, DisplaySettings, DisplayState, PhotoSource } from '../../
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
 import type { PhotoHistoryEntry } from '../../shared/photoHistory'
 import type { StarChart } from '../../shared/stars'
+import type { Schedule } from '../../shared/schedules'
 import type { SocketStatus } from '~/composables/useDisplaySocket'
 import { OVERLAY_DURATIONS, OVERLAY_ICON_CHOICES } from '~/utils/overlay'
 import { SHARE_QUERY_MESSAGES } from '~/utils/keptShares'
@@ -58,6 +59,10 @@ class FakeSocket {
     this.onmessage?.({ data: JSON.stringify({ type: 'state.updated', display_id: 'hallway', state }) })
   }
 
+  pushSchedules(schedules: unknown) {
+    this.onmessage?.({ data: JSON.stringify({ type: 'schedules.updated', schedules }) })
+  }
+
   pushStars(stars: StarChart) {
     this.onmessage?.({ data: JSON.stringify({ type: 'stars.updated', stars }) })
   }
@@ -87,6 +92,8 @@ let historyReads = 0
 const NO_STARS: StarChart = { people: [], counts: {} }
 let starChart: StarChart = NO_STARS
 let starPosts: { url: string, body: unknown, pin: string | null }[] = []
+// The schedule library the pretend server holds, or null for a server that cannot be asked.
+let scheduleLibrary: Schedule[] | null = []
 
 /** What each command does to the state, as far as these tests need. */
 function apply(command: Command): DisplayState {
@@ -135,6 +142,10 @@ async function server(url: string, options: Options = {}) {
   if (url === '/api/displays/hallway/photo-history') {
     historyReads++
     return { entries: structuredClone(history) }
+  }
+  if (url === '/api/schedules') {
+    if (scheduleLibrary === null) throw refusal(500, 'Offline')
+    return structuredClone(scheduleLibrary)
   }
   if (url === '/api/stars') return structuredClone(starChart)
   if (url.startsWith('/api/stars/')) {
@@ -193,6 +204,7 @@ describe('the remote page', () => {
     historyReads = 0
     starChart = NO_STARS
     starPosts = []
+    scheduleLibrary = []
     localStorage.clear()
   })
 
@@ -1710,6 +1722,107 @@ describe('the remote page', () => {
 
       expect(wrapper.find('[data-testid="pin-sheet"]').exists()).toBe(false)
       expect(commands).toHaveLength(1)
+    })
+  })
+
+
+  describe('the Schedule section', () => {
+    const kitchen: Schedule = {
+      id: 'kitchen-week',
+      name: 'Kitchen week',
+      entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '06:30', to: '22:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } }],
+    }
+    const holiday: Schedule = { id: 'holiday', name: 'Holiday', entries: [] }
+    const runOf = (id: string): DisplayState['schedule'] => ({ id, entry: 0, window_start: '2026-10-28T06:30:00.000Z', entry_ends_at: '2026-10-28T22:30:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false })
+    const options = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper']) => wrapper.find('[data-testid="schedule-select"]').findAll('option').map(option => option.text())
+
+    it('is left out with an empty library and no schedule running', async () => {
+      const { wrapper } = await mountRemote()
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/schedules')
+      expect(wrapper.find('[data-testid="schedule-section"]').exists()).toBe(false)
+    })
+
+    it('shows with the library from the server, with no schedule running', async () => {
+      scheduleLibrary = [kitchen, holiday]
+      const { wrapper } = await mountRemote()
+
+      expect(wrapper.find('[data-testid="schedule-section"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="schedule-none"]').exists()).toBe(true)
+      expect(options(wrapper)).toEqual(['No schedule', 'Kitchen week', 'Holiday'])
+    })
+
+    it('shows with a run even when the library is empty, naming it as deleted', async () => {
+      const { wrapper } = await mountRemote({ schedule: runOf('kitchen-week') })
+
+      expect(wrapper.find('[data-testid="schedule-section"]').exists()).toBe(true)
+      expect(options(wrapper)).toEqual(['No schedule', 'Deleted schedule'])
+    })
+
+    it('shows with a run when the library cannot be read, by its id', async () => {
+      scheduleLibrary = null
+      const { wrapper } = await mountRemote({ schedule: runOf('kitchen-week') })
+
+      expect(wrapper.find('[data-testid="schedule-section"]').exists()).toBe(true)
+      expect(options(wrapper)).toEqual(['No schedule', 'kitchen-week'])
+    })
+
+    it('says what the schedule is doing', async () => {
+      scheduleLibrary = [kitchen]
+      const { wrapper } = await mountRemote({ schedule: runOf('kitchen-week') })
+
+      // 09:41 UTC: 191 minutes into the 06:30 window, 1 minute into the 5 minute cycle: the agenda, 1 min left.
+      expect(wrapper.find('[data-testid="schedule-title"]').text()).toBe('Agenda')
+      expect(wrapper.find('[data-testid="schedule-detail"]').text()).toBe('1 min left, then Month')
+    })
+
+    it('takes the library the socket sends in place of the fetched one, and ignores a bad one', async () => {
+      scheduleLibrary = [kitchen]
+      const { wrapper, socket } = await mountRemote()
+      expect(options(wrapper)).toEqual(['No schedule', 'Kitchen week'])
+
+      socket!.pushSchedules([holiday])
+      await flushPromises()
+      expect(options(wrapper)).toEqual(['No schedule', 'Holiday'])
+
+      socket!.pushSchedules([holiday, { ...kitchen, id: 'Bad Id' }])
+      socket!.pushSchedules('none')
+      await flushPromises()
+      expect(options(wrapper)).toEqual(['No schedule', 'Holiday'])
+    })
+
+    it('appears when the socket sends the first schedule, and goes when it sends none and nothing runs', async () => {
+      const { wrapper, socket } = await mountRemote()
+      expect(wrapper.find('[data-testid="schedule-section"]').exists()).toBe(false)
+
+      socket!.pushSchedules([holiday])
+      await flushPromises()
+      expect(wrapper.find('[data-testid="schedule-section"]').exists()).toBe(true)
+
+      socket!.pushSchedules([])
+      await flushPromises()
+      expect(wrapper.find('[data-testid="schedule-section"]').exists()).toBe(false)
+    })
+
+    it('posts the command a tap sends to the display\'s commands', async () => {
+      scheduleLibrary = [kitchen]
+      const { wrapper } = await mountRemote({ schedule: runOf('kitchen-week') })
+
+      await wrapper.find('[data-testid="schedule-pause"]').trigger('click')
+      await flushPromises()
+
+      expect(fetchMock).toHaveBeenCalledWith(COMMANDS_URL, expect.objectContaining({ method: 'POST', body: { type: 'pause_schedule', minutes: 30 } }))
+      expect(sent()).toEqual([{ type: 'pause_schedule', minutes: 30 }])
+    })
+
+    it('posts set_schedule for the picker', async () => {
+      scheduleLibrary = [kitchen, holiday]
+      const { wrapper } = await mountRemote()
+
+      await wrapper.find('[data-testid="schedule-select"]').setValue('holiday')
+      await flushPromises()
+
+      expect(sent()).toEqual([{ type: 'set_schedule', schedule: 'holiday' }])
     })
   })
 })

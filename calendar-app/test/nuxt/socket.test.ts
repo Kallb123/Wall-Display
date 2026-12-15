@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
 import { useDisplaySocket } from '~/composables/useDisplaySocket'
 import type { CustomLayout } from '../../shared/layouts'
+import type { Schedule } from '../../shared/schedules'
 import type { SpecialDaysResolution } from '../../shared/special-days'
 import type { WeatherSnapshot } from '../../shared/weather'
 
@@ -383,6 +384,77 @@ describe('useDisplaySocket layouts', () => {
     fake.push({ type: 'layouts.updated' })
 
     expect(socket.layouts.value).toEqual([layout])
+    scope.stop()
+  })
+})
+
+describe('useDisplaySocket schedules', () => {
+  const schedule: Schedule = {
+    id: 'kitchen-week',
+    name: 'Kitchen week',
+    entries: [{ days: ['mon', 'tue'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }] } }],
+  }
+
+  beforeEach(() => {
+    FakeSocket.all = []
+    vi.stubGlobal('WebSocket', FakeSocket)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('has not heard any until the server sends them', () => {
+    const { socket, scope } = open()
+
+    expect(socket.schedules.value).toBeUndefined()
+    scope.stop()
+  })
+
+  it('keeps the list, and then an empty one as the library being emptied', () => {
+    const { socket, scope, fake } = open()
+
+    fake.push({ type: 'schedules.updated', schedules: [schedule] })
+    expect(socket.schedules.value).toEqual([schedule])
+
+    fake.push({ type: 'schedules.updated', schedules: [] })
+    expect(socket.schedules.value).toEqual([])
+    scope.stop()
+  })
+
+  it('drops a message with a schedule that does not parse, and keeps the last good list', () => {
+    const { socket, scope, fake } = open()
+    fake.push({ type: 'schedules.updated', schedules: [schedule] })
+
+    fake.push({ type: 'schedules.updated', schedules: [schedule, { ...schedule, id: 'Bad Id' }] })
+    fake.push({ type: 'schedules.updated', schedules: [{ ...schedule, entries: [{ ...schedule.entries[0], from: '25:00' }] }] })
+    fake.push({ type: 'schedules.updated', schedules: [{ ...schedule, extra: true }] })
+    fake.push({ type: 'schedules.updated', schedules: 'none' })
+    fake.push({ type: 'schedules.updated' })
+
+    expect(socket.schedules.value).toEqual([schedule])
+    scope.stop()
+  })
+
+  it('takes the library for every display, whatever display id the message names', () => {
+    const { socket, scope, fake } = open()
+
+    fake.push({ type: 'schedules.updated', display_id: 'kitchen', schedules: [schedule] })
+
+    expect(socket.schedules.value).toEqual([schedule])
+    scope.stop()
+  })
+
+  it('forgets them when the display changes', async () => {
+    const id = ref<string | null>('hallway')
+    const scope = effectScope()
+    const socket = scope.run(() => useDisplaySocket(id))!
+    FakeSocket.all.at(-1)!.push({ type: 'schedules.updated', schedules: [schedule] })
+
+    id.value = 'kitchen'
+    await nextTick()
+
+    expect(socket.schedules.value).toBeUndefined()
     scope.stop()
   })
 })

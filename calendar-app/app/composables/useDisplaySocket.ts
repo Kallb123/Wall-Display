@@ -1,6 +1,8 @@
 import { displaySettingsSchema, displayStateSchema, nextAlarmSchema, wallTimersSchema } from '../../shared/display'
 import type { DisplaySettings, DisplayState, NextAlarm, SocketRole, WallTimer } from '../../shared/display'
 import { customLayoutSchema } from '../../shared/layouts'
+import { scheduleSchema } from '../../shared/schedules'
+import type { Schedule } from '../../shared/schedules'
 import type { CustomLayout } from '../../shared/layouts'
 import { starChartSchema } from '../../shared/stars'
 import type { StarChart } from '../../shared/stars'
@@ -34,7 +36,8 @@ export interface DisplaySocketOptions {
  * (PR 5.17), `undefined` until heard, and a message with a layout that does not
  * parse is dropped whole, so the last good list stays. `stars` is the star
  * chart (PR 5.20), `undefined` until heard and kept the same way when a message
- * does not parse. `settings` is this display's own settings
+ * does not parse. `schedules` is the schedule library (`schedules.updated`,
+ * sent whenever it changes; schedules P.5), kept the same way. `settings` is this display's own settings
  * (`settings.updated`, sent on connect and whenever the settings page changes
  * them), `undefined` until heard. `photoNext` counts the
  * `photo.next` messages for this display (the server's cue to show another
@@ -56,6 +59,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
   const alarm = ref<NextAlarm | undefined>(undefined)
   const layouts = ref<CustomLayout[] | undefined>(undefined)
   const stars = ref<StarChart | undefined>(undefined)
+  const schedules = ref<Schedule[] | undefined>(undefined)
   const settings = ref<DisplaySettings | undefined>(undefined)
   const timers = ref<WallTimer[] | undefined>(undefined)
   const photoNext = ref(0)
@@ -110,7 +114,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       return
     }
     if (typeof message !== 'object' || message === null) return
-    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, settings: nextSettings, timers: nextTimers } = message as Record<string, unknown>
+    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, settings: nextSettings, timers: nextTimers } = message as Record<string, unknown>
 
     if (type === 'state.updated' && from === id) {
       const parsed = displayStateSchema.safeParse(next)
@@ -137,6 +141,10 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       // For every wall too, and ignored the same way when it is bad.
       const parsed = starChartSchema.safeParse(nextStars)
       if (parsed.success) stars.value = parsed.data
+    } else if (type === 'schedules.updated') {
+      // For every wall too. One bad schedule drops the whole message, as with the layouts.
+      const parsed = scheduleSchema.array().safeParse(nextSchedules)
+      if (parsed.success) schedules.value = parsed.data
     } else if (type === 'settings.updated' && from === id) {
       // This display's own settings, as the settings page changes them. One that is the wrong shape, or names another display, is ignored.
       const parsed = displaySettingsSchema.safeParse(nextSettings)
@@ -161,6 +169,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
     alarm.value = undefined
     layouts.value = undefined
     stars.value = undefined
+    schedules.value = undefined
     settings.value = undefined
     timers.value = undefined
     if (id) connect(id)
@@ -169,5 +178,5 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
 
   onScopeDispose(close)
 
-  return { status, state, weather, specialDays, alarm, layouts, stars, settings, timers, photoNext, opens }
+  return { status, state, weather, specialDays, alarm, layouts, stars, schedules, settings, timers, photoNext, opens }
 }

@@ -1,0 +1,193 @@
+import { describe, expect, it } from 'vitest'
+import type { ScheduleRun } from '../../../shared/display'
+import type { Schedule, ScheduleEntry, ScheduleStep } from '../../../shared/schedules'
+import type { Weekday } from '../../../shared/schedule-windows'
+import { WEEKDAYS } from '../../../shared/schedule-windows'
+import { REMOTE_PAUSE_MINUTES, remoteScheduleStatus, timeLeftLabel } from '../../../app/utils/remoteSchedule'
+
+const London = 'Europe/London'
+const WEEKDAYS_ONLY: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri']
+const step = (view: ScheduleStep['view'], seconds: number, extra: Partial<ScheduleStep> = {}): ScheduleStep => ({ view, seconds, ...extra })
+const playlist = (days: Weekday[], from: string, to: string, ...steps: ScheduleStep[]): ScheduleEntry => ({ days, from, to, action: { type: 'playlist', steps } })
+const screenOff = (days: Weekday[], from: string, to: string): ScheduleEntry => ({ days, from, to, action: { type: 'screen_off', wake_on_presence: false } })
+
+// Weekdays: 06:30-08:30 agenda 2 min then month 3 min; 08:30-16:00 agenda 10 min then month 10 min
+// (a 20 minute cycle in 7 h 30 min, so the window ends half way through a cycle); 16:00-22:30 the photo
+// frame alone. Every night 22:30-06:30 the screen is off. Saturday and Sunday daytime is a gap.
+const kitchen: Schedule = {
+  id: 'kitchen-week',
+  name: 'Kitchen week',
+  entries: [
+    playlist(WEEKDAYS_ONLY, '06:30', '08:30', step('agenda', 120), step('month', 180)),
+    playlist(WEEKDAYS_ONLY, '08:30', '16:00', step('agenda', 600), step('month', 600)),
+    playlist(WEEKDAYS_ONLY, '16:00', '22:30', step('photo', 300)),
+    screenOff([...WEEKDAYS], '22:30', '06:30'),
+  ],
+}
+const LAYOUTS = [{ id: 'kitchen', name: 'Kitchen wall' }]
+
+const run = (changes: Partial<ScheduleRun> = {}): ScheduleRun => ({
+  id: 'kitchen-week',
+  entry: 0,
+  window_start: null,
+  entry_ends_at: null,
+  kind: 'playlist',
+  step: 0,
+  photo_feed: null,
+  wake_on_presence: false,
+  anchor: null,
+  paused_until: null,
+  paused_by: null,
+  screen_off: false,
+  ...changes,
+})
+
+const status = (at: string, changes: Partial<ScheduleRun> = {}, schedule: Schedule | null = kitchen) =>
+  remoteScheduleStatus(run(changes), schedule, London, new Date(at), LAYOUTS)
+
+// Wednesday 16 December 2026 is in GMT; Wednesday 15 July 2026 is in BST.
+const WED_MONTH = '2026-12-16T07:02:00Z' // 32 min into the first entry: month, with 3 min of its 3 min left
+
+describe('timeLeftLabel', () => {
+  it('says under a minute below 60 seconds', () => {
+    expect(timeLeftLabel(0)).toBe('under a minute left')
+    expect(timeLeftLabel(59_000)).toBe('under a minute left')
+  })
+
+  it('says 1 min at exactly 60 seconds', () => {
+    expect(timeLeftLabel(60_000)).toBe('1 min left')
+  })
+
+  it('rounds a part minute up', () => {
+    expect(timeLeftLabel(181_000)).toBe('4 min left')
+    expect(timeLeftLabel(180_000)).toBe('3 min left')
+  })
+
+  it('switches to hours at 60 minutes', () => {
+    expect(timeLeftLabel(59 * 60_000 + 1000)).toBe('1 h left')
+    expect(timeLeftLabel(60 * 60_000)).toBe('1 h left')
+    expect(timeLeftLabel(80 * 60_000)).toBe('1 h 20 min left')
+  })
+})
+
+describe('remoteScheduleStatus', () => {
+  it('is null with no run, for a schedule that is not in the library, and for another schedule\'s id', () => {
+    const now = new Date(WED_MONTH)
+
+    expect(remoteScheduleStatus(null, kitchen, London, now, LAYOUTS)).toBeNull()
+    expect(remoteScheduleStatus(run(), null, London, now, LAYOUTS)).toBeNull()
+    expect(remoteScheduleStatus(run({ id: 'holiday' }), kitchen, London, now, LAYOUTS)).toBeNull()
+  })
+
+  it('names the step and the time left in a playlist, with the step after it', () => {
+    expect(status(WED_MONTH)).toEqual({ title: 'Month', detail: '3 min left, then Agenda', paused: null, canNext: true, canPause: true })
+  })
+
+  it('counts the minutes down with the clock, not the server\'s message', () => {
+    expect(status('2026-12-16T07:03:30Z')!.detail).toBe('2 min left, then Agenda')
+    expect(status('2026-12-16T07:04:30Z')!.detail).toBe('under a minute left, then Agenda')
+  })
+
+  it('works the same in summer time', () => {
+    // 07:02 BST is 06:02 UTC, 32 minutes into the entry that opened at 06:30 BST.
+    expect(status('2026-07-15T06:02:00Z')).toEqual({ title: 'Month', detail: '3 min left, then Agenda', paused: null, canNext: true, canPause: true })
+  })
+
+  it('reads against the clock for the last step before the window ends, and names what follows', () => {
+    // The 08:30-16:00 entry ends 10 minutes into a cycle, so its last 10 minutes are an agenda step.
+    expect(status('2026-12-16T15:55:00Z')).toEqual({ title: 'Agenda', detail: 'until 16:00, then Photo frame', paused: null, canNext: true, canPause: true })
+  })
+
+  it('says the clock time in local time in summer', () => {
+    expect(status('2026-07-15T14:55:00Z')!.detail).toBe('until 16:00, then Photo frame')
+  })
+
+  it('reads a single-step playlist against the clock, with the screen going off after it', () => {
+    expect(status('2026-12-16T18:00:00Z')).toEqual({ title: 'Photo frame', detail: 'until 22:30, then the screen goes off', paused: null, canNext: false, canPause: true })
+  })
+
+  it('says the wall stays as it is when a playlist ends into a gap', () => {
+    const gapAfter: Schedule = { ...kitchen, entries: [playlist(WEEKDAYS_ONLY, '06:30', '08:30', step('agenda', 120), step('month', 180))] }
+    expect(status('2026-12-16T08:29:00Z', {}, gapAfter)!.detail).toBe('until 08:30, then the wall stays as it is')
+  })
+
+  it('moves to the step an anchor from next step gives', () => {
+    // Without an anchor 07:02 is a month step; an anchor a minute back puts the cycle one minute in: agenda, 1 min left.
+    const anchor = { window_start: '2026-12-16T06:30:00.000Z', at: '2026-12-16T07:01:00.000Z' }
+
+    expect(status(WED_MONTH, { anchor })).toEqual({ title: 'Agenda', detail: '1 min left, then Month', paused: null, canNext: true, canPause: true })
+  })
+
+  it('ignores an anchor from another window', () => {
+    const anchor = { window_start: '2026-12-15T06:30:00.000Z', at: '2026-12-16T07:01:00.000Z' }
+
+    expect(status(WED_MONTH, { anchor })!.title).toBe('Month')
+  })
+
+  it('names a custom layout step by the layout', () => {
+    const custom: Schedule = { ...kitchen, entries: [playlist(WEEKDAYS_ONLY, '06:30', '08:30', step('custom', 300, { layout: 'kitchen' }))] }
+
+    expect(status(WED_MONTH, {}, custom)!.title).toBe('Kitchen wall')
+  })
+
+  it('says the screen is off until the entry ends, with the day when that is tomorrow', () => {
+    const evening = status('2026-12-16T23:00:00Z')
+    expect(evening).toEqual({ title: 'Screen off', detail: 'until Thu 06:30', paused: null, canNext: false, canPause: true })
+
+    const early = status('2026-12-17T05:00:00Z')
+    expect(early).toEqual({ title: 'Screen off', detail: 'until 06:30', paused: null, canNext: false, canPause: true })
+  })
+
+  it('gives the screen-off end in summer time', () => {
+    // 23:00 BST on Wednesday, and 05:00 BST on Thursday.
+    expect(status('2026-07-15T22:00:00Z')!.detail).toBe('until Thu 06:30')
+    expect(status('2026-07-16T04:00:00Z')!.detail).toBe('until 06:30')
+  })
+
+  it('says it is between entries in a gap, until the next one starts', () => {
+    // Saturday midday: only the night's screen-off entry is left, so the wall is left as it is.
+    expect(status('2026-12-19T12:00:00Z')).toEqual({ title: 'Between entries', detail: 'The wall stays as it is until 22:30', paused: null, canNext: false, canPause: false })
+  })
+
+  it('says the wall stays as it is with nothing ahead in a gap', () => {
+    const empty: Schedule = { ...kitchen, entries: [] }
+
+    expect(status(WED_MONTH, {}, empty)).toEqual({ title: 'Between entries', detail: 'The wall stays as it is', paused: null, canNext: false, canPause: false })
+  })
+
+  describe('paused', () => {
+    it('says until when a manual pause ends, in the zone\'s clock', () => {
+      const result = status('2026-12-16T10:00:00Z', { paused_by: 'manual', paused_until: '2026-12-16T10:12:00.000Z' })
+
+      expect(result).toEqual({ title: 'Paused', detail: 'until 10:12', paused: 'manual', canNext: true, canPause: false })
+    })
+
+    it('says until the next entry when the pause has no time, or its time has gone', () => {
+      expect(status('2026-12-16T10:00:00Z', { paused_by: 'manual', paused_until: null })!.detail).toBe('until the next entry')
+      expect(status('2026-12-16T10:00:00Z', { paused_by: 'manual', paused_until: '2026-12-16T09:59:00.000Z' })!.detail).toBe('until the next entry')
+    })
+
+    it('names a pause that ends tomorrow with its day', () => {
+      expect(status('2026-12-16T10:00:00Z', { paused_by: 'manual', paused_until: '2026-12-17T07:00:00.000Z' })!.detail).toBe('until Thu 07:00')
+    })
+
+    it('has no Next step in a pause over screen off or a gap', () => {
+      expect(status('2026-12-16T23:00:00Z', { paused_by: 'manual' })).toMatchObject({ paused: 'manual', canNext: false, canPause: false })
+      expect(status('2026-12-19T12:00:00Z', { paused_by: 'manual' })).toMatchObject({ paused: 'manual', canNext: false, canPause: false })
+    })
+
+    it('says a night pause waits for the room to be light, and still lets Next step work', () => {
+      expect(status('2026-12-16T10:00:00Z', { paused_by: 'night' })).toEqual({
+        title: 'Paused for the night',
+        detail: 'It picks up again when the room is light',
+        paused: 'night',
+        canNext: true,
+        canPause: false,
+      })
+    })
+  })
+
+  it('pauses the remote for 30 minutes', () => {
+    expect(REMOTE_PAUSE_MINUTES).toBe(30)
+  })
+})

@@ -37,6 +37,7 @@ from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import Hardware, PresenceError, WifiWatchdogStatus
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
 from wallcal_agent.presence_record import PresenceRecorder, RecordedEvidence, RecordedForget, read_recording
+from wallcal_agent.state import load_screen_schedule, save_screen_schedule
 from wallcal_agent.vision.protocol import CameraPerson, CameraSettings
 
 from .conftest import PASSWORD, AgentRig, FakeClock, FakeMessageInfo, FakeMqttClient, Published
@@ -53,6 +54,7 @@ SSID = "wallcal/hallway/pi/wifi_ssid"
 SCREEN_SET = "wallcal/hallway/pi/screen/set"
 SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
 KIOSK_SET = "wallcal/hallway/pi/kiosk/set"
+SCREEN_SCHEDULE = "wallcal/hallway/pi/screen/schedule"
 SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
 SCREEN_STATE = "wallcal/hallway/pi/screen/state"
 BUTTON = "wallcal/hallway/pi/button"
@@ -110,7 +112,14 @@ def test_connecting_says_online_and_publishes_discovery_and_diagnostics(rig: Age
         assert published[message.topic] == Published(message.topic, message.payload, 1, True)
     assert published[CPU] == Published(CPU, "48.3", 1, False)
     assert published[UPTIME] == Published(UPTIME, "3600", 1, False)
-    assert rig.client.subscriptions == [("homeassistant/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1), (KIOSK_SET, 1)]
+    assert rig.client.subscriptions == [
+        ("homeassistant/status", 1),
+        (APP_AVAILABILITY, 1),
+        (SCREEN_SCHEDULE, 1),
+        (SCREEN_SET, 1),
+        (SCREEN_ROUTE, 1),
+        (KIOSK_SET, 1),
+    ]
 
 
 def test_availability_is_published_before_the_rest(rig: AgentRig) -> None:
@@ -129,7 +138,13 @@ def test_discovery_off_publishes_no_configs_and_does_not_subscribe(
     assert sorted(p.topic for p in quiet.client.publishes) == sorted(
         [AVAILABILITY, CONNECTED_AT, RECONNECTS, CPU, UPTIME, SCREEN_BACKEND]
     )
-    assert quiet.client.subscriptions == [(SCREEN_SET, 1), (SCREEN_ROUTE, 1), (KIOSK_SET, 1)]
+    assert quiet.client.subscriptions == [
+        (APP_AVAILABILITY, 1),
+        (SCREEN_SCHEDULE, 1),
+        (SCREEN_SET, 1),
+        (SCREEN_ROUTE, 1),
+        (KIOSK_SET, 1),
+    ]
 
 
 def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentRig], config: Config) -> None:
@@ -138,7 +153,14 @@ def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentR
     custom.client.broker_accepts()
 
     assert "ha/custom/sensor/wallcal_pi_hallway/uptime/config" in by_topic(custom.client)
-    assert custom.client.subscriptions == [("ha/custom/status", 1), (SCREEN_SET, 1), (SCREEN_ROUTE, 1), (KIOSK_SET, 1)]
+    assert custom.client.subscriptions == [
+        ("ha/custom/status", 1),
+        (APP_AVAILABILITY, 1),
+        (SCREEN_SCHEDULE, 1),
+        (SCREEN_SET, 1),
+        (SCREEN_ROUTE, 1),
+        (KIOSK_SET, 1),
+    ]
 
 
 def test_the_discovery_config_uses_the_diagnostics_interval(
@@ -2853,13 +2875,13 @@ def test_the_app_availability_is_not_subscribed_to_when_the_fallback_is_off(
     assert APP_AVAILABILITY not in [topic for topic, _ in rig.client.subscriptions]
 
 
-def test_the_app_availability_is_not_subscribed_to_without_a_presence_sensor(rig: AgentRig) -> None:
+def test_the_app_availability_is_subscribed_to_without_a_presence_sensor(rig: AgentRig) -> None:
     rig.client.broker_accepts()
 
-    assert APP_AVAILABILITY not in [topic for topic, _ in rig.client.subscriptions]
+    assert APP_AVAILABILITY in [topic for topic, _ in rig.client.subscriptions]
 
 
-def test_the_app_availability_is_not_subscribed_to_when_the_sensor_could_not_be_opened(
+def test_the_app_availability_is_subscribed_to_when_the_sensor_could_not_be_opened(
     presence_config: Config, make_agent: Callable[[Config], AgentRig]
 ) -> None:
     rig = make_agent(presence_config)
@@ -2868,8 +2890,8 @@ def test_the_app_availability_is_not_subscribed_to_when_the_sensor_could_not_be_
     rig.agent.start()
     rig.client.broker_accepts()
 
-    assert APP_AVAILABILITY not in [topic for topic, _ in rig.client.subscriptions]
-    assert rig.agent._fallback is None
+    assert APP_AVAILABILITY in [topic for topic, _ in rig.client.subscriptions]
+    assert rig.agent._fallback is not None
 
 
 def test_start_says_the_fallback_is_on_and_with_what_times(
@@ -2880,21 +2902,31 @@ def test_start_says_the_fallback_is_on_and_with_what_times(
         rig.agent.start()
 
     assert (
-        "Offline fallback: on (takes over after 3 min without the app; screen off after 7 min with nobody there)"
-        in caplog.text
+        "Offline fallback: on (takes over after 3 min without the app; screen off after 7 min with nobody there, "
+        "and at the screen-off times)" in caplog.text
     )
 
 
-def test_start_says_the_fallback_is_off_and_why(
-    config: Config, presence_config: Config, make_agent: Callable[[Config], AgentRig], caplog: pytest.LogCaptureFixture
+def test_start_says_the_fallback_is_on_for_the_timetable_alone_without_a_presence_sensor(
+    config: Config, make_agent: Callable[[Config], AgentRig], caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.INFO, logger=FALLBACK_LOGGER):
         make_agent(config).agent.start()
-        assert "Offline fallback: off (needs sensors.presence)" in caplog.text
-        caplog.clear()
+
+    assert (
+        "Offline fallback: on (takes over after 5 min without the app; follows the screen-off times only, "
+        "as there is no presence sensor)" in caplog.text
+    )
+
+
+def test_start_says_the_fallback_is_off(
+    presence_config: Config, make_agent: Callable[[Config], AgentRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=FALLBACK_LOGGER):
         make_agent(replace(presence_config, fallback=FallbackConfig(enabled=False))).agent.start()
-        assert "Offline fallback: off" in caplog.text
-        assert "needs sensors.presence" not in caplog.text
+
+    assert "Offline fallback: off" in caplog.text
+    assert "Offline fallback: on" not in caplog.text
 
 
 def test_it_takes_over_after_the_timeout_with_the_app_offline(
@@ -3245,7 +3277,11 @@ def test_a_retained_screen_request_is_applied_before_the_timeout(fallback_rig: A
     assert panel_requests(fallback_rig) == [False]
 
 
-def test_a_retained_screen_request_is_applied_when_the_fallback_is_not_in_use(rig: AgentRig) -> None:
+def test_a_retained_screen_request_is_applied_when_the_fallback_is_not_in_use(
+    config: Config, make_agent: Callable[[Config], AgentRig]
+) -> None:
+    rig = make_agent(replace(config, fallback=FallbackConfig(enabled=False)))
+    rig.agent.start()
     rig.client.broker_accepts()
     rig.clock.advance(60 * MINUTE)
 
@@ -3384,7 +3420,11 @@ def test_a_screen_request_of_the_wrong_kind_is_still_a_warning_while_in_charge(
     assert "expected" in caplog.text
 
 
-def test_the_fallback_work_does_nothing_without_the_fallback(rig: AgentRig) -> None:
+def test_the_fallback_work_does_nothing_without_the_fallback(
+    config: Config, make_agent: Callable[[Config], AgentRig]
+) -> None:
+    rig = make_agent(replace(config, fallback=FallbackConfig(enabled=False)))
+    rig.agent.start()
     rig.client.broker_accepts()
     rig.clock.advance(60 * MINUTE)
     rig.agent.run_fallback_work()
@@ -3620,7 +3660,7 @@ def test_an_input_that_cannot_be_opened_is_skipped_and_the_other_carries_on(
     assert rig.wait(2.0) == ["ON"]
 
 
-def test_when_no_input_opens_there_is_no_presence_and_no_fallback(
+def test_when_no_input_opens_there_is_no_presence_and_the_fallback_follows_the_timetable_alone(
     config: Config, system: FakeSystemInfo, screen: FakeScreen, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = MultiRig(config, system, screen)
@@ -3631,8 +3671,8 @@ def test_when_no_input_opens_there_is_no_presence_and_no_fallback(
 
     assert rig.agent._presence_thread is None
     assert rig.agent._presence_fusion is None
-    assert rig.agent._fallback is None
-    assert "Offline fallback: off (needs sensors.presence)" in caplog.text
+    assert rig.agent._fallback is not None
+    assert "follows the screen-off times only, as there is no presence sensor" in caplog.text
     rig.agent.run_presence_work()
     rig.agent.stop()
 
@@ -5007,7 +5047,7 @@ def test_no_new_subscription_without_an_mqtt_input(
     rig.client.broker_accepts()
     expected = {
         (topics.topic_for("hallway", name), 1)
-        for name in (topics.SCREEN_SET, topics.SCREEN_ROUTE, topics.KIOSK_SET, *topics.WATCHED)
+        for name in (topics.SCREEN_SET, topics.SCREEN_ROUTE, topics.KIOSK_SET, topics.SCREEN_SCHEDULE, *topics.WATCHED)
     }
     expected.add(("homeassistant/status", 1))
 
@@ -5991,3 +6031,451 @@ def test_a_kiosk_request_without_the_kiosk_control_is_a_warning(
     assert not kiosk_request.parent.exists()
     assert "Could not ask the kiosk's control for the console" in caplog.text
     assert "kiosk/setup.sh installs it" in caplog.text
+
+
+# The screen timetable (schedules P.8)
+
+# The wall clock at the fake monotonic clock's start (1000.0): the timetable's UTC instants are put on the monotonic
+# clock by the difference to it, so the tests give the agent a wall clock that moves with the fake clock.
+WALL_START = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
+
+
+def follow_the_fake_clock(rig: AgentRig) -> None:
+    start = rig.clock.now
+    rig.agent._wall_clock = lambda: WALL_START + timedelta(seconds=rig.clock.now - start)
+
+
+def timetable_payload(*windows: tuple[int, int, bool]) -> str:
+    """A pi/screen/schedule payload whose windows are (start, end) seconds after WALL_START, and wake_on_presence."""
+
+    def instant(seconds: int) -> str:
+        return (WALL_START + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    return json.dumps(
+        {
+            "windows": [{"start": instant(s), "end": instant(e), "wake_on_presence": w} for s, e, w in windows],
+            "generated_at": instant(0),
+        },
+        separators=(",", ":"),
+    )
+
+
+def started_with_a_timetable_clock(make_agent: Callable[[Config], AgentRig], config: Config) -> AgentRig:
+    rig = make_agent(config)
+    follow_the_fake_clock(rig)
+    rig.agent.start()
+    return rig
+
+
+def saved_timetable(path: str) -> str | None:
+    return load_screen_schedule(path)
+
+
+def test_the_timetable_is_subscribed_to_on_every_connect_when_the_fallback_is_in_use(fallback_rig: AgentRig) -> None:
+    fallback_rig.client.broker_accepts()
+    assert (SCREEN_SCHEDULE, 1) in fallback_rig.client.subscriptions
+
+    fallback_rig.client.subscriptions.clear()
+    fallback_rig.client.connection_drops()
+    fallback_rig.client.broker_accepts()
+    assert (SCREEN_SCHEDULE, 1) in fallback_rig.client.subscriptions
+
+
+def test_the_timetable_is_subscribed_to_without_a_presence_sensor(rig: AgentRig) -> None:
+    rig.client.broker_accepts()
+
+    assert (SCREEN_SCHEDULE, 1) in rig.client.subscriptions
+
+
+def test_the_timetable_is_not_subscribed_to_when_the_fallback_is_off(
+    config: Config, make_agent: Callable[[Config], AgentRig]
+) -> None:
+    off = make_agent(replace(config, fallback=FallbackConfig(enabled=False)))
+    off.agent.start()
+    off.client.broker_accepts()
+
+    assert SCREEN_SCHEDULE not in [topic for topic, _ in off.client.subscriptions]
+
+
+def test_a_timetable_is_ignored_and_not_saved_when_the_fallback_is_off(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str
+) -> None:
+    off = make_agent(replace(config, fallback=FallbackConfig(enabled=False)))
+    off.agent.start()
+    off.client.broker_accepts()
+
+    off.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False)), retain=True)
+
+    assert saved_timetable(state_file) is None
+    assert off.agent._fallback is None
+
+
+def test_a_retained_timetable_is_saved_and_followed_after_the_take_over_without_a_presence_sensor(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    assert rig.presence is None
+    rig.client.broker_accepts()
+    payload = timetable_payload((600, 1200, False))
+
+    rig.client.message_arrives(SCREEN_SCHEDULE, payload, retain=True)
+
+    assert saved_timetable(state_file) == payload
+    # The app has been away for 5 minutes at the 300 s mark and takes over; the window begins at 600 s and ends at 1200.
+    fallback_after(rig, 300)
+    assert in_charge(rig) is True
+    assert panel_requests(rig) == []
+    fallback_after(rig, 299)
+    assert panel_requests(rig) == []
+    fallback_after(rig, 1)
+    assert panel_requests(rig) == [False]
+    fallback_after(rig, 599)
+    assert panel_requests(rig) == []
+    fallback_after(rig, 1)
+    assert panel_requests(rig) == [True]
+    # Nothing else happens, whatever is left of the day.
+    fallback_after(rig, 24 * 3600)
+    assert panel_requests(rig) == []
+
+
+def test_the_window_edges_are_logged(
+    config: Config, make_agent: Callable[[Config], AgentRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.INFO, logger=FALLBACK_LOGGER):
+        rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False)), retain=True)
+        fallback_after(rig, 300)
+        fallback_after(rig, 300)
+        fallback_after(rig, 600)
+
+    assert "Screen timetable: 1 screen-off window" in caplog.text
+    assert "Offline fallback: a screen-off time has begun, turning the panel off" in caplog.text
+    assert "Offline fallback: a screen-off time is over, turning the panel on" in caplog.text
+
+
+def test_a_timetable_that_arrives_while_the_app_is_up_is_followed_once_it_goes_away(
+    config: Config, make_agent: Callable[[Config], AgentRig]
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    app_says(rig, "online")
+    rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1500, False)), retain=True)
+
+    fallback_after(rig, 1000)
+    assert panel_requests(rig) == []
+    app_says(rig, "offline")
+    fallback_after(rig, 299)
+    assert in_charge(rig) is False
+    fallback_after(rig, 1)
+    assert in_charge(rig) is True
+    # The window began while the app was up (it was the app's to switch), so the take-over leaves the screen alone.
+    assert panel_requests(rig) == []
+    fallback_after(rig, 200)
+    assert panel_requests(rig) == [True]
+
+
+def test_a_timetable_taking_over_inside_a_window_that_began_while_the_app_was_away_turns_the_panel_off(
+    config: Config, make_agent: Callable[[Config], AgentRig]
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((100, 3000, False)), retain=True)
+
+    fallback_after(rig, 300)
+
+    assert in_charge(rig) is True
+    assert panel_requests(rig) == [False]
+
+
+def test_the_app_coming_back_hands_the_screen_back_and_the_window_is_not_acted_on(
+    config: Config, make_agent: Callable[[Config], AgentRig]
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False)), retain=True)
+    fallback_after(rig, 300)
+    assert in_charge(rig) is True
+
+    app_says(rig, "online")
+    rig.agent.run_fallback_work()
+    assert in_charge(rig) is False
+    panel_requests(rig)
+    fallback_after(rig, 300)
+    fallback_after(rig, 600)
+
+    assert panel_requests(rig) == []
+
+
+def test_a_bad_timetable_is_ignored_with_a_warning_and_the_one_before_is_kept(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    good = timetable_payload((600, 1200, False))
+    rig.client.message_arrives(SCREEN_SCHEDULE, good, retain=True)
+
+    with caplog.at_level(logging.WARNING, logger=FALLBACK_LOGGER):
+        rig.client.message_arrives(SCREEN_SCHEDULE, "tonight", retain=True)
+        rig.client.message_arrives(SCREEN_SCHEDULE, '{"windows": []}', retain=True)
+
+    assert caplog.text.count("not a screen timetable the contract allows") == 2
+    assert saved_timetable(state_file) == good
+    fallback_after(rig, 600)
+    assert panel_requests(rig) == [False]
+
+
+def test_a_bad_timetable_with_nothing_before_it_is_saved_nowhere(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.WARNING, logger=FALLBACK_LOGGER):
+        rig.client.message_arrives(SCREEN_SCHEDULE, "[]", retain=True)
+
+    assert "Ignoring wallcal/hallway/pi/screen/schedule" in caplog.text
+    assert saved_timetable(state_file) is None
+    fallback_after(rig, 24 * 3600)
+    assert panel_requests(rig) == []
+
+
+def test_a_long_bad_timetable_is_cut_in_the_warning(
+    config: Config, make_agent: Callable[[Config], AgentRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.WARNING, logger=FALLBACK_LOGGER):
+        rig.client.message_arrives(SCREEN_SCHEDULE, "x" * 5000, retain=True)
+
+    assert "x" * 5000 not in caplog.text
+    assert "..." in caplog.text
+
+
+def test_an_empty_payload_clears_the_timetable(config: Config, make_agent: Callable[[Config], AgentRig]) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False)), retain=True)
+
+    rig.client.message_arrives(SCREEN_SCHEDULE, "", retain=True)
+
+    fallback_after(rig, 300)
+    fallback_after(rig, 300)
+    fallback_after(rig, 600)
+    assert panel_requests(rig) == []
+
+
+def test_an_empty_payload_is_not_a_warning(
+    config: Config, make_agent: Callable[[Config], AgentRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.WARNING, logger=FALLBACK_LOGGER):
+        rig.client.message_arrives(SCREEN_SCHEDULE, "", retain=True)
+
+    assert caplog.records == []
+
+
+def test_a_timetable_cleared_by_an_empty_payload_is_not_loaded_as_an_invalid_one_after_a_restart(
+    config: Config,
+    make_agent: Callable[[Config], AgentRig],
+    state_file: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False)), retain=True)
+    rig.client.message_arrives(SCREEN_SCHEDULE, "", retain=True)
+    rig.agent.stop()
+
+    with caplog.at_level(logging.WARNING, logger=FALLBACK_LOGGER):
+        again = started_with_a_timetable_clock(make_agent, config)
+
+    assert "is not valid" not in caplog.text
+    again.agent.stop()
+
+
+def test_a_new_timetable_replaces_the_old_one_and_is_saved(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str
+) -> None:
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False)), retain=True)
+    newer = timetable_payload((900, 1200, False))
+
+    rig.client.message_arrives(SCREEN_SCHEDULE, newer, retain=True)
+
+    assert saved_timetable(state_file) == newer
+    fallback_after(rig, 600)
+    assert in_charge(rig) is True
+    assert panel_requests(rig) == []
+    fallback_after(rig, 300)
+    assert panel_requests(rig) == [False]
+
+
+def test_a_saved_timetable_is_loaded_at_start_and_followed_with_no_broker_at_all(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str
+) -> None:
+    save_screen_schedule(state_file, timetable_payload((600, 1200, False)))
+    rig = started_with_a_timetable_clock(make_agent, config)
+
+    # The broker never accepts: the app is down from the start, and the fallback takes over and follows the saved times.
+    assert rig.client.subscriptions == []
+    fallback_after(rig, 300)
+    assert in_charge(rig) is True
+    assert panel_requests(rig) == []
+    fallback_after(rig, 300)
+    assert panel_requests(rig) == [False]
+    fallback_after(rig, 600)
+    assert panel_requests(rig) == [True]
+
+
+def test_a_saved_timetable_is_followed_and_the_broker_replaying_it_changes_nothing(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str
+) -> None:
+    payload = timetable_payload((600, 1200, False))
+    save_screen_schedule(state_file, payload)
+    rig = started_with_a_timetable_clock(make_agent, config)
+    fallback_after(rig, 600)
+    assert panel_requests(rig) == [False]
+
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, payload, retain=True)
+
+    assert panel_requests(rig) == []
+    fallback_after(rig, 600)
+    assert panel_requests(rig) == [True]
+
+
+def test_a_saved_timetable_that_is_not_valid_is_a_warning_and_no_timetable(
+    config: Config,
+    make_agent: Callable[[Config], AgentRig],
+    state_file: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    save_screen_schedule(state_file, "not a timetable")
+
+    with caplog.at_level(logging.WARNING, logger=FALLBACK_LOGGER):
+        rig = started_with_a_timetable_clock(make_agent, config)
+
+    assert "saved screen timetable" in caplog.text
+    assert "is not valid" in caplog.text
+    fallback_after(rig, 24 * 3600)
+    assert panel_requests(rig) == []
+
+
+def test_a_saved_timetable_with_windows_long_past_is_loaded_and_does_nothing(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str
+) -> None:
+    save_screen_schedule(state_file, timetable_payload((-7200, -3600, False)))
+    rig = started_with_a_timetable_clock(make_agent, config)
+
+    fallback_after(rig, 300)
+    fallback_after(rig, 24 * 3600)
+
+    assert in_charge(rig) is True
+    assert panel_requests(rig) == []
+
+
+def test_the_same_payload_again_is_not_saved_again(
+    config: Config, make_agent: Callable[[Config], AgentRig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saves: list[str] = []
+    real = agent_module.save_screen_schedule
+
+    def counting(path: str, payload: str) -> None:
+        saves.append(payload)
+        real(path, payload)
+
+    monkeypatch.setattr(agent_module, "save_screen_schedule", counting)
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    first = timetable_payload((600, 1200, False))
+
+    rig.client.message_arrives(SCREEN_SCHEDULE, first, retain=True)
+    rig.client.message_arrives(SCREEN_SCHEDULE, first, retain=True)
+    rig.client.connection_drops()
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, first, retain=True)
+
+    assert saves == [first]
+
+    second = timetable_payload((900, 1200, False))
+    rig.client.message_arrives(SCREEN_SCHEDULE, second, retain=True)
+    assert saves == [first, second]
+
+
+def test_the_payload_that_was_loaded_at_start_is_not_saved_again_when_it_arrives(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = timetable_payload((600, 1200, False))
+    save_screen_schedule(state_file, payload)
+    saves: list[str] = []
+    monkeypatch.setattr(agent_module, "save_screen_schedule", lambda path, text: saves.append(text))
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+
+    rig.client.message_arrives(SCREEN_SCHEDULE, payload, retain=True)
+
+    assert saves == []
+
+
+def test_the_timetable_is_saved_beside_the_camera_switch(
+    config: Config, make_agent: Callable[[Config], AgentRig], state_file: str
+) -> None:
+    Path(state_file).write_text(json.dumps({"camera": "OFF"}))
+    rig = started_with_a_timetable_clock(make_agent, config)
+    rig.client.broker_accepts()
+    payload = timetable_payload((600, 1200, False))
+
+    rig.client.message_arrives(SCREEN_SCHEDULE, payload, retain=True)
+
+    assert json.loads(Path(state_file).read_text()) == {"camera": "OFF", "screen_schedule": payload}
+
+
+def test_a_timetable_that_cannot_be_saved_is_a_warning_and_still_followed(
+    config: Config, make_agent: Callable[[Config], AgentRig], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = make_agent(config)
+    rig.agent._state_path = str(tmp_path / "missing" / "state.json")
+    follow_the_fake_clock(rig)
+    rig.agent.start()
+    rig.client.broker_accepts()
+
+    with caplog.at_level(logging.WARNING, logger=FALLBACK_LOGGER):
+        rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False)), retain=True)
+
+    assert "Could not save the screen timetable" in caplog.text
+    fallback_after(rig, 300)
+    fallback_after(rig, 300)
+    assert panel_requests(rig) == [False]
+
+
+def test_with_a_presence_sensor_a_window_beats_the_room_and_a_wake_window_does_not(
+    fallback_rig: AgentRig,
+) -> None:
+    rig = fallback_rig
+    follow_the_fake_clock(rig)
+    rig.client.broker_accepts()
+    rig.client.message_arrives(SCREEN_SCHEDULE, timetable_payload((600, 1200, False), (1800, 2400, True)), retain=True)
+    fallback_after(rig, 300)
+    presence_becomes(rig, False)
+
+    fallback_after(rig, 300)
+    assert panel_requests(rig) == [False]
+    # Someone comes during the first window: it stays off.
+    presence_becomes(rig, True)
+    rig.agent.run_fallback_work()
+    assert panel_requests(rig) == []
+    fallback_after(rig, 600)
+    assert panel_requests(rig) == [True]
+    # The second window lets presence wake the screen: it goes off as the window begins, and someone coming turns it on.
+    fallback_after(rig, 600)
+    assert panel_requests(rig) == [False]
+    presence_becomes(rig, False)
+    presence_becomes(rig, True)
+    rig.agent.run_fallback_work()
+    assert panel_requests(rig) == [True]

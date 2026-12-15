@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -45,7 +45,13 @@ def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
     assert topics.APP_AVAILABILITY == "availability"
     assert topics.WATCHED == ("availability",)
     assert topics.APP_AVAILABILITY != topics.AVAILABILITY
-    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set", "pi/kiosk/set")
+    assert topics.SUBSCRIBED == (
+        "pi/screen/set",
+        "pi/screen/route",
+        "pi/camera/set",
+        "pi/kiosk/set",
+        "pi/screen/schedule",
+    )
 
 
 def test_the_app_availability_topic_is_not_under_pi() -> None:
@@ -97,7 +103,13 @@ def test_the_illuminance_topic() -> None:
 
 
 def test_the_agent_listens_for_screen_requests() -> None:
-    assert topics.SUBSCRIBED == ("pi/screen/set", "pi/screen/route", "pi/camera/set", "pi/kiosk/set")
+    assert topics.SUBSCRIBED == (
+        "pi/screen/set",
+        "pi/screen/route",
+        "pi/camera/set",
+        "pi/kiosk/set",
+        "pi/screen/schedule",
+    )
     assert topics.topic_for("hallway", topics.SCREEN_SET) == "wallcal/hallway/pi/screen/set"
     assert topics.topic_for("hallway", topics.SCREEN_STATE) == "wallcal/hallway/pi/screen/state"
 
@@ -516,3 +528,127 @@ def test_the_backend_payload_is_exact() -> None:
     for text in ("CEC", "", "hdmi"):
         with pytest.raises(ValueError):
             topics.screen_backend_payload(text)
+
+
+# The screen timetable (pi/screen/schedule)
+
+GENERATED = "2026-10-28T12:00:00.000Z"
+
+
+def timetable_text(*windows: dict[str, object], **extra: object) -> str:
+    return json.dumps({"windows": list(windows), "generated_at": GENERATED, **extra})
+
+
+def window_dict(start: str, end: str, wake: object = False) -> dict[str, object]:
+    return {"start": start, "end": end, "wake_on_presence": wake}
+
+
+def test_the_timetable_topic_is_a_subscribed_one_under_the_display() -> None:
+    assert topics.SCREEN_SCHEDULE == "pi/screen/schedule"
+    assert topics.SCREEN_SCHEDULE in topics.SUBSCRIBED
+    assert topics.topic_for("hallway", topics.SCREEN_SCHEDULE) == "wallcal/hallway/pi/screen/schedule"
+
+
+def test_a_timetable_with_no_windows_is_an_empty_tuple() -> None:
+    assert topics.parse_screen_schedule_payload(timetable_text()) == ()
+
+
+def test_a_timetable_is_read_into_aware_utc_windows() -> None:
+    text = timetable_text(
+        window_dict("2026-10-28T21:00:00.000Z", "2026-10-29T05:30:00.500Z", True),
+        window_dict("2026-10-29T21:00:00.000Z", "2026-10-30T05:30:00.000Z"),
+    )
+
+    assert topics.parse_screen_schedule_payload(text) == (
+        topics.ScreenWindow(
+            datetime(2026, 10, 28, 21, 0, tzinfo=UTC),
+            datetime(2026, 10, 29, 5, 30, 0, 500000, tzinfo=UTC),
+            True,
+        ),
+        topics.ScreenWindow(
+            datetime(2026, 10, 29, 21, 0, tzinfo=UTC),
+            datetime(2026, 10, 30, 5, 30, tzinfo=UTC),
+            False,
+        ),
+    )
+
+
+def test_the_windows_come_back_in_order_of_their_start() -> None:
+    text = timetable_text(
+        window_dict("2026-10-30T21:00:00.000Z", "2026-10-31T05:00:00.000Z"),
+        window_dict("2026-10-28T21:00:00.000Z", "2026-10-29T05:00:00.000Z"),
+    )
+
+    result = topics.parse_screen_schedule_payload(text)
+
+    assert result is not None
+    assert [w.start.day for w in result] == [28, 30]
+
+
+def test_the_windows_are_in_utc() -> None:
+    result = topics.parse_screen_schedule_payload(
+        timetable_text(window_dict("2026-10-28T21:00:00.000Z", "2026-10-28T22:00:00.000Z"))
+    )
+
+    assert result is not None
+    assert result[0].start.utcoffset() == timedelta(0)
+    assert result[0].start.timestamp() == datetime(2026, 10, 28, 21, 0, tzinfo=UTC).timestamp()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        " ",
+        "{not json",
+        "null",
+        "[]",
+        '"windows"',
+        "5",
+        '{"windows":[]}',
+        '{"generated_at":"2026-10-28T12:00:00.000Z"}',
+        '{"windows":{},"generated_at":"2026-10-28T12:00:00.000Z"}',
+        '{"windows":null,"generated_at":"2026-10-28T12:00:00.000Z"}',
+        '{"windows":[],"generated_at":"yesterday"}',
+        '{"windows":[],"generated_at":"2026-10-28T12:00:00Z"}',
+        '{"windows":[],"generated_at":12}',
+        timetable_text(extra=1),
+        timetable_text(5),
+        timetable_text([]),
+        timetable_text({"start": "2026-10-28T21:00:00.000Z", "end": "2026-10-29T05:00:00.000Z"}),
+        timetable_text({"start": "2026-10-28T21:00:00.000Z", "wake_on_presence": False}),
+        timetable_text({"end": "2026-10-29T05:00:00.000Z", "wake_on_presence": False}),
+        timetable_text({**window_dict("2026-10-28T21:00:00.000Z", "2026-10-29T05:00:00.000Z"), "extra": 1}),
+        timetable_text(window_dict("tonight", "2026-10-29T05:00:00.000Z")),
+        timetable_text(window_dict("2026-10-28T21:00:00.000Z", "tomorrow")),
+        timetable_text(window_dict("2026-10-28T21:00:00Z", "2026-10-29T05:00:00.000Z")),
+        timetable_text(window_dict("2026-10-28T21:00:00.000+00:00", "2026-10-29T05:00:00.000Z")),
+        timetable_text(window_dict("2026-10-28T21:00:00.000", "2026-10-29T05:00:00.000Z")),
+        timetable_text(window_dict("2026-13-28T21:00:00.000Z", "2026-10-29T05:00:00.000Z")),
+        timetable_text(window_dict("2026-10-28T25:00:00.000Z", "2026-10-29T05:00:00.000Z")),
+        timetable_text(window_dict("2026-10-28T21:00:00.000Z", 1795986000)),
+        timetable_text(window_dict(1795986000, "2026-10-29T05:00:00.000Z")),
+        timetable_text(window_dict("2026-10-28T21:00:00.000Z", "2026-10-29T05:00:00.000Z", "true")),
+        timetable_text(window_dict("2026-10-28T21:00:00.000Z", "2026-10-29T05:00:00.000Z", 1)),
+        timetable_text(window_dict("2026-10-28T21:00:00.000Z", "2026-10-29T05:00:00.000Z", None)),
+    ],
+)
+def test_a_timetable_the_contract_does_not_allow_is_none(text: str) -> None:
+    assert topics.parse_screen_schedule_payload(text) is None
+
+
+def test_a_window_that_ends_when_it_starts_or_before_is_none() -> None:
+    same = timetable_text(window_dict("2026-10-28T21:00:00.000Z", "2026-10-28T21:00:00.000Z"))
+    before = timetable_text(window_dict("2026-10-29T05:00:00.000Z", "2026-10-28T21:00:00.000Z"))
+
+    assert topics.parse_screen_schedule_payload(same) is None
+    assert topics.parse_screen_schedule_payload(before) is None
+
+
+def test_one_bad_window_makes_the_whole_timetable_none() -> None:
+    text = timetable_text(
+        window_dict("2026-10-28T21:00:00.000Z", "2026-10-29T05:00:00.000Z"),
+        window_dict("2026-10-29T21:00:00.000Z", "2026-10-29T21:00:00.000Z"),
+    )
+
+    assert topics.parse_screen_schedule_payload(text) is None

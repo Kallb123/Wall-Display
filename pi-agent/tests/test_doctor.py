@@ -1,7 +1,9 @@
 import errno
+import json
 import os
 import stat
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ from wallcal_agent import cli, doctor
 from wallcal_agent.config import (
     CameraSettings,
     Config,
+    FallbackConfig,
     Ld2420Config,
     LightConfig,
     OutputConfig,
@@ -19,7 +22,7 @@ from wallcal_agent.config import (
     SensorsConfig,
     UartConfig,
 )
-from wallcal_agent.doctor import OK, PROBLEM, Probes, Result, check_device, run_checks
+from wallcal_agent.doctor import OK, PROBLEM, Probes, Result, check_device, check_screen_timetable, run_checks
 from wallcal_agent.vision.protocol import CameraPerson
 
 from .conftest import PASSWORD
@@ -51,6 +54,9 @@ class FakeMachine:
         self.socket_gid = 0
         self.route: str | None = None
         self.route_calls: list[float] = []
+        # The agent's state file (never the real one), and the time now.
+        self.state_path = "/nonexistent/wallcal-agent/state.json"
+        self.now = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
 
     def stat(self, path: str) -> os.stat_result:
         if path in self.nodes:
@@ -117,6 +123,8 @@ class FakeMachine:
             net_interfaces=lambda: self.interfaces,
             import_module=self.import_module,
             read_route=self.read_route,
+            state_path=self.state_path,
+            now=lambda: self.now,
         )
 
 
@@ -297,8 +305,9 @@ def test_another_open_error_is_a_problem_with_its_text(machine: FakeMachine) -> 
 def test_with_only_mqtt_it_says_nothing_else_is_on(config: Config, machine: FakeMachine) -> None:
     results = run_checks(config, machine.probes())
 
-    assert [item.status for item in results] == [OK, "info"]
+    assert [item.status for item in results] == [OK, "info", "info"]
     assert "only MQTT" in results[1].message
+    assert results[2].label == "Screen timetable"
 
 
 def test_devices_are_labelled_by_what_uses_them(config: Config, machine: FakeMachine) -> None:
@@ -413,7 +422,7 @@ def test_camera_and_mqtt_inputs_are_info_lines(config: Config, machine: FakeMach
     machine.files.add(CameraPerson().model)
     results = run_checks(camera_config(config, mqtt=True), machine.probes())
 
-    assert [item.status for item in results] == [OK, "info", OK, OK, "info"]
+    assert [item.status for item in results] == [OK, "info", OK, OK, "info", "info"]
     assert "vision service opens it" in one(results, "Presence input cam").message
     assert "broker" in one(results, "Presence input z2m").message
 
@@ -593,7 +602,7 @@ def test_the_output_backend_is_ok_with_the_tool_and_a_socket_that_accepts(output
 
     results = run_checks(output, machine.probes())
 
-    assert [item.status for item in results] == [OK, OK, OK]
+    assert [item.status for item in results] == [OK, OK, OK, "info"]
 
 
 def test_a_missing_tool_is_a_problem(output: Config, machine: FakeMachine) -> None:
@@ -846,3 +855,153 @@ def test_the_help_of_the_agent_mentions_doctor(capsys: pytest.CaptureFixture[str
 
     # No spaces: the help may wrap a line at the hyphen in "wallcal-agent".
     assert "doctor`checksthatthismachine" in "".join(capsys.readouterr().out.split())
+
+
+# The screen timetable
+
+TIMETABLE_LABEL = "Screen timetable"
+
+
+def timetable_file(tmp_path: Path, *windows: tuple[str, str, bool]) -> str:
+    payload = {
+        "windows": [{"start": start, "end": end, "wake_on_presence": wake} for start, end, wake in windows],
+        "generated_at": "2026-10-28T12:00:00.000Z",
+    }
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps({"screen_schedule": json.dumps(payload)}))
+    return str(path)
+
+
+def local(text: str) -> str:
+    """An instant of the contract as doctor shows it: in the machine's local time."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def timetable_message(config: Config, machine: FakeMachine) -> str:
+    result = check_screen_timetable(config, machine.probes())
+    assert result is not None
+    assert result.label == TIMETABLE_LABEL
+    assert result.status == "info"
+    assert result.hints == ()
+    return result.message
+
+
+def test_no_timetable_kept_yet_is_an_info_line(config: Config, machine: FakeMachine) -> None:
+    assert timetable_message(config, machine) == "none kept yet (the app sends it over MQTT)"
+
+
+def test_the_timetable_line_is_the_last_of_run_checks(config: Config, machine: FakeMachine) -> None:
+    results = run_checks(config, machine.probes())
+
+    assert results[-1] == Result("info", TIMETABLE_LABEL, "none kept yet (the app sends it over MQTT)")
+
+
+def test_there_is_no_timetable_line_when_the_fallback_is_off(
+    config: Config, machine: FakeMachine, tmp_path: Path
+) -> None:
+    machine.state_path = timetable_file(tmp_path, ("2026-10-28T21:00:00.000Z", "2026-10-29T05:30:00.000Z", False))
+    off = replace(config, fallback=FallbackConfig(enabled=False))
+
+    assert check_screen_timetable(off, machine.probes()) is None
+    assert all(item.label != TIMETABLE_LABEL for item in run_checks(off, machine.probes()))
+
+
+def test_the_next_window_is_shown_in_local_time_with_how_many_are_kept(
+    config: Config, machine: FakeMachine, tmp_path: Path
+) -> None:
+    machine.state_path = timetable_file(
+        tmp_path,
+        ("2026-10-28T21:00:00.000Z", "2026-10-29T05:30:00.000Z", False),
+        ("2026-10-29T21:00:00.000Z", "2026-10-30T05:30:00.000Z", True),
+    )
+
+    assert timetable_message(config, machine) == (
+        f"the next screen-off time is {local('2026-10-28T21:00:00Z')}\u2013{local('2026-10-29T05:30:00Z')} "
+        "(local time), 2 kept"
+    )
+
+
+def test_a_next_window_that_presence_may_wake_says_so(config: Config, machine: FakeMachine, tmp_path: Path) -> None:
+    machine.state_path = timetable_file(tmp_path, ("2026-10-28T21:00:00.000Z", "2026-10-29T05:30:00.000Z", True))
+
+    assert timetable_message(config, machine).endswith("(local time), 1 kept (presence may wake it)")
+
+
+def test_inside_a_window_it_says_the_screen_is_off_until_the_end(
+    config: Config, machine: FakeMachine, tmp_path: Path
+) -> None:
+    machine.state_path = timetable_file(
+        tmp_path,
+        ("2026-10-28T11:00:00.000Z", "2026-10-28T13:00:00.000Z", False),
+        ("2026-10-29T21:00:00.000Z", "2026-10-30T05:30:00.000Z", False),
+    )
+
+    assert timetable_message(config, machine) == (
+        f"screen off now until {local('2026-10-28T13:00:00Z')} (local time), 2 kept"
+    )
+
+
+def test_inside_a_wake_window_it_says_presence_may_wake_it(
+    config: Config, machine: FakeMachine, tmp_path: Path
+) -> None:
+    machine.state_path = timetable_file(tmp_path, ("2026-10-28T12:00:00.000Z", "2026-10-28T13:00:00.000Z", True))
+
+    assert timetable_message(config, machine) == (
+        f"screen off now until {local('2026-10-28T13:00:00Z')} (local time), 1 kept (presence may wake it)"
+    )
+
+
+def test_windows_already_over_are_not_counted_or_shown(config: Config, machine: FakeMachine, tmp_path: Path) -> None:
+    machine.state_path = timetable_file(
+        tmp_path,
+        ("2026-10-27T21:00:00.000Z", "2026-10-28T05:30:00.000Z", False),
+        ("2026-10-28T21:00:00.000Z", "2026-10-29T05:30:00.000Z", False),
+    )
+
+    assert timetable_message(config, machine) == (
+        f"the next screen-off time is {local('2026-10-28T21:00:00Z')}\u2013{local('2026-10-29T05:30:00Z')} "
+        "(local time), 1 kept"
+    )
+
+
+def test_a_timetable_that_has_all_passed_says_so(config: Config, machine: FakeMachine, tmp_path: Path) -> None:
+    machine.state_path = timetable_file(tmp_path, ("2026-10-27T21:00:00.000Z", "2026-10-28T05:30:00.000Z", False))
+
+    assert timetable_message(config, machine) == "all kept screen-off times are past"
+
+
+def test_a_window_that_ends_exactly_now_is_past(config: Config, machine: FakeMachine, tmp_path: Path) -> None:
+    machine.state_path = timetable_file(tmp_path, ("2026-10-28T11:00:00.000Z", "2026-10-28T12:00:00.000Z", False))
+
+    assert timetable_message(config, machine) == "all kept screen-off times are past"
+
+
+def test_a_timetable_with_no_windows_says_there_are_none(config: Config, machine: FakeMachine, tmp_path: Path) -> None:
+    machine.state_path = timetable_file(tmp_path)
+
+    assert timetable_message(config, machine) == "the app's schedule has no screen-off times"
+
+
+def test_a_bad_saved_timetable_is_an_info_line_and_not_a_crash(
+    config: Config, machine: FakeMachine, tmp_path: Path
+) -> None:
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps({"screen_schedule": "{not a timetable"}))
+    machine.state_path = str(path)
+
+    assert "is not valid" in timetable_message(config, machine)
+
+
+def test_an_unreadable_state_file_is_none_kept(config: Config, machine: FakeMachine, tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    path.write_text("{not json")
+    machine.state_path = str(path)
+
+    assert timetable_message(config, machine) == "none kept yet (the app sends it over MQTT)"
+
+
+def test_the_default_state_path_and_clock_are_the_real_ones() -> None:
+    probes = Probes()
+
+    assert probes.state_path == "/var/lib/wallcal-agent/state.json"
+    assert probes.now().tzinfo is not None

@@ -192,7 +192,8 @@ light:
 
 # What the agent does on its own when the app is away (offline, or the broker unreachable): it takes over the screen
 # with local presence rules, turning it off when nobody has been there a while and on again when someone comes. It
-# hands the screen back the moment the app is up. Needs sensors.presence, otherwise it stays off. With the black
+# hands the screen back the moment the app is up. It also follows the screen-off times of the
+# display's schedule (pi/screen/schedule), and without sensors.presence that is all it does. With the black
 # screen back end below it has no visible effect, as the agent's switch does nothing to the panel. These are checked
 # even while it is off.
 fallback:

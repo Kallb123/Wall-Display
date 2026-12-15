@@ -2,7 +2,16 @@
 
 import pytest
 
-from wallcal_agent.fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, FallbackPolicy
+from wallcal_agent.fallback import (
+    HAND_BACK,
+    SCREEN_OFF,
+    SCREEN_ON,
+    TAKE_OVER,
+    WINDOW_OFF,
+    WINDOW_ON,
+    FallbackPolicy,
+    Window,
+)
 
 # Times are in seconds, in binary-friendly numbers where the test cares about an exact boundary.
 TIMEOUT = 300.0
@@ -448,3 +457,347 @@ def test_every_action_is_handed_out_once() -> None:
     out += play(p, ("tick", 1100.0), ("tick", 9000.0))
 
     assert out == [(900.0, SCREEN_OFF), (1000.0, SCREEN_ON), (1100.0, HAND_BACK)]
+
+
+# The screen timetable
+
+
+def window(start: float, end: float, wake: bool = False) -> Window:
+    return Window(start, end, wake)
+
+
+def test_a_window_turns_the_screen_off_as_it_begins_and_on_as_it_ends() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+
+    out = play(p, ("tick", 999.0), ("tick", 1000.0), ("tick", 1999.0), ("tick", 2000.0), ("tick", 9000.0))
+
+    assert out == [(1000.0, WINDOW_OFF), (2000.0, WINDOW_ON)]
+
+
+def test_without_any_presence_known_only_the_window_edges_act() -> None:
+    # A wall with no sensor: presence is never told, so there is no empty-room wait, before, in or after a window.
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0), window(5000.0, 6000.0)], 400.0)
+
+    out = play(p, ("tick", 1000.0), ("tick", 2000.0), ("tick", 5000.0), ("tick", 6000.0), ("tick", 99999.0))
+
+    assert out == [(1000.0, WINDOW_OFF), (2000.0, WINDOW_ON), (5000.0, WINDOW_OFF), (6000.0, WINDOW_ON)]
+    assert p.next_deadline() is None
+
+
+def test_a_late_tick_acts_on_an_edge_by_when_it_fell_due() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+
+    # The tick comes 500 s after the window began: it still turns the screen off, once.
+    assert play(p, ("tick", 1500.0), ("tick", 1600.0)) == [(1500.0, WINDOW_OFF)]
+
+
+def test_a_late_tick_starts_the_empty_room_wait_from_the_end_of_the_window() -> None:
+    p = in_charge()
+    play(p, ("absent", 400.0))
+    p.timetable([window(500.0, 2000.0)], 400.0)
+
+    # The end fell due at 2000, the tick is at 2500: the wait ends at 2600, not 3100.
+    assert play(p, ("tick", 2500.0)) == [(2500, WINDOW_ON)]
+    assert p.next_deadline() == 2600.0
+    assert play(p, ("tick", 2599.0), ("tick", 2600.0)) == [(2600.0, SCREEN_OFF)]
+
+
+def test_two_edges_passed_between_ticks_give_the_screens_final_state() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+
+    # Off and on again, and nobody ticked: the screen is on already, so only the last one is handed out.
+    assert play(p, ("tick", 2500.0)) == [(2500.0, WINDOW_ON)]
+
+
+def test_two_windows_passed_between_ticks_end_with_the_last_edge() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0), window(3000.0, 4000.0)], 400.0)
+
+    assert play(p, ("tick", 3500.0)) == [(3500.0, WINDOW_OFF)]
+    assert play(p, ("tick", 4000.0)) == [(4000.0, WINDOW_ON)]
+
+
+def test_each_edge_is_acted_on_once() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+
+    assert play(p, ("tick", 1000.0), ("tick", 1000.0), ("tick", 1500.0)) == [(1000.0, WINDOW_OFF)]
+    assert play(p, ("tick", 2000.0), ("tick", 2000.0), ("tick", 3000.0)) == [(2000.0, WINDOW_ON)]
+
+
+def test_inside_a_window_presence_does_nothing_and_nobody_waits_for_an_empty_room() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 5000.0)], 400.0)
+    play(p, ("tick", 1000.0))
+
+    out = play(p, ("present", 1100.0), ("tick", 1100.0), ("absent", 1200.0), ("tick", 1200.0), ("tick", 4000.0))
+
+    assert out == []
+    assert p.next_deadline() == 5000.0
+
+
+def test_a_window_stops_an_empty_room_wait_that_was_running() -> None:
+    p = in_charge()
+    play(p, ("absent", 900.0))
+    p.timetable([window(1000.0, 5000.0)], 900.0)
+
+    # The wait would have ended at 1500, inside the window.
+    assert play(p, ("tick", 1000.0), ("tick", 1500.0), ("tick", 4999.0)) == [(1000.0, WINDOW_OFF)]
+
+
+def test_the_room_during_a_window_counts_when_it_ends() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+    play(p, ("tick", 1000.0), ("absent", 1500.0))
+
+    assert play(p, ("tick", 2000.0)) == [(2000.0, WINDOW_ON)]
+    assert p.next_deadline() == 2600.0
+    assert play(p, ("tick", 2600.0)) == [(2600.0, SCREEN_OFF)]
+
+
+def test_someone_in_the_room_when_a_window_ends_starts_no_wait() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+    play(p, ("tick", 1000.0), ("present", 1500.0))
+
+    assert play(p, ("tick", 2000.0), ("tick", 9000.0)) == [(2000.0, WINDOW_ON)]
+    assert p.next_deadline() is None
+
+
+def test_a_window_that_lets_presence_wake_the_screen_follows_the_room_inside_it() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 5000.0, wake=True)], 400.0)
+    play(p, ("tick", 1000.0))
+
+    out = play(p, ("present", 1100.0), ("tick", 1100.0), ("absent", 1200.0), ("tick", 1799.0), ("tick", 1800.0))
+
+    assert out == [(1100.0, SCREEN_ON), (1800.0, SCREEN_OFF)]
+
+
+def test_a_wake_window_beginning_with_nobody_there_has_no_screen_off_to_add() -> None:
+    p = in_charge()
+    play(p, ("absent", 400.0))
+    p.timetable([window(1000.0, 5000.0, wake=True)], 400.0)
+
+    # The screen is off with the window; the wait for an empty room has nothing left to do until someone comes.
+    assert play(p, ("tick", 1000.0), ("tick", 2000.0), ("tick", 4999.0)) == [(1000.0, WINDOW_OFF)]
+    assert play(p, ("present", 3000.0), ("tick", 3000.0)) == [(3000.0, SCREEN_ON)]
+
+
+def test_taking_over_inside_a_window_that_began_while_the_app_was_down_turns_the_screen_off() -> None:
+    p = policy()
+    p.timetable([window(100.0, 5000.0)], 0.0)
+
+    assert play(p, ("tick", 299.0), ("tick", 300.0)) == [(300.0, TAKE_OVER), (300.0, WINDOW_OFF)]
+    assert play(p, ("tick", 5000.0)) == [(5000.0, WINDOW_ON)]
+
+
+def test_taking_over_inside_a_window_that_began_while_the_app_was_up_does_nothing_more() -> None:
+    p = policy()
+    play(p, ("up", 0.0), ("down", 200.0))
+    p.timetable([window(100.0, 5000.0)], 200.0)
+
+    assert play(p, ("tick", 500.0)) == [(500.0, TAKE_OVER)]
+    # The app turned the screen off when the window began; the end is the fallback's to act on.
+    assert play(p, ("tick", 5000.0)) == [(5000.0, WINDOW_ON)]
+
+
+def test_taking_over_inside_a_window_that_began_with_the_app_up_waits_for_no_empty_room() -> None:
+    p = policy()
+    play(p, ("up", 0.0), ("down", 200.0), ("absent", 250.0))
+    p.timetable([window(100.0, 5000.0)], 250.0)
+
+    assert play(p, ("tick", 500.0), ("tick", 4000.0)) == [(500.0, TAKE_OVER)]
+
+
+def test_taking_over_inside_a_wake_window_follows_the_room() -> None:
+    p = policy()
+    play(p, ("up", 0.0), ("down", 200.0), ("absent", 250.0))
+    p.timetable([window(100.0, 5000.0, wake=True)], 250.0)
+
+    assert play(p, ("tick", 500.0), ("tick", 1099.0), ("tick", 1100.0)) == [(500.0, TAKE_OVER), (1100.0, SCREEN_OFF)]
+
+
+def test_window_edges_before_the_take_over_are_not_acted_on() -> None:
+    p = policy()
+    p.timetable([window(10.0, 20.0), window(100.0, 200.0)], 0.0)
+
+    assert play(p, ("tick", 300.0), ("tick", 400.0)) == [(300.0, TAKE_OVER)]
+
+
+def test_window_edges_while_the_app_is_up_are_not_acted_on() -> None:
+    p = policy()
+    play(p, ("up", 0.0))
+    p.timetable([window(100.0, 200.0)], 0.0)
+
+    assert play(p, ("tick", 150.0), ("tick", 250.0)) == []
+    assert p.next_deadline() is None
+
+
+def test_the_same_timetable_again_changes_nothing() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+    assert p.next_deadline() == 1000.0
+
+    p.timetable([window(1000.0, 2000.0)], 500.0)
+    assert p.next_deadline() == 1000.0
+    assert play(p, ("tick", 1000.0)) == [(1000.0, WINDOW_OFF)]
+
+    # Inside the window, after it was acted on: the same again does not turn the screen off a second time.
+    p.timetable([window(1000.0, 2000.0)], 1500.0)
+    assert play(p, ("tick", 1500.0)) == []
+    assert play(p, ("tick", 2000.0)) == [(2000.0, WINDOW_ON)]
+
+
+def test_the_same_timetable_again_is_the_same_when_a_window_has_passed_in_between() -> None:
+    p = in_charge()
+    both = [window(1000.0, 2000.0), window(3000.0, 4000.0)]
+    p.timetable(both, 400.0)
+    play(p, ("tick", 1000.0), ("tick", 2000.0))
+
+    p.timetable(both, 2500.0)
+
+    assert p.next_deadline() == 3000.0
+    assert play(p, ("tick", 3000.0)) == [(3000.0, WINDOW_OFF)]
+
+
+def test_a_timetable_arriving_in_charge_inside_a_window_that_began_after_the_app_went_down() -> None:
+    p = in_charge()
+
+    p.timetable([window(1000.0, 3000.0)], 1500.0)
+
+    assert play(p, ("tick", 1500.0)) == [(1500.0, WINDOW_OFF)]
+    assert play(p, ("tick", 3000.0)) == [(3000.0, WINDOW_ON)]
+
+
+def test_a_timetable_arriving_in_charge_inside_a_window_that_began_before_the_app_went_down() -> None:
+    p = policy()
+    play(p, ("up", 0.0), ("down", 200.0), ("tick", 500.0))
+
+    p.timetable([window(100.0, 3000.0)], 600.0)
+
+    assert play(p, ("tick", 600.0)) == []
+    assert play(p, ("tick", 3000.0)) == [(3000.0, WINDOW_ON)]
+
+
+def test_a_changed_timetable_takes_the_place_of_the_old_one() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+
+    p.timetable([window(1500.0, 2500.0)], 500.0)
+
+    assert p.next_deadline() == 1500.0
+    assert play(p, ("tick", 1000.0), ("tick", 1500.0), ("tick", 2500.0)) == [
+        (1500.0, WINDOW_OFF),
+        (2500.0, WINDOW_ON),
+    ]
+
+
+def test_handing_back_drops_a_window_action_that_was_waiting() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+
+    # The window began at 1000 and the app came back at 1000 before anything ticked: only the hand-back goes out.
+    play(p, ("up", 1000.0))
+
+    assert p.tick(1000.0) == [HAND_BACK]
+    assert p.tick(5000.0) == []
+
+
+def test_after_a_hand_back_the_window_edges_are_the_apps_again() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+    play(p, ("up", 500.0), ("tick", 500.0), ("tick", 1000.0), ("tick", 2000.0))
+
+    assert p.next_deadline() is None
+
+
+def test_a_timetable_that_has_expired_is_dropped() -> None:
+    p = in_charge()
+
+    p.timetable([window(100.0, 200.0)], 500.0)
+
+    assert p.next_window(500.0) is None
+    assert p.next_deadline() is None
+    assert play(p, ("tick", 600.0)) == []
+
+
+def test_windows_already_over_are_dropped_and_the_rest_kept() -> None:
+    p = in_charge()
+
+    p.timetable([window(100.0, 200.0), window(1000.0, 2000.0)], 500.0)
+
+    assert p.next_window(500.0) == window(1000.0, 2000.0)
+    assert play(p, ("tick", 1000.0), ("tick", 2000.0)) == [(1000.0, WINDOW_OFF), (2000.0, WINDOW_ON)]
+
+
+def test_an_empty_timetable_clears_the_windows() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0)], 400.0)
+
+    p.timetable([], 500.0)
+
+    assert p.next_window(500.0) is None
+    assert p.next_deadline() is None
+    assert play(p, ("tick", 1000.0), ("tick", 2000.0)) == []
+
+
+def test_the_deadline_while_in_charge_includes_the_next_window_edge() -> None:
+    p = in_charge()
+    p.timetable([window(1000.0, 2000.0), window(3000.0, 4000.0)], 400.0)
+    deadlines = [p.next_deadline()]
+
+    for at in (1000.0, 2000.0, 3000.0, 4000.0):
+        assert p.tick(at) != []
+        deadlines.append(p.next_deadline())
+
+    assert deadlines == [1000.0, 2000.0, 3000.0, 4000.0, None]
+
+
+def test_the_deadline_is_the_earlier_of_the_edge_and_the_empty_room_wait() -> None:
+    p = in_charge()
+    play(p, ("absent", 400.0))
+    p.timetable([window(2000.0, 3000.0)], 400.0)
+    assert p.next_deadline() == 1000.0
+
+    p.timetable([window(800.0, 3000.0)], 400.0)
+    assert p.next_deadline() == 800.0
+
+
+def test_the_deadline_before_the_take_over_is_the_take_over_and_not_a_window_edge() -> None:
+    p = policy()
+    p.timetable([window(100.0, 200.0)], 0.0)
+
+    assert p.next_deadline() == 300.0
+
+
+def test_the_window_deadline_is_always_one_tick_acts_on() -> None:
+    p = in_charge()
+    p.timetable([window(1000.5, 2000.25), window(3000.125, 4000.0625)], 400.0)
+
+    for _ in range(4):
+        deadline = p.next_deadline()
+        assert deadline is not None
+        assert len(p.tick(deadline)) == 1
+    assert p.next_deadline() is None
+
+
+def test_next_window_is_the_one_in_force_or_else_the_next_to_begin() -> None:
+    p = policy()
+    first, second = window(1000.0, 2000.0), window(3000.0, 4000.0, wake=True)
+    p.timetable([second, first], 0.0)
+
+    assert p.next_window(0.0) == first
+    assert p.next_window(1000.0) == first
+    assert p.next_window(1999.0) == first
+    assert p.next_window(2000.0) == second
+    assert p.next_window(3500.0) == second
+    assert p.next_window(4000.0) is None
+
+
+def test_next_window_is_none_without_a_timetable() -> None:
+    assert policy().next_window(0.0) is None

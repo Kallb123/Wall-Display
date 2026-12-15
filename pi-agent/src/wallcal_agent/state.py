@@ -1,4 +1,4 @@
-"""What the agent remembers between runs: the camera switch.
+"""What the agent remembers between runs: the camera switch, and the screen-off timetable.
 
 One small JSON file, `/var/lib/wallcal-agent/state.json` (systemd makes the directory with `StateDirectory=`, and it
 stays writable under `ProtectSystem=strict`). It is an object, and the camera switch is its `"camera"` key: `"ON"` or
@@ -11,6 +11,10 @@ JSON, is not an object or holds anything but "ON" or "OFF" is one warning, then 
 is written beside the old one, flushed to disk and renamed over it, so a power cut leaves the old file or the new one
 and never half of one, and any other keys in the file are kept. A write that fails raises `OSError`, and the caller
 decides what to say: the switch still applies for this run.
+
+The `"screen_schedule"` key holds the last pi/screen/schedule the app sent (schedules P.8), as its payload text, so a
+Pi that restarts while the app is away still has the screen-off times to follow. It is read just as forgivingly: a
+missing or bad one is no timetable.
 
 Stdlib only, and no state of its own, so tests need nothing but a temporary directory.
 """
@@ -29,6 +33,7 @@ STATE_PATH = "/var/lib/wallcal-agent/state.json"
 _CAMERA_KEY = "camera"
 _ON = "ON"
 _OFF = "OFF"
+_SCHEDULE_KEY = "screen_schedule"
 
 
 def load_camera_switch(path: str) -> bool:
@@ -58,6 +63,32 @@ def load_camera_switch(path: str) -> bool:
 
 def save_camera_switch(path: str, on: bool) -> None:
     """Saves the camera switch, keeping any other keys. Atomic. Raises `OSError` if it cannot write."""
+    _save_key(path, _CAMERA_KEY, _ON if on else _OFF)
+
+
+def load_screen_schedule(path: str) -> str | None:
+    """The saved pi/screen/schedule payload text, or None when none is saved or the file can't be read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        # Warned about once already, by the camera switch's loader, or not worth a warning: there is no timetable.
+        return None
+    if not isinstance(data, dict):
+        return None
+    saved = data.get(_SCHEDULE_KEY)
+    # An empty text is the app's retained timetable cleared: no timetable.
+    return saved if isinstance(saved, str) and saved != "" else None
+
+
+def save_screen_schedule(path: str, payload: str) -> None:
+    """Saves the pi/screen/schedule payload, keeping any other keys. Atomic. Raises `OSError` if it cannot write."""
+    _save_key(path, _SCHEDULE_KEY, payload)
+
+
+def _save_key(path: str, key: str, value: Any) -> None:
     data: dict[str, Any] = {}
     try:
         with open(path, encoding="utf-8") as handle:
@@ -65,9 +96,9 @@ def save_camera_switch(path: str, on: bool) -> None:
         if isinstance(loaded, dict):
             data = loaded
     except (OSError, ValueError):
-        # Nothing there, or nothing worth keeping: the file is made again. `load_camera_switch` has warned about it.
+        # Nothing there, or nothing worth keeping: the file is made again. The loaders have warned about it.
         pass
-    data[_CAMERA_KEY] = _ON if on else _OFF
+    data[key] = value
     directory = os.path.dirname(path) or "."
     # In the same directory, so the rename is within one filesystem and so atomic.
     handle_fd, temp_path = tempfile.mkstemp(prefix=".state-", suffix=".tmp", dir=directory)

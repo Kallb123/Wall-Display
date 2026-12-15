@@ -6,6 +6,8 @@ payload cannot drift away from what the app and Home Assistant expect.
 
 import json
 import math
+import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
@@ -54,6 +56,9 @@ SCREEN_ROUTE = "pi/screen/route"
 SCREEN_BACKENDS = ("black", "cec", "output")
 ROUTE_AGENT = "agent"
 ROUTE_HOME_ASSISTANT = "homeassistant"
+# The screen-off windows of the schedule the display runs (schedules P.8), from the app, retained: the agent keeps them
+# and its offline fallback follows them while it is in charge. See `parse_screen_schedule_payload`.
+SCREEN_SCHEDULE = "pi/screen/schedule"
 # The camera switch: the request to turn the camera on or off (from Home Assistant, and later the app; the agent
 # subscribes to it) and the switch's own state. The state is the switch, the saved choice, not whether the camera is
 # open at this moment: during the camera's `off_hours` the switch stays ON and the input's detail says `off`.
@@ -138,7 +143,8 @@ PUBLISHED: dict[str, bool] = {
 
 # Each topic the agent listens to. The contract's `to_pi` topics are exactly these. The agent only subscribes to
 # CAMERA_SET when a camera is configured. SCREEN_ROUTE is the app's retained word on who switches the monitor's power.
-SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, SCREEN_ROUTE, CAMERA_SET, KIOSK_SET)
+# SCREEN_SCHEDULE only while the offline fallback is in use, as only it reads the timetable.
+SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, SCREEN_ROUTE, CAMERA_SET, KIOSK_SET, SCREEN_SCHEDULE)
 
 # Each topic from the app that the agent listens to. Unlike SUBSCRIBED (requests to the Pi), these are the app's own
 # state, read only by the offline fallback to tell whether the app is there.
@@ -235,6 +241,52 @@ def parse_route_payload(text: str) -> str | None:
     if text in (ROUTE_AGENT, ROUTE_HOME_ASSISTANT):
         return text
     return None
+
+
+@dataclass(frozen=True)
+class ScreenWindow:
+    """One screen-off window of the display's schedule: from `start` to `end` (aware UTC datetimes), and whether
+    presence may wake the screen during it."""
+
+    start: datetime
+    end: datetime
+    wake_on_presence: bool
+
+
+# The contract's instant: ISO 8601 in UTC with milliseconds, such as 2026-10-28T21:00:00.000Z.
+_INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+
+
+def _parse_instant(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not _INSTANT.match(value):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def parse_screen_schedule_payload(text: str) -> tuple[ScreenWindow, ...] | None:
+    """The windows of a pi/screen/schedule payload, in order, or None when it is not one the contract allows (an empty
+    text, a cleared retained message, is None too; the caller tells that from a bad one). A window that ends before it
+    starts is not one either. An empty tuple is a display with no screen-off times."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or set(data) != {"windows", "generated_at"}:
+        return None
+    if _parse_instant(data["generated_at"]) is None or not isinstance(data["windows"], list):
+        return None
+    windows: list[ScreenWindow] = []
+    for item in data["windows"]:
+        if not isinstance(item, dict) or set(item) != {"start", "end", "wake_on_presence"}:
+            return None
+        start, end, wake = _parse_instant(item["start"]), _parse_instant(item["end"]), item["wake_on_presence"]
+        if start is None or end is None or not isinstance(wake, bool) or end <= start:
+            return None
+        windows.append(ScreenWindow(start, end, wake))
+    return tuple(sorted(windows, key=lambda window: window.start))
 
 
 def screen_backend_payload(backend: str) -> str:

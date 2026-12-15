@@ -377,9 +377,10 @@ class LightConfig:
 
 @dataclass(frozen=True)
 class FallbackConfig:
-    """What the agent does on its own when the app is away: take over the screen with local presence rules."""
+    """What the agent does on its own when the app is away: take over the screen with local presence rules and the
+    screen-off times of the display's schedule."""
 
-    # Needs sensors.presence: without a presence sensor there is nothing to go on, so it stays off.
+    # Without sensors.presence it follows the screen-off times alone.
     enabled: bool = True
     # How long the app must be offline (or the broker unreachable) before the agent takes over. Minutes.
     timeout_minutes: int = 5

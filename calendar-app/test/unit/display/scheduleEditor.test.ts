@@ -40,6 +40,7 @@ const step = (view: ScheduleStep['view'], seconds: number, extra: Partial<Schedu
 
 const kitchen = (): ScheduleInput => ({
   name: 'Kitchen week',
+  overrides: [],
   entries: [
     playlist(WEEKDAYS_ONLY, '06:30', '08:30', step('agenda', 120), step('month', 180)),
     screenOff([...WEEKDAYS], '22:30', '06:30'),
@@ -104,7 +105,7 @@ describe('scheduleInputOf and sameScheduleInput', () => {
 
 describe('scheduleBody', () => {
   it('trims the name and puts every entry\'s days in week order', () => {
-    const draft: ScheduleInput = { name: '  Kitchen  ', entries: [playlist(['fri', 'mon', 'wed'], '07:00', '09:00', step('month', 60))] }
+    const draft: ScheduleInput = { name: '  Kitchen  ', overrides: [], entries: [playlist(['fri', 'mon', 'wed'], '07:00', '09:00', step('month', 60))] }
 
     const body = scheduleBody(draft)
 
@@ -113,8 +114,17 @@ describe('scheduleBody', () => {
     expect(scheduleInputSchema.safeParse(body).success).toBe(true)
   })
 
+  it('trims the overrides\' names and keeps the rest of them as they are (PR P.9)', () => {
+    const override = { id: 'christmas', name: ' Christmas Day ', dates: { type: 'yearly' as const, month: 12, day: 25 }, mode: 'replace_day' as const, entries: [{ from: '00:00', to: '00:00', action: { type: 'screen_off' as const, wake_on_presence: false } }] }
+
+    const body = scheduleBody({ ...kitchen(), overrides: [override] })
+
+    expect(body.overrides).toEqual([{ ...override, name: 'Christmas Day' }])
+    expect(scheduleInputSchema.safeParse(body).success).toBe(true)
+  })
+
   it('leaves the draft as it was', () => {
-    const draft: ScheduleInput = { name: ' x ', entries: [playlist(['sun', 'mon'], '07:00', '09:00', step('month', 60))] }
+    const draft: ScheduleInput = { name: ' x ', overrides: [], entries: [playlist(['sun', 'mon'], '07:00', '09:00', step('month', 60))] }
 
     scheduleBody(draft)
 

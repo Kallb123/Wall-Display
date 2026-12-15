@@ -1,8 +1,11 @@
 import { addDays, todayIn } from '../../shared/dates'
 import { OVERRIDE_DAYS_AHEAD, resolveOverrideDays } from '../../shared/schedules'
 import type { Schedule } from '../../shared/schedules'
-import { occurrenceIn } from '../../shared/special-days'
+import { specialDayDatesBetween } from '../../shared/special-days'
 import type { SpecialDay } from '../../shared/special-days'
+
+// Moved to shared/special-days.ts for the editor's upcoming changes; kept here for the tests and callers that import it from the server.
+export { specialDayDatesBetween }
 
 // The dates of the special-day overrides (docs/schedules-plan.md §2.2). The
 // evaluator never works out special days itself: the server lists, for each
@@ -13,16 +16,6 @@ import type { SpecialDay } from '../../shared/special-days'
 
 /** How many days back the lists start: yesterday's entry may run into today, and the day before is slack for a clock that is behind. */
 export const OVERRIDE_DAYS_BEHIND = 2
-
-/** The dates `day` falls on from `from` to `to` (`YYYY-MM-DD`, both included). 29 February is kept on the 28th in a year without one, and a day that has not started yet (`since_year`) has none. */
-export function specialDayDatesBetween(day: SpecialDay, from: string, to: string): string[] {
-  const dates: string[] = []
-  for (let year = Number(from.slice(0, 4)); year <= Number(to.slice(0, 4)); year++) {
-    const date = occurrenceIn(day, year)
-    if (date !== null && date >= from && date <= to) dates.push(date)
-  }
-  return dates
-}
 
 /** The dates each special-day override of `schedule` covers around `now` in `timeZone`, by override id. Empty when the schedule has none of that kind. */
 export function overrideDaysOf(schedule: Pick<Schedule, 'overrides'>, specialDays: readonly SpecialDay[], timeZone: string, now: Date): Record<string, string[]> {

@@ -25,8 +25,14 @@ const SCHEDULES: Schedule[] = [
       { days: ['sun', 'mon', 'tue', 'wed', 'thu'], from: '22:30', to: '06:30', action: { type: 'screen_off', wake_on_presence: false } },
       { days: ['fri', 'sat'], from: '22:30', to: '07:30', action: { type: 'screen_off', wake_on_presence: true } },
     ],
+    // Date overrides (PR P.9): half term this week, on top of the mornings; Christmas Day all day; and a Christmas lunch that Christmas Day hides.
+    overrides: [
+      { id: 'half-term', name: 'Half term', dates: { type: 'range', from: '2026-10-26', to: '2026-10-30' }, mode: 'on_top', entries: [{ from: '07:00', to: '09:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }, { view: 'agenda', seconds: 120 }] } }] },
+      { id: 'christmas', name: 'Christmas Day', dates: { type: 'yearly', month: 12, day: 25 }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 1200 }, { view: 'month', seconds: 300 }] } }] },
+      { id: 'lunch', name: 'Christmas lunch', dates: { type: 'date', date: '2026-12-25' }, mode: 'replace_day', entries: [{ from: '12:00', to: '14:00', action: { type: 'screen_off', wake_on_presence: false } }] },
+    ],
   },
-  { id: 'holiday', name: 'Holiday', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '08:00', to: '22:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 900 }, { view: 'month', seconds: 300 }] } }] },
+  { id: 'holiday', name: 'Holiday', overrides: [], entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '08:00', to: '22:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 900 }, { view: 'month', seconds: 300 }] } }] },
 ]
 
 async function playSchedules(page: Page) {
@@ -67,8 +73,25 @@ test.describe('the settings tab', () => {
     await expect(page.getByTestId('week-strip')).toHaveScreenshot('schedules-strip-clash.png')
   })
 
+  test('lists the date overrides, the days they change and one that is hidden', async ({ page }) => {
+    await openSchedules(page)
+
+    await expect(page.getByTestId('schedule-override-card')).toHaveCount(3)
+    await expect(page.getByTestId('override-upcoming-day')).toHaveCount(3)
+    await expect(page.getByTestId('override-hidden')).toHaveCount(1)
+    await expect(page.getByTestId('schedule-override-card').nth(2).getByTestId('override-hidden')).toContainText('Christmas Day covers every day of this')
+    await expect(page.getByTestId('schedule-overrides')).toHaveScreenshot('schedules-overrides-head.png')
+    await expect(page.getByTestId('schedule-override-card').nth(2)).toHaveScreenshot('schedules-override-hidden.png')
+  })
+
   test.describe('on a phone, dark', () => {
     test.use({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' })
+
+    test('shows an override', async ({ page }) => {
+      await openSchedules(page)
+
+      await expect(page.getByTestId('schedule-override-card').first()).toHaveScreenshot('schedules-override-phone-dark.png')
+    })
 
     test('looks right', async ({ page }) => {
       await openSchedules(page)

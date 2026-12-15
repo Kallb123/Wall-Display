@@ -2,12 +2,14 @@
 import type { DisplaySettings } from '../../../shared/display'
 import type { CustomLayout } from '../../../shared/layouts'
 import type { PhotoFeedChoice, PhotosSettingsStatus, PreferencesStatus } from '../../../shared/settings'
+import type { SpecialDay, SpecialDayScene } from '../../../shared/special-days'
 
 // The Schedules tab (docs/schedules-plan.md §1, PR P.4): the library of
 // schedules, to add, edit, copy and delete. All of that is the manager's; this
 // page tells it which displays run which schedule (the Displays tab chooses),
 // the custom layouts a step can show, whether a photo source is set up and
-// which photo feeds are, and the time zone schedules run in.
+// which photo feeds are, the special days and scenes a date override can
+// follow, and the time zone schedules run in.
 
 useHead({ title: 'Schedules · Settings' })
 
@@ -18,6 +20,9 @@ const photosConfigured = ref(true)
 /** Null until the server has said, which leaves "Photos from" out rather than showing an empty one. */
 const photoFeeds = ref<PhotoFeedChoice[] | null>(null)
 const timeZone = ref<string | null>(null)
+/** Null until read, so an override that follows one isn't marked as gone meanwhile. */
+const specialDays = ref<SpecialDay[] | null>(null)
+const scenes = ref<Pick<SpecialDayScene, 'id' | 'name'>[] | null>(null)
 
 onMounted(() => {
   // Each read stands alone: one that fails leaves its part out, and the manager reports an unreachable server itself.
@@ -34,6 +39,12 @@ onMounted(() => {
   void $fetch<PhotosSettingsStatus>('/api/settings/photos').then((status) => {
     photoFeeds.value = status.configured ? status.feeds : []
   }).catch(() => {})
+  void $fetch<SpecialDay[]>('/api/special-days').then((list) => {
+    specialDays.value = list
+  }).catch(() => {})
+  void $fetch<SpecialDayScene[]>('/api/special-day-scenes').then((list) => {
+    scenes.value = list.map(scene => ({ id: scene.id, name: scene.name }))
+  }).catch(() => {})
 })
 </script>
 
@@ -42,7 +53,7 @@ onMounted(() => {
     <p class="intro">
       A schedule puts views on the wall at set times: a playlist of views that take turns, or the screen off. Choose which schedule a display runs on the Displays tab.
     </p>
-    <SchedulesManager :displays="displays" :layouts="layouts" :photos-configured="photosConfigured" :photo-feeds="photoFeeds" :time-zone="timeZone" />
+    <SchedulesManager :displays="displays" :layouts="layouts" :photos-configured="photosConfigured" :photo-feeds="photoFeeds" :special-days="specialDays" :scenes="scenes" :time-zone="timeZone" />
   </div>
 </template>
 

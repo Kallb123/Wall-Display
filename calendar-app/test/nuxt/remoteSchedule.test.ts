@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import RemoteSchedule from '~/components/remote/RemoteSchedule.vue'
-import type { CommandInput, ScheduleRun } from '../../shared/display'
+import type { CommandInput, ScheduleRun, ScheduleUntil } from '../../shared/display'
 import type { Schedule, ScheduleEntry, ScheduleStep } from '../../shared/schedules'
 import type { Weekday } from '../../shared/schedule-windows'
 import { WEEKDAYS } from '../../shared/schedule-windows'
@@ -49,7 +49,7 @@ const PLAYLIST_AT = new Date('2026-12-16T07:02:00Z')
 const SINGLE_AT = new Date('2026-12-16T18:00:00Z')
 const SCREEN_OFF_AT = new Date('2026-12-16T23:00:00Z')
 
-type Props = { run: ScheduleRun | null, schedules: readonly Schedule[] | null, overrideDays?: Record<string, readonly string[]> }
+type Props = { run: ScheduleRun | null, schedules: readonly Schedule[] | null, overrideDays?: Record<string, readonly string[]>, scheduleUntil?: ScheduleUntil | null, ownSchedule?: string | null }
 let send: ReturnType<typeof vi.fn<(command: CommandInput) => Promise<boolean>>>
 
 async function mountSection(props: Props, now = PLAYLIST_AT) {
@@ -281,6 +281,130 @@ describe('the remote Schedule section', () => {
       const wrapper = await mountSection({ run: run(), schedules: null })
 
       expect(options(wrapper)).toEqual([['', 'No schedule'], ['kitchen-week', 'kitchen-week']])
+    })
+  })
+
+  describe('For', () => {
+    // Wednesday 16 December 2026, 07:02 GMT.
+    const SUNDAY_END = '2026-12-21T00:00:00.000Z'
+    const untilOf = (until: string): ScheduleUntil => ({ schedule: 'holiday', until })
+    const forOptions = (wrapper: Awaited<ReturnType<typeof mountSection>>) => find(wrapper, 'schedule-until-select').findAll('option').map(option => [option.attributes('value'), option.text()])
+    const forValue = (wrapper: Awaited<ReturnType<typeof mountSection>>) => (find(wrapper, 'schedule-until-select').element as HTMLSelectElement).value
+
+    it('offers From now on and the ends of the days, From now on selected', async () => {
+      const wrapper = await mountSection({ run: run(), schedules: [kitchen, holiday] })
+
+      const list = forOptions(wrapper)
+      expect(list[0]).toEqual(['', 'From now on'])
+      expect(list.slice(1, 3)).toEqual([['2026-12-17T00:00:00.000Z', 'Rest of today'], ['2026-12-18T00:00:00.000Z', 'Until end of tomorrow']])
+      expect(list.map(option => option[1]).slice(-2)).toEqual(['For 2 weeks', 'For 4 weeks'])
+      expect(find(wrapper, 'schedule-until-select').attributes('aria-label')).toBe('For how long')
+      expect(forValue(wrapper)).toBe('')
+      expect(find(wrapper, 'schedule-until').exists()).toBe(false)
+      expect(find(wrapper, 'schedule-until-end').exists()).toBe(false)
+    })
+
+    it('is off with No schedule', async () => {
+      const wrapper = await mountSection({ run: null, schedules: [kitchen] })
+
+      expect(disabled(wrapper, 'schedule-until-select')).toBe(true)
+    })
+
+    it('sends set_schedule with the chosen until and the schedule that runs', async () => {
+      const wrapper = await mountSection({ run: run(), schedules: [kitchen, holiday] })
+
+      await find(wrapper, 'schedule-until-select').setValue('2026-12-18T00:00:00.000Z')
+
+      expect(send).toHaveBeenCalledWith({ type: 'set_schedule', schedule: 'kitchen-week', until: '2026-12-18T00:00:00.000Z' })
+    })
+
+    it('sends set_schedule without until for From now on', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf(SUNDAY_END), ownSchedule: 'kitchen-week' })
+
+      await find(wrapper, 'schedule-until-select').setValue('')
+
+      expect(send).toHaveBeenCalledWith({ type: 'set_schedule', schedule: 'holiday' })
+    })
+
+    it('keeps the until when the schedule is changed, and sends none when there is none', async () => {
+      const withUntil = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf(SUNDAY_END) })
+      await find(withUntil, 'schedule-select').setValue('kitchen-week')
+      expect(send).toHaveBeenLastCalledWith({ type: 'set_schedule', schedule: 'kitchen-week', until: SUNDAY_END })
+
+      const without = await mountSection({ run: run(), schedules: [kitchen, holiday] })
+      await find(without, 'schedule-select').setValue('holiday')
+      expect(send).toHaveBeenLastCalledWith({ type: 'set_schedule', schedule: 'holiday' })
+    })
+
+    it('does not send an until with No schedule', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf(SUNDAY_END) })
+
+      await find(wrapper, 'schedule-select').setValue('')
+
+      expect(send).toHaveBeenCalledWith({ type: 'set_schedule', schedule: null })
+    })
+
+    it('selects a choice that is the until, with the hint and the way back', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf('2026-12-18T00:00:00.000Z'), ownSchedule: 'kitchen-week' })
+
+      expect(forValue(wrapper)).toBe('2026-12-18T00:00:00.000Z')
+      expect(forOptions(wrapper).filter(option => option[0] === '2026-12-18T00:00:00.000Z')).toHaveLength(1)
+      expect(find(wrapper, 'schedule-until').text()).toBe('Until the end of tomorrow, then back to Kitchen week')
+    })
+
+    it('adds an option for an until that is not a choice', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf('2026-12-25T14:30:00.000Z'), ownSchedule: 'kitchen-week' })
+
+      expect(forValue(wrapper)).toBe('2026-12-25T14:30:00.000Z')
+      expect(forOptions(wrapper).at(-1)).toEqual(['2026-12-25T14:30:00.000Z', 'Until Fri 25 Dec 14:30'])
+      expect(find(wrapper, 'schedule-until').text()).toBe('Until Fri 25 Dec 14:30, then back to Kitchen week')
+    })
+
+    it('says the end of Sunday in the hint', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf(SUNDAY_END), ownSchedule: 'kitchen-week' })
+
+      expect(find(wrapper, 'schedule-until').text()).toBe('Until the end of Sun 20 Dec, then back to Kitchen week')
+      expect(find(wrapper, 'schedule-until-end').text()).toBe('Back to Kitchen week')
+    })
+
+    it('says back to no schedule when the own schedule is none', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf(SUNDAY_END), ownSchedule: null })
+
+      expect(find(wrapper, 'schedule-until').text()).toContain('then back to no schedule')
+      expect(find(wrapper, 'schedule-until-end').text()).toBe('Back to no schedule')
+    })
+
+    it('says its own schedule when that is not known, and offers no way back', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf(SUNDAY_END) })
+
+      expect(find(wrapper, 'schedule-until').text()).toBe('Until the end of Sun 20 Dec, then back to its own schedule')
+      expect(find(wrapper, 'schedule-until-end').exists()).toBe(false)
+    })
+
+    it('says its own schedule when it has left the library', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [holiday], scheduleUntil: untilOf(SUNDAY_END), ownSchedule: 'kitchen-week' })
+
+      expect(find(wrapper, 'schedule-until').text()).toContain('then back to its own schedule')
+      expect(find(wrapper, 'schedule-until-end').text()).toBe('Back to its own schedule')
+    })
+
+    it('sends the own schedule, with no until, from the way back, and says so', async () => {
+      const wrapper = await mountSection({ run: run({ id: 'holiday' }), schedules: [kitchen, holiday], scheduleUntil: untilOf(SUNDAY_END), ownSchedule: 'kitchen-week' })
+
+      await find(wrapper, 'schedule-until-end').trigger('click')
+      await flushPromises()
+
+      expect(send).toHaveBeenCalledWith({ type: 'set_schedule', schedule: 'kitchen-week' })
+      expect(wrapper.emitted('ownSchedule')).toEqual([['kitchen-week']])
+    })
+
+    it('does not say a schedule is the own one when it was sent with an until', async () => {
+      const wrapper = await mountSection({ run: run(), schedules: [kitchen, holiday] })
+
+      await find(wrapper, 'schedule-until-select').setValue('2026-12-18T00:00:00.000Z')
+      await flushPromises()
+
+      expect(wrapper.emitted('ownSchedule')).toBeUndefined()
     })
   })
 })

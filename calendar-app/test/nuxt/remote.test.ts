@@ -94,6 +94,7 @@ let starChart: StarChart = NO_STARS
 let starPosts: { url: string, body: unknown, pin: string | null }[] = []
 // The schedule library the pretend server holds, or null for a server that cannot be asked.
 let scheduleLibrary: Schedule[] | null = []
+let ownSchedulePreference: string | null | 'offline' = null
 
 /** What each command does to the state, as far as these tests need. */
 function apply(command: Command): DisplayState {
@@ -146,6 +147,10 @@ async function server(url: string, options: Options = {}) {
   if (url === '/api/schedules') {
     if (scheduleLibrary === null) throw refusal(500, 'Offline')
     return structuredClone(scheduleLibrary)
+  }
+  if (url === '/api/settings/preferences') {
+    if (ownSchedulePreference === 'offline') throw refusal(500, 'Offline')
+    return { displays: [{ id: 'hallway', name: 'Hallway', values: { schedule: ownSchedulePreference } }] }
   }
   if (url === '/api/stars') return structuredClone(starChart)
   if (url.startsWith('/api/stars/')) {
@@ -205,6 +210,7 @@ describe('the remote page', () => {
     starChart = NO_STARS
     starPosts = []
     scheduleLibrary = []
+    ownSchedulePreference = null
     localStorage.clear()
   })
 
@@ -1824,6 +1830,28 @@ describe('the remote page', () => {
       await flushPromises()
 
       expect(sent()).toEqual([{ type: 'set_schedule', schedule: 'holiday' }])
+    })
+
+    it('says where a run-until goes back to, from the display\'s preference, and updates it after From now on', async () => {
+      scheduleLibrary = [kitchen, holiday]
+      ownSchedulePreference = 'kitchen-week'
+      const { wrapper } = await mountRemote({ schedule: runOf('holiday'), schedule_until: { schedule: 'holiday', until: '2026-10-30T00:00:00.000Z' } })
+
+      expect(wrapper.find('[data-testid="schedule-until-end"]').text()).toBe(`Back to ${kitchen.name}`)
+
+      await wrapper.find('[data-testid="schedule-until-select"]').setValue('')
+      await flushPromises()
+      expect(sent().at(-1)).toEqual({ type: 'set_schedule', schedule: 'holiday' })
+      expect(wrapper.find('[data-testid="schedule-until-end"]').text()).toBe(`Back to ${holiday.name}`)
+    })
+
+    it('offers no way back when the preference can\'t be read', async () => {
+      scheduleLibrary = [kitchen, holiday]
+      ownSchedulePreference = 'offline'
+      const { wrapper } = await mountRemote({ schedule: runOf('holiday'), schedule_until: { schedule: 'holiday', until: '2026-10-30T00:00:00.000Z' } })
+
+      expect(wrapper.find('[data-testid="schedule-until"]').text()).toContain('then back to its own schedule')
+      expect(wrapper.find('[data-testid="schedule-until-end"]').exists()).toBe(false)
     })
   })
 })

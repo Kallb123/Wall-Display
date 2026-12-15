@@ -2,7 +2,9 @@ import type { ScheduleRun as RunState } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
 import { entryAt, scheduleAt } from '../../shared/schedules'
 import type { OverrideDays, Schedule } from '../../shared/schedules'
-import { scheduleClockLabel, scheduleStepLabel } from './scheduleEditor'
+import { WEEKDAYS } from '../../shared/schedule-windows'
+import { wallTimeOf, zonedWallTimeToUtc } from '../../shared/zoned-time'
+import { SCHEDULE_DAY_LABELS, scheduleClockLabel, scheduleStepLabel } from './scheduleEditor'
 
 // The remote's Schedule section (docs/schedules-plan.md §1, PR P.5), as pure
 // functions: what the schedule is doing now and what comes next, in a line or
@@ -90,4 +92,56 @@ export function remoteScheduleStatus(
   // A single-step playlist (or the last step before the window ends) reads better against the clock.
   const left = playlist!.length > 1 && after.entry === at.entry && after.override === at.override ? timeLeftLabel(change.getTime() - now.getTime()) : `until ${clock(change)}`
   return { title, detail: `${left}, ${then}`, override, paused: null, canNext, canPause: true }
+}
+
+// The remote's "For" picker (docs/schedules-plan.md §1, PR P.9): run a schedule
+// until the end of a day instead of from now on. Every choice is a local
+// midnight (so DST is right) that ends a day; the server takes at most 30
+// days ahead, so the furthest choice is the end of day 28.
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const DAY_MS = 24 * 60 * 60 * 1000
+const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+/** `Thu 17 Dec` for a calendar day. */
+function dayLabel(year: number, month: number, day: number): string {
+  const weekday = WEEKDAYS[(new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7]!
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return `${SCHEDULE_DAY_LABELS[weekday]} ${date.getUTCDate()} ${MONTH_LABELS[date.getUTCMonth()]}`
+}
+
+/** The choices of the remote's For picker: each value is the ISO instant a day ends (a local midnight in `timeZone`). */
+export function scheduleUntilChoices(now: Date, timeZone: string): { value: string, label: string }[] {
+  const today = wallTimeOf(now, timeZone)
+  /** The end of the day `ahead` days after today (0 is today). */
+  const endOf = (ahead: number) => zonedWallTimeToUtc({ year: today.year, month: today.month, day: today.day + ahead + 1 }, timeZone).toISOString()
+  const choices = [
+    { value: endOf(0), label: 'Rest of today' },
+    { value: endOf(1), label: 'Until end of tomorrow' },
+  ]
+  // Within the week the weekday names the day; the labels stay short enough for the picker on a phone, and the line under it gives the date.
+  for (let ahead = 2; ahead <= 6; ahead++) {
+    const date = new Date(Date.UTC(today.year, today.month - 1, today.day + ahead))
+    choices.push({ value: endOf(ahead), label: `Until end of ${WEEKDAY_NAMES[(date.getUTCDay() + 6) % 7]}` })
+  }
+  choices.push({ value: endOf(13), label: 'For 2 weeks' }, { value: endOf(27), label: 'For 4 weeks' })
+  return choices
+}
+
+/** What a run-until instant says: `until midnight`, `until the end of tomorrow`, `until the end of Sun 21 Dec`, `until 14:30`, `until Sun 21 Dec 14:30`. */
+export function scheduleUntilLabel(until: Date, timeZone: string, now: Date): string {
+  const wall = wallTimeOf(until, timeZone)
+  const today = wallTimeOf(now, timeZone)
+  const startOfToday = Date.UTC(today.year, today.month - 1, today.day)
+  if (wall.hour === 0 && wall.minute === 0 && wall.second === 0) {
+    // A midnight ends the day before it.
+    const ended = new Date(Date.UTC(wall.year, wall.month - 1, wall.day - 1))
+    const ahead = Math.round((ended.getTime() - startOfToday) / DAY_MS)
+    if (ahead === 0) return 'until midnight'
+    if (ahead === 1) return 'until the end of tomorrow'
+    return `until the end of ${dayLabel(ended.getUTCFullYear(), ended.getUTCMonth() + 1, ended.getUTCDate())}`
+  }
+  const time = `${String(wall.hour).padStart(2, '0')}:${String(wall.minute).padStart(2, '0')}`
+  if (Date.UTC(wall.year, wall.month - 1, wall.day) === startOfToday) return `until ${time}`
+  return `until ${dayLabel(wall.year, wall.month, wall.day)} ${time}`
 }

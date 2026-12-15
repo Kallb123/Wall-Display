@@ -1,20 +1,17 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, ChevronDown, Copy, Plus, Trash2, X } from 'lucide-vue-next'
-import { VIEWS } from '../../../shared/display'
-import type { View } from '../../../shared/display'
+import { Copy, Plus, Trash2 } from 'lucide-vue-next'
 import type { CustomLayout } from '../../../shared/layouts'
-import { MAX_ENTRIES, MAX_STEPS } from '../../../shared/schedules'
+import { MAX_ENTRIES } from '../../../shared/schedules'
 import type { Schedule, ScheduleEntry, ScheduleInput, ScheduleStep } from '../../../shared/schedules'
 import { WEEKDAYS } from '../../../shared/schedule-windows'
 import type { Weekday } from '../../../shared/schedule-windows'
 import type { PhotoFeedChoice } from '../../../shared/settings'
-import { photoFeedOptions } from '~/utils/layoutEditor'
+import type { SpecialDay, SpecialDayScene } from '../../../shared/special-days'
+import { todayIn } from '../../../shared/dates'
 import {
   SCHEDULE_DAY_LABELS,
   SCHEDULE_DAY_PRESETS,
-  durationParts,
   isDayPreset,
-  moveScheduleItem,
   newScheduleEntry,
   newScheduleInput,
   newScheduleStep,
@@ -27,13 +24,14 @@ import {
   scheduleEntryLabel,
   scheduleInputOf,
   scheduleNowLine,
-  stepTakesPhotoFeed,
-  stepWithDuration,
-  stepWithView,
   toggleScheduleDay,
   weekStripNow,
 } from '~/utils/scheduleEditor'
-import { listNames, viewLabel } from '~/utils/settings'
+import { listNames } from '~/utils/settings'
+import { scheduleOverrideDaysFrom, scheduleOverrideErrors } from '~/utils/scheduleOverrides'
+import type { OverrideFollowables } from '~/utils/scheduleOverrides'
+import PlaylistSteps from './PlaylistSteps.vue'
+import ScheduleOverrides from './ScheduleOverrides.vue'
 import WeekStrip from './WeekStrip.vue'
 import '~/assets/special-days-form.css'
 
@@ -55,6 +53,9 @@ const props = withDefaults(defineProps<{
   photosConfigured?: boolean
   /** The photo feeds that are set up, for a photo step's "Photos from". Null where they are not known, which leaves the choice out. */
   photoFeeds?: readonly PhotoFeedChoice[] | null
+  /** The special days and scenes, for an override that follows one (PR P.9). Null until they have been read. */
+  specialDays?: readonly SpecialDay[] | null
+  scenes?: readonly Pick<SpecialDayScene, 'id' | 'name'>[] | null
   /** The time zone the schedule runs in (the config's), for the Now line. Null leaves the line out. */
   timeZone?: string | null
   /** The other schedules' names, so a clash is caught before saving. */
@@ -65,7 +66,7 @@ const props = withDefaults(defineProps<{
   busy?: string | null
   /** What the server said was wrong with the last save. */
   serverError?: string | null
-}>(), { layouts: () => [], photosConfigured: true, photoFeeds: null, timeZone: null, otherNames: () => [], runningOn: () => [], busy: null, serverError: null })
+}>(), { layouts: () => [], photosConfigured: true, photoFeeds: null, specialDays: null, scenes: null, timeZone: null, otherNames: () => [], runningOn: () => [], busy: null, serverError: null })
 
 const emit = defineEmits<{
   dirty: [dirty: boolean]
@@ -81,7 +82,12 @@ const confirmingDelete = ref(false)
 const isDirty = computed(() => props.saved === null || !sameScheduleInput(draft.value, scheduleInputOf(props.saved)))
 watch(isDirty, dirty => emit('dirty', dirty), { immediate: true })
 
-const errors = computed(() => scheduleEditorErrors(draft.value, { layouts: props.layouts, photosConfigured: props.photosConfigured, otherNames: props.otherNames }))
+/** The special days and scenes an override can follow, once both are known. */
+const followables = computed<OverrideFollowables | null>(() => props.specialDays && props.scenes ? { specialDays: props.specialDays, scenes: props.scenes } : null)
+const errors = computed(() => {
+  const context = { layouts: props.layouts, photosConfigured: props.photosConfigured, otherNames: props.otherNames }
+  return [...scheduleEditorErrors(draft.value, context), ...scheduleOverrideErrors(draft.value.overrides, { ...context, followables: followables.value })]
+})
 /** The messages at exactly this path. */
 const errorsAt = (path: string) => errors.value.filter(error => error.path === path).map(error => error.message)
 // A new schedule's empty name isn't an error to show until something is typed.
@@ -91,7 +97,9 @@ const canSave = computed(() => errors.value.length === 0 && isDirty.value && pro
 // The Now line moves on by itself; once a minute is often enough for a line that names minutes.
 const now = useNow(30_000)
 const stripNow = computed(() => props.timeZone ? weekStripNow(now.value, props.timeZone) : null)
-const nowLine = computed(() => props.timeZone ? scheduleNowLine(draft.value, props.timeZone, now.value, props.layouts) : null)
+// The special-day overrides' dates, worked out here as the server does for the wall, so they follow the form before it is saved.
+const overrideDays = computed(() => props.specialDays && props.timeZone ? scheduleOverrideDaysFrom(draft.value.overrides, props.specialDays, todayIn(now.value, props.timeZone)) : {})
+const nowLine = computed(() => props.timeZone ? scheduleNowLine(draft.value, props.timeZone, now.value, props.layouts, overrideDays.value) : null)
 
 // Entries
 
@@ -137,52 +145,8 @@ function focusEntry(index: number) {
 
 // Steps
 
-function stepsOf(index: number): ScheduleStep[] {
-  const action = draft.value.entries[index]!.action
-  return action.type === 'playlist' ? action.steps : []
-}
-
 function setSteps(index: number, steps: ScheduleStep[]) {
   updateEntry(index, entry => entry.action.type === 'playlist' ? { ...entry, action: { ...entry.action, steps } } : entry)
-}
-
-const updateStep = (index: number, stepIndex: number, step: ScheduleStep) => setSteps(index, stepsOf(index).map((candidate, at) => at === stepIndex ? step : candidate))
-const addStep = (index: number) => {
-  if (stepsOf(index).length < MAX_STEPS) setSteps(index, [...stepsOf(index), newScheduleStep()])
-}
-const removeStep = (index: number, stepIndex: number) => setSteps(index, stepsOf(index).filter((_, at) => at !== stepIndex))
-const moveStep = (index: number, stepIndex: number, delta: -1 | 1) => setSteps(index, moveScheduleItem(stepsOf(index), stepIndex, delta))
-
-const pickView = (index: number, stepIndex: number, view: string) => updateStep(index, stepIndex, stepWithView(stepsOf(index)[stepIndex]!, view as View, props.layouts))
-
-function pickLayout(index: number, stepIndex: number, layout: string) {
-  updateStep(index, stepIndex, { ...stepsOf(index)[stepIndex]!, layout })
-}
-
-/** A step's photo feed is picked by its place in the list, because null (the default) is not a value an option can hold. */
-function feedOptionsFor(step: ScheduleStep) {
-  return photoFeedOptions(props.photoFeeds ?? [], step.photo_feed)
-}
-function feedIndexOf(step: ScheduleStep): number {
-  return Math.max(0, feedOptionsFor(step).findIndex(option => option.value === (step.photo_feed ?? null)))
-}
-function pickFeed(index: number, stepIndex: number, choice: string) {
-  const step = stepsOf(index)[stepIndex]!
-  const value = feedOptionsFor(step)[Number(choice)]?.value ?? null
-  const { photo_feed: _feed, ...rest } = step
-  updateStep(index, stepIndex, value === null ? rest : { ...rest, photo_feed: value })
-}
-
-function setDuration(index: number, stepIndex: number, part: 'minutes' | 'seconds', value: string) {
-  const step = stepsOf(index)[stepIndex]!
-  const parts = durationParts(step.seconds)
-  const number = value === '' ? 0 : Number(value)
-  updateStep(index, stepIndex, stepWithDuration(step, part === 'minutes' ? number : parts.minutes, part === 'seconds' ? number : parts.seconds))
-}
-
-/** The views a step can show. Custom is offered only when there is a layout, unless the step already shows one. */
-function viewsFor(step: ScheduleStep): readonly View[] {
-  return VIEWS.filter(view => view !== 'custom' || props.layouts.length > 0 || step.view === 'custom')
 }
 
 // Actions
@@ -325,74 +289,7 @@ const deleteMessage = computed(() => {
       </div>
 
       <template v-if="entry.action.type === 'playlist'">
-        <ol class="steps" :aria-label="`Steps of entry ${index + 1}`">
-          <li v-for="(step, stepIndex) in entry.action.steps" :key="stepIndex" class="step" :data-step="stepIndex" data-testid="schedule-step">
-            <span class="step-number" aria-hidden="true">{{ stepIndex + 1 }}</span>
-            <div class="step-fields">
-              <label class="step-field view">
-                <span class="group-label">View</span>
-                <span class="sd-select">
-                  <select :value="step.view" class="sd-input" :aria-label="`View of step ${stepIndex + 1}`" data-testid="step-view" @change="pickView(index, stepIndex, ($event.target as HTMLSelectElement).value)">
-                    <option v-for="view in viewsFor(step)" :key="view" :value="view">{{ viewLabel(view) }}</option>
-                  </select>
-                  <AppIcon :icon="ChevronDown" :size="20" />
-                </span>
-              </label>
-              <label v-if="step.view === 'custom'" class="step-field">
-                <span class="group-label">Layout</span>
-                <span class="sd-select">
-                  <select :value="step.layout ?? ''" class="sd-input" :aria-label="`Layout of step ${stepIndex + 1}`" data-testid="step-layout" @change="pickLayout(index, stepIndex, ($event.target as HTMLSelectElement).value)">
-                    <option v-if="!step.layout || !layouts.some(layout => layout.id === step.layout)" value="" disabled>{{ step.layout ? `${step.layout} (deleted)` : 'Pick a layout' }}</option>
-                    <option v-for="layout in layouts" :key="layout.id" :value="layout.id">{{ layout.name }}</option>
-                  </select>
-                  <AppIcon :icon="ChevronDown" :size="20" />
-                </span>
-              </label>
-              <label v-if="photoFeeds && stepTakesPhotoFeed(step.view)" class="step-field">
-                <span class="group-label">Photos from</span>
-                <span class="sd-select">
-                  <select :value="feedIndexOf(step)" class="sd-input" :aria-label="`Photos from, step ${stepIndex + 1}`" data-testid="step-feed" @change="pickFeed(index, stepIndex, ($event.target as HTMLSelectElement).value)">
-                    <option v-for="(option, optionIndex) in feedOptionsFor(step)" :key="option.value ?? ''" :value="optionIndex">{{ option.label }}</option>
-                  </select>
-                  <AppIcon :icon="ChevronDown" :size="20" />
-                </span>
-              </label>
-              <div class="step-field duration" role="group" :aria-label="`How long step ${stepIndex + 1} stays up`">
-                <span class="group-label">For</span>
-                <input :value="durationParts(step.seconds).minutes" class="sd-input number" type="number" min="0" max="1440" inputmode="numeric" :aria-label="`Minutes, step ${stepIndex + 1}`" data-testid="step-minutes" @change="setDuration(index, stepIndex, 'minutes', ($event.target as HTMLInputElement).value)">
-                <span class="unit">min</span>
-                <input :value="durationParts(step.seconds).seconds" class="sd-input number" type="number" min="0" max="59" inputmode="numeric" :aria-label="`Seconds, step ${stepIndex + 1}`" data-testid="step-seconds" @change="setDuration(index, stepIndex, 'seconds', ($event.target as HTMLInputElement).value)">
-                <span class="unit">s</span>
-              </div>
-            </div>
-            <div class="step-buttons">
-              <button type="button" class="icon" :aria-label="`Move step ${stepIndex + 1} up`" title="Move up" :disabled="stepIndex === 0" data-testid="step-up" @click="moveStep(index, stepIndex, -1)">
-                <AppIcon :icon="ArrowUp" :size="20" />
-              </button>
-              <button type="button" class="icon" :aria-label="`Move step ${stepIndex + 1} down`" title="Move down" :disabled="stepIndex === entry.action.steps.length - 1" data-testid="step-down" @click="moveStep(index, stepIndex, 1)">
-                <AppIcon :icon="ArrowDown" :size="20" />
-              </button>
-              <button type="button" class="icon" :aria-label="`Remove step ${stepIndex + 1}`" title="Remove step" :disabled="entry.action.steps.length === 1" data-testid="step-remove" @click="removeStep(index, stepIndex)">
-                <AppIcon :icon="X" :size="20" />
-              </button>
-            </div>
-            <p v-for="message in errorsAt(`entries.${index}.steps.${stepIndex}`)" :key="message" class="sd-error step-error" data-testid="step-error">
-              {{ message }}
-            </p>
-          </li>
-        </ol>
-        <p v-for="message in errorsAt(`entries.${index}.steps`)" :key="message" class="sd-error" data-testid="steps-error">
-          {{ message }}
-        </p>
-        <div class="step-actions">
-          <SettingsPillButton class="compact" :disabled="entry.action.steps.length >= MAX_STEPS" data-testid="add-step" @click="addStep(index)">
-            <AppIcon :icon="Plus" :size="20" />
-            Add a step
-          </SettingsPillButton>
-          <p class="sd-hint">
-            The steps play in order and round again, from the moment the window opens.
-          </p>
-        </div>
+        <PlaylistSteps :steps="entry.action.steps" :owner="`entry ${index + 1}`" :path="`entries.${index}`" :errors-at="errorsAt" :layouts="layouts" :photo-feeds="photoFeeds" @update:steps="setSteps(index, $event)" />
       </template>
 
       <template v-else>
@@ -422,6 +319,17 @@ const deleteMessage = computed(() => {
       <AppIcon :icon="Plus" :size="20" />
       Add an entry
     </SettingsPillButton>
+
+    <ScheduleOverrides
+      :overrides="draft.overrides"
+      :errors-at="errorsAt"
+      :followables="followables"
+      :override-days="overrideDays"
+      :layouts="layouts"
+      :photo-feeds="photoFeeds"
+      :time-zone="timeZone"
+      @update:overrides="draft = { ...draft, overrides: $event }"
+    />
 
     <SettingsNotice v-if="serverError" tone="error" data-testid="schedule-server-error">
       {{ serverError }}
@@ -594,99 +502,6 @@ const deleteMessage = computed(() => {
   color: var(--on-accent);
 }
 
-.steps {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.step {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 12px;
-  border: 2px solid var(--line);
-  border-radius: 20px;
-}
-
-.step-number {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--bg);
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.step-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  min-width: 0;
-}
-
-.step-field {
-  display: flex;
-  flex: 1 1 220px;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.step-field .sd-select {
-  flex: 1;
-  min-width: 0;
-}
-
-.step-field.duration {
-  flex: 0 1 auto;
-}
-
-.number {
-  width: 5.2em;
-  padding: 0 10px;
-  text-align: right;
-}
-
-.unit {
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.group-label {
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.step-buttons {
-  display: flex;
-  gap: 6px;
-}
-
-.step-error {
-  grid-column: 2 / -1;
-}
-
-.step-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 16px;
-}
-
-.step-actions .sd-hint {
-  flex: 1 1 240px;
-}
-
 .icon {
   display: grid;
   flex: none;
@@ -760,13 +575,4 @@ const deleteMessage = computed(() => {
   font-weight: 700;
 }
 
-@media (max-width: 560px) {
-  .step {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .step-buttons {
-    grid-column: 2;
-  }
-}
 </style>

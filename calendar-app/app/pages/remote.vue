@@ -5,6 +5,7 @@ import { todayIn } from '../../shared/dates'
 import { layoutShowsPhotos, layoutSummary, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
+import type { PreferencesStatus } from '../../shared/settings'
 import { starChartSchema } from '../../shared/stars'
 import type { StarChart } from '../../shared/stars'
 import RemoteStars from '~/components/stars/RemoteStars.vue'
@@ -153,6 +154,25 @@ async function loadLayouts() {
 const fetchedSchedules = ref<Schedule[] | null>(null)
 const schedules = computed(() => socket.schedules.value ?? fetchedSchedules.value)
 const showSchedule = computed(() => state.value?.schedule != null || (schedules.value?.length ?? 0) > 0)
+
+// The display's own schedule, its preference: what "back to" means while a
+// run-until is on. Not known (undefined) until it is read, or if it can't be.
+const ownSchedule = ref<string | null | undefined>(undefined)
+
+watch(displayId, (id) => {
+  ownSchedule.value = undefined
+  if (id) void loadOwnSchedule(id)
+}, { immediate: true })
+
+async function loadOwnSchedule(id: string) {
+  try {
+    const status = await $fetch<PreferencesStatus>('/api/settings/preferences')
+    const mine = status.displays.find(display => display.id === id)
+    if (mine && displayId.value === id) ownSchedule.value = mine.values.schedule
+  } catch {
+    // Offline, or not allowed: the section then says "its own schedule" and offers no way back.
+  }
+}
 
 async function loadSchedules() {
   try {
@@ -338,8 +358,11 @@ function hideCamera() {
           :schedules="schedules"
           :layouts="layouts"
           :override-days="overrideDaysOf(socket.overrideDays.value, state?.schedule?.id)"
+          :schedule-until="state?.schedule_until ?? null"
+          :own-schedule="ownSchedule"
           :time-zone="settings!.timezone"
           :send="send"
+          @own-schedule="ownSchedule = $event"
         />
 
         <section v-if="showStars && stars" aria-labelledby="stars-title" data-testid="stars">

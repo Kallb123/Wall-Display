@@ -625,6 +625,16 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
   }
 }
 
+/** The dates `day` falls on from `from` to `to` (`YYYY-MM-DD`, both included). 29 February is kept on the 28th in a year without one, and a day that has not started yet (`since_year`) has none. Used for the special-day overrides of schedules (PR P.9), on the server and in the editor. */
+export function specialDayDatesBetween(day: SpecialDay, from: string, to: string): string[] {
+  const dates: string[] = []
+  for (let year = Number(from.slice(0, 4)); year <= Number(to.slice(0, 4)); year++) {
+    const date = occurrenceIn(day, year)
+    if (date !== null && date >= from && date <= to) dates.push(date)
+  }
+  return dates
+}
+
 /** The date `day` falls on in `year`, or null if it has none (a one-off day in another year, a date that does not exist, or a year the day hasn't started yet). */
 export function occurrenceIn(day: SpecialDay, year: number): string | null {
   if (day.repeat === 'once') {

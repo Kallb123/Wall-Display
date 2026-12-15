@@ -872,6 +872,17 @@ test.describe('the Schedule section', () => {
     await expect(page.getByTestId('schedule-section')).toHaveScreenshot('schedule-none.png')
   })
 
+  test('runs another schedule until a day, with a way back to its own', async ({ page }) => {
+    // The display's own schedule is the holiday one; the remote put it on the kitchen week until the end of Saturday (PR P.9).
+    await page.route('**/api/settings/preferences', route => route.fulfill({ json: { displays: [{ id: 'hallway', name: 'Hallway', values: { schedule: 'holiday' } }] } }))
+    await page.route('**/api/schedules', route => route.fulfill({ json: [kitchenWeek, holiday] }))
+    await openRemote(page, { view: 'photo', schedule: scheduleRun, schedule_until: { schedule: 'kitchen-week', until: '2026-11-01T00:00:00.000Z' } })
+
+    await expect(page.getByTestId('schedule-until')).toHaveText('Until the end of Sat 31 Oct, then back to Holiday')
+    await expect(page.getByTestId('schedule-until-end')).toHaveText('Back to Holiday')
+    await expect(page.getByTestId('schedule-section')).toHaveScreenshot('schedule-until.png')
+  })
+
   test('has tap targets of at least 44 pixels', async ({ page }) => {
     await openWithSchedule(page, scheduleRun)
 

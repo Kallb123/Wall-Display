@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { CalendarClock, ChevronDown, Moon, Pause, Play, SkipForward } from 'lucide-vue-next'
-import type { CommandInput, ScheduleRun } from '../../../shared/display'
+import type { CommandInput, ScheduleRun, ScheduleUntil } from '../../../shared/display'
 import type { CustomLayout } from '../../../shared/layouts'
 import type { OverrideDays, Schedule } from '../../../shared/schedules'
-import { REMOTE_PAUSE_MINUTES, remoteScheduleStatus } from '~/utils/remoteSchedule'
+import { REMOTE_PAUSE_MINUTES, remoteScheduleStatus, scheduleUntilChoices, scheduleUntilLabel } from '~/utils/remoteSchedule'
 
 // The Schedule section (docs/schedules-plan.md §1, PR P.5): what the
 // display's schedule is doing ("Month, 3 min left, then Agenda"), Pause (for
@@ -21,9 +21,18 @@ const props = defineProps<{
   layouts: readonly Pick<CustomLayout, 'id' | 'name'>[]
   /** The dates the server resolved for the running schedule's special-day overrides (PR P.9). */
   overrideDays?: OverrideDays
+  /** `schedule_until` in the display's state: the schedule run until a time, or null. */
+  scheduleUntil?: ScheduleUntil | null
+  /** The display's own schedule (its preference): an id, null for none, undefined while not known. */
+  ownSchedule?: string | null
   timeZone: string
   /** Sends a command; true if the wall accepted it. */
   send: (command: CommandInput) => Promise<boolean>
+}>()
+
+const emit = defineEmits<{
+  /** A `set_schedule` without `until` was accepted: the display's own schedule is now this. */
+  ownSchedule: [schedule: string | null]
 }>()
 
 // Counts the minutes down between the server's messages.
@@ -45,15 +54,55 @@ async function act(key: string, command: CommandInput) {
   if (busy.value) return
   busy.value = key
   try {
-    await props.send(command)
+    const accepted = await props.send(command)
+    if (accepted && command.type === 'set_schedule' && command.until === undefined) emit('ownSchedule', command.schedule)
   } finally {
     busy.value = null
   }
 }
 
+/** The For picker: From now on, and the end of a day. */
+const untilChoices = computed(() => scheduleUntilChoices(now.value, props.timeZone))
+const untilTime = computed(() => props.scheduleUntil ? new Date(props.scheduleUntil.until) : null)
+/** The instant the picker shows: a choice's, or the one the server holds, which gets an option of its own. */
+const untilValue = computed(() => {
+  if (!props.scheduleUntil || !untilTime.value) return ''
+  return untilChoices.value.find(choice => new Date(choice.value).getTime() === untilTime.value!.getTime())?.value ?? props.scheduleUntil.until
+})
+const untilOptions = computed(() => {
+  const list = [{ value: '', label: 'From now on' }, ...untilChoices.value]
+  if (untilValue.value !== '' && !list.some(option => option.value === untilValue.value)) {
+    const text = scheduleUntilLabel(untilTime.value!, props.timeZone, now.value)
+    list.push({ value: untilValue.value, label: text.charAt(0).toUpperCase() + text.slice(1) })
+  }
+  return list
+})
+
+const ownName = computed(() => {
+  if (props.ownSchedule === undefined) return null
+  if (props.ownSchedule === null) return 'no schedule'
+  return props.schedules?.find(candidate => candidate.id === props.ownSchedule)?.name ?? null
+})
+const untilHint = computed(() => {
+  if (!untilTime.value) return ''
+  const text = scheduleUntilLabel(untilTime.value, props.timeZone, now.value)
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}, then back to ${ownName.value ?? 'its own schedule'}`
+})
+
 function pick(event: Event) {
   const value = (event.target as HTMLSelectElement).value
-  void act('pick', { type: 'set_schedule', schedule: value === '' ? null : value })
+  const until = untilValue.value !== '' && untilTime.value && untilTime.value.getTime() > now.value.getTime() ? untilValue.value : undefined
+  void act('pick', { type: 'set_schedule', schedule: value === '' ? null : value, ...(value !== '' && until ? { until } : {}) })
+}
+
+function pickUntil(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  void act('until', { type: 'set_schedule', schedule: props.run?.id ?? null, ...(value === '' ? {} : { until: value }) })
+}
+
+function backToOwn() {
+  if (props.ownSchedule === undefined) return
+  void act('until-end', { type: 'set_schedule', schedule: props.ownSchedule })
 }
 </script>
 
@@ -113,6 +162,25 @@ function pick(event: Event) {
           <AppIcon class="caret" :icon="ChevronDown" :size="22" />
         </span>
       </label>
+      <label class="picker">
+        <span class="picker-label">For</span>
+        <span class="select">
+          <select :value="untilValue" :disabled="busy !== null || !run" aria-label="For how long" data-testid="schedule-until-select" @change="pickUntil">
+            <option v-for="option in untilOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <AppIcon class="caret" :icon="ChevronDown" :size="22" />
+        </span>
+      </label>
+      <template v-if="scheduleUntil">
+        <p class="hint none" data-testid="schedule-until">
+          {{ untilHint }}
+        </p>
+        <button v-if="ownSchedule !== undefined" type="button" class="button back" :disabled="busy !== null" data-testid="schedule-until-end" @click="backToOwn">
+          {{ ownSchedule === null ? 'Back to no schedule' : ownName ? `Back to ${ownName}` : 'Back to its own schedule' }}
+        </button>
+      </template>
       <p v-if="!run" class="hint none" data-testid="schedule-none">
         Without a schedule the wall stays on whatever you choose.
       </p>
@@ -178,9 +246,14 @@ function pick(event: Event) {
 
 .picker-label {
   flex: none;
+  min-width: 3.2em;
   color: var(--muted);
   font-size: 16px;
   font-weight: 700;
+}
+
+.back {
+  padding: 0 12px;
 }
 
 .none {

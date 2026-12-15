@@ -1248,3 +1248,118 @@ describe('the week strip', () => {
     expect(line.attributes('style')).toMatch(/left: 27\.15\d*%/)
   })
 })
+
+describe('date overrides (PR P.9)', () => {
+  const SPECIAL_DAYS = [
+    { id: 'isla', name: 'Isla\'s birthday', month: 12, day: 20, repeat: 'yearly', year: null, since_year: null, scene_id: 'birthday' },
+  ]
+  const SCENES = [{ id: 'birthday', name: 'Birthday' }]
+  const christmas = () => ({ id: 'christmas', name: 'Christmas Day', dates: { type: 'yearly' as const, month: 12, day: 25 }, mode: 'replace_day' as const, entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist' as const, steps: [{ view: 'photo' as const, seconds: 1200 }] } }] })
+  const birthdays = () => ({ id: 'birthdays', name: 'Birthdays', dates: { type: 'special_day' as const, scene: 'birthday' }, mode: 'on_top' as const, entries: [{ from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'agenda' as const, seconds: 120 }] } }] })
+  const mountWith = (props: Record<string, unknown> = {}) => mountManager({ specialDays: SPECIAL_DAYS, scenes: SCENES, ...props })
+  const cards = (wrapper: Wrapper) => wrapper.findAll('[data-testid="schedule-override-card"]')
+  const inCard = (wrapper: Wrapper, index: number, testid: string) => cards(wrapper)[index]!.find(`[data-testid="${testid}"]`)
+  const lastOverrides = () => (writes.at(-1)!.body as { overrides: unknown[] }).overrides
+
+  it('shows none at first, says the next two weeks are the week\'s, and adds one', async () => {
+    const wrapper = await mountWith()
+    expect(cards(wrapper)).toHaveLength(0)
+    expect(tid(wrapper, 'override-upcoming').exists()).toBe(false)
+
+    await click(wrapper, 'add-override')
+    expect(cards(wrapper)).toHaveLength(1)
+    // Today (14 Dec) every year, all day, replacing the day; Save waits for a name.
+    expect(cards(wrapper)[0]!.text()).toContain('14 Dec every year · Replace the day')
+    expect(inCard(wrapper, 0, 'override-name-error').text()).toBe('Name is needed.')
+    expect(saveDisabled(wrapper)).toBe(true)
+    expect(tid(wrapper, 'override-upcoming-day').text()).toContain('Today, Mon 14 Dec')
+
+    const name = inCard(wrapper, 0, 'override-name')
+    await name.setValue('  Christmas Day ')
+    const day = inCard(wrapper, 0, 'override-day')
+    ;(day.element as HTMLInputElement).value = '25'
+    await day.trigger('change')
+    await flushPromises()
+    expect(tid(wrapper, 'override-upcoming-day').text()).toContain('Fri 25 Dec')
+    await submit(wrapper)
+
+    expect(lastOverrides()).toEqual([{ id: 'override-1', name: 'Christmas Day', dates: { type: 'yearly', month: 12, day: 25 }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [{ view: 'month', seconds: 300 }] } }] }])
+  })
+
+  it('edits the days, the way it applies and its entries', async () => {
+    library[0]!.overrides = [christmas()]
+    const wrapper = await mountWith()
+
+    const kind = inCard(wrapper, 0, 'override-dates-kind')
+    await kind.setValue('range')
+    const to = inCard(wrapper, 0, 'override-range-to')
+    ;(to.element as HTMLInputElement).value = '2026-12-10'
+    await to.trigger('change')
+    await flushPromises()
+    expect(inCard(wrapper, 0, 'override-dates-error').text()).toBe('The last day must not be before the first.')
+    ;(to.element as HTMLInputElement).value = '2027-01-02'
+    await to.trigger('change')
+    await click(wrapper, 'override-mode-on_top')
+
+    await click(wrapper, 'override-all-day')
+    const from = inCard(wrapper, 0, 'override-entry-from')
+    ;(from.element as HTMLInputElement).value = '8:00'
+    await from.trigger('change')
+    await click(wrapper, 'override-kind-screen_off')
+    await click(wrapper, 'add-override-entry')
+    expect(wrapper.findAll('[data-testid="override-entry"]')).toHaveLength(2)
+    // 07:00–09:00 runs into the 08:00–22:00 window.
+    expect(wrapper.findAll('[data-testid="override-entry-error"]').map(error => error.text())).toEqual(['07:00–09:00 overlaps 08:00–22:00.'])
+    await wrapper.findAll('[data-testid="override-entry-remove"]')[1]!.trigger('click')
+    await flushPromises()
+    await submit(wrapper)
+
+    expect(lastOverrides()).toEqual([{ ...christmas(), dates: { type: 'range', from: '2026-12-14', to: '2027-01-02' }, mode: 'on_top', entries: [{ from: '08:00', to: '22:00', action: { type: 'screen_off', wake_on_presence: false } }] }])
+  })
+
+  it('follows a special day or a scene, and says when it has gone', async () => {
+    library[0]!.overrides = [birthdays()]
+    const wrapper = await mountWith()
+    expect(cards(wrapper)[0]!.text()).toContain('Every day with the Birthday scene · On top')
+    // Isla's birthday is on the 20th: the editor works the date out itself.
+    expect(tid(wrapper, 'override-upcoming-day').text()).toBe('Sun 20 DecBirthdays on top: Agenda 2 min, 07:00–09:00')
+
+    await inCard(wrapper, 0, 'override-special').setValue('day:isla')
+    expect(cards(wrapper)[0]!.text()).toContain('Isla\'s birthday · On top')
+
+    const gone = await mountWith({ scenes: [] })
+    expect(gone.find('[data-testid="override-dates-error"]').text()).toBe('That scene no longer exists. Pick another.')
+  })
+
+  it('moves an override up and down, and marks one a higher one hides', async () => {
+    const lunch = { ...christmas(), id: 'lunch', name: 'Christmas lunch', dates: { type: 'date' as const, date: '2026-12-25' }, entries: [{ from: '12:00', to: '14:00', action: { type: 'playlist' as const, steps: [{ view: 'agenda' as const, seconds: 120 }] } }] }
+    library[0]!.overrides = [christmas(), lunch]
+    const wrapper = await mountWith()
+
+    expect(inCard(wrapper, 0, 'override-hidden').exists()).toBe(false)
+    expect(inCard(wrapper, 1, 'override-hidden').text()).toContain('Hidden by a higher one: Christmas Day covers every day of this')
+    expect(inCard(wrapper, 0, 'override-up').attributes('disabled')).toBeDefined()
+
+    await cards(wrapper)[1]!.find('[data-testid="override-up"]').trigger('click')
+    await flushPromises()
+    expect(cards(wrapper).map(card => card.find('h3').text())).toEqual([expect.stringContaining('Christmas lunch'), expect.stringContaining('Christmas Day')])
+    expect(wrapper.findAll('[data-testid="override-hidden"]')).toHaveLength(0)
+    await submit(wrapper)
+    expect((lastOverrides() as { id: string }[]).map(override => override.id)).toEqual(['lunch', 'christmas'])
+  })
+
+  it('removes one', async () => {
+    library[0]!.overrides = [christmas(), birthdays()]
+    const wrapper = await mountWith()
+    await cards(wrapper)[0]!.find('[data-testid="override-remove"]').trigger('click')
+    await flushPromises()
+    await submit(wrapper)
+    expect((lastOverrides() as { id: string }[]).map(override => override.id)).toEqual(['birthdays'])
+  })
+
+  it('names the override in charge in the Now line', async () => {
+    library[0]!.overrides = [{ ...christmas(), name: 'Today', dates: { type: 'date', date: '2026-12-14' } }]
+    const wrapper = await mountWith()
+    expect(tid(wrapper, 'schedule-now').text()).toMatch(/^Right now Today: this shows Photo frame/)
+  })
+})

@@ -3,6 +3,7 @@ import { ArrowLeft, CalendarClock, Plus, WifiOff } from 'lucide-vue-next'
 import type { CustomLayout } from '../../../shared/layouts'
 import type { Schedule, ScheduleInput } from '../../../shared/schedules'
 import type { PhotoFeedChoice } from '../../../shared/settings'
+import type { SpecialDay, SpecialDayScene } from '../../../shared/special-days'
 import { SERVER_UNREACHABLE, listNames } from '~/utils/settings'
 import { writeFailure } from '~/utils/specialDayEditor'
 import ScheduleEditor from './ScheduleEditor.vue'
@@ -25,9 +26,12 @@ const props = withDefaults(defineProps<{
   photosConfigured?: boolean
   /** The photo feeds that are set up, for a photo step's "Photos from". Null where they are not known. */
   photoFeeds?: readonly PhotoFeedChoice[] | null
+  /** The special days and scenes, for an override that follows one. Null until they have been read. */
+  specialDays?: readonly SpecialDay[] | null
+  scenes?: readonly Pick<SpecialDayScene, 'id' | 'name'>[] | null
   /** The config's time zone, which schedules run in, for the editor's Now line. */
   timeZone?: string | null
-}>(), { compact: false, displays: () => [], layouts: () => [], photosConfigured: true, photoFeeds: null, timeZone: null })
+}>(), { compact: false, displays: () => [], layouts: () => [], photosConfigured: true, photoFeeds: null, specialDays: null, scenes: null, timeZone: null })
 
 const emit = defineEmits<{
   /** The list changed, after a load or a write. */
@@ -280,6 +284,8 @@ const showEditor = computed(() => selected.value !== null && (selected.value ===
           :layouts="layouts"
           :photos-configured="photosConfigured"
           :photo-feeds="photoFeeds"
+          :special-days="specialDays"
+          :scenes="scenes"
           :time-zone="timeZone"
           :other-names="otherNames"
           :running-on="saved ? runningOn(saved) : []"

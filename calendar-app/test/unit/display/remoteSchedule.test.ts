@@ -3,7 +3,7 @@ import type { ScheduleRun } from '../../../shared/display'
 import type { Schedule, ScheduleEntry, ScheduleStep } from '../../../shared/schedules'
 import type { Weekday } from '../../../shared/schedule-windows'
 import { WEEKDAYS } from '../../../shared/schedule-windows'
-import { REMOTE_PAUSE_MINUTES, remoteScheduleStatus, timeLeftLabel } from '../../../app/utils/remoteSchedule'
+import { REMOTE_PAUSE_MINUTES, remoteScheduleStatus, scheduleUntilChoices, scheduleUntilLabel, timeLeftLabel } from '../../../app/utils/remoteSchedule'
 
 const London = 'Europe/London'
 const WEEKDAYS_ONLY: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri']
@@ -226,5 +226,72 @@ describe('remoteScheduleStatus', () => {
 
   it('pauses the remote for 30 minutes', () => {
     expect(REMOTE_PAUSE_MINUTES).toBe(30)
+  })
+})
+
+describe('scheduleUntilChoices', () => {
+  it('lists the ends of the days as local midnights', () => {
+    // Wednesday 16 December 2026, 10:00 in London (GMT).
+    const choices = scheduleUntilChoices(new Date('2026-12-16T10:00:00Z'), London)
+    expect(choices).toEqual([
+      { value: '2026-12-17T00:00:00.000Z', label: 'Rest of today' },
+      { value: '2026-12-18T00:00:00.000Z', label: 'Until end of tomorrow' },
+      { value: '2026-12-19T00:00:00.000Z', label: 'Until end of Friday' },
+      { value: '2026-12-20T00:00:00.000Z', label: 'Until end of Saturday' },
+      { value: '2026-12-21T00:00:00.000Z', label: 'Until end of Sunday' },
+      { value: '2026-12-22T00:00:00.000Z', label: 'Until end of Monday' },
+      { value: '2026-12-23T00:00:00.000Z', label: 'Until end of Tuesday' },
+      { value: '2026-12-30T00:00:00.000Z', label: 'For 2 weeks' },
+      { value: '2027-01-13T00:00:00.000Z', label: 'For 4 weeks' },
+    ])
+  })
+
+  it('stays within 30 days', () => {
+    const now = new Date('2026-12-16T23:59:00Z')
+    const last = scheduleUntilChoices(now, London).at(-1)!
+    expect(new Date(last.value).getTime()).toBeLessThanOrEqual(now.getTime() + 30 * 24 * 3600 * 1000)
+  })
+
+  it('follows the clocks through the spring change', () => {
+    // Sunday 28 March 2027: London goes to BST at 01:00. Saturday 27th, 12:00 GMT.
+    const choices = scheduleUntilChoices(new Date('2027-03-27T12:00:00Z'), London)
+    expect(choices[0]!.value).toBe('2027-03-28T00:00:00.000Z')
+    expect(choices[1]).toEqual({ value: '2027-03-28T23:00:00.000Z', label: 'Until end of tomorrow' })
+    expect(choices[2]!.value).toBe('2027-03-29T23:00:00.000Z')
+  })
+
+  it('follows the clocks through the autumn change', () => {
+    // Sunday 31 October 2027: London goes back to GMT at 02:00. Saturday 30th, 12:00 BST.
+    const choices = scheduleUntilChoices(new Date('2027-10-30T11:00:00Z'), London)
+    expect(choices[0]!.value).toBe('2027-10-30T23:00:00.000Z')
+    expect(choices[1]!.value).toBe('2027-11-01T00:00:00.000Z')
+    expect(choices[2]!.value).toBe('2027-11-02T00:00:00.000Z')
+  })
+
+  it('uses the zone\'s date, not UTC\'s', () => {
+    // 23:30 on the 16th in New York is already the 17th in UTC.
+    const choices = scheduleUntilChoices(new Date('2026-12-17T04:30:00Z'), 'America/New_York')
+    expect(choices[0]!.value).toBe('2026-12-17T05:00:00.000Z')
+  })
+})
+
+describe('scheduleUntilLabel', () => {
+  const now = new Date('2026-12-16T10:00:00Z')
+
+  it('names the end of a day', () => {
+    expect(scheduleUntilLabel(new Date('2026-12-17T00:00:00Z'), London, now)).toBe('until midnight')
+    expect(scheduleUntilLabel(new Date('2026-12-18T00:00:00Z'), London, now)).toBe('until the end of tomorrow')
+    expect(scheduleUntilLabel(new Date('2026-12-22T00:00:00Z'), London, now)).toBe('until the end of Mon 21 Dec')
+  })
+
+  it('names an instant that is not a midnight', () => {
+    expect(scheduleUntilLabel(new Date('2026-12-16T14:30:00Z'), London, now)).toBe('until 14:30')
+    expect(scheduleUntilLabel(new Date('2026-12-20T14:30:00Z'), London, now)).toBe('until Sun 20 Dec 14:30')
+  })
+
+  it('reads summer midnights in the zone', () => {
+    const summer = new Date('2027-10-30T11:00:00Z')
+    expect(scheduleUntilLabel(new Date('2027-10-30T23:00:00Z'), London, summer)).toBe('until midnight')
+    expect(scheduleUntilLabel(new Date('2027-11-01T00:00:00Z'), London, summer)).toBe('until the end of tomorrow')
   })
 })

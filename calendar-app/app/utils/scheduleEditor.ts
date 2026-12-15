@@ -33,7 +33,7 @@ export function newScheduleInput(): ScheduleInput {
 /** A saved schedule as the form edits it: a deep copy without its id. */
 export function scheduleInputOf(schedule: Schedule): ScheduleInput {
   // A JSON copy, not `structuredClone`: the schedule comes from the manager's reactive list, and a Vue proxy can't be structured-cloned (DataCloneError).
-  return JSON.parse(JSON.stringify({ name: schedule.name, entries: schedule.entries, overrides: schedule.overrides })) as ScheduleInput
+  return JSON.parse(JSON.stringify({ name: schedule.name, entries: schedule.entries, overrides: schedule.overrides ?? [] })) as ScheduleInput
 }
 
 /** Whether two forms say the same thing, the name compared as it will be saved (trimmed). */
@@ -46,8 +46,8 @@ export function scheduleBody(draft: ScheduleInput): ScheduleInput {
   return {
     name: draft.name.trim(),
     entries: draft.entries.map(entry => ({ ...entry, days: WEEKDAYS.filter(day => entry.days.includes(day)) })),
-    // Kept as they are: the overrides are edited in their own list.
-    overrides: draft.overrides,
+    // The overrides' names trimmed; the rest is as the overrides list left it.
+    overrides: draft.overrides.map(override => ({ ...override, name: override.name.trim() })),
   }
 }
 

@@ -25,9 +25,9 @@ const SCHEDULES: Schedule[] = [
       { days: ['sun', 'mon', 'tue', 'wed', 'thu'], from: '22:30', to: '06:30', action: { type: 'screen_off', wake_on_presence: false } },
       { days: ['fri', 'sat'], from: '22:30', to: '07:30', action: { type: 'screen_off', wake_on_presence: true } },
     ],
-    // Date overrides (PR P.9): half term this week, on top of the mornings; Christmas Day all day; and a Christmas lunch that Christmas Day hides.
+    // Date overrides (PR P.9): half term this week (one step, so the upcoming days' lines have no → for a fallback font to draw differently on CI), on top of the mornings; Christmas Day all day; and a Christmas lunch that Christmas Day hides.
     overrides: [
-      { id: 'half-term', name: 'Half term', dates: { type: 'range', from: '2026-10-26', to: '2026-10-30' }, mode: 'on_top', entries: [{ from: '07:00', to: '09:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }, { view: 'agenda', seconds: 120 }] } }] },
+      { id: 'half-term', name: 'Half term', dates: { type: 'range', from: '2026-10-26', to: '2026-10-30' }, mode: 'on_top', entries: [{ from: '07:00', to: '09:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }] } }] },
       { id: 'christmas', name: 'Christmas Day', dates: { type: 'yearly', month: 12, day: 25 }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 1200 }, { view: 'month', seconds: 300 }] } }] },
       { id: 'lunch', name: 'Christmas lunch', dates: { type: 'date', date: '2026-12-25' }, mode: 'replace_day', entries: [{ from: '12:00', to: '14:00', action: { type: 'screen_off', wake_on_presence: false } }] },
     ],

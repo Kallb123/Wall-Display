@@ -4,6 +4,7 @@ import type { DisplaySettings, DisplayState, PhotoSource, View } from '../../sha
 import { todayIn } from '../../shared/dates'
 import { layoutShowsPhotos, layoutSummary, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
+import type { Schedule } from '../../shared/schedules'
 import { starChartSchema } from '../../shared/stars'
 import type { StarChart } from '../../shared/stars'
 import RemoteStars from '~/components/stars/RemoteStars.vue'
@@ -76,6 +77,7 @@ onMounted(() => {
   void loadSettings()
   void commands.load()
   void loadLayouts()
+  void loadSchedules()
   void loadStars()
 })
 onScopeDispose(() => {
@@ -142,6 +144,21 @@ async function loadLayouts() {
     fetchedLayouts.value = await $fetch<CustomLayout[]>('/api/layouts')
   } catch {
     // Offline for now: the socket will send them, and the tiles come with them.
+  }
+}
+
+// The schedule library (schedules P.5): the socket sends it whenever it
+// changes; until it has, ask for it. The section shows once there is a
+// schedule to choose, or when the display runs one.
+const fetchedSchedules = ref<Schedule[] | null>(null)
+const schedules = computed(() => socket.schedules.value ?? fetchedSchedules.value)
+const showSchedule = computed(() => state.value?.schedule != null || (schedules.value?.length ?? 0) > 0)
+
+async function loadSchedules() {
+  try {
+    fetchedSchedules.value = await $fetch<Schedule[]>('/api/schedules')
+  } catch {
+    // Offline for now: the socket sends the library when it next changes, and a reload asks again.
   }
 }
 
@@ -313,6 +330,15 @@ function hideCamera() {
           @set-view="setView"
           @set-layout="setLayout"
           @edit="editingLayouts = true"
+        />
+
+        <RemoteSchedule
+          v-if="showSchedule"
+          :run="state?.schedule ?? null"
+          :schedules="schedules"
+          :layouts="layouts"
+          :time-zone="settings!.timezone"
+          :send="send"
         />
 
         <section v-if="showStars && stars" aria-labelledby="stars-title" data-testid="stars">

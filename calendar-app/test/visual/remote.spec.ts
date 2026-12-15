@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
 import type { PhotoHistoryEntry } from '../../shared/photoHistory'
+import type { Schedule } from '../../shared/schedules'
 import type { StarChart } from '../../shared/stars'
 import { fontsReady, playServer } from './helpers'
 
@@ -810,6 +811,84 @@ test.describe('presence', () => {
       const section = await openPresence(page, presenceNoCamera)
 
       await expect(section).toHaveScreenshot('presence-no-camera-dark.png')
+    })
+  })
+})
+
+// The Schedule section (schedules P.5). NOW is Wednesday 09:41 in London: 71
+// minutes into the weekday window that opened at 08:30, whose playlist is 17
+// minutes round, so the photo frame has 7 minutes left before the month.
+const kitchenWeek: Schedule = {
+  id: 'kitchen-week',
+  name: 'Kitchen week',
+  entries: [
+    { days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '08:30', to: '16:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }, { view: 'month', seconds: 300 }, { view: 'agenda', seconds: 120 }] } },
+    { days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '22:30', to: '06:30', action: { type: 'screen_off', wake_on_presence: false } },
+  ],
+}
+const holiday: Schedule = { id: 'holiday', name: 'Holiday', entries: [] }
+const scheduleRun: NonNullable<DisplayState['schedule']> = {
+  id: 'kitchen-week',
+  entry: 0,
+  window_start: '2026-10-28T08:30:00.000Z',
+  entry_ends_at: '2026-10-28T16:00:00.000Z',
+  kind: 'playlist',
+  step: 0,
+  photo_feed: null,
+  wake_on_presence: false,
+  anchor: null,
+  paused_until: null,
+  paused_by: null,
+  screen_off: false,
+}
+
+async function openWithSchedule(page: Page, run: DisplayState['schedule']) {
+  await page.route('**/api/schedules', route => route.fulfill({ json: [kitchenWeek, holiday] }))
+  await openRemote(page, { view: 'photo', schedule: run })
+  await expect(page.getByTestId('schedule-section')).toBeVisible()
+}
+
+test.describe('the Schedule section', () => {
+  test('says what is on and what comes next', async ({ page }) => {
+    await openWithSchedule(page, scheduleRun)
+
+    await expect(page.getByTestId('schedule-title')).toHaveText('Photo frame')
+    await expect(page.getByTestId('schedule-detail')).toHaveText('7 min left, then Month')
+    await expect(page.getByTestId('schedule-section')).toHaveScreenshot('schedule.png')
+  })
+
+  test('offers Resume while paused', async ({ page }) => {
+    await openWithSchedule(page, { ...scheduleRun, paused_by: 'manual', paused_until: '2026-10-28T10:11:00.000Z' })
+
+    await expect(page.getByTestId('schedule-detail')).toHaveText('until 10:11')
+    await expect(page.getByTestId('schedule-resume')).toBeVisible()
+    await expect(page.getByTestId('schedule-section')).toHaveScreenshot('schedule-paused.png')
+  })
+
+  test('offers the library when the display runs none', async ({ page }) => {
+    await openWithSchedule(page, null)
+
+    await expect(page.getByTestId('schedule-none')).toBeVisible()
+    await expect(page.getByTestId('schedule-section')).toHaveScreenshot('schedule-none.png')
+  })
+
+  test('has tap targets of at least 44 pixels', async ({ page }) => {
+    await openWithSchedule(page, scheduleRun)
+
+    for (const control of await page.getByTestId('schedule-section').locator('button, select').all()) {
+      const box = (await control.boundingBox())!
+      expect(box.height).toBeGreaterThanOrEqual(44)
+    }
+  })
+
+  test.describe('dark', () => {
+    test.use({ colorScheme: 'dark' })
+
+    test('says what is on and what comes next', async ({ page }) => {
+      await openWithSchedule(page, scheduleRun)
+
+      await expect(page.getByTestId('schedule-detail')).toHaveText('7 min left, then Month')
+      await expect(page.getByTestId('schedule-section')).toHaveScreenshot('schedule-dark.png')
     })
   })
 })

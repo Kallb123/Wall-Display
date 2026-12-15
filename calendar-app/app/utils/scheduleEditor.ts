@@ -284,7 +284,8 @@ export function weekStripNow(now: Date, timeZone: string): { day: number, minute
 // ---------------------------------------------------------------------------
 // Right now
 
-function clockOf(instant: Date, timeZone: string, now: Date): string {
+/** `17:42` for a time today in the zone, or `Mon 06:30` for another day. */
+export function scheduleClockLabel(instant: Date, timeZone: string, now: Date): string {
   const wall = wallTimeOf(instant, timeZone)
   const time = `${String(wall.hour).padStart(2, '0')}:${String(wall.minute).padStart(2, '0')}`
   const today = wallTimeOf(now, timeZone)
@@ -307,11 +308,11 @@ export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Dat
   const at = scheduleAt(schedule, timeZone, now)
   const change = at.next_change_at
   if (at.entry === null) {
-    return change ? `Right now no entry is in force, so the wall stays as it is. The next starts ${clockOf(change, timeZone, now)}.` : 'Right now no entry is in force, so the wall stays as it is.'
+    return change ? `Right now no entry is in force, so the wall stays as it is. The next starts ${scheduleClockLabel(change, timeZone, now)}.` : 'Right now no entry is in force, so the wall stays as it is.'
   }
   const entry = schedule.entries[at.entry]!
   if (entry.action.type === 'screen_off') {
-    return at.window ? `Right now the screen is off, until ${clockOf(at.window.end, timeZone, now)}.` : 'Right now the screen is off.'
+    return at.window ? `Right now the screen is off, until ${scheduleClockLabel(at.window.end, timeZone, now)}.` : 'Right now the screen is off.'
   }
   const step = entry.action.steps[at.step ?? 0]!
   const showing = scheduleStepLabel(step, layouts)
@@ -322,5 +323,5 @@ export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Dat
   if (afterEntry === null) next = 'then the wall stays as it is'
   else if (afterEntry.action.type === 'screen_off') next = 'then the screen goes off'
   else next = `then ${scheduleStepLabel(afterEntry.action.steps[after.step ?? 0]!, layouts)}`
-  return `Right now this shows ${showing}, ${next} at ${clockOf(change, timeZone, now)}.`
+  return `Right now this shows ${showing}, ${next} at ${scheduleClockLabel(change, timeZone, now)}.`
 }

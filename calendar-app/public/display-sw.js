@@ -13,10 +13,19 @@
 //   - The rest of /_nuxt/ (named by a hash of their content, so never stale):
 //     cache first, filled on a miss, trimmed to a cap so old builds don't pile up.
 //   - /icons/ and the manifest: network first, cache as the fallback.
+//   - Rendered photos, /photos/<sha256>.webp (schedules P.7): cache first, in
+//     a cache of their own, `wall-photos`, that keeps the last `MAX_PHOTOS`
+//     the wall showed, so the photo view can go on turning through them while
+//     the server is out of reach (app/utils/keptPhotos.ts keeps their list).
+//     They are named by their content, so a kept one is never stale, and the
+//     cache outlives a new version of this worker. Videos (.mp4) are left to
+//     the network: they are large, and asked for in ranges.
 //   - Everything else goes straight to the network.
 
-const VERSION = 'v1'
+const VERSION = 'v2'
 const CACHE = `wall-display-${VERSION}`
+const PHOTO_CACHE = 'wall-photos'
+const MAX_PHOTOS = 40
 const SHELL_KEY = '/display'
 const NETWORK_TIMEOUT_MS = 4000
 const MAX_HASHED_FILES = 120
@@ -50,8 +59,40 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(cacheFirst(request))
   } else if (path.startsWith('/icons/') || path === '/display.webmanifest') {
     event.respondWith(networkFirst(request, request.url))
+  } else if (/^\/photos\/[0-9a-f]+\.webp$/.test(path) && !request.headers.has('range')) {
+    event.respondWith(keptPhoto(request, path))
   }
 })
+
+/**
+ * Serves a rendered photo from `wall-photos`, or fetches and keeps it. A kept
+ * one is put back as the newest, so the photos trimmed are the ones shown
+ * longest ago, as in the page's list.
+ */
+async function keptPhoto(request, key) {
+  const cache = await caches.open(PHOTO_CACHE)
+  const kept = await cache.match(key)
+  if (kept) {
+    try {
+      await cache.delete(key)
+      await cache.put(key, kept.clone())
+    } catch {
+      // Keeping the order is a nicety: the photo is served either way.
+    }
+    return kept
+  }
+  const response = await fetch(request)
+  if (response.ok) {
+    try {
+      await cache.put(key, response.clone())
+      const keys = await cache.keys()
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PHOTOS))) await cache.delete(old)
+    } catch {
+      // A full store keeps nothing more; the wall works without it.
+    }
+  }
+  return response
+}
 
 /** Asks the network, keeps a good answer under `key`, and falls back to what was kept if the network fails, is slow or answers with an error. */
 async function networkFirst(request, key) {

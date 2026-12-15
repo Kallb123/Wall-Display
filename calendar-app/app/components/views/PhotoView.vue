@@ -5,6 +5,8 @@ import type { MediaKind, PhotoInfo } from '../../../shared/photos'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { currentWeather, dayForecast, formatRain, formatTemperature, weatherLabel } from '../../../shared/weather'
 import { bleeds } from '~/utils/bleed'
+import { browserStorage } from '~/utils/displayCache'
+import { KEPT_PHOTO_DEFAULT_SECONDS, keepPhoto, keptPhotosAfter, loadKeptPhotos } from '~/utils/keptPhotos'
 import { formatFullDate, formatLongDate, formatTime } from '~/utils/format'
 import { eventLabel } from '~/utils/eventLabel'
 import { driftSeconds, photoDrift } from '~/utils/motion'
@@ -151,6 +153,15 @@ import type { ViewProps } from '../../utils/views'
 // played again from the start. Ambient motion is never applied to a video or an
 // animation (they move already), and only the photos drift.
 //
+// Offline (docs/schedules-plan.md §4.2, PR P.7): each still the server hands
+// out is kept once it is on show (`keepPhoto`, the last 40 per display, and
+// the display's service worker keeps their files). When asking the server
+// fails, the view shows the next kept photo of the box's shape instead
+// (`keptPhotosAfter`; one whose file can't be had is passed over) and, with
+// no `photo.next` to wait for, asks again itself after the server's last
+// interval. As soon as the server answers again it is back in charge, and its
+// own timer runs the frame. Videos and animations are not kept.
+//
 // Playback is suspended, and every clip let go of so no decoder runs for nobody,
 // while the screen is off or dimmed to nothing (`mediaPlays`, from the page), the
 // page is hidden, or the device asks for reduced motion. When it comes back the
@@ -210,6 +221,9 @@ let inflight = 0
 let disposed = false
 let fading: Promise<void> = Promise.resolve()
 let retry: ReturnType<typeof setTimeout> | undefined
+/** While the server is out of reach, when to move on to the next kept photo. */
+let offlineTimer: ReturnType<typeof setTimeout> | undefined
+const storage = browserStorage()
 let fadeTimer: ReturnType<typeof setTimeout> | undefined
 /** The decoded image of the photo on show, held so the browser keeps it decoded. */
 const held = new Set<HTMLImageElement>()
@@ -469,19 +483,33 @@ async function fetchNext() {
   inflight++
   try {
     let photo: PhotoInfo | null = null
+    let reached = false
     try {
       const answer = photoResponseSchema.parse(await $fetch('/api/photos/next', { query: { display, orientation, ...box, media: 1 }, timeout: REQUEST_TIMEOUT_MS }))
       photo = answer.photo
       intervalSeconds = answer.interval_seconds
+      reached = true
     } catch {
-      // Offline or busy: what is on show stays.
+      // Offline or busy: what is on show stays, or a kept photo takes its turn (below).
     }
     if (id !== latest || disposed) return
+    clearTimeout(offlineTimer)
+    offlineTimer = undefined
+    if (!reached) {
+      await showKept(display, orientation, id)
+      if (id === latest && !disposed) {
+        // No `photo.next` comes while the server is away, so the view moves on by itself.
+        if (top.value !== null) offlineTimer = setTimeout(() => void fetchNext(), offlineSeconds(display) * 1000)
+        scheduleRetry()
+      }
+      return
+    }
     // The only photo there is, or the same again: no use fading to itself.
     if (photo && photo.url !== shownUrl.value) await show(photo, id)
     else if (photo && top.value !== null) replay(top.value)
     if (photo && id === latest && !disposed && photo.url === shownUrl.value) {
       shownFor = { photo, box }
+      keepPhoto(storage, display, { orientation, photo }, intervalSeconds)
       // The pane may have been resized while this was being asked for or shown.
       if (stale(photo, box)) void fetchNext()
     }
@@ -491,11 +519,25 @@ async function fetchNext() {
   }
 }
 
+/** Shows the next kept photo of this shape that can still be had, if there is one. */
+async function showKept(display: string, orientation: 'landscape' | 'portrait', id: number) {
+  for (const photo of keptPhotosAfter(loadKeptPhotos(storage, display).photos, orientation, shownUrl.value)) {
+    await show(photo, id)
+    if (id !== latest || disposed || shownUrl.value === photo.url) return
+  }
+}
+
+/** How long a kept photo stays up: the server's interval, as last heard. */
+function offlineSeconds(display: string): number {
+  return intervalSeconds ?? loadKeptPhotos(storage, display).interval_seconds ?? KEPT_PHOTO_DEFAULT_SECONDS
+}
+
 onMounted(() => void fetchNext())
 
 onBeforeUnmount(() => {
   disposed = true
   clearTimeout(retry)
+  clearTimeout(offlineTimer)
   clearTimeout(fadeTimer)
   held.clear()
   for (const abandon of [...abandoners]) abandon()

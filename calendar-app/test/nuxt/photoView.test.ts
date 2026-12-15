@@ -111,6 +111,7 @@ const fade = async () => {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   vi.useFakeTimers({ now: NOW })
   answers = []
   requests = []

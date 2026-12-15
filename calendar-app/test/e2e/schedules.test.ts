@@ -172,6 +172,19 @@ describe('schedules', async () => {
     expect(names).toEqual(['Copy of Week days', 'Hall', 'Week days'])
   })
 
+  it('sends the library as schedules.updated to a socket that connects, so the wall can run it offline', async () => {
+    const hallway = connect('display=hallway&role=display')
+    await hallway.opened
+
+    const sent = await hallway.next(isSchedules) as { schedules: Schedule[] }
+
+    expect(sent.schedules.map(schedule => schedule.name)).toEqual(['Copy of Week days', 'Hall', 'Week days'])
+    expect(sent.schedules).toEqual(await $fetch<Schedule[]>('/api/schedules'))
+    // The state comes first, as it always did.
+    expect(hallway.messages[0]).toMatchObject({ type: 'state.updated' })
+    hallway.socket.close()
+  })
+
   it('sends schedules.updated to every socket after a change', async () => {
     const hallway = connect('display=hallway&role=display')
     const remote = connect('display=hallway&role=remote')

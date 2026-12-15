@@ -5,6 +5,7 @@ import { currentMonth, DEFAULT_DAY_PARTS, DEFAULT_WEATHER_ON_DATES, DEFAULT_WEEK
 import type { DisplaySettings, DisplayState, NextAlarm, View, WallTimer } from '../../shared/display'
 import { DEFAULT_PANE_OPTIONS, layoutSummary, paneOptions } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
+import type { Schedule } from '../../shared/schedules'
 import type { StarChart } from '../../shared/stars'
 import { ALL_SOFT } from '../../shared/styles'
 import { specialDayArtUrl } from '../../shared/special-days'
@@ -101,6 +102,8 @@ const specialDays = ref<SpecialDaysResolution | null>(null)
 const layouts = ref<CustomLayout[]>([])
 /** The star chart the server last sent (the cache's until then), or null for none. */
 const stars = ref<StarChart | null>(null)
+/** The schedule library the server last sent (the cache's until then), for running the schedule offline. */
+const schedules = ref<Schedule[]>([])
 /** The server answered and has no such display. */
 const unknown = ref(false)
 
@@ -117,6 +120,7 @@ function select(id: string) {
   specialDays.value = cached?.special_days ?? null
   layouts.value = cached?.layouts ?? []
   stars.value = cached?.stars ?? null
+  schedules.value = cached?.schedules ?? []
 }
 
 async function loadSettings() {
@@ -354,6 +358,19 @@ watch(socket.layouts, (next) => {
   if (next !== undefined) layouts.value = next
 })
 
+// The schedule library, likewise.
+watch(socket.schedules, (next) => {
+  if (next !== undefined) schedules.value = next
+})
+
+// While the socket is closed the wall runs its schedule itself, from the cache; the server's state replaces it when the socket opens (schedules P.6).
+useScheduleRunner(state, {
+  active: () => !unknown.value && socket.status.value !== 'open',
+  schedules: () => schedules.value,
+  timeZone: () => timezone.value,
+  layoutIds: () => layouts.value.map(layout => layout.id),
+})
+
 // The star chart, likewise: undefined is not heard yet, and the cache's chart stays on show.
 watch(socket.stars, (next) => {
   if (next !== undefined) stars.value = next
@@ -373,9 +390,9 @@ watch(socket.settings, (next) => {
 const evening = computed(() => timezone.value !== null && isEvening(now.value, timezone.value))
 useArtPreload(() => previewing.value ? [] : specialDays.value?.tomorrow_art ?? [], evening)
 
-watch([settings, state, events, weather, specialDays, alarm, layouts, stars], () => {
+watch([settings, state, events, weather, specialDays, alarm, layouts, schedules, stars], () => {
   if (!displayId.value || !settings.value) return
-  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, stars: stars.value, saved_at: new Date().toISOString() })
+  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, schedules: schedules.value, stars: stars.value, saved_at: new Date().toISOString() })
   saveLastDisplayId(storage, displayId.value)
 })
 

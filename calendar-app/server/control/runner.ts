@@ -1,7 +1,8 @@
-import { nextStepAnchor, scheduleAt } from '../../shared/schedules'
-import type { Schedule, ScheduleAnchor, ScheduleRun as EvaluatorRun } from '../../shared/schedules'
+import { nextStepAnchor } from '../../shared/schedules'
+import type { Schedule } from '../../shared/schedules'
+import { evaluateSchedule, evaluatorRun, NO_SCHEDULE_TICK } from '../../shared/schedule-tick'
+import type { ScheduleTick } from '../../shared/schedule-tick'
 import type { DisplayState, ScheduleRun } from '../../shared/display'
-import type { ScheduleTick } from './commands'
 import { MAX_TIMER_MS } from './service'
 import type { DisplayControl } from './service'
 
@@ -45,15 +46,6 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The parts of the state's run the evaluator reads. */
-function evaluatorRun(run: ScheduleRun | null): EvaluatorRun {
-  if (run === null) return {}
-  const anchor: ScheduleAnchor | null = run.anchor === null ? null : { window_start: new Date(run.anchor.window_start), at: new Date(run.anchor.at) }
-  return { anchor, paused_until: run.paused_until === null ? null : new Date(run.paused_until) }
-}
-
-const iso = (date: Date | null) => date === null ? null : date.toISOString()
-
 export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRunner {
   const { displays, schedules, layoutIds, timeZone, control, now = () => new Date(), log = console } = options
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -77,39 +69,11 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
     const { chosen, schedule } = scheduleOf(displayId)
     if (schedule === undefined) {
       if (chosen !== null) warnOnce(displayId, `runs schedule "${chosen}", which is not in the library, so it runs none`)
-      return { tick: { schedule: null, entry: null, window_start: null, entry_ends_at: null, kind: null, step: null, wake_on_presence: false, show: null }, nextAt: null }
+      return { tick: NO_SCHEDULE_TICK, nextAt: null }
     }
-    const run = state.schedule?.id === schedule.id ? state.schedule : null
-    const answer = scheduleAt(schedule, timeZone, at, evaluatorRun(run))
-    // When the entry (or the gap) in force ends: in a gap, nothing but a window starting changes the bare answer.
-    const entryEnds = answer.window?.end ?? scheduleAt(schedule, timeZone, at).next_change_at
-    let show: ScheduleTick['show'] = null
-    let wake = false
-    if (answer.entry !== null) {
-      const action = schedule.entries[answer.entry]!.action
-      if (action.type === 'screen_off') wake = action.wake_on_presence
-      if (action.type === 'playlist' && answer.step !== null) {
-        const step = action.steps[answer.step]!
-        if (step.view === 'custom' && !layoutIds().includes(step.layout ?? '')) {
-          warnOnce(displayId, `${schedule.name} shows layout "${step.layout}", which does not exist, so that step is skipped`)
-        } else {
-          show = { view: step.view, layout: step.layout ?? null, photo_feed: step.photo_feed ?? null }
-        }
-      }
-    }
-    return {
-      tick: {
-        schedule: schedule.id,
-        entry: answer.entry,
-        window_start: iso(answer.window?.start ?? null),
-        entry_ends_at: iso(entryEnds),
-        kind: answer.kind,
-        step: answer.step,
-        wake_on_presence: wake,
-        show,
-      },
-      nextAt: answer.next_change_at,
-    }
+    const evaluated = evaluateSchedule(schedule, timeZone, at, state.schedule, layoutIds())
+    if (evaluated.missingLayout !== null) warnOnce(displayId, `${schedule.name} shows layout "${evaluated.missingLayout}", which does not exist, so that step is skipped`)
+    return { tick: evaluated.tick, nextAt: evaluated.nextAt }
   }
 
   /** Logs a window starting or ending, and a change of schedule. Steps within a window are not logged. */

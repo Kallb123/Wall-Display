@@ -616,3 +616,43 @@ describe('useDisplaySocket display.reload', () => {
     scope.stop()
   })
 })
+
+describe('useDisplaySocket tiles', () => {
+  const tiles = {
+    tiles: [{ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', size: 'm', conditions: [] }],
+    readings: { 'sensor.outside': { state: '4', unit: '°C', attributes: {}, stale: false } },
+  }
+
+  beforeEach(() => {
+    FakeSocket.all = []
+    vi.stubGlobal('WebSocket', FakeSocket)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('has not heard any until the server sends them, then keeps its own display\'s', () => {
+    const { socket, scope, fake } = open()
+    expect(socket.tiles.value).toBeUndefined()
+
+    fake.push({ type: 'tiles.updated', display_id: 'kitchen', tiles })
+    expect(socket.tiles.value).toBeUndefined()
+
+    fake.push({ type: 'tiles.updated', display_id: 'hallway', tiles })
+    expect(socket.tiles.value).toEqual(tiles)
+    scope.stop()
+  })
+
+  it('drops a payload that is the wrong shape, and keeps the last good one', () => {
+    const { socket, scope, fake } = open()
+    fake.push({ type: 'tiles.updated', display_id: 'hallway', tiles })
+
+    fake.push({ type: 'tiles.updated', display_id: 'hallway', tiles: { tiles: [{ id: 'x' }], readings: {} } })
+    fake.push({ type: 'tiles.updated', display_id: 'hallway', tiles: 'none' })
+    fake.push({ type: 'tiles.updated', display_id: 'hallway' })
+
+    expect(socket.tiles.value).toEqual(tiles)
+    scope.stop()
+  })
+})

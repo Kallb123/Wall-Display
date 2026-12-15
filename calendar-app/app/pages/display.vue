@@ -8,6 +8,8 @@ import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { ScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
 import type { StarChart } from '../../shared/stars'
+import { NO_TILES } from '../../shared/tiles'
+import type { WallTiles } from '../../shared/tiles'
 import { ALL_SOFT } from '../../shared/styles'
 import { specialDayArtUrl } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
@@ -103,6 +105,8 @@ const specialDays = ref<SpecialDaysResolution | null>(null)
 const layouts = ref<CustomLayout[]>([])
 /** The star chart the server last sent (the cache's until then), or null for none. */
 const stars = ref<StarChart | null>(null)
+/** This display's Home Assistant tiles and their readings, as the server last sent them (the cache's until then). */
+const tiles = ref<WallTiles>(NO_TILES)
 /** The schedule library the server last sent (the cache's until then), for running the schedule offline. */
 const schedules = ref<Schedule[]>([])
 /** The dates the server resolved for each special-day override, by schedule id (the cache's until then). */
@@ -125,6 +129,7 @@ function select(id: string) {
   specialDays.value = cached?.special_days ?? null
   layouts.value = cached?.layouts ?? []
   stars.value = cached?.stars ?? null
+  tiles.value = cached?.tiles ?? NO_TILES
   schedules.value = cached?.schedules ?? []
   overrideDays.value = cached?.override_days ?? {}
   sceneLooks.value = cached?.scene_looks
@@ -291,6 +296,7 @@ const viewProps = computed<ViewProps | null>(() => {
     stage: stage.value,
     layout: currentLayout.value,
     stars: stars.value,
+    tiles: tiles.value,
     events: events.value,
     now: now.value,
     timezone: display.timezone,
@@ -405,6 +411,11 @@ watch(socket.stars, (next) => {
   if (next !== undefined) stars.value = next
 })
 
+// The tiles, likewise: the cache's last known readings stay on show until the server's arrive.
+watch(socket.tiles, (next) => {
+  if (next !== undefined) tiles.value = next
+})
+
 // Like the weather, sent after the state on every connect and again when it changes.
 watch(socket.specialDays, (next) => {
   if (next !== undefined) specialDays.value = next
@@ -419,9 +430,9 @@ watch(socket.settings, (next) => {
 const evening = computed(() => timezone.value !== null && isEvening(now.value, timezone.value))
 useArtPreload(() => previewing.value ? [] : specialDays.value?.tomorrow_art ?? [], evening)
 
-watch([settings, state, events, weather, specialDays, alarm, layouts, schedules, overrideDays, sceneLooks, stars], () => {
+watch([settings, state, events, weather, specialDays, alarm, layouts, schedules, overrideDays, sceneLooks, stars, tiles], () => {
   if (!displayId.value || !settings.value) return
-  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, schedules: schedules.value, override_days: overrideDays.value, scene_looks: sceneLooks.value, stars: stars.value, saved_at: new Date().toISOString() })
+  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, schedules: schedules.value, override_days: overrideDays.value, scene_looks: sceneLooks.value, stars: stars.value, tiles: tiles.value, saved_at: new Date().toISOString() })
   saveLastDisplayId(storage, displayId.value)
 })
 

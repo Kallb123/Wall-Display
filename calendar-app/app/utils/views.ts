@@ -2,6 +2,7 @@ import type { DayParts, MonthKey, NextAlarm, NightText, View, WeatherOnDates, We
 import type { CustomLayout, DayGrid, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
 import type { SpecialDaysResolution, Takeover } from '../../shared/special-days'
 import type { StarChart } from '../../shared/stars'
+import type { WallTiles } from '../../shared/tiles'
 import type { Style, StyledComponent, ViewStyles } from '../../shared/styles'
 import type { CalendarEvent } from '../../shared/types/events'
 import type { WeatherSnapshot } from '../../shared/weather'
@@ -84,6 +85,8 @@ export interface ViewProps {
   starGrid?: StarGrid
   /** The star chart pane only: the people with a chart and their counts, or null for none (nobody has one, or not heard yet). */
   stars?: StarChart | null
+  /** The tiles pane only: this display's Home Assistant tiles and the readings of their entities (issue 73). None when left out. */
+  tiles?: WallTiles
   /** A pane of a custom layout only: how the layout asks this pane to look (hidden title, sidebar or hour labels, filled events, wrapping titles, the photo frame's overlays and their corners). Undefined means `DEFAULT_PANE_OPTIONS`, which is what every full-screen view and the week and photo view use. */
   paneOptions?: ResolvedPaneOptions
   /** The events fetched for the shown month and the next few days, sorted by start. */

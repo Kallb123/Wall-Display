@@ -56,6 +56,7 @@ export const COMPONENT_LABELS: Record<LayoutComponent, string> = {
   agenda: 'Agenda',
   days: 'Days',
   stars: 'Stars',
+  tiles: 'Tiles',
   photo: 'Photo',
 }
 

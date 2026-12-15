@@ -5,6 +5,8 @@ import { scheduleSchema } from '../../shared/schedules'
 import type { Schedule } from '../../shared/schedules'
 import type { CustomLayout } from '../../shared/layouts'
 import { starChartSchema } from '../../shared/stars'
+import { wallTilesSchema } from '../../shared/tiles'
+import type { WallTiles } from '../../shared/tiles'
 import type { StarChart } from '../../shared/stars'
 import { specialDaysResolutionSchema } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
@@ -64,7 +66,9 @@ export interface DisplaySocketOptions {
  * grow, even when the display changes. `timers` is this display's kitchen
  * timers (`timers.updated`), `undefined` until heard; they are kept when the
  * socket drops, because the wall counts them down itself, and a message that
- * does not parse is dropped. If
+ * does not parse is dropped. `tiles` is this display's Home Assistant tiles
+ * and their readings (`tiles.updated`, issue 73), `undefined` until heard, and
+ * kept the same way when a message does not parse. If
  * the socket closes or errors it is opened again after a growing wait (see
  * `reconnectDelay`), for as long as the scope lives. `displayId` may be null
  * (nothing to connect to yet) and may change.
@@ -82,6 +86,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
   const sceneLooks = ref<Record<string, SceneLook> | undefined>(undefined)
   const settings = ref<DisplaySettings | undefined>(undefined)
   const timers = ref<WallTimer[] | undefined>(undefined)
+  const tiles = ref<WallTiles | undefined>(undefined)
   const photoNext = ref(0)
   const opens = ref(0)
 
@@ -134,7 +139,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       return
     }
     if (typeof message !== 'object' || message === null) return
-    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, override_days: nextOverrideDays, scene_looks: nextSceneLooks, settings: nextSettings, timers: nextTimers } = message as Record<string, unknown>
+    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, override_days: nextOverrideDays, scene_looks: nextSceneLooks, settings: nextSettings, timers: nextTimers, tiles: nextTiles } = message as Record<string, unknown>
 
     if (type === 'state.updated' && from === id) {
       const parsed = displayStateSchema.safeParse(next)
@@ -178,6 +183,10 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       // This display's own timers: another display's are not for this wall. A list that is the wrong shape is ignored, so the last good one stays.
       const parsed = wallTimersSchema.safeParse(nextTimers)
       if (parsed.success) timers.value = parsed.data
+    } else if (type === 'tiles.updated' && from === id) {
+      // This display's own tiles, the same way.
+      const parsed = wallTilesSchema.safeParse(nextTiles)
+      if (parsed.success) tiles.value = parsed.data
     } else if (type === 'photo.next' && from === id) {
       photoNext.value++
     } else if (type === 'display.reload' && from === id) {
@@ -199,11 +208,12 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
     sceneLooks.value = undefined
     settings.value = undefined
     timers.value = undefined
+    tiles.value = undefined
     if (id) connect(id)
     else status.value = 'closed'
   }, { immediate: true })
 
   onScopeDispose(close)
 
-  return { status, state, weather, specialDays, alarm, layouts, stars, schedules, overrideDays, sceneLooks, settings, timers, photoNext, opens }
+  return { status, state, weather, specialDays, alarm, layouts, stars, schedules, overrideDays, sceneLooks, settings, timers, tiles, photoNext, opens }
 }

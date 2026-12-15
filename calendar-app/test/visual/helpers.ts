@@ -7,6 +7,7 @@ import type { DisplayState, SceneLook } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { StarChart } from '../../shared/stars'
+import type { WallTiles } from '../../shared/tiles'
 import { resolveStyles } from '../../shared/styles'
 import type { Style, StyleOverrides } from '../../shared/styles'
 import { resolvePreview } from '../../shared/special-days'
@@ -73,6 +74,8 @@ export interface PlayOptions {
   sceneLooks?: Record<string, SceneLook>
   /** The star chart the server sends on every connect, after the layouts. Left out, none is sent, as with a server that has not got to it. */
   stars?: StarChart
+  /** The Home Assistant tiles and readings the server sends each display on every connect (issue 73). Left out, none are sent. */
+  tiles?: WallTiles
   /**
    * Shows every display in this style, without changing config.visual.yaml
    * (more displays there would change the settings baselines). `playServer` then
@@ -140,6 +143,7 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
     if (options.layouts) socket.send(JSON.stringify({ type: 'layouts.updated', layouts: options.layouts }))
     if (options.schedules) socket.send(JSON.stringify({ type: 'schedules.updated', schedules: options.schedules, ...(options.sceneLooks ? { scene_looks: options.sceneLooks } : {}) }))
     if (options.stars) socket.send(JSON.stringify({ type: 'stars.updated', stars: options.stars }))
+    if (options.tiles) socket.send(JSON.stringify({ type: 'tiles.updated', display_id: displayId, tiles: options.tiles }))
   })
 
   return {

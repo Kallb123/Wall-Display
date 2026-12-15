@@ -4,6 +4,8 @@ import { photoResponseSchema } from '../../shared/photos'
 import type { PhotoInfo } from '../../shared/photos'
 import type { CustomLayout, LayoutArrangement, LayoutComponent, LayoutOptions } from '../../shared/layouts'
 import type { StarChart } from '../../shared/stars'
+import { tileSchema } from '../../shared/tiles'
+import type { WallTiles } from '../../shared/tiles'
 import { fixtureEvents } from '../helpers/fixtureEvents'
 import { fontsReady, playServer, settle } from './helpers'
 import weather from './fixtures/weather.json' with { type: 'json' }
@@ -201,6 +203,37 @@ const monthAgenda = (id: string, options: LayoutOptions = {}) => layout(
   options,
 )
 
+// Home Assistant tiles (issue 73) at 09:41 on Wednesday 28 October: the outside
+// temperature tinted blue, the bins at XL with an emoji, the washing machine
+// mapped to a friendly word, a stale reading faded with its clock, a tile with
+// no value yet, and two that do not show (one is off, one only shows at night).
+const tile = (input: Record<string, unknown>) => tileSchema.parse(input)
+const wallTiles: WallTiles = {
+  tiles: [
+    tile({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#5F94C4', decimals: 1 }),
+    tile({ id: 'bins', label: 'Bins', entity_id: 'sensor.bins', icon: '🗑️', size: 'xl' }),
+    tile({ id: 'washing', label: 'Washing', entity_id: 'sensor.washing', icon: 'washing-machine', colour: '#7A8A5E', states: { running: 'Running' }, conditions: [{ type: 'state', not: ['off'] }] }),
+    tile({ id: 'dryer', label: 'Dryer', entity_id: 'sensor.dryer', icon: 'fan', conditions: [{ type: 'state', not: ['off'] }] }),
+    tile({ id: 'door', label: 'Back door', entity_id: 'binary_sensor.back_door', icon: 'door-open', colour: '#C67139', conditions: [{ type: 'time', after: '22:00', before: '06:00' }] }),
+    tile({ id: 'power', label: 'Power', entity_id: 'sensor.power', icon: 'zap', size: 's', decimals: 0 }),
+    tile({ id: 'kitchen', label: 'Kitchen', entity_id: 'media_player.kitchen', icon: 'music', attribute: 'media_title' }),
+  ],
+  readings: {
+    'sensor.outside': { state: '11.36', unit: '°C', attributes: {}, stale: false },
+    'sensor.bins': { state: 'Thursday', unit: null, attributes: {}, stale: false },
+    'sensor.washing': { state: 'running', unit: null, attributes: {}, stale: false },
+    'sensor.dryer': { state: 'off', unit: null, attributes: {}, stale: false },
+    'sensor.power': { state: '412.7', unit: 'W', attributes: {}, stale: true },
+  },
+}
+
+// A strip of tiles under the week, and in portrait a block of them under the week.
+const tilesStrip = layout(
+  'tiles-strip',
+  { rows: [row(3, ['week', 1]), row(1, ['tiles', 1])] },
+  { rows: [row(2, ['week', 1]), row(1, ['tiles', 1])] },
+)
+
 /** The server's own render of the fixture photo `id`, asked for on a display no spec here shows a photo on. */
 async function photoNamed(request: APIRequestContext, id: string): Promise<PhotoInfo> {
   const seen: string[] = []
@@ -229,9 +262,9 @@ async function openWithPhoto(page: Page, display: string, shown: CustomLayout, p
 }
 
 /** Opens `display` showing `shown`, and waits for every pane to be drawn. */
-async function open(page: Page, display: string, shown: CustomLayout, stars?: StarChart) {
+async function open(page: Page, display: string, shown: CustomLayout, stars?: StarChart, tiles?: WallTiles) {
   await page.route('**/api/photos/next**', route => route.fulfill({ json: { photo: null } }))
-  await playServer(page, { view: 'custom', layout: shown.id }, events, weather, { layouts: [shown], stars })
+  await playServer(page, { view: 'custom', layout: shown.id }, events, weather, { layouts: [shown], stars, tiles })
   await page.goto(`/display?id=${display}`)
   await expect(page.getByTestId('custom-layout-view')).toBeVisible()
   await expect(page.getByTestId('stage')).toHaveAttribute('data-theme', display === 'kitchen' ? 'dark' : 'light')
@@ -339,6 +372,22 @@ test.describe('landscape star chart', () => {
   })
 })
 
+test.describe('landscape tiles', () => {
+  test('a strip of tiles under the week, light theme', async ({ page }) => {
+    await open(page, 'hallway', tilesStrip, undefined, wallTiles)
+
+    await expect(page.locator('[data-testid^="tile-"]:is(article)')).toHaveCount(5)
+    await expect(page.getByTestId('tile-door')).toHaveCount(0)
+    await expect(page).toHaveScreenshot('custom-tiles-strip-light.png')
+  })
+
+  test('a strip of tiles, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', tilesStrip, undefined, wallTiles)
+
+    await expect(page).toHaveScreenshot('custom-tiles-strip-dark.png')
+  })
+})
+
 test.describe('pane options', () => {
   test('hidden titles, sidebar and hours, filled and wrapped events', async ({ page }) => {
     await open(page, 'hallway', withOptions)
@@ -417,6 +466,13 @@ test.describe('the photo frame\'s overlays', () => {
 
 test.describe('portrait', () => {
   test.use({ viewport: { width: 1440, height: 2560 } })
+
+  test('a block of tiles under the week', async ({ page }) => {
+    await open(page, 'hallway', tilesStrip, undefined, wallTiles)
+
+    await expect(page.getByTestId('tile-outside')).toBeVisible()
+    await expect(page).toHaveScreenshot('custom-tiles-portrait-light.png')
+  })
 
   test('photo above week above agenda, light theme', async ({ page }) => {
     await open(page, 'hallway', photoWeekAgenda)

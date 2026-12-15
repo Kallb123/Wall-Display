@@ -1,0 +1,275 @@
+import { describe, expect, it } from 'vitest'
+import {
+  NO_VALUE, TILE_ICONS, conditionHolds, formatNumber, isTileIcon, readingOf, tileAttributes, tileConditionSchema, tileEntities, tileSchema, tileValue, tileVisible,
+  timeConditionHolds, wallTilesSchema,
+} from '../../../shared/tiles'
+import type { EntityReading, TileInput, WallTiles } from '../../../shared/tiles'
+
+// Home Assistant entity tiles (issue 73): the schema, the conditions and how a value reads.
+
+const ZONE = 'Europe/London'
+
+/** A tile with its defaults filled in. */
+const tile = (input: Partial<TileInput> = {}) => tileSchema.parse({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', ...input })
+
+const reading = (state: string, extra: Partial<EntityReading> = {}): EntityReading => ({ state, unit: null, attributes: {}, stale: false, ...extra })
+
+/** The first problem the schema finds, as `path: message`. */
+function problem(value: unknown): string | undefined {
+  const result = tileSchema.safeParse({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', ...(value as object) })
+  if (result.success) return undefined
+  const issue = result.error.issues[0]!
+  return `${issue.path.join('.')}: ${issue.message}`
+}
+
+/** 2026-12-15 is a Tuesday; London is on GMT then, so wall time is UTC. */
+const at = (time: string, day = '2026-12-15') => new Date(`${day}T${time}:00Z`)
+
+describe('tileSchema', () => {
+  it('fills in the size and an empty list of conditions', () => {
+    expect(tile()).toEqual({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', size: 'm', conditions: [] })
+  })
+
+  it('takes everything a tile can have', () => {
+    const full = tile({
+      attribute: 'temperature',
+      icon: 'thermometer',
+      colour: '#6F9CCB',
+      size: 'xl',
+      decimals: 1,
+      unit: '°C',
+      states: { on: 'Running' },
+      conditions: [{ type: 'numeric', below: 1 }, { type: 'time', after: '16:00', before: '23:00', weekdays: ['mon', 'fri'] }],
+    })
+    expect(full.size).toBe('xl')
+    expect(full.conditions).toHaveLength(2)
+  })
+
+  it('takes an emoji or a named icon, and nothing else', () => {
+    expect(problem({ icon: '🗑️' })).toBeUndefined()
+    expect(problem({ icon: 'washing-machine' })).toBeUndefined()
+    expect(problem({ icon: 'mdi:trash-can' })).toMatch(/^icon: must be a single emoji or one of battery, bell/)
+    expect(problem({ icon: '🗑️🗑️' })).toMatch(/^icon: must be a single emoji/)
+    expect(isTileIcon('trash')).toBe(true)
+    expect(isTileIcon('🗑️')).toBe(false)
+    expect(new Set(TILE_ICONS).size).toBe(TILE_ICONS.length)
+  })
+
+  it('checks the colour, the size, the decimals and the label', () => {
+    expect(problem({ colour: 'blue' })).toBe('colour: must be a colour like "#C67139" (quote it, as # starts a YAML comment)')
+    expect(problem({ size: 'huge' })).toBe('size: must be xxs, xs, s, m, l, xl or xxl')
+    expect(problem({ decimals: 5 })).toMatch(/^decimals:/)
+    expect(problem({ label: '   ' })).toBe('label: must not be empty')
+    expect(problem({ entity_id: 'outside' })).toBe('entity_id: must be an entity id like "sensor.outside_temperature"')
+  })
+
+  it('refuses a field it does not know', () => {
+    expect(problem({ hide_when: ['off'] })).toMatch(/hide_when/)
+  })
+
+  it('wants something to check in each condition', () => {
+    expect(problem({ conditions: [{ type: 'state' }] })).toBe('conditions.0: must have "is" or "not" (or both): the states to show on, or to hide on')
+    expect(problem({ conditions: [{ type: 'numeric' }] })).toBe('conditions.0: must have "above" or "below" (or both)')
+    expect(problem({ conditions: [{ type: 'time' }] })).toBe('conditions.0: must have "after", "before" or "weekdays"')
+    expect(problem({ conditions: [{ type: 'numeric', above: 5, below: 1 }] })).toBe('conditions.0.above: "above" must be less than "below"')
+    expect(problem({ conditions: [{ type: 'time', after: '10:00', before: '10:00' }] })).toBe('conditions.0.before: "after" and "before" must differ')
+    expect(problem({ conditions: [{ type: 'time', after: '25:00' }] })).toBe('conditions.0.after: must be a 24-hour time like "22:30" (quote it)')
+    expect(problem({ conditions: [{ type: 'time', weekdays: ['monday'] }] })).toMatch(/^conditions\.0\.weekdays\.0: must be one of mon, tue/)
+    expect(problem({ conditions: [{ type: 'sun' }] })).toBe('conditions.0.type: type must be "state", "numeric" or "time"')
+  })
+
+  it('takes a bare number or true/false in a state list as its text', () => {
+    expect(tileConditionSchema.parse({ type: 'state', is: [0, true, 'on'] })).toEqual({ type: 'state', is: ['0', 'true', 'on'] })
+  })
+
+  it('allows at most eight conditions', () => {
+    const conditions = Array.from({ length: 9 }, () => ({ type: 'numeric', above: 1 }))
+    expect(problem({ conditions })).toBe('conditions: must have at most 8 conditions')
+  })
+})
+
+describe('the entities and attributes the tiles read', () => {
+  it('lists a tile\'s own entity, then those its conditions name, once each', () => {
+    const t = tile({ conditions: [{ type: 'state', entity_id: 'binary_sensor.door', is: ['on'] }, { type: 'numeric', above: 1 }, { type: 'state', entity_id: 'binary_sensor.door', not: ['off'] }, { type: 'time', after: '10:00' }] })
+    expect(tileEntities(t)).toEqual(['sensor.outside', 'binary_sensor.door'])
+  })
+
+  it('collects the attributes each entity is read for', () => {
+    const wanted = tileAttributes([
+      tile({ entity_id: 'media_player.kitchen', attribute: 'media_title', conditions: [{ type: 'state', is: ['playing'] }, { type: 'numeric', attribute: 'volume_level', above: 0 }] }),
+      tile({ id: 'door', conditions: [{ type: 'state', entity_id: 'binary_sensor.door', attribute: 'device_class', is: ['door'] }] }),
+    ])
+    expect([...wanted.entries()].map(([id, set]) => [id, [...set]])).toEqual([
+      ['media_player.kitchen', ['media_title', 'volume_level']],
+      ['sensor.outside', []],
+      ['binary_sensor.door', ['device_class']],
+    ])
+  })
+})
+
+describe('readingOf', () => {
+  it('keeps the state, the unit and only the attributes asked for', () => {
+    const raw = { entity_id: 'media_player.kitchen', state: 'playing', attributes: { media_title: 'Song', entity_picture: '/api/x?token=secret', unit_of_measurement: 'dB', volume_level: 0.4, list: [1] } }
+    expect(readingOf(raw, new Set(['media_title', 'volume_level', 'list', 'missing']))).toEqual({ state: 'playing', unit: 'dB', attributes: { media_title: 'Song', volume_level: 0.4 }, stale: false })
+  })
+
+  it('has no unit for an empty one, and no reading for something that is not a state', () => {
+    expect(readingOf({ state: '3', attributes: { unit_of_measurement: '' } }, new Set())?.unit).toBeNull()
+    expect(readingOf({ state: '3' }, new Set())).toEqual({ state: '3', unit: null, attributes: {}, stale: false })
+    expect(readingOf(null, new Set())).toBeNull()
+    expect(readingOf({ attributes: {} }, new Set())).toBeNull()
+  })
+})
+
+describe('timeConditionHolds', () => {
+  it('holds from after up to before, not at before', () => {
+    const range = { after: '07:00', before: '09:00' }
+    expect(timeConditionHolds(range, at('06:59'), ZONE)).toBe(false)
+    expect(timeConditionHolds(range, at('07:00'), ZONE)).toBe(true)
+    expect(timeConditionHolds(range, at('08:59'), ZONE)).toBe(true)
+    expect(timeConditionHolds(range, at('09:00'), ZONE)).toBe(false)
+  })
+
+  it('runs over midnight when after is later than before', () => {
+    const night = { after: '22:00', before: '06:00' }
+    expect(timeConditionHolds(night, at('23:30'), ZONE)).toBe(true)
+    expect(timeConditionHolds(night, at('03:00'), ZONE)).toBe(true)
+    expect(timeConditionHolds(night, at('12:00'), ZONE)).toBe(false)
+  })
+
+  it('starts at midnight with no after, and ends at midnight with no before', () => {
+    expect(timeConditionHolds({ before: '06:00' }, at('00:00'), ZONE)).toBe(true)
+    expect(timeConditionHolds({ before: '06:00' }, at('06:00'), ZONE)).toBe(false)
+    expect(timeConditionHolds({ after: '18:00' }, at('23:59'), ZONE)).toBe(true)
+    expect(timeConditionHolds({ after: '18:00' }, at('17:59'), ZONE)).toBe(false)
+  })
+
+  it('holds only on its weekdays, in the wall\'s zone', () => {
+    expect(timeConditionHolds({ weekdays: ['tue'] }, at('12:00'), ZONE)).toBe(true)
+    expect(timeConditionHolds({ weekdays: ['mon', 'wed'] }, at('12:00'), ZONE)).toBe(false)
+    // 23:30 UTC on Tuesday is already Wednesday in Auckland.
+    expect(timeConditionHolds({ weekdays: ['wed'] }, at('23:30'), 'Pacific/Auckland')).toBe(true)
+    expect(timeConditionHolds({ weekdays: ['tue'], after: '18:00' }, at('19:00'), ZONE)).toBe(true)
+    expect(timeConditionHolds({ weekdays: ['tue'], after: '18:00' }, at('19:00', '2026-12-16'), ZONE)).toBe(false)
+  })
+
+  it('reads the wall\'s clock, not UTC', () => {
+    // 2026-07-01 is in British Summer Time: 07:30 UTC is 08:30 on the wall.
+    expect(timeConditionHolds({ after: '08:00', before: '09:00' }, at('07:30', '2026-07-01'), ZONE)).toBe(true)
+  })
+})
+
+describe('conditionHolds and tileVisible', () => {
+  const now = at('12:00')
+
+  it('shows a tile with no conditions, whatever its state', () => {
+    expect(tileVisible(tile(), {}, now, ZONE)).toBe(true)
+  })
+
+  it('checks a state against is and not', () => {
+    const washing = tile({ conditions: [{ type: 'state', not: ['off', 'idle'] }] })
+    expect(tileVisible(washing, { 'sensor.outside': reading('running') }, now, ZONE)).toBe(true)
+    expect(tileVisible(washing, { 'sensor.outside': reading('idle') }, now, ZONE)).toBe(false)
+    const playing = tile({ conditions: [{ type: 'state', is: ['playing'] }] })
+    expect(tileVisible(playing, { 'sensor.outside': reading('playing') }, now, ZONE)).toBe(true)
+    expect(tileVisible(playing, { 'sensor.outside': reading('Playing') }, now, ZONE)).toBe(false)
+  })
+
+  it('treats an entity not read yet as in no list', () => {
+    expect(tileVisible(tile({ conditions: [{ type: 'state', is: ['on'] }] }), {}, now, ZONE)).toBe(false)
+    expect(tileVisible(tile({ conditions: [{ type: 'state', not: ['off'] }] }), {}, now, ZONE)).toBe(true)
+  })
+
+  it('checks a number against above and below, strictly', () => {
+    const frost = tile({ conditions: [{ type: 'numeric', above: -10, below: 1 }] })
+    expect(tileVisible(frost, { 'sensor.outside': reading('0.5') }, now, ZONE)).toBe(true)
+    expect(tileVisible(frost, { 'sensor.outside': reading('1') }, now, ZONE)).toBe(false)
+    expect(tileVisible(frost, { 'sensor.outside': reading('-10') }, now, ZONE)).toBe(false)
+    expect(tileVisible(frost, { 'sensor.outside': reading('unavailable') }, now, ZONE)).toBe(false)
+    expect(tileVisible(frost, { 'sensor.outside': reading('') }, now, ZONE)).toBe(false)
+    expect(tileVisible(frost, {}, now, ZONE)).toBe(false)
+  })
+
+  it('reads another entity, or an attribute, when the condition names one', () => {
+    const door = tile({ conditions: [{ type: 'state', entity_id: 'binary_sensor.door', is: ['on'] }] })
+    expect(tileVisible(door, { 'sensor.outside': reading('5'), 'binary_sensor.door': reading('on') }, now, ZONE)).toBe(true)
+    expect(tileVisible(door, { 'sensor.outside': reading('on'), 'binary_sensor.door': reading('off') }, now, ZONE)).toBe(false)
+    const loud = tile({ conditions: [{ type: 'numeric', attribute: 'volume_level', above: 0.5 }] })
+    expect(tileVisible(loud, { 'sensor.outside': reading('playing', { attributes: { volume_level: 0.7 } }) }, now, ZONE)).toBe(true)
+    expect(tileVisible(loud, { 'sensor.outside': reading('playing', { attributes: { volume_level: null } }) }, now, ZONE)).toBe(false)
+  })
+
+  it('shows only while every condition holds', () => {
+    const frostTonight = tile({ conditions: [{ type: 'numeric', below: 1 }, { type: 'time', after: '16:00', before: '23:00' }] })
+    const cold = { 'sensor.outside': reading('-2') }
+    expect(tileVisible(frostTonight, cold, at('17:00'), ZONE)).toBe(true)
+    expect(tileVisible(frostTonight, cold, at('12:00'), ZONE)).toBe(false)
+    expect(tileVisible(frostTonight, { 'sensor.outside': reading('4') }, at('17:00'), ZONE)).toBe(false)
+  })
+
+  it('checks one condition on its own', () => {
+    expect(conditionHolds({ type: 'time', after: '11:00' }, tile(), {}, now, ZONE)).toBe(true)
+  })
+})
+
+describe('tileValue', () => {
+  it('shows the state with the entity\'s unit', () => {
+    expect(tileValue(tile(), { 'sensor.outside': reading('21.43', { unit: '°C' }) })).toEqual({ text: '21.43', unit: '°C', stale: false, known: true })
+  })
+
+  it('rounds a number to the decimals, with a true minus and no minus zero', () => {
+    expect(tileValue(tile({ decimals: 1 }), { 'sensor.outside': reading('21.46', { unit: '°C' }) }).text).toBe('21.5')
+    expect(tileValue(tile({ decimals: 0 }), { 'sensor.outside': reading('-3.6') }).text).toBe('−4')
+    expect(formatNumber(-0.04, 1)).toBe('0.0')
+    expect(formatNumber(2, 2)).toBe('2.00')
+  })
+
+  it('takes its own unit over the entity\'s, and none for an empty one', () => {
+    expect(tileValue(tile({ unit: 'kWh' }), { 'sensor.outside': reading('3', { unit: 'Wh' }) }).unit).toBe('kWh')
+    expect(tileValue(tile({ unit: '' }), { 'sensor.outside': reading('3', { unit: 'Wh' }) }).unit).toBeNull()
+  })
+
+  it('shows a friendly word for a state it maps, with no unit', () => {
+    const washing = tile({ states: { on: 'Running', off: 'Idle' } })
+    expect(tileValue(washing, { 'sensor.outside': reading('on', { unit: 'W' }) })).toEqual({ text: 'Running', unit: null, stale: false, known: true })
+    expect(tileValue(washing, { 'sensor.outside': reading('paused') }).text).toBe('paused')
+    // A map can name the states that have no value too.
+    expect(tileValue(tile({ states: { unavailable: 'Offline' } }), { 'sensor.outside': reading('unavailable') }).text).toBe('Offline')
+    // And only its own keys, not what every object has.
+    expect(tileValue(washing, { 'sensor.outside': reading('constructor') }).text).toBe('constructor')
+  })
+
+  it('shows a dash for no value', () => {
+    for (const state of ['unavailable', 'unknown', '']) {
+      expect(tileValue(tile(), { 'sensor.outside': reading(state, { unit: '°C' }) })).toEqual({ text: NO_VALUE, unit: null, stale: false, known: false })
+    }
+    expect(tileValue(tile(), {})).toEqual({ text: NO_VALUE, unit: null, stale: false, known: false })
+  })
+
+  it('shows text as it is, without the entity\'s unit', () => {
+    expect(tileValue(tile(), { 'sensor.outside': reading('Tuesday', { unit: 'days' }) })).toEqual({ text: 'Tuesday', unit: null, stale: false, known: true })
+    expect(tileValue(tile({ unit: 'bins' }), { 'sensor.outside': reading('Tuesday') }).unit).toBe('bins')
+  })
+
+  it('shows an attribute, without the entity\'s unit unless it sets one', () => {
+    const playing = tile({ attribute: 'media_title' })
+    expect(tileValue(playing, { 'sensor.outside': reading('playing', { unit: 'dB', attributes: { media_title: 'Song' } }) })).toEqual({ text: 'Song', unit: null, stale: false, known: true })
+    expect(tileValue(playing, { 'sensor.outside': reading('idle') }).text).toBe(NO_VALUE)
+    expect(tileValue(tile({ attribute: 'temperature', decimals: 0, unit: '°' }), { 'sensor.outside': reading('sunny', { attributes: { temperature: 12.6 } }) })).toMatchObject({ text: '13', unit: '°' })
+  })
+
+  it('says when a reading is stale', () => {
+    expect(tileValue(tile(), { 'sensor.outside': reading('5', { stale: true }) }).stale).toBe(true)
+  })
+})
+
+describe('wallTilesSchema', () => {
+  it('parses what the server sends', () => {
+    const tiles: WallTiles = { tiles: [tile()], readings: { 'sensor.outside': reading('5') } }
+    expect(wallTilesSchema.parse(JSON.parse(JSON.stringify(tiles)))).toEqual(tiles)
+  })
+
+  it('turns away a tile with a field the display does not know, such as displays', () => {
+    expect(wallTilesSchema.safeParse({ tiles: [{ ...tile(), displays: ['kitchen'] }], readings: {} }).success).toBe(false)
+  })
+})

@@ -19,10 +19,10 @@ export default defineNitroPlugin((nitroApp) => {
   })
   setSchedules(service)
 
-  // The wall also gets the dates the special-day overrides cover (PR P.9). They are worked out again, and sent, whenever the special days change
+  // The wall also gets the dates the special-day overrides cover (PR P.9) and the look of each scene a step shows (P.10). They are worked out again, and sent, whenever the special days change
   // and at midnight (the special days service resolves again then, so its `special_days.updated` is the midnight timer).
   const sendOverrideDays = () => {
-    getSocketHub().sendToAll({ type: 'schedules.updated', schedules: service.get(), override_days: useLibraryOverrideDays() })
+    getSocketHub().sendToAll({ type: 'schedules.updated', schedules: service.get(), override_days: useLibraryOverrideDays(), scene_looks: useLibrarySceneLooks() })
   }
   const unsubscribe = [
     bus.on('schedules.updated', sendOverrideDays),

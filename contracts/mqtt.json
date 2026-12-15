@@ -613,7 +613,7 @@
     "schedule/step/state": {
       "direction": "from_app",
       "retained": true,
-      "description": "What the schedule has on the wall now: the view of the step in force as the View select names views (a custom view by its layout's name), Screen off during a screen-off entry, Paused while the schedule is paused, or empty in a gap between entries or with no schedule.",
+      "description": "What the schedule has on the wall now: the view of the step in force as the View select names views (a custom view by its layout's name, a scene step by the scene's name), Screen off during a screen-off entry, Paused while the schedule is paused, or empty in a gap between entries or with no schedule.",
       "payload": {
         "encoding": "text",
         "schema": {

@@ -1740,7 +1740,7 @@ describe('the remote page', () => {
       entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '06:30', to: '22:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } }],
     }
     const holiday: Schedule = { id: 'holiday', name: 'Holiday', overrides: [], entries: [] }
-    const runOf = (id: string): DisplayState['schedule'] => ({ id, override: null, entry: 0, window_start: '2026-10-28T06:30:00.000Z', entry_ends_at: '2026-10-28T22:30:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false })
+    const runOf = (id: string): DisplayState['schedule'] => ({ id, override: null, entry: 0, window_start: '2026-10-28T06:30:00.000Z', entry_ends_at: '2026-10-28T22:30:00.000Z', kind: 'playlist', step: 0, photo_feed: null, scene: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false })
     const options = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper']) => wrapper.find('[data-testid="schedule-select"]').findAll('option').map(option => option.text())
 
     it('is left out with an empty library and no schedule running', async () => {

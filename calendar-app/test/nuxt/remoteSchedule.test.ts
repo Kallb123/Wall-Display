@@ -36,6 +36,7 @@ const run = (changes: Partial<ScheduleRun> = {}): ScheduleRun => ({
   kind: 'playlist',
   step: 0,
   photo_feed: null,
+  scene: null,
   wake_on_presence: false,
   anchor: null,
   paused_until: null,

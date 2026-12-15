@@ -208,7 +208,7 @@ const DEFAULT_RESUME_AFTER_MINUTES = 30
 function pausedRun(run: ScheduleRun, until: number | null): ScheduleRun {
   const entryEnds = run.entry_ends_at === null ? null : Date.parse(run.entry_ends_at)
   const end = until === null ? entryEnds : entryEnds === null ? until : Math.min(until, entryEnds)
-  return { ...run, paused_until: end === null ? null : new Date(end).toISOString(), paused_by: 'manual', photo_feed: null }
+  return { ...run, paused_until: end === null ? null : new Date(end).toISOString(), paused_by: 'manual', photo_feed: null, scene: null }
 }
 
 /**
@@ -245,7 +245,7 @@ function tickSchedule(state: DisplayState, tick: ScheduleTick, ctx: ControlConte
 function nightView(state: DisplayState, command: Extract<ScheduleCommand, { type: 'night_view' }>, ctx: ControlContext): DisplayState {
   if (command.on) {
     const shown = setView(state, 'night', ctx)
-    return shown.schedule === null ? shown : { ...shown, schedule: { ...shown.schedule, paused_until: null, paused_by: 'night', photo_feed: null } }
+    return shown.schedule === null ? shown : { ...shown, schedule: { ...shown.schedule, paused_until: null, paused_by: 'night', photo_feed: null, scene: null } }
   }
   if (state.schedule?.paused_by === 'night') return { ...state, schedule: { ...state.schedule, paused_until: null, paused_by: null } }
   return command.return_view === undefined ? state : setView(state, command.return_view, ctx)

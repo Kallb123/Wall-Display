@@ -1,14 +1,12 @@
-import type { View } from '../../shared/display'
-import { PHOTO_VIEWS } from '../../shared/display'
 import { addDays, todayIn } from '../../shared/dates'
 import type { CustomLayout } from '../../shared/layouts'
-import { MAX_OVERRIDE_ENTRIES, MAX_OVERRIDES, MAX_SCHEDULE_NAME, MAX_STEP_SECONDS, MAX_STEPS, MIN_STEP_SECONDS, OVERRIDE_DAYS_AHEAD, overrideCovers, overrideEntryOverlaps, resolveOverrideDays } from '../../shared/schedules'
+import { MAX_OVERRIDE_ENTRIES, MAX_OVERRIDES, MAX_SCHEDULE_NAME, MAX_STEPS, OVERRIDE_DAYS_AHEAD, overrideCovers, overrideEntryOverlaps, resolveOverrideDays } from '../../shared/schedules'
 import type { Override, OverrideDates, OverrideDays, OverrideEntry, OverrideMode, ScheduleAction } from '../../shared/schedules'
 import { specialDayDatesBetween } from '../../shared/special-days'
 import type { SpecialDay, SpecialDayScene } from '../../shared/special-days'
 import { WEEKDAYS } from '../../shared/schedule-windows'
-import type { ScheduleEditorContext, ScheduleEditorError } from './scheduleEditor'
-import { SCHEDULE_DAY_LABELS, newScheduleStep, scheduleActionLabel } from './scheduleEditor'
+import { SCHEDULE_DAY_LABELS, newScheduleStep, scheduleActionLabel, scheduleStepErrors } from './scheduleEditor'
+import type { ScheduleEditorContext, ScheduleEditorError, ScheduleSceneNames } from './scheduleEditor'
 
 // The Schedules tab's date overrides (docs/schedules-plan.md §1, PR P.9), as
 // pure functions: a new override, the words for its days and its entries, the
@@ -115,8 +113,8 @@ export function overrideEntryLabel(entry: Pick<OverrideEntry, 'from' | 'to'>): s
 }
 
 /** What an override does on its days, in a line: `Photo frame 20 min, all day; Screen off, 23:00–07:30`. */
-export function overrideEntriesLabel(entries: readonly OverrideEntry[], layouts: readonly Pick<CustomLayout, 'id' | 'name'>[]): string {
-  return entries.map(entry => `${scheduleActionLabel(entry.action as ScheduleAction, layouts)}, ${overrideEntryAllDay(entry) ? 'all day' : `${entry.from}–${entry.to}`}`).join('; ')
+export function overrideEntriesLabel(entries: readonly OverrideEntry[], layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], scenes: ScheduleSceneNames = []): string {
+  return entries.map(entry => `${scheduleActionLabel(entry.action as ScheduleAction, layouts, scenes)}, ${overrideEntryAllDay(entry) ? 'all day' : `${entry.from}–${entry.to}`}`).join('; ')
 }
 
 // ---------------------------------------------------------------------------
@@ -173,13 +171,7 @@ export function scheduleOverrideErrors(overrides: readonly Override[], context: 
       if (entry.action.steps.length === 0) errors.push({ path: `${entryAt}.steps`, message: 'Add at least one step.' })
       if (entry.action.steps.length > MAX_STEPS) errors.push({ path: `${entryAt}.steps`, message: `A playlist can have at most ${MAX_STEPS} steps.` })
       entry.action.steps.forEach((step, stepIndex) => {
-        const stepAt = `${entryAt}.steps.${stepIndex}`
-        if (!Number.isInteger(step.seconds) || step.seconds < MIN_STEP_SECONDS) errors.push({ path: stepAt, message: `A step lasts at least ${MIN_STEP_SECONDS} seconds.` })
-        else if (step.seconds > MAX_STEP_SECONDS) errors.push({ path: stepAt, message: 'A step lasts at most a day (1440 minutes).' })
-        if (step.view === 'custom' && (!step.layout || !context.layouts.some(layout => layout.id === step.layout))) {
-          errors.push({ path: stepAt, message: step.layout ? 'That layout no longer exists. Pick another.' : 'Pick a layout. There are none yet: add one on the Layouts tab.' })
-        }
-        if ((PHOTO_VIEWS as readonly View[]).includes(step.view) && !context.photosConfigured) errors.push({ path: stepAt, message: 'No photo source is set up, so this view would have nothing to show.' })
+        for (const message of scheduleStepErrors(step, context)) errors.push({ path: `${entryAt}.steps.${stepIndex}`, message })
       })
     })
     const checkable = override.entries.map((entry, entryIndex) => ({ entry, entryIndex })).filter(({ entry }) => TIME.test(entry.from) && TIME.test(entry.to))
@@ -257,7 +249,7 @@ export interface UpcomingOverrideDay {
 }
 
 /** The next `days` days (from today) that an override changes, each with what changes, as the editor lists them under the overrides. */
-export function upcomingOverrideDays(overrides: readonly Override[], overrideDays: OverrideDays, timeZone: string, now: Date, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], days = 14): UpcomingOverrideDay[] {
+export function upcomingOverrideDays(overrides: readonly Override[], overrideDays: OverrideDays, timeZone: string, now: Date, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], days = 14, scenes: ScheduleSceneNames = []): UpcomingOverrideDay[] {
   const today = todayIn(now, timeZone)
   const upcoming: UpcomingOverrideDay[] = []
   for (let offset = 0; offset < days; offset++) {
@@ -272,7 +264,7 @@ export function upcomingOverrideDays(overrides: readonly Override[], overrideDay
       if (allDay || (replaced && override.mode === 'replace_day')) continue
       const name = override.name.trim() || 'An override'
       const how = override.mode === 'replace_day' ? 'replaces the day' : 'on top'
-      lines.push(`${name} ${how}: ${overrideEntriesLabel(override.entries, layouts)}`)
+      lines.push(`${name} ${how}: ${overrideEntriesLabel(override.entries, layouts, scenes)}`)
       if (override.mode === 'replace_day') replaced = true
       if (override.entries.some(overrideEntryAllDay)) allDay = true
     }

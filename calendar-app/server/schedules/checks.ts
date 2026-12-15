@@ -11,7 +11,7 @@ export interface ScheduleStepContext {
   feeds: readonly string[]
   /** The ids of the special days (PR P.9): what an override that follows one may name. */
   specialDayIds: readonly string[]
-  /** The ids of the special day scenes: what an override that follows a scene may name. */
+  /** The ids of the special day scenes: what an override that follows a scene, or a scene step (PR P.10), may name. */
   sceneIds: readonly string[]
 }
 
@@ -40,7 +40,10 @@ export function checkScheduleSteps(input: ScheduleInput, context: ScheduleStepCo
       if (step.view === 'custom' && step.layout !== undefined && !context.layoutIds.includes(step.layout)) {
         return `${at}.layout "${step.layout}" is not a layout`
       }
-      if (showsPhotos(step.view) && !context.photosConfigured) {
+      if (step.view === 'scene' && step.scene !== undefined && !context.sceneIds.includes(step.scene)) {
+        return `${at}.scene "${step.scene}" is not a special day scene`
+      }
+      if (step.view !== 'scene' && showsPhotos(step.view) && !context.photosConfigured) {
         return `${at}.view ${step.view} needs a photo source, and none is set up`
       }
       if (step.photo_feed !== undefined && !context.feeds.includes(step.photo_feed)) {
@@ -65,4 +68,11 @@ function overridesFollowing(schedules: readonly Schedule[], follows: (dates: { s
   return schedules.flatMap(schedule => schedule.overrides
     .filter(override => override.dates.type === 'special_day' && follows(override.dates))
     .map(override => `schedule "${schedule.name}" override "${override.name}"`))
+}
+
+/** The names of the schedules with a step, in the week or in an override, that shows scene `id`, each once, for the message that refuses a delete. */
+export function schedulesShowingScene(schedules: readonly Schedule[], id: string): string[] {
+  return schedules
+    .filter(schedule => [...schedule.entries, ...schedule.overrides.flatMap(override => override.entries)].some(entry => entry.action.type === 'playlist' && entry.action.steps.some(step => step.view === 'scene' && step.scene === id)))
+    .map(schedule => schedule.name)
 }

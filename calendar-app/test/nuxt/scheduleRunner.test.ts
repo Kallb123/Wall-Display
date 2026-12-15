@@ -27,7 +27,7 @@ const MORNING: Schedule = {
 const SATURDAYS: Schedule = { id: 'weekend', name: 'Weekend', overrides: [], entries: [{ days: ['sat'], from: '09:00', to: '10:00', action: { type: 'screen_off', wake_on_presence: false } }] }
 
 function runOf(changes: Partial<ScheduleRun> = {}): ScheduleRun {
-  return { id: 'morning', override: null, entry: 0, window_start: '2026-10-28T09:00:00.000Z', entry_ends_at: '2026-10-28T11:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...changes }
+  return { id: 'morning', override: null, entry: 0, window_start: '2026-10-28T09:00:00.000Z', entry_ends_at: '2026-10-28T11:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, scene: null, ...changes }
 }
 
 const stateOf = (changes: Partial<DisplayState> = {}): DisplayState => displayStateSchema.parse({ view: 'month', ...changes })
@@ -39,22 +39,24 @@ interface Setup {
   timeZone: Ref<string | null>
   layoutIds: Ref<string[]>
   overrideDays: Ref<Record<string, readonly string[]>>
+  sceneIds: Ref<string[] | undefined>
   stop: () => void
 }
 
 const scopes: (() => void)[] = []
 
-function setup(initial: Partial<DisplayState> = { schedule: runOf() }, options: { active?: boolean, schedules?: Schedule[], timeZone?: string | null, overrideDays?: Record<string, readonly string[]> } = {}): Setup {
+function setup(initial: Partial<DisplayState> = { schedule: runOf() }, options: { active?: boolean, schedules?: Schedule[], timeZone?: string | null, overrideDays?: Record<string, readonly string[]>, sceneIds?: string[] } = {}): Setup {
   const state = ref(stateOf(initial)) as Ref<DisplayState>
   const active = ref(options.active ?? true)
   const schedules = ref(options.schedules ?? [MORNING])
   const timeZone = ref<string | null>(options.timeZone === undefined ? 'Europe/London' : options.timeZone)
   const layoutIds = ref<string[]>([])
   const overrideDays = ref<Record<string, readonly string[]>>(options.overrideDays ?? {})
+  const sceneIds = ref<string[] | undefined>(options.sceneIds)
   const scope = effectScope()
-  scope.run(() => useScheduleRunner(state, { active: () => active.value, schedules: () => schedules.value, timeZone: () => timeZone.value, layoutIds: () => layoutIds.value, overrideDays: () => overrideDays.value }))
+  scope.run(() => useScheduleRunner(state, { active: () => active.value, schedules: () => schedules.value, timeZone: () => timeZone.value, layoutIds: () => layoutIds.value, overrideDays: () => overrideDays.value, sceneIds: () => sceneIds.value }))
   scopes.push(() => scope.stop())
-  return { state, active, schedules, timeZone, layoutIds, overrideDays, stop: () => scope.stop() }
+  return { state, active, schedules, timeZone, layoutIds, overrideDays, sceneIds, stop: () => scope.stop() }
 }
 
 beforeEach(() => {
@@ -341,5 +343,33 @@ describe('date overrides', () => {
     // The override's window is over at 10:30, and the replaced week has nothing after it: a gap.
     goTo('10:30')
     expect(state.value.schedule).toMatchObject({ override: null, entry: null })
+  })
+})
+
+describe('scene steps', () => {
+  const SCENE_SCHEDULE: Schedule = {
+    id: 'morning',
+    name: 'Morning',
+    overrides: [],
+    entries: [{ days: [...ALL], from: '09:00', to: '11:00', action: { type: 'playlist', steps: [{ view: 'scene', scene: 'christmas', seconds: 300 }, { view: 'agenda', seconds: 300 }] } }],
+  }
+
+  it('shows the scene on the month while it is among the looks', () => {
+    const { state } = setup({ view: 'agenda', schedule: runOf() }, { schedules: [SCENE_SCHEDULE], sceneIds: ['christmas'] })
+
+    expect(state.value).toMatchObject({ view: 'month', schedule: { step: 0, scene: 'christmas' } })
+  })
+
+  it('shows every scene when no looks were ever received', () => {
+    const { state } = setup({ view: 'agenda', schedule: runOf() }, { schedules: [SCENE_SCHEDULE] })
+
+    expect(state.value).toMatchObject({ view: 'month', schedule: { scene: 'christmas' } })
+  })
+
+  it('skips a scene that is not in the looks', () => {
+    const { state } = setup({ view: 'agenda', schedule: runOf() }, { schedules: [SCENE_SCHEDULE], sceneIds: ['birthday'] })
+
+    expect(state.value.schedule?.scene ?? null).toBeNull()
+    expect(state.value.view).not.toBe('month')
   })
 })

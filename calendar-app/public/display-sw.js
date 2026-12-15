@@ -20,12 +20,21 @@
 //     They are named by their content, so a kept one is never stale, and the
 //     cache outlives a new version of this worker. Videos (.mp4) are left to
 //     the network: they are large, and asked for in ranges.
+//   - Special day art, /special-days/<hash>.<webp|svg> (schedules P.10): cache
+//     first, in a cache of their own, `wall-art`, so a scene step still has its
+//     pictures offline. The page asks for the art of every scene the schedule's
+//     steps show (app/composables/useSceneArtCache.ts). Named by their content
+//     (the starter scenes' /special-days/starters/ files are not, and are left
+//     alone), so a kept one is never stale. The newest `MAX_ART` are kept; the
+//     cache outlives a new version of this worker.
 //   - Everything else goes straight to the network.
 
-const VERSION = 'v2'
+const VERSION = 'v3'
 const CACHE = `wall-display-${VERSION}`
 const PHOTO_CACHE = 'wall-photos'
 const MAX_PHOTOS = 40
+const ART_CACHE = 'wall-art'
+const MAX_ART = 60
 const SHELL_KEY = '/display'
 const NETWORK_TIMEOUT_MS = 4000
 const MAX_HASHED_FILES = 120
@@ -61,6 +70,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(networkFirst(request, request.url))
   } else if (/^\/photos\/[0-9a-f]+\.webp$/.test(path) && !request.headers.has('range')) {
     event.respondWith(keptPhoto(request, path))
+  } else if (/^\/special-days\/[0-9a-f]+\.(webp|svg)$/.test(path) && !request.headers.has('range')) {
+    event.respondWith(keptArt(request, path))
   }
 })
 
@@ -87,6 +98,24 @@ async function keptPhoto(request, key) {
       await cache.put(key, response.clone())
       const keys = await cache.keys()
       for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PHOTOS))) await cache.delete(old)
+    } catch {
+      // A full store keeps nothing more; the wall works without it.
+    }
+  }
+  return response
+}
+
+/** Serves special day art from `wall-art`, or fetches and keeps it, trimming to the newest `MAX_ART`. A kept file is not moved: art is named by its content and a scene's files are asked for again whenever the page hears its looks. */
+async function keptArt(request, key) {
+  const cache = await caches.open(ART_CACHE)
+  const kept = await cache.match(key)
+  if (kept) return kept
+  const response = await fetch(request)
+  if (response.ok) {
+    try {
+      await cache.put(key, response.clone())
+      const keys = await cache.keys()
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_ART))) await cache.delete(old)
     } catch {
       // A full store keeps nothing more; the wall works without it.
     }

@@ -535,7 +535,7 @@ const LIBRARY = [
 const KITCHEN = [{ id: 'kitchen', name: 'Kitchen board', components: ['week' as const] }]
 
 function running(overrides: Partial<NonNullable<DisplayState['schedule']>> = {}): DisplayState {
-  return state({ schedule: { id: 'mornings', override: null, entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides } })
+  return state({ schedule: { id: 'mornings', override: null, entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, scene: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides } })
 }
 
 describe('the schedule topics', () => {
@@ -652,6 +652,19 @@ describe('scheduleStepPayload', () => {
     expect(scheduleStepPayload(running({ step: 9 }), LIBRARY, KITCHEN)).toBe('')
     expect(scheduleStepPayload(running({ entry: 7 }), LIBRARY, KITCHEN)).toBe('')
     expect(scheduleStepPayload(running(), [], KITCHEN)).toBe('')
+  })
+})
+
+describe('scheduleStepPayload with a scene step', () => {
+  const library = [{ id: 'party', name: 'Party', entries: [{ days: ['mon' as const], from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'scene' as const, scene: 'birthday', seconds: 60 }] } }], overrides: [] }]
+  const on = (scenes: { id: string, name: string }[]) => scheduleStepPayload(running({ id: 'party', step: 0 }), library, [], scenes)
+
+  it('is the name of the scene', () => {
+    expect(on([{ id: 'birthday', name: 'Birthday' }])).toBe('Birthday')
+  })
+
+  it('is Scene when the scene has gone', () => {
+    expect(on([])).toBe('Scene')
   })
 })
 

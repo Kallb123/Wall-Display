@@ -1,8 +1,8 @@
-import type { View } from '../../shared/display'
 import { PHOTO_VIEWS } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
 import { entryAt, entryOverlaps, MAX_ENTRIES, MAX_SCHEDULE_NAME, MAX_STEP_SECONDS, MAX_STEPS, MIN_STEP_SECONDS, scheduleAt, scheduleInputSchema } from '../../shared/schedules'
-import type { OverrideDays, Schedule, ScheduleEntry, ScheduleInput, ScheduleStep } from '../../shared/schedules'
+import type { OverrideDays, Schedule, ScheduleEntry, ScheduleInput, ScheduleStep, StepView } from '../../shared/schedules'
+import type { SpecialDayScene } from '../../shared/special-days'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import type { Weekday } from '../../shared/schedule-windows'
 import { wallTimeOf } from '../../shared/zoned-time'
@@ -111,21 +111,33 @@ export function stepDurationLabel(seconds: number): string {
   return parts.join(' ')
 }
 
-/** What a step shows, in words: the view, or a custom layout by its name. */
-export function scheduleStepLabel(step: Pick<ScheduleStep, 'view' | 'layout'>, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[]): string {
+/** The scenes a scene step can show (PR P.10), by id and name. */
+export type ScheduleSceneNames = readonly Pick<SpecialDayScene, 'id' | 'name'>[]
+
+/** What a step shows, in words: the view, a custom layout by its name, or a scene as `Christmas scene` (just `Scene` where the scenes aren't known, or it has gone). */
+export function scheduleStepLabel(step: Pick<ScheduleStep, 'view' | 'layout' | 'scene'>, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], scenes: ScheduleSceneNames = []): string {
+  if (step.view === 'scene') {
+    const scene = scenes.find(candidate => candidate.id === step.scene)
+    return scene ? `${scene.name} scene` : 'Scene'
+  }
   if (step.view !== 'custom') return viewLabel(step.view)
   return layouts.find(layout => layout.id === step.layout)?.name ?? 'Custom layout'
 }
 
 /** What an entry does, in a line: `Agenda 2 min → Month 3 min`, or `Screen off`. */
-export function scheduleActionLabel(action: ScheduleEntry['action'], layouts: readonly Pick<CustomLayout, 'id' | 'name'>[]): string {
+export function scheduleActionLabel(action: ScheduleEntry['action'], layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], scenes: ScheduleSceneNames = []): string {
   if (action.type === 'screen_off') return action.wake_on_presence ? 'Screen off (wakes for someone there)' : 'Screen off'
-  return action.steps.map(step => `${scheduleStepLabel(step, layouts)} ${stepDurationLabel(step.seconds)}`).join(' → ')
+  return action.steps.map(step => `${scheduleStepLabel(step, layouts, scenes)} ${stepDurationLabel(step.seconds)}`).join(' → ')
 }
 
-/** Whether the step's view shows photos, so it can take a photo feed. A custom layout's photo pane has a feed of its own, which a step's feed comes before. */
-export function stepTakesPhotoFeed(view: View): boolean {
-  return (PHOTO_VIEWS as readonly View[]).includes(view) || view === 'custom'
+/** Whether the step's view shows photos, so it can take a photo feed. A custom layout's photo pane has a feed of its own, which a step's feed comes before. A scene step shows none. */
+export function stepTakesPhotoFeed(view: StepView): boolean {
+  return (PHOTO_VIEWS as readonly StepView[]).includes(view) || view === 'custom'
+}
+
+/** Whether a step's view needs a photo source to show anything. */
+export function stepNeedsPhotos(view: StepView): boolean {
+  return (PHOTO_VIEWS as readonly StepView[]).includes(view)
 }
 
 // ---------------------------------------------------------------------------
@@ -140,13 +152,17 @@ export function moveScheduleItem<T>(list: readonly T[], index: number, delta: -1
   return next
 }
 
-/** A step changed to show `view`: a custom one gets the first layout (or none, which the checks then name), any other loses its layout, and a feed is dropped where the view shows no photos. */
-export function stepWithView(step: ScheduleStep, view: View, layouts: readonly Pick<CustomLayout, 'id'>[]): ScheduleStep {
-  const { layout: _layout, photo_feed: feed, ...rest } = step
+/** A step changed to show `view`: a custom one gets the first layout (or none, which the checks then name), a scene step the first scene (likewise), any other loses both, and a feed is dropped where the view shows no photos. */
+export function stepWithView(step: ScheduleStep, view: StepView, layouts: readonly Pick<CustomLayout, 'id'>[], scenes: readonly Pick<SpecialDayScene, 'id'>[] = []): ScheduleStep {
+  const { layout: _layout, photo_feed: feed, scene: _scene, ...rest } = step
   const next: ScheduleStep = { ...rest, view }
   if (view === 'custom') {
     const layout = step.layout ?? layouts[0]?.id
     if (layout) next.layout = layout
+  }
+  if (view === 'scene') {
+    const scene = step.scene ?? scenes[0]?.id
+    if (scene) next.scene = scene
   }
   if (feed !== undefined && stepTakesPhotoFeed(view)) next.photo_feed = feed
   return next
@@ -174,6 +190,24 @@ export interface ScheduleEditorContext {
   photosConfigured: boolean
   /** The other schedules' names, to refuse a clash (any case) before the server does. */
   otherNames?: readonly string[]
+  /** The special day scenes there are, for a scene step (PR P.10). Left out while they aren't known, which leaves that check out. */
+  scenes?: readonly Pick<SpecialDayScene, 'id'>[]
+}
+
+/** What is wrong with one step, in the editor's words: its length, its layout, its scene, and a photo view with no photo source. Shared by the week and the overrides. */
+export function scheduleStepErrors(step: ScheduleStep, context: Pick<ScheduleEditorContext, 'layouts' | 'photosConfigured' | 'scenes'>): string[] {
+  const errors: string[] = []
+  if (!Number.isInteger(step.seconds) || step.seconds < MIN_STEP_SECONDS) errors.push(`A step lasts at least ${MIN_STEP_SECONDS} seconds.`)
+  else if (step.seconds > MAX_STEP_SECONDS) errors.push('A step lasts at most a day (1440 minutes).')
+  if (step.view === 'custom' && (!step.layout || !context.layouts.some(layout => layout.id === step.layout))) {
+    errors.push(step.layout ? 'That layout no longer exists. Pick another.' : 'Pick a layout. There are none yet: add one on the Layouts tab.')
+  }
+  if (step.view === 'scene') {
+    if (!step.scene) errors.push('Pick a scene. There are none yet: add one on the Special days tab.')
+    else if (context.scenes && !context.scenes.some(scene => scene.id === step.scene)) errors.push('That scene no longer exists. Pick another.')
+  }
+  if (stepNeedsPhotos(step.view) && !context.photosConfigured) errors.push('No photo source is set up, so this view would have nothing to show.')
+  return errors
 }
 
 /**
@@ -199,13 +233,7 @@ export function scheduleEditorErrors(draft: ScheduleInput, context: ScheduleEdit
     if (entry.action.steps.length === 0) errors.push({ path: `${at}.steps`, message: 'Add at least one step.' })
     if (entry.action.steps.length > MAX_STEPS) errors.push({ path: `${at}.steps`, message: `A playlist can have at most ${MAX_STEPS} steps.` })
     entry.action.steps.forEach((step, stepIndex) => {
-      const stepAt = `${at}.steps.${stepIndex}`
-      if (!Number.isInteger(step.seconds) || step.seconds < MIN_STEP_SECONDS) errors.push({ path: stepAt, message: `A step lasts at least ${MIN_STEP_SECONDS} seconds.` })
-      else if (step.seconds > MAX_STEP_SECONDS) errors.push({ path: stepAt, message: 'A step lasts at most a day (1440 minutes).' })
-      if (step.view === 'custom' && (!step.layout || !context.layouts.some(layout => layout.id === step.layout))) {
-        errors.push({ path: stepAt, message: step.layout ? 'That layout no longer exists. Pick another.' : 'Pick a layout. There are none yet: add one on the Layouts tab.' })
-      }
-      if ((PHOTO_VIEWS as readonly View[]).includes(step.view) && !context.photosConfigured) errors.push({ path: stepAt, message: 'No photo source is set up, so this view would have nothing to show.' })
+      for (const message of scheduleStepErrors(step, context)) errors.push({ path: `${at}.steps.${stepIndex}`, message })
     })
   })
 
@@ -303,7 +331,7 @@ export function scheduleClockLabel(instant: Date, timeZone: string, now: Date): 
  * The next starts Mon 06:30.` Null while the form has clashes or no entries,
  * which the checks speak for.
  */
-export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Date, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], overrideDays: OverrideDays = {}): string | null {
+export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Date, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], overrideDays: OverrideDays = {}, scenes: ScheduleSceneNames = []): string | null {
   const parsed = scheduleInputSchema.safeParse(draft)
   if (!parsed.success || parsed.data.entries.length === 0) return null
   const schedule = parsed.data
@@ -320,7 +348,7 @@ export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Dat
     return `Right now ${overrideName === null ? '' : `${overrideName}: `}${off}.`
   }
   const step = entry.action.steps[at.step ?? 0]!
-  const showing = scheduleStepLabel(step, layouts)
+  const showing = scheduleStepLabel(step, layouts, scenes)
   const lead = overrideName === null ? 'Right now this shows' : `Right now ${overrideName}: this shows`
   if (!change) return `${lead} ${showing}.`
   const after = scheduleAt(schedule, timeZone, change, {}, overrideDays)
@@ -328,6 +356,6 @@ export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Dat
   let next: string
   if (afterEntry === null) next = 'then the wall stays as it is'
   else if (afterEntry.action.type === 'screen_off') next = 'then the screen goes off'
-  else next = `then ${scheduleStepLabel(afterEntry.action.steps[after.step ?? 0]!, layouts)}`
+  else next = `then ${scheduleStepLabel(afterEntry.action.steps[after.step ?? 0]!, layouts, scenes)}`
   return `${lead} ${showing}, ${next} at ${scheduleClockLabel(change, timeZone, now)}.`
 }

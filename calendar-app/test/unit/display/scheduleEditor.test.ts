@@ -18,6 +18,7 @@ import {
   scheduleActionLabel,
   scheduleBody,
   scheduleEditorErrors,
+  scheduleStepErrors,
   scheduleEntryLabel,
   scheduleInputOf,
   scheduleNowLine,
@@ -755,5 +756,32 @@ describe('normaliseClockTime', () => {
     expect(normaliseClockTime('25:00')).toBe('25:00')
     expect(normaliseClockTime('6pm')).toBe('6pm')
     expect(normaliseClockTime('')).toBe('')
+  })
+})
+
+describe('scene steps (PR P.10)', () => {
+  const SCENES = [{ id: 'christmas', name: 'Christmas' }, { id: 'birthday', name: 'Birthday' }]
+  const sceneStep: ScheduleStep = { view: 'scene', scene: 'christmas', seconds: 600 }
+
+  it('names a scene step by its scene, or just Scene', () => {
+    expect(scheduleStepLabel(sceneStep, [], SCENES)).toBe('Christmas scene')
+    expect(scheduleStepLabel(sceneStep, [])).toBe('Scene')
+    expect(scheduleActionLabel({ type: 'playlist', steps: [sceneStep, step('photo', 1200)] }, [], SCENES)).toBe('Christmas scene 10 min → Photo frame 20 min')
+  })
+
+  it('gives a step turned into a scene the first scene, and takes it away again', () => {
+    expect(stepWithView({ view: 'photo', photo_feed: 'family', seconds: 60 }, 'scene', [], SCENES)).toEqual({ view: 'scene', scene: 'christmas', seconds: 60 })
+    expect(stepWithView(sceneStep, 'month', [], SCENES)).toEqual({ view: 'month', seconds: 600 })
+    expect(stepWithView({ view: 'month', seconds: 60 }, 'scene', [], [])).toEqual({ view: 'scene', seconds: 60 })
+    expect(stepTakesPhotoFeed('scene')).toBe(false)
+  })
+
+  it('wants a scene that exists, once the scenes are known', () => {
+    const context = { layouts: [], photosConfigured: true }
+    expect(scheduleStepErrors(sceneStep, { ...context, scenes: SCENES })).toEqual([])
+    expect(scheduleStepErrors(sceneStep, { ...context, scenes: [] })).toEqual(['That scene no longer exists. Pick another.'])
+    expect(scheduleStepErrors(sceneStep, context)).toEqual([])
+    expect(scheduleStepErrors({ view: 'scene', seconds: 600 }, context)).toEqual(['Pick a scene. There are none yet: add one on the Special days tab.'])
+    expect(scheduleInputSchema.safeParse({ name: 'X', overrides: [], entries: [playlist(['mon'], '07:00', '09:00', sceneStep)] }).success).toBe(true)
   })
 })

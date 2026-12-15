@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { layoutIdSchema, photoFeedIdSchema, scheduleIdSchema, VIEWS } from './display'
+import type { View } from './display'
 import { DAY_MS, dayOf, minutesOf, occurrenceOn, shiftDay, WEEKDAYS } from './schedule-windows'
 import type { Day, Occurrence, Weekday } from './schedule-windows'
 import { zonedWallTimeToUtc } from './zoned-time'
@@ -39,10 +40,22 @@ export const scheduleDaysSchema = z.array(z.enum(WEEKDAYS, { error: 'must be mon
   .min(1, 'must list at least one day')
   .transform(list => WEEKDAYS.filter(day => list.includes(day)))
 
+/**
+ * What a step can show: a view, or `scene`, a special day scene's takeover
+ * (PR P.10), drawn as Preview on wall draws it, without the badge.
+ */
+export const STEP_VIEWS = [...VIEWS, 'scene'] as const
+export type StepView = (typeof STEP_VIEWS)[number]
+
+/** The view a scene step puts up, for the scene's takeover to show on: a takeover only shows on a calendar view, and the month is the one a special day's art is made for. */
+export const SCENE_STEP_VIEW = 'month' satisfies View
+
 export const scheduleStepSchema = z.strictObject({
-  view: z.enum(VIEWS, { error: `must be one of ${VIEWS.join(', ')}` }),
+  view: z.enum(STEP_VIEWS, { error: `must be one of ${STEP_VIEWS.join(', ')}` }),
   /** The custom layout to show, when `view` is custom. Whether it exists is checked against the library, not here. */
   layout: layoutIdSchema.optional(),
+  /** The special day scene to show, when `view` is scene (PR P.10). Whether it exists is checked against the scenes, not here. */
+  scene: z.string().min(1, 'must not be empty').max(80, 'must be at most 80 characters').optional(),
   /** The photo feed to draw from while the step is up. Left out, the layout's or the display's own. */
   photo_feed: photoFeedIdSchema.optional(),
   seconds: z.number().int('must be a whole number of seconds')
@@ -51,6 +64,9 @@ export const scheduleStepSchema = z.strictObject({
 }).superRefine((step, ctx) => {
   if (step.view === 'custom' && step.layout === undefined) ctx.addIssue({ code: 'custom', message: 'is missing: a custom view needs the layout it shows', path: ['layout'] })
   if (step.view !== 'custom' && step.layout !== undefined) ctx.addIssue({ code: 'custom', message: 'is only for the custom view', path: ['layout'] })
+  if (step.view === 'scene' && step.scene === undefined) ctx.addIssue({ code: 'custom', message: 'is missing: a scene step needs the scene it shows', path: ['scene'] })
+  if (step.view !== 'scene' && step.scene !== undefined) ctx.addIssue({ code: 'custom', message: 'is only for a scene step', path: ['scene'] })
+  if (step.view === 'scene' && step.photo_feed !== undefined) ctx.addIssue({ code: 'custom', message: 'is not for a scene step, which shows no photos', path: ['photo_feed'] })
 })
 
 export const scheduleActionSchema = z.discriminatedUnion('type', [

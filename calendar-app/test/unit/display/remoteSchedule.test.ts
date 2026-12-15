@@ -36,6 +36,7 @@ const run = (changes: Partial<ScheduleRun> = {}): ScheduleRun => ({
   kind: 'playlist',
   step: 0,
   photo_feed: null,
+  scene: null,
   wake_on_presence: false,
   anchor: null,
   paused_until: null,
@@ -293,5 +294,17 @@ describe('scheduleUntilLabel', () => {
     const summer = new Date('2027-10-30T11:00:00Z')
     expect(scheduleUntilLabel(new Date('2027-10-30T23:00:00Z'), London, summer)).toBe('until midnight')
     expect(scheduleUntilLabel(new Date('2027-11-01T00:00:00Z'), London, summer)).toBe('until the end of tomorrow')
+  })
+})
+
+describe('a scene step (PR P.10)', () => {
+  const christmas: Schedule = { id: 'christmas-week', name: 'Christmas week', overrides: [], entries: [playlist([...WEEKDAYS], '08:00', '20:00', step('scene', 600, { scene: 'christmas' }), step('photo', 1200))] }
+
+  it('names the scene from the looks the socket sent, or just Scene', () => {
+    const at = new Date('2026-12-16T08:02:00Z')
+    const named = remoteScheduleStatus(run({ id: 'christmas-week', scene: 'christmas' }), christmas, London, at, LAYOUTS, {}, [{ id: 'christmas', name: 'Christmas' }])!
+    expect(named.title).toBe('Christmas scene')
+    expect(named.detail).toBe('8 min left, then Photo frame')
+    expect(remoteScheduleStatus(run({ id: 'christmas-week' }), christmas, London, at, LAYOUTS)!.title).toBe('Scene')
   })
 })

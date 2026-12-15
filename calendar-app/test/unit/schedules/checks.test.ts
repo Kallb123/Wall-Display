@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ScheduleInput } from '../../../shared/schedules'
-import { checkScheduleSteps, overridesFollowingScene, overridesFollowingSpecialDay } from '../../../server/schedules/checks'
+import type { Schedule, ScheduleInput } from '../../../shared/schedules'
+import { checkScheduleSteps, overridesFollowingScene, overridesFollowingSpecialDay, schedulesShowingScene } from '../../../server/schedules/checks'
 
 const context = { layoutIds: ['kitchen'], photosConfigured: true, feeds: ['local', 'mountains'], specialDayIds: ['christmas'], sceneIds: ['birthday'] }
 
@@ -23,6 +23,26 @@ describe('checkScheduleSteps', () => {
 
   it('refuses a layout that is not in the library', () => {
     expect(checkScheduleSteps(withSteps({ view: 'week' }, { view: 'custom', layout: 'hall' }), context)).toBe('entries.1.action.steps.1.layout "hall" is not a layout')
+  })
+
+  it('refuses a scene step whose scene does not exist, in the week and in an override', () => {
+    expect(checkScheduleSteps(withSteps({ view: 'scene', scene: 'birthday' }), context)).toBeNull()
+    expect(checkScheduleSteps(withSteps({ view: 'week' }, { view: 'scene', scene: 'gone' }), context)).toBe('entries.1.action.steps.1.scene "gone" is not a special day scene')
+    const input = withSteps({ view: 'week' })
+    input.overrides = [{ id: 'x', name: 'X', dates: { type: 'date', date: '2026-12-25' }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [{ view: 'scene', scene: 'gone', seconds: 60 }] } }] }] as ScheduleInput['overrides']
+    expect(checkScheduleSteps(input, context)).toBe('overrides.0.entries.0.action.steps.0.scene "gone" is not a special day scene')
+  })
+
+  it('needs no photo source for a scene step', () => {
+    expect(checkScheduleSteps(withSteps({ view: 'scene', scene: 'birthday' }), { ...context, photosConfigured: false, feeds: [] })).toBeNull()
+  })
+
+  it('finds the schedules that show a scene', () => {
+    const schedule = (name: string, input: ScheduleInput) => ({ id: name.toLowerCase(), ...input, name }) as unknown as Schedule
+    const showing = schedule('Party', withSteps({ view: 'scene', scene: 'birthday' }))
+    const other = schedule('Plain', withSteps({ view: 'week' }))
+    expect(schedulesShowingScene([showing, other], 'birthday')).toEqual(['Party'])
+    expect(schedulesShowingScene([showing, other], 'gone')).toEqual([])
   })
 
   it('refuses a photo view when no photos are set up', () => {

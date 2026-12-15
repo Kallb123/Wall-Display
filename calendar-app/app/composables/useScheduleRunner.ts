@@ -15,6 +15,8 @@ export interface ScheduleRunnerSources {
   timeZone: () => string | null
   /** The ids of the custom layouts the wall knows. */
   layoutIds: () => readonly string[]
+  /** The ids of the scenes the wall knows how to draw (the keys of the scene looks), or undefined when it has never been sent any: every scene is then taken to be there (PR P.10). */
+  sceneIds?: () => readonly string[] | undefined
   /** The dates the server resolved for the running schedule's special-day overrides (PR P.9), or `{}`. */
   overrideDays?: () => OverrideDays
 }
@@ -49,7 +51,7 @@ export function useScheduleRunner(state: Ref<DisplayState>, sources: ScheduleRun
     const at = new Date()
     let nextAt: Date | null = null
     try {
-      const evaluated = evaluateSchedule(schedule, timeZone, at, run, sources.layoutIds(), sources.overrideDays?.() ?? {})
+      const evaluated = evaluateSchedule(schedule, timeZone, at, run, sources.layoutIds(), sources.overrideDays?.() ?? {}, sources.sceneIds?.())
       nextAt = evaluated.nextAt
       const next = applyScheduleTick(state.value, evaluated.tick, at)
       if (JSON.stringify(next) !== JSON.stringify(state.value)) state.value = next
@@ -61,7 +63,7 @@ export function useScheduleRunner(state: Ref<DisplayState>, sources: ScheduleRun
   }
 
   // Taking over, handing back, a new library, settings or run: look again now. The state's own changes (its run's step, the view) don't restart it.
-  watch([sources.active, sources.schedules, sources.timeZone, sources.layoutIds, () => sources.overrideDays?.(), () => state.value.schedule?.id ?? null], tick, { immediate: true })
+  watch([sources.active, sources.schedules, sources.timeZone, sources.layoutIds, () => sources.sceneIds?.(), () => sources.overrideDays?.(), () => state.value.schedule?.id ?? null], tick, { immediate: true })
   onScopeDispose(disarm)
 
   return { tick }

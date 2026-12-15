@@ -4,6 +4,7 @@ import { entryAt, scheduleAt } from '../../shared/schedules'
 import type { OverrideDays, Schedule } from '../../shared/schedules'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import { wallTimeOf, zonedWallTimeToUtc } from '../../shared/zoned-time'
+import type { ScheduleSceneNames } from './scheduleEditor'
 import { SCHEDULE_DAY_LABELS, scheduleClockLabel, scheduleStepLabel } from './scheduleEditor'
 
 // The remote's Schedule section (docs/schedules-plan.md §1, PR P.5), as pure
@@ -52,6 +53,8 @@ export function remoteScheduleStatus(
   layouts: readonly Pick<CustomLayout, 'id' | 'name'>[],
   /** The dates the server resolved for the schedule's special-day overrides. */
   overrideDays: OverrideDays = {},
+  /** The scenes a scene step can show, to name one (PR P.10). */
+  scenes: ScheduleSceneNames = [],
 ): RemoteScheduleStatus | null {
   if (!run || !schedule || schedule.id !== run.id) return null
   const anchor = run.anchor ? { window_start: new Date(run.anchor.window_start), at: new Date(run.anchor.at) } : null
@@ -80,7 +83,7 @@ export function remoteScheduleStatus(
   }
 
   const step = playlist![at.step ?? 0]!
-  const title = scheduleStepLabel(step, layouts)
+  const title = scheduleStepLabel(step, layouts, scenes)
   const change = at.next_change_at
   if (!change) return { title, detail: null, override, paused: null, canNext, canPause: true }
   const after = scheduleAt(schedule, timeZone, change, { anchor }, overrideDays)
@@ -88,7 +91,7 @@ export function remoteScheduleStatus(
   let then: string
   if (afterEntry === null) then = 'then the wall stays as it is'
   else if (afterEntry.action.type === 'screen_off') then = 'then the screen goes off'
-  else then = `then ${scheduleStepLabel(afterEntry.action.steps[after.step ?? 0]!, layouts)}`
+  else then = `then ${scheduleStepLabel(afterEntry.action.steps[after.step ?? 0]!, layouts, scenes)}`
   // A single-step playlist (or the last step before the window ends) reads better against the clock.
   const left = playlist!.length > 1 && after.entry === at.entry && after.override === at.override ? timeLeftLabel(change.getTime() - now.getTime()) : `until ${clock(change)}`
   return { title, detail: `${left}, ${then}`, override, paused: null, canNext, canPause: true }

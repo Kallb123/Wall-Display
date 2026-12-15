@@ -415,12 +415,15 @@ const modeHints: Record<OverrideMode, string> = {
 
 .upcoming-date {
   font-size: 15px;
+  line-height: 1.4;
   font-weight: 800;
 }
 
 .upcoming-line {
   color: var(--muted);
   font-size: 14px;
+  /* Set, not `normal`: the → between steps can come from a fallback font, whose metrics would otherwise change the line's height from one machine to another. */
+  line-height: 1.4;
   font-weight: 600;
   overflow-wrap: anywhere;
 }

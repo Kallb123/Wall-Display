@@ -41,6 +41,8 @@ import {
   SCHEDULE_SET_TOPIC,
   SCHEDULE_STATE_TOPIC,
   scheduleStatePayload,
+  SCHEDULE_OVERRIDE_TOPIC,
+  scheduleOverridePayload,
   SCHEDULE_STEP_TOPIC,
   scheduleStepPayload,
   parseSharedPayload,
@@ -525,13 +527,15 @@ describe('statePayloads', () => {
 })
 
 const LIBRARY = [
-  { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon' as const], from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'month' as const, seconds: 60 }, { view: 'custom' as const, layout: 'kitchen', seconds: 60 }, { view: 'photo' as const, seconds: 60 }] } }, { days: ['mon' as const], from: '22:00', to: '06:00', action: { type: 'screen_off' as const, wake_on_presence: false } }] },
-  { id: 'nights', name: 'Nights', entries: [] },
+  { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon' as const], from: '07:00', to: '09:00', action: { type: 'playlist' as const, steps: [{ view: 'month' as const, seconds: 60 }, { view: 'custom' as const, layout: 'kitchen', seconds: 60 }, { view: 'photo' as const, seconds: 60 }] } }, { days: ['mon' as const], from: '22:00', to: '06:00', action: { type: 'screen_off' as const, wake_on_presence: false } }], overrides: [
+    { id: 'christmas', name: 'Christmas Day', dates: { type: 'yearly' as const, month: 12, day: 25 }, mode: 'replace_day' as const, entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist' as const, steps: [{ view: 'agenda' as const, seconds: 60 }, { view: 'week' as const, seconds: 60 }] } }] },
+  ] },
+  { id: 'nights', name: 'Nights', entries: [], overrides: [] },
 ]
 const KITCHEN = [{ id: 'kitchen', name: 'Kitchen board', components: ['week' as const] }]
 
 function running(overrides: Partial<NonNullable<DisplayState['schedule']>> = {}): DisplayState {
-  return state({ schedule: { id: 'mornings', entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides } })
+  return state({ schedule: { id: 'mornings', override: null, entry: 0, window_start: '2026-10-26T07:00:00.000Z', entry_ends_at: '2026-10-26T09:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides } })
 }
 
 describe('the schedule topics', () => {
@@ -648,6 +652,27 @@ describe('scheduleStepPayload', () => {
     expect(scheduleStepPayload(running({ step: 9 }), LIBRARY, KITCHEN)).toBe('')
     expect(scheduleStepPayload(running({ entry: 7 }), LIBRARY, KITCHEN)).toBe('')
     expect(scheduleStepPayload(running(), [], KITCHEN)).toBe('')
+  })
+})
+
+describe('scheduleStepPayload with an override', () => {
+  it('reads the step from the override\'s entries when the run is an override\'s', () => {
+    expect(scheduleStepPayload(running({ override: 'christmas', entry: 0, step: 1 }), LIBRARY, KITCHEN)).toBe('week')
+    expect(scheduleStepPayload(running({ override: 'gone', entry: 0, step: 0 }), LIBRARY, KITCHEN)).toBe('')
+  })
+})
+
+describe('scheduleOverridePayload', () => {
+  it('is the name of the override in charge', () => {
+    expect(topicFor('hallway', SCHEDULE_OVERRIDE_TOPIC)).toBe('wallcal/hallway/schedule/override/state')
+    expect(scheduleOverridePayload(running({ override: 'christmas', entry: 0 }), LIBRARY)).toBe('Christmas Day')
+  })
+
+  it('is empty for the week\'s entries, with no schedule, and when the override or schedule can\'t be found', () => {
+    expect(scheduleOverridePayload(running(), LIBRARY)).toBe('')
+    expect(scheduleOverridePayload(state(), LIBRARY)).toBe('')
+    expect(scheduleOverridePayload(running({ override: 'gone' }), LIBRARY)).toBe('')
+    expect(scheduleOverridePayload(running({ override: 'christmas' }), [])).toBe('')
   })
 })
 

@@ -21,8 +21,8 @@ const NOW = new Date('2026-12-14T06:31:00Z')
 const morning = (): ScheduleEntry => ({ days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } })
 const night = (): ScheduleEntry => ({ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '22:30', to: '06:30', action: { type: 'screen_off', wake_on_presence: false } })
 
-const kitchenWeek = (): Schedule => ({ id: 'kitchen-week', name: 'Kitchen week', entries: [morning(), night()] })
-const holiday = (): Schedule => ({ id: 'holiday', name: 'Holiday', entries: [{ days: ['sat', 'sun'], from: '08:00', to: '18:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }] } }] })
+const kitchenWeek = (): Schedule => ({ id: 'kitchen-week', name: 'Kitchen week', overrides: [], entries: [morning(), night()] })
+const holiday = (): Schedule => ({ id: 'holiday', name: 'Holiday', overrides: [], entries: [{ days: ['sat', 'sun'], from: '08:00', to: '18:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }] } }] })
 
 const LAYOUTS = [{ id: 'kitchen', name: 'Kitchen wall' }, { id: 'planner', name: 'Planner' }]
 const DISPLAYS = [{ id: 'hallway', name: 'Hallway', schedule: 'kitchen-week' }, { id: 'kitchen', name: 'Kitchen', schedule: 'kitchen-week' }, { id: 'porch', name: 'Porch', schedule: null }]
@@ -241,7 +241,7 @@ describe('the editor', () => {
     expect(tid(wrapper, 'unsaved').text()).toBe('Unsaved changes')
     await submit(wrapper)
 
-    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/kitchen-week', body: { name: 'Kitchen week 2', entries: [morning(), night()] }, pin: null }])
+    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/kitchen-week', body: { name: 'Kitchen week 2', entries: [morning(), night()], overrides: [] }, pin: null }])
     expect(tid(wrapper, 'schedules-note').text()).toBe('Saved. Hallway and Kitchen follow it from now.')
     expect(saveDisabled(wrapper)).toBe(true)
   })
@@ -424,7 +424,7 @@ describe('the editor', () => {
     })
 
     it('stops adding at 50', async () => {
-      library = [{ id: 'many', name: 'Many', entries: Array.from({ length: 50 }, (_, index) => ({ days: [(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const)[index % 7]!], from: `${String(Math.floor(index / 7)).padStart(2, '0')}:00`, to: `${String(Math.floor(index / 7)).padStart(2, '0')}:30`, action: { type: 'screen_off' as const, wake_on_presence: false } })) }]
+      library = [{ id: 'many', name: 'Many', overrides: [], entries: Array.from({ length: 50 }, (_, index) => ({ days: [(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const)[index % 7]!], from: `${String(Math.floor(index / 7)).padStart(2, '0')}:00`, to: `${String(Math.floor(index / 7)).padStart(2, '0')}:30`, action: { type: 'screen_off' as const, wake_on_presence: false } })) }]
       const wrapper = await mountManager()
 
       expect(entryCards(wrapper)).toHaveLength(50)
@@ -531,7 +531,7 @@ describe('the editor', () => {
     })
 
     it('marks a custom step whose layout has been deleted, and keeps Save off', async () => {
-      library = [{ id: 'gone', name: 'Gone', entries: [{ days: ['mon'], from: '07:00', to: '08:00', action: { type: 'playlist', steps: [{ view: 'custom', layout: 'deleted-layout', seconds: 60 }] } }] }]
+      library = [{ id: 'gone', name: 'Gone', overrides: [], entries: [{ days: ['mon'], from: '07:00', to: '08:00', action: { type: 'playlist', steps: [{ view: 'custom', layout: 'deleted-layout', seconds: 60 }] } }] }]
       const wrapper = await mountManager()
       await tid(wrapper, 'schedule-name').setValue('Gone 2')
 
@@ -546,7 +546,7 @@ describe('the editor', () => {
     })
 
     it('says to add a layout when there are none and the step is custom', async () => {
-      library = [{ id: 'bare', name: 'Bare', entries: [{ days: ['mon'], from: '07:00', to: '08:00', action: { type: 'playlist', steps: [{ view: 'custom', seconds: 60 }] } }] }]
+      library = [{ id: 'bare', name: 'Bare', overrides: [], entries: [{ days: ['mon'], from: '07:00', to: '08:00', action: { type: 'playlist', steps: [{ view: 'custom', seconds: 60 }] } }] }]
       const wrapper = await mountManager({ layouts: [] })
 
       expect(stepRows(wrapper, 0)[0]!.find('[data-testid="step-error"]').text()).toBe('Pick a layout. There are none yet: add one on the Layouts tab.')
@@ -772,7 +772,7 @@ describe('a new schedule', () => {
     expect(writes).toEqual([{
       method: 'POST',
       url: '/api/schedules',
-      body: { name: 'Evenings', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '07:00', to: '22:00', action: { type: 'playlist', steps: [{ view: 'month', seconds: 300 }] } }] },
+      body: { name: 'Evenings', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '07:00', to: '22:00', action: { type: 'playlist', steps: [{ view: 'month', seconds: 300 }] } }], overrides: [] },
       pin: null,
     }])
     expect(wrapper.findAll('[data-testid="schedule-row"]').map(row => row.attributes('data-id'))).toEqual(['kitchen-week', 'holiday', 'evenings'])
@@ -825,7 +825,7 @@ describe('what the server says', () => {
   it('shows a 409 under the form when the name was taken meanwhile', async () => {
     const wrapper = await mountManager()
     // Another browser added it after this one read the list.
-    library.push({ id: 'late', name: 'Late', entries: [] })
+    library.push({ id: 'late', name: 'Late', overrides: [], entries: [] })
 
     await tid(wrapper, 'schedule-name').setValue('Late')
     await submit(wrapper)
@@ -1052,7 +1052,7 @@ describe('the PIN', () => {
     expect(dialog(wrapper).exists()).toBe(true)
     // Asked for a PIN, not told it was wrong: there was none to be wrong.
     expect(tid(wrapper, 'pin-message').exists()).toBe(false)
-    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/kitchen-week', body: { name: 'Kitchen two', entries: [morning(), night()] }, pin: null }])
+    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/kitchen-week', body: { name: 'Kitchen two', entries: [morning(), night()], overrides: [] }, pin: null }])
     expect(tid(wrapper, 'schedule-server-error').exists()).toBe(false)
 
     // A wrong PIN is turned down and not kept.
@@ -1083,7 +1083,7 @@ describe('the PIN', () => {
     await submit(wrapper)
 
     expect(dialog(wrapper).exists()).toBe(false)
-    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/kitchen-week', body: { name: 'Kitchen two', entries: [morning(), night()] }, pin: '4821' }])
+    expect(writes).toEqual([{ method: 'PUT', url: '/api/schedules/kitchen-week', body: { name: 'Kitchen two', entries: [morning(), night()], overrides: [] }, pin: '4821' }])
   })
 
   it('asks again when the kept PIN is wrong', async () => {

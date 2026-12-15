@@ -1,5 +1,5 @@
-import { nextStepAnchor } from '../../shared/schedules'
-import type { Schedule } from '../../shared/schedules'
+import { entryAt, nextStepAnchor } from '../../shared/schedules'
+import type { OverrideDays, Schedule } from '../../shared/schedules'
 import { evaluateSchedule, evaluatorRun, NO_SCHEDULE_TICK } from '../../shared/schedule-tick'
 import type { ScheduleTick } from '../../shared/schedule-tick'
 import type { DisplayState, ScheduleRun } from '../../shared/display'
@@ -23,6 +23,8 @@ export interface ScheduleRunnerOptions {
   schedules: () => readonly Schedule[]
   /** The ids of the custom layouts there are now. A step that names another is not shown, with a warning. */
   layoutIds: () => readonly string[]
+  /** The dates each special-day override of a schedule covers from now (`useOverrideDays`). Asked at every tick. Default: none. */
+  overrideDays?: (schedule: Schedule) => OverrideDays
   timeZone: string
   control: Pick<DisplayControl, 'getState' | 'applyCommand'>
   /** For tests. Default: the real time. */
@@ -42,12 +44,19 @@ export interface ScheduleRunner {
   stop: () => void
 }
 
+/** The index of the override with this id in the schedule, or null. */
+function overrideIndex(schedule: Schedule, id: string | null): number | null {
+  if (id === null) return null
+  const index = schedule.overrides.findIndex(candidate => candidate.id === id)
+  return index === -1 ? null : index
+}
+
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRunner {
-  const { displays, schedules, layoutIds, timeZone, control, now = () => new Date(), log = console } = options
+  const { displays, schedules, layoutIds, overrideDays = () => ({}), timeZone, control, now = () => new Date(), log = console } = options
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   // What was last warned about, per display, so a missing schedule or layout is said once and not at every tick.
   const warned = new Map<string, string>()
@@ -59,26 +68,32 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
     log.warn(`[schedule] ${displayId}: ${message}`)
   }
 
-  function scheduleOf(displayId: string): { chosen: string | null, schedule: Schedule | undefined } {
+  /** The schedule the display runs: the one the remote asked for until a time (`schedule_until`), if it is in the library, else the display's own. */
+  function scheduleOf(displayId: string, state: DisplayState): { chosen: string | null, schedule: Schedule | undefined } {
+    const until = state.schedule_until
+    if (until !== null && schedules().some(candidate => candidate.id === until.schedule)) return { chosen: until.schedule, schedule: schedules().find(candidate => candidate.id === until.schedule) }
     const chosen = displays().find(display => display.id === displayId)?.schedule ?? null
     return { chosen, schedule: chosen === null ? undefined : schedules().find(candidate => candidate.id === chosen) }
   }
 
   /** What the clock says for the display, as the tick the control applies, and when to look again. */
   function evaluate(displayId: string, state: DisplayState, at: Date): { tick: ScheduleTick, nextAt: Date | null } {
-    const { chosen, schedule } = scheduleOf(displayId)
+    const { chosen, schedule } = scheduleOf(displayId, state)
     if (schedule === undefined) {
       if (chosen !== null) warnOnce(displayId, `runs schedule "${chosen}", which is not in the library, so it runs none`)
       return { tick: NO_SCHEDULE_TICK, nextAt: null }
     }
-    const evaluated = evaluateSchedule(schedule, timeZone, at, state.schedule, layoutIds())
+    const evaluated = evaluateSchedule(schedule, timeZone, at, state.schedule, layoutIds(), overrideDays(schedule))
     if (evaluated.missingLayout !== null) warnOnce(displayId, `${schedule.name} shows layout "${evaluated.missingLayout}", which does not exist, so that step is skipped`)
-    return { tick: evaluated.tick, nextAt: evaluated.nextAt }
+    // The remote's "until" ends then, and the display goes back to its own schedule.
+    const untilAt = state.schedule_until !== null && schedule.id === state.schedule_until.schedule ? new Date(state.schedule_until.until) : null
+    const nextAt = untilAt !== null && (evaluated.nextAt === null || untilAt < evaluated.nextAt) ? untilAt : evaluated.nextAt
+    return { tick: evaluated.tick, nextAt }
   }
 
   /** Logs a window starting or ending, and a change of schedule. Steps within a window are not logged. */
   function logChange(displayId: string, before: ScheduleRun | null, after: ScheduleRun | null): void {
-    if (before?.id === after?.id && before?.window_start === after?.window_start) return
+    if (before?.id === after?.id && before?.window_start === after?.window_start && before?.override === after?.override) return
     const schedule = after === null ? undefined : schedules().find(candidate => candidate.id === after.id)
     if (after === null || schedule === undefined) {
       if (before !== null) log.info(`[schedule] ${displayId}: runs no schedule`)
@@ -88,9 +103,11 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
       log.info(`[schedule] ${displayId}: ${schedule.name}: no entry is in force`)
       return
     }
-    const entry = schedule.entries[after.entry]!
+    const entry = entryAt(schedule, { entry: after.entry, override: overrideIndex(schedule, after.override) })
+    if (entry === null) return
+    const overrideName = after.override === null ? undefined : schedule.overrides.find(candidate => candidate.id === after.override)?.name
     const what = entry.action.type === 'screen_off' ? 'the screen goes off' : `the wall shows ${entry.action.steps.map(step => step.view === 'custom' ? `layout ${step.layout}` : step.view).join(', then ')}`
-    log.info(`[schedule] ${displayId}: ${schedule.name} (${entry.from}–${entry.to}) starts: ${what}${after.paused_by === null ? '' : ' (paused)'}`)
+    log.info(`[schedule] ${displayId}: ${schedule.name} (${overrideName === undefined ? '' : `${overrideName}: `}${entry.from}–${entry.to}) starts: ${what}${after.paused_by === null ? '' : ' (paused)'}`)
   }
 
   function arm(displayId: string, nextAt: Date | null): void {
@@ -133,10 +150,10 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
     tick,
     tickAll,
     nextStepAnchor(displayId) {
-      const { schedule } = scheduleOf(displayId)
-      if (schedule === undefined) return null
       const state = control.getState(displayId)
-      const anchor = nextStepAnchor(schedule, timeZone, now(), evaluatorRun(state.schedule?.id === schedule.id ? state.schedule : null))
+      const { schedule } = scheduleOf(displayId, state)
+      if (schedule === undefined) return null
+      const anchor = nextStepAnchor(schedule, timeZone, now(), evaluatorRun(state.schedule?.id === schedule.id ? state.schedule : null), overrideDays(schedule))
       return anchor === null ? null : { window_start: anchor.window_start.toISOString(), at: anchor.at.toISOString() }
     },
     stop() {

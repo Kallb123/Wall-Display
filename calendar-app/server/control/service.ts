@@ -58,7 +58,7 @@ export interface DisplayControl {
   getState: (displayId: string) => DisplayState
   /** Whether the library has a schedule with this id, which `set_schedule` may name. */
   hasSchedule: (scheduleId: string) => boolean
-  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` that names a schedule that isn't in the library (a `set_schedule` is saved through `chooseSchedule` and changes no state itself; a `next_step` is applied as the anchor `nextStepAnchor` gives), `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config, and `UnknownSharedPhotoError` for a `show_shared` that names a photo that isn't stored. A `show_shared` also emits `photo.next` and `wall.show`. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`, and a `show_wall` the same as `wall.show` (also for a `set_camera` that puts a camera up). */
+  /** Applies `command`, stores the new state, broadcasts it, and returns it. Throws `UnknownDisplayError`, `UnknownScheduleError` for a `set_schedule` that names a schedule that isn't in the library (a `set_schedule` without `until` is saved through `chooseSchedule` and clears `schedule_until`, one with `until` (future, at most 30 days ahead, else `InvalidScheduleUntilError`) sets `schedule_until` and leaves the preference; a `next_step` is applied as the anchor `nextStepAnchor` gives), `UnknownLayoutError` for a `set_layout` that names a layout that isn't in the library, and `UnknownCameraError` for a `set_camera` that names a camera that isn't in the config, and `UnknownSharedPhotoError` for a `show_shared` that names a photo that isn't stored. A `show_shared` also emits `photo.next` and `wall.show`. A `set_presence_camera` changes no state: it is announced on the bus as `presence_camera.set`, as `photo_next` is as `photo.next`, and a `show_wall` the same as `wall.show` (also for a `set_camera` that puts a camera up). */
   applyCommand: (displayId: string, command: ControlCommand) => DisplayState
   /** Moves the display's share on to its next photo, the photo rotation's tick (`shared_advance`). Does nothing when the display has no share, and logs rather than throws. */
   advanceShared: (displayId: string) => void
@@ -89,6 +89,18 @@ export class UnknownScheduleError extends Error {
     this.name = 'UnknownScheduleError'
   }
 }
+
+/** A `set_schedule` whose `until` is not in the future, or is more than 30 days ahead. */
+export class InvalidScheduleUntilError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'InvalidScheduleUntilError'
+  }
+}
+
+/** The furthest ahead a `set_schedule`'s `until` may be (docs/schedules-plan.md §2.4). */
+export const MAX_SCHEDULE_UNTIL_DAYS = 30
+const MAX_SCHEDULE_UNTIL_MS = MAX_SCHEDULE_UNTIL_DAYS * 24 * 60 * 60 * 1000
 
 export class UnknownLayoutError extends Error {
   constructor(readonly layoutId: string) {
@@ -207,9 +219,17 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       assertKnown(displayId)
       if (command.type === 'set_schedule') {
         if (command.schedule !== null && !scheduleExists(command.schedule)) throw new UnknownScheduleError(command.schedule)
-        // A preference, not state: the runner ticks when the settings say it changed.
-        chooseSchedule(displayId, command.schedule)
-        return settle(displayId)
+        if (command.until !== undefined) {
+          const until = Date.parse(command.until)
+          if (until <= now().getTime()) throw new InvalidScheduleUntilError('until must be in the future')
+          if (until > now().getTime() + MAX_SCHEDULE_UNTIL_MS) throw new InvalidScheduleUntilError(`until must be at most ${MAX_SCHEDULE_UNTIL_DAYS} days ahead`)
+        } else {
+          // The choice is a preference, not state: the runner ticks when the settings say it changed.
+          chooseSchedule(displayId, command.schedule)
+        }
+        // With `until` the preference stays as it is, and the state holds the schedule to run until then; without it, any earlier "until" ends.
+        commit(displayId, reduceCommand(settle(displayId), command, contextFor(displayId)))
+        return states.get(displayId)!
       }
       if (command.type === 'next_step') {
         const anchor = nextStepAnchor(displayId)

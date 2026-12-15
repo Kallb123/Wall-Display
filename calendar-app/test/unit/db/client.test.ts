@@ -152,7 +152,7 @@ describe('runMigrations', () => {
     insert.run({ id: 'listed', cache_file: null, cache_bytes: null, fetched_at: null, last_shown_at: null })
 
     // 0006, then 0007 to 0020 after it.
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(15)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(16)
 
     expect(handle.sqlite.prepare('select * from photo_renditions order by asset_id').all()).toEqual([
       { asset_id: 'bare', rendition: 'landscape', cache_file: file, cache_bytes: 0, fetched_at: 1000, last_shown_at: null },
@@ -180,7 +180,7 @@ describe('runMigrations', () => {
     handle.sqlite.prepare(`insert into special_day_scenes (id, name, lead, takeover, full_art, palette, created_at, updated_at) values ('spooky', 'Spooky', 'day', 1, 'scene-full.webp', 'ember', 0, 0)`).run()
     handle.sqlite.prepare(`insert into special_days (id, name, month, day, repeat, scene_id, full_art, extra_art, created_at, updated_at) values ('halloween', 'Halloween', 10, 31, 'yearly', 'spooky', 'day-full.webp', 'day-extra.webp', 0, 0)`).run()
 
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(14)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(15)
 
     expect(handle.sqlite.prepare('select full_art, full_art_portrait from special_day_scenes').all()).toEqual([{ full_art: 'scene-full.webp', full_art_portrait: null }])
     expect(handle.sqlite.prepare('select full_art, full_art_portrait, extra_art, extra_art_portrait from special_days').all()).toEqual([
@@ -201,7 +201,7 @@ describe('runMigrations', () => {
     handle.sqlite.prepare(`insert into special_day_scenes (id, name, lead, takeover, full_art, full_art_portrait, palette, created_at, updated_at) values ('spooky', 'Spooky', 'day', 1, 'scene-full.webp', 'scene-tall.webp', 'ember', 0, 0)`).run()
     handle.sqlite.prepare(`insert into special_days (id, name, month, day, repeat, scene_id, full_art, created_at, updated_at) values ('halloween', 'Halloween', 10, 31, 'yearly', 'spooky', 'day-full.webp', 0, 0)`).run()
 
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(10)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(11)
 
     expect(handle.sqlite.prepare('select full_art, full_art_portrait, backdrop_art, backdrop_art_portrait from special_day_scenes').all()).toEqual([
       { full_art: 'scene-full.webp', full_art_portrait: 'scene-tall.webp', backdrop_art: null, backdrop_art_portrait: null },
@@ -224,7 +224,7 @@ describe('runMigrations', () => {
     handle.sqlite.prepare(`insert into special_day_scenes (id, name, lead, takeover, palette, created_at, updated_at) values ('xmas', 'Christmas', 'month', 1, 'frost', 0, 0)`).run()
     handle.sqlite.prepare(`insert into special_days (id, name, month, day, repeat, scene_id, lead, lead_days, takeover, created_at, updated_at) values ('christmas', 'Christmas', 12, 25, 'yearly', 'xmas', 'days', 10, 1, 0, 0)`).run()
 
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(2)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(3)
 
     // The tile keeps its lead, and the takeover stays on the day, as it was before it had a lead of its own.
     expect(handle.sqlite.prepare('select lead, takeover_lead, takeover_lead_days from special_day_scenes').all()).toEqual([{ lead: 'month', takeover_lead: 'day', takeover_lead_days: null }])

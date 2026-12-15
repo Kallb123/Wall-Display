@@ -285,7 +285,9 @@ export const sharedStateSchema = z.strictObject({
 export const scheduleRunSchema = z.strictObject({
   /** The library schedule's id. */
   id: scheduleIdSchema,
-  /** The entry in force, by its index, or null in a gap between entries. */
+  /** The id of the date override whose entry is in force (PR P.9), or null for the week's own entries or a gap. A run stored before P.9 has none. */
+  override: z.string().nullable().default(null),
+  /** The entry in force, by its index in the override's entries or the week's, or null in a gap between entries. */
   entry: z.number().int().min(0).nullable(),
   /** When the entry's window opened, or null in a gap. It tells one window of an entry from the next. */
   window_start: z.iso.datetime().nullable(),
@@ -307,6 +309,11 @@ export const scheduleRunSchema = z.strictObject({
   paused_by: z.enum(['manual', 'night']).nullable(),
   /** Whether this window's screen-off turned the screen off, so its end turns it on again. */
   screen_off: z.boolean(),
+})
+
+export const scheduleUntilSchema = z.strictObject({
+  schedule: scheduleIdSchema,
+  until: z.iso.datetime(),
 })
 
 export const displayStateSchema = z.object({
@@ -343,6 +350,8 @@ export const displayStateSchema = z.object({
   monitor_app: z.string().min(1).max(60).nullable().default(null),
   /** The schedule the display runs and where it is in it, or null. A state stored before PR P.3 held a window of the older YAML schedules here, which reads as null. */
   schedule: scheduleRunSchema.nullable().catch(null).default(null),
+  /** A schedule the display runs until an instant instead of its own (the remote's "until", PR P.9), or null. The server clears it when `until` passes, as it does the overlay. */
+  schedule_until: scheduleUntilSchema.nullable().catch(null).default(null),
 })
 
 export type MonitorInput = (typeof MONITOR_INPUTS)[number]
@@ -351,6 +360,7 @@ export type Preview = z.output<typeof previewSchema>
 export type CameraState = z.output<typeof cameraStateSchema>
 export type SharedState = z.output<typeof sharedStateSchema>
 export type ScheduleRun = z.output<typeof scheduleRunSchema>
+export type ScheduleUntil = z.output<typeof scheduleUntilSchema>
 export type DisplayState = z.output<typeof displayStateSchema>
 
 // Strict objects, so a typo in a command is rejected instead of ignored.
@@ -369,7 +379,9 @@ export const commandSchema = z.discriminatedUnion('type', [
   // Puts a custom layout on the wall (PR 5.17). An id with no layout is refused by the control service.
   z.strictObject({ type: z.literal('set_layout'), layout: layoutIdSchema }),
   // Chooses the library schedule the display runs, or none with null (PR P.3). It is saved as the display's `schedule` preference. An id that is not in the library is refused by the control service.
-  z.strictObject({ type: z.literal('set_schedule'), schedule: scheduleIdSchema.nullable() }),
+  // With `until` (an ISO 8601 instant, in the future and at most 30 days ahead; PR P.9) it runs that schedule until then, as the state's `schedule_until`, and leaves the preference alone; afterwards the display goes back to its own. Without it, it clears any `schedule_until` too.
+  z.strictObject({ type: z.literal('set_schedule'), schedule: scheduleIdSchema.nullable(), until: z.iso.datetime({ offset: true }).optional() })
+    .refine(command => command.until === undefined || command.schedule !== null, { message: 'needs a schedule to run until then', path: ['until'] }),
   // Pauses the schedule for `minutes` (1 to 1440), or with null (the default) until the next entry. A pause always ends at the next entry.
   z.strictObject({
     type: z.literal('pause_schedule'),
@@ -561,7 +573,7 @@ export type ServerMessage =
   /** To every socket when the custom layouts change (PR 5.17), and to a new socket on connect. The whole library, by name. */
   | { type: 'layouts.updated', layouts: CustomLayout[] }
   /** To every socket when the schedules change (PR P.2). The whole library, by name. */
-  | { type: 'schedules.updated', schedules: Schedule[] }
+  | { type: 'schedules.updated', schedules: Schedule[], /** The dates (`YYYY-MM-DD`) each special-day override covers, by schedule id and then override id (PR P.9). Re-sent when the special days change and after midnight. Left out by a server from before P.9. */ override_days?: Record<string, Record<string, string[]>> }
   /** To every socket when the star chart changes (PR 5.20), and to a new socket on connect. The whole chart, as `GET /api/stars` has it. */
   | { type: 'stars.updated', stars: StarChart }
 

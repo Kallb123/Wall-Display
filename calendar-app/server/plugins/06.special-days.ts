@@ -21,6 +21,8 @@ export default defineNitroPlugin((nitroApp) => {
       const db = useDb()
       return { days: listSpecialDays(db), scenes: listScenes(db), people: specialDayPeople(useSettings().config()) }
     },
+    // An edit can move a date the resolution doesn't show, which a schedule's special-day override follows for 400 days (PR P.9).
+    onDataChange: () => bus.emit('special_days.changed', {}),
     timeZone: config.timezone,
     onChange: specialDays => bus.emit('special_days.updated', { specialDays }),
   })

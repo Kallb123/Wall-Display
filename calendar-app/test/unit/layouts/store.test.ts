@@ -321,10 +321,10 @@ describe('librarySchedulesUsingLayout', () => {
   const step = (view: string, layout?: string) => ({ view, ...(layout && { layout }), seconds: 60 })
   const entry = (action: unknown) => ({ days: ['mon'], from: '07:00', to: '08:00', action })
   const schedules = [
-    { id: 'a', name: 'Mornings', entries: [entry({ type: 'playlist', steps: [step('week'), step('custom', 'kitchen')] }), entry({ type: 'playlist', steps: [step('custom', 'kitchen')] })] },
-    { id: 'b', name: 'Off', entries: [entry({ type: 'screen_off', wake_on_presence: false })] },
-    { id: 'c', name: 'Hall', entries: [entry({ type: 'playlist', steps: [step('custom', 'hall')] })] },
-    { id: 'd', name: 'Evenings', entries: [entry({ type: 'playlist', steps: [step('custom', 'kitchen')] })] },
+    { id: 'a', name: 'Mornings', entries: [entry({ type: 'playlist', steps: [step('week'), step('custom', 'kitchen')] }), entry({ type: 'playlist', steps: [step('custom', 'kitchen')] })], overrides: [] },
+    { id: 'b', name: 'Off', entries: [entry({ type: 'screen_off', wake_on_presence: false })], overrides: [] },
+    { id: 'c', name: 'Hall', entries: [entry({ type: 'playlist', steps: [step('custom', 'hall')] })], overrides: [] },
+    { id: 'd', name: 'Evenings', entries: [entry({ type: 'playlist', steps: [step('custom', 'kitchen')] })], overrides: [] },
   ] as unknown as Schedule[]
 
   it('lists the name of each schedule with a custom step showing the layout, once', () => {
@@ -338,7 +338,18 @@ describe('librarySchedulesUsingLayout', () => {
   })
 
   it('ignores a step that is not a custom view even if it carries the layout id', () => {
-    const odd = [{ id: 'x', name: 'X', entries: [entry({ type: 'playlist', steps: [{ view: 'week', layout: 'kitchen', seconds: 60 }] })] }] as unknown as Schedule[]
+    const odd = [{ id: 'x', name: 'X', entries: [entry({ type: 'playlist', steps: [{ view: 'week', layout: 'kitchen', seconds: 60 }] })], overrides: [] }] as unknown as Schedule[]
     expect(librarySchedulesUsingLayout(odd, 'kitchen')).toEqual([])
+  })
+
+  it('counts a step in a date override\'s entries, the schedule once however many entries show it', () => {
+    const override = (...actions: unknown[]) => ({ id: 'o', name: 'O', dates: { type: 'date', date: '2026-12-25' }, mode: 'replace_day', entries: actions.map(action => ({ from: '00:00', to: '00:00', action })) })
+    const withOverrides = [
+      { id: 'a', name: 'Week only', entries: [], overrides: [] },
+      { id: 'b', name: 'Christmas', entries: [], overrides: [override({ type: 'screen_off', wake_on_presence: false }, { type: 'playlist', steps: [step('custom', 'tree')] }), override({ type: 'playlist', steps: [step('custom', 'tree')] })] },
+    ] as unknown as Schedule[]
+
+    expect(librarySchedulesUsingLayout(withOverrides, 'tree')).toEqual(['Christmas'])
+    expect(librarySchedulesUsingLayout(withOverrides, 'kitchen')).toEqual([])
   })
 })

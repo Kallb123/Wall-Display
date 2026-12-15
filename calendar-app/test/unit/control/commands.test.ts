@@ -735,6 +735,22 @@ describe('set_schedule', () => {
     expect(reduceCommand(before, { type: 'set_schedule', schedule: 'alpha' }, ctx())).toEqual(before)
     expect(reduceCommand(before, { type: 'set_schedule', schedule: null }, ctx())).toEqual(before)
   })
+
+  it('with until, holds that schedule until then (as an ISO instant), and without it clears an earlier one', () => {
+    const until = reduceCommand(state(), { type: 'set_schedule', schedule: 'alpha', until: '2026-10-28T20:00:00+01:00' }, ctx())
+
+    expect(until.schedule_until).toEqual({ schedule: 'alpha', until: '2026-10-28T19:00:00.000Z' })
+    expect(reduceCommand(until, { type: 'set_schedule', schedule: 'beta' }, ctx()).schedule_until).toBeNull()
+    expect(reduceCommand(until, { type: 'set_schedule', schedule: null }, ctx()).schedule_until).toBeNull()
+  })
+
+  it('ends an until at its instant, in expireState, and nextExpiry names that instant', () => {
+    const held = state({ schedule_until: { schedule: 'alpha', until: '2026-10-28T12:30:00.000Z' } })
+
+    expect(expireState(held, ctx('2026-10-28T12:29:59Z')).schedule_until).not.toBeNull()
+    expect(expireState(held, ctx('2026-10-28T12:30:00Z')).schedule_until).toBeNull()
+    expect(nextExpiry(held, ctx())).toEqual(new Date('2026-10-28T12:30:00Z'))
+  })
 })
 
 // PR 5.17: the custom view and the layouts it shows.

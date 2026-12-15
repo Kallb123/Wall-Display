@@ -24,6 +24,8 @@ export interface SpecialDaysServiceOptions {
   timeZone: string
   /** Called with the new resolution whenever it differs from the last one given. */
   onChange: (resolution: SpecialDaysResolution) => void
+  /** Called when the days or scenes read differ from the last time, an edit that may move a date outside what `onChange` carries (the resolution is for the months around today). Not called for the first read. */
+  onDataChange?: () => void
   /** For tests. Default: the real time. */
   now?: () => Date
   /** For tests. Default: the console. */
@@ -47,11 +49,14 @@ export const MAX_WAIT_MS = 60 * 60 * 1000
 export const MIN_WAIT_MS = 1000
 
 export function createSpecialDaysService(options: SpecialDaysServiceOptions): SpecialDaysService {
-  const { load, timeZone, onChange, now = () => new Date(), log = console } = options
+  const { load, timeZone, onChange, onDataChange, now = () => new Date(), log = console } = options
   let started = false
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
+  /** The days and scenes the last read gave, as JSON, to tell when an edit changed them. */
+  let lastData: string | undefined
+  let pendingDataChange = false
   let latest: SpecialDaysResolution | null = null
   /** The last resolution `onChange` was given, as JSON, which is what the displays hold. */
   let sent: string | undefined
@@ -84,6 +89,10 @@ export function createSpecialDaysService(options: SpecialDaysServiceOptions): Sp
       loggedError = null
       if (latest === null) log.info(`[special-days] ${days.length} special ${days.length === 1 ? 'day' : 'days'}`)
       latest = resolution
+      const data = JSON.stringify([days, scenes])
+      const dataChanged = lastData !== undefined && data !== lastData
+      lastData = data
+      if (dataChanged) pendingDataChange = true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       // The last good resolution stays as it was.
@@ -95,6 +104,15 @@ export function createSpecialDaysService(options: SpecialDaysServiceOptions): Sp
       return
     }
     schedule(today)
+
+    if (pendingDataChange) {
+      pendingDataChange = false
+      try {
+        onDataChange?.()
+      } catch (error) {
+        log.error(`[special-days] telling the app about the change failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
 
     const json = JSON.stringify(latest)
     if (json !== sent) {

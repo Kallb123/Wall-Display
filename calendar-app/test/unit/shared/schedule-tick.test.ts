@@ -41,6 +41,7 @@ describe('evaluateSchedule', () => {
 
     expect(tick).toEqual({
       schedule: 'morning',
+      override: null,
       entry: 0,
       window_start: '2026-10-28T09:00:00.000Z',
       entry_ends_at: '2026-10-28T11:00:00.000Z',

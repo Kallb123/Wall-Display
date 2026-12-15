@@ -633,6 +633,29 @@ describe('scheduleNowLine', () => {
     expect(line(week(), '2026-12-14T06:33:00Z')).toBe('Right now this shows Month, then Agenda at 06:35.')
   })
 
+  it('names the override in charge, and reads it with the override days it is given', () => {
+    const draft: ScheduleInput = {
+      ...week(),
+      overrides: [{
+        id: 'christmas',
+        name: 'Christmas Day',
+        dates: { type: 'yearly', month: 12, day: 25 },
+        mode: 'replace_day',
+        entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [step('photo', 600), step('month', 300)] } }],
+      }, {
+        id: 'birthdays',
+        name: 'Birthdays',
+        dates: { type: 'special_day', scene: 'birthday' },
+        mode: 'on_top',
+        entries: [{ from: '10:00', to: '11:00', action: { type: 'screen_off', wake_on_presence: false } }],
+      }],
+    }
+    expect(scheduleNowLine(draft, London, new Date('2026-12-25T10:02:00Z'), LAYOUTS)).toBe('Right now Christmas Day: this shows Photo frame, then Month at 10:10.')
+    expect(scheduleNowLine(draft, London, new Date('2026-12-25T23:00:00Z'), LAYOUTS)).toBe('Right now Christmas Day: this shows Photo frame, then Month at 23:10.')
+    // A special-day override follows the days the server resolved, and a screen-off override says so.
+    expect(scheduleNowLine(draft, London, new Date('2026-12-14T10:30:00Z'), LAYOUTS, { birthdays: ['2026-12-14'] })).toBe('Right now Birthdays: the screen is off, until 11:00.')
+  })
+
   it('names a custom step by its layout', () => {
     const draft: ScheduleInput = { name: 'x', entries: [playlist(['mon'], '06:00', '09:00', step('custom', 60, { layout: 'planner' }), step('month', 60))] }
 

@@ -53,7 +53,7 @@ export function scheduleFromConfig(display: Pick<DisplayConfig, 'name' | 'schedu
       entries.push(entry)
     })
   }
-  return { input: { name: importedName(display.name), entries }, dropped }
+  return { input: { name: importedName(display.name), entries, overrides: [] }, dropped }
 }
 
 function importedName(displayName: string): string {

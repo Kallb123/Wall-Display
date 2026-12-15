@@ -104,7 +104,7 @@ class FakeClient extends EventEmitter implements MqttLink {
 const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, 'schedule/set', 'schedule/paused/set', 'schedule/next/set', SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
 
 /** The schedule state topics, published after `STATE_TOPICS`. */
-const SCHEDULE_STATES = ['schedule/state', 'schedule/paused/state', 'schedule/step/state']
+const SCHEDULE_STATES = ['schedule/state', 'schedule/paused/state', 'schedule/step/state', 'schedule/override/state']
 
 const bridges: MqttBridge[] = []
 
@@ -115,7 +115,7 @@ function emitSpecialDays(bus: EventBus): void {
 
 const SCHEDULES = [{ id: 'mornings', name: 'Morning agenda' }, { id: 'daytime-photos', name: 'Daytime photos' }]
 
-function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[], library?: Schedule[], chosen?: Record<string, string | null> } = {}) {
+function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[], library?: Schedule[], chosen?: Record<string, string | null>, overrideDays?: (schedule: Schedule) => Record<string, string[]> } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -157,6 +157,7 @@ function setup(options: { displays?: string[], monitors?: Record<string, { track
     layouts: () => library,
     schedules: () => scheduleLibrary,
     schedule: displayId => chosen[displayId] ?? null,
+    overrideDays: options.overrideDays,
     timeZone: 'Europe/London',
     button: options.button,
     presence: options.presence,
@@ -268,6 +269,7 @@ describe('connecting', () => {
       'schedule/state': '',
       'schedule/paused/state': 'OFF',
       'schedule/step/state': '',
+      'schedule/override/state': '',
       'pi/screen/schedule': JSON.stringify({ windows: [], generated_at: START.toISOString() }),
     })
     expect(log.info).toHaveBeenCalledWith('[mqtt] hallway: connected to mqtt://broker.local:1883')
@@ -2213,15 +2215,15 @@ describe('stop', () => {
 
 // The schedule library in Home Assistant (docs/schedules-plan.md §3), and the Pi agent's screen timetable (§4.3).
 describe('schedules', () => {
-  const MORNINGS: Schedule = { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '07:00', to: '12:30', action: { type: 'playlist', steps: [{ view: 'month', seconds: 60 }, { view: 'custom', layout: 'kitchen', seconds: 60 }] } }] }
+  const MORNINGS: Schedule = { id: 'mornings', name: 'Morning agenda', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '07:00', to: '12:30', action: { type: 'playlist', steps: [{ view: 'month', seconds: 60 }, { view: 'custom', layout: 'kitchen', seconds: 60 }] } }], overrides: [{ id: 'christmas', name: 'Christmas Day', dates: { type: 'yearly', month: 12, day: 25 }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 60 }] } }] }] }
   // Screen off from 22:00 to 06:00 every night, so with the clock at noon the first window opens at 22:00 the same day.
-  const NIGHTS: Schedule = { id: 'nights', name: 'Night owl', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '22:00', to: '06:00', action: { type: 'screen_off', wake_on_presence: true } }] }
+  const NIGHTS: Schedule = { id: 'nights', name: 'Night owl', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], from: '22:00', to: '06:00', action: { type: 'screen_off', wake_on_presence: true } }], overrides: [] }
   const KITCHEN: LayoutSummary = { id: 'kitchen', name: 'Kitchen board', components: ['week'] }
   const SELECT = 'homeassistant/select/wallcal_hallway/schedule/config'
   const SET = 'wallcal/hallway/schedule/set'
   const TIMETABLE = 'wallcal/hallway/pi/screen/schedule'
   const library = [MORNINGS, NIGHTS]
-  const run = (overrides: Partial<NonNullable<DisplayState['schedule']>> = {}): DisplayState['schedule'] => ({ id: 'mornings', entry: 0, window_start: '2026-10-28T07:00:00.000Z', entry_ends_at: '2026-10-28T12:30:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides })
+  const run = (overrides: Partial<NonNullable<DisplayState['schedule']>> = {}): DisplayState['schedule'] => ({ id: 'mornings', override: null, entry: 0, window_start: '2026-10-28T07:00:00.000Z', entry_ends_at: '2026-10-28T12:30:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...overrides })
   const timetableIn = (client: FakeClient) => client.published.filter(message => message.topic === TIMETABLE).map(message => JSON.parse(message.payload) as { windows: { start: string, end: string, wake_on_presence: boolean }[], generated_at: string })
 
   it('subscribes to schedule/set, schedule/paused/set and schedule/next/set along with the other command topics, and not to one topic per schedule', () => {
@@ -2272,6 +2274,33 @@ describe('schedules', () => {
 
       expect(client().payloadsOn('wallcal/hallway/schedule/step/state')).toEqual(['', 'month', 'Paused', 'Screen off', ''])
       expect(client().payloadsOn('wallcal/hallway/schedule/paused/state')).toEqual(['OFF', 'ON', 'OFF'])
+    })
+
+    it('publishes the name of the override in charge on schedule/override/state, and empty again when the week is', () => {
+      const { client, bus, states } = setup({ library, chosen: { hallway: 'mornings' }, config: { ...CONFIG, discovery: false } })
+      client().up()
+      const change = (schedule: DisplayState['schedule']) => {
+        states.set('hallway', { ...defaultDisplayState(), schedule })
+        bus.emit('state.updated', { displayId: 'hallway', state: states.get('hallway')! })
+      }
+
+      change(run())
+      change(run({ override: 'christmas', entry: 0, step: 0 }))
+      change(run({ override: 'christmas', entry: 0, step: 0, paused_by: 'manual' }))
+      change(run({ override: 'gone' }))
+      change(null)
+
+      expect(client().payloadsOn('wallcal/hallway/schedule/override/state')).toEqual(['', 'Christmas Day', ''])
+      expect(client().published.filter(message => message.topic.endsWith('/schedule/override/state')).every(message => message.qos === 1 && message.retain)).toBe(true)
+    })
+
+    it('publishes the name of the override on connect, so a restart does not leave the sensor empty', () => {
+      const { client, states } = setup({ library, chosen: { hallway: 'mornings' }, config: { ...CONFIG, discovery: false } })
+      states.set('hallway', { ...defaultDisplayState(), schedule: run({ override: 'christmas', entry: 0 }) })
+
+      client().up()
+
+      expect(client().payloadsOn('wallcal/hallway/schedule/override/state')).toEqual(['Christmas Day'])
     })
 
     it('publishes the name again when the settings choose another schedule or the library renames it, and not when nothing changed', () => {
@@ -2595,6 +2624,30 @@ describe('schedules', () => {
       expect(timetable!.windows).toHaveLength(8)
       expect(timetable!.windows[0]).toEqual({ start: '2026-10-28T22:00:00.000Z', end: '2026-10-29T06:00:00.000Z', wake_on_presence: true })
       expect(timetable!.windows.at(-1)!.start).toBe('2026-11-04T22:00:00.000Z')
+    })
+
+    it('has the screen-off windows of an override on the days it covers, from the override days it is given', () => {
+      const dark: Schedule = { id: 'dark', name: 'Dark days', entries: [], overrides: [{ id: 'holiday', name: 'Holiday', dates: { type: 'special_day', scene: 'holiday' }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'screen_off', wake_on_presence: false } }] }] }
+      const overrideDays = vi.fn((_schedule: Schedule) => ({ holiday: ['2026-10-30'] }))
+      const { client } = setup({ library: [dark], chosen: { hallway: 'dark' }, overrideDays, config: { ...CONFIG, discovery: false } })
+
+      client().up()
+
+      expect(overrideDays).toHaveBeenCalledWith(dark)
+      expect(timetableIn(client())[0]!.windows).toEqual([{ start: '2026-10-30T00:00:00.000Z', end: '2026-10-31T00:00:00.000Z', wake_on_presence: false }])
+    })
+
+    it('is of the schedule the remote runs until a time while that lasts, and of the display\'s own after', () => {
+      const { client, bus, states } = setup({ library, chosen: { hallway: 'mornings' }, config: { ...CONFIG, discovery: false } })
+      states.set('hallway', { ...defaultDisplayState(), schedule_until: { schedule: 'nights', until: '2026-10-30T00:00:00.000Z' } })
+      client().up()
+      expect(timetableIn(client())[0]!.windows).toHaveLength(8)
+
+      states.set('hallway', defaultDisplayState())
+      bus.emit('state.updated', { displayId: 'hallway', state: states.get('hallway')! })
+
+      expect(timetableIn(client())).toHaveLength(2)
+      expect(timetableIn(client())[1]!.windows).toEqual([])
     })
 
     it('is published again when the display\'s schedule changes, and when the library changes it', () => {

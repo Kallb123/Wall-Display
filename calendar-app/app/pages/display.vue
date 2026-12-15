@@ -6,6 +6,7 @@ import type { DisplaySettings, DisplayState, NextAlarm, View, WallTimer } from '
 import { DEFAULT_PANE_OPTIONS, layoutSummary, paneOptions } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
+import type { ScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
 import type { StarChart } from '../../shared/stars'
 import { ALL_SOFT } from '../../shared/styles'
 import { specialDayArtUrl } from '../../shared/special-days'
@@ -104,6 +105,8 @@ const layouts = ref<CustomLayout[]>([])
 const stars = ref<StarChart | null>(null)
 /** The schedule library the server last sent (the cache's until then), for running the schedule offline. */
 const schedules = ref<Schedule[]>([])
+/** The dates the server resolved for each special-day override, by schedule id (the cache's until then). */
+const overrideDays = ref<ScheduleOverrideDays>({})
 /** The server answered and has no such display. */
 const unknown = ref(false)
 
@@ -121,6 +124,7 @@ function select(id: string) {
   layouts.value = cached?.layouts ?? []
   stars.value = cached?.stars ?? null
   schedules.value = cached?.schedules ?? []
+  overrideDays.value = cached?.override_days ?? {}
 }
 
 async function loadSettings() {
@@ -363,12 +367,17 @@ watch(socket.schedules, (next) => {
   if (next !== undefined) schedules.value = next
 })
 
+watch(socket.overrideDays, (next) => {
+  if (next !== undefined) overrideDays.value = next
+})
+
 // While the socket is closed the wall runs its schedule itself, from the cache; the server's state replaces it when the socket opens (schedules P.6).
 useScheduleRunner(state, {
   active: () => !unknown.value && socket.status.value !== 'open',
   schedules: () => schedules.value,
   timeZone: () => timezone.value,
   layoutIds: () => layouts.value.map(layout => layout.id),
+  overrideDays: () => overrideDaysOf(overrideDays.value, state.value.schedule?.id),
 })
 
 // The star chart, likewise: undefined is not heard yet, and the cache's chart stays on show.
@@ -390,9 +399,9 @@ watch(socket.settings, (next) => {
 const evening = computed(() => timezone.value !== null && isEvening(now.value, timezone.value))
 useArtPreload(() => previewing.value ? [] : specialDays.value?.tomorrow_art ?? [], evening)
 
-watch([settings, state, events, weather, specialDays, alarm, layouts, schedules, stars], () => {
+watch([settings, state, events, weather, specialDays, alarm, layouts, schedules, overrideDays, stars], () => {
   if (!displayId.value || !settings.value) return
-  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, schedules: schedules.value, stars: stars.value, saved_at: new Date().toISOString() })
+  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, schedules: schedules.value, override_days: overrideDays.value, stars: stars.value, saved_at: new Date().toISOString() })
   saveLastDisplayId(storage, displayId.value)
 })
 

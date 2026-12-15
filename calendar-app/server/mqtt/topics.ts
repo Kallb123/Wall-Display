@@ -129,6 +129,9 @@ export const SCHEDULE_PAUSED_STATE_TOPIC = 'schedule/paused/state'
 /** Skips to the schedule's next step. Any payload does it, as `show_wall`'s does. */
 export const SCHEDULE_NEXT_TOPIC = 'schedule/next/set'
 
+/** The name of the date override in charge of the schedule's entry now (PR P.9, "Christmas Day"), or empty when the week's entries are, or there is no schedule. Retained, and not one of `STATE_TOPICS` for the same reason as `SCHEDULE_STATE_TOPIC`: it needs the library to be told. Home Assistant's Schedule override sensor reads it. */
+export const SCHEDULE_OVERRIDE_TOPIC = 'schedule/override/state'
+
 /** What the schedule has on the wall now: the step's view (a custom layout by its name), `Screen off`, `Paused`, or empty. Retained. */
 export const SCHEDULE_STEP_TOPIC = 'schedule/step/state'
 
@@ -412,14 +415,22 @@ export function schedulePausedPayload(state: Pick<DisplayState, 'schedule'>): st
   return onOffPayload((state.schedule?.paused_by ?? null) !== null)
 }
 
+/** What `schedule/override/state` carries: the name of the override whose entry is in force (the run's `override`, looked up in its schedule), empty for the week's entries, a gap, no schedule, or an override that has gone. */
+export function scheduleOverridePayload(state: Pick<DisplayState, 'schedule'>, schedules: readonly Pick<Schedule, 'id' | 'overrides'>[]): string {
+  const run = state.schedule
+  if (!run || run.override === null) return ''
+  return schedules.find(schedule => schedule.id === run.id)?.overrides.find(override => override.id === run.override)?.name ?? ''
+}
+
 /** What `schedule/step/state` carries: `Paused` while paused, `Screen off` in a screen-off entry, a playlist step's view (as the View select shows views, and a custom layout by its name), or empty in a gap, with no schedule, or when the step can't be found. */
-export function scheduleStepPayload(state: Pick<DisplayState, 'schedule'>, schedules: readonly Pick<Schedule, 'id' | 'entries'>[], layouts: readonly LayoutSummary[]): string {
+export function scheduleStepPayload(state: Pick<DisplayState, 'schedule'>, schedules: readonly Pick<Schedule, 'id' | 'entries' | 'overrides'>[], layouts: readonly LayoutSummary[]): string {
   const run = state.schedule
   if (!run) return ''
   if (run.paused_by !== null) return SCHEDULE_STEP_PAUSED
   if (run.kind === 'screen_off') return SCHEDULE_STEP_SCREEN_OFF
   if (run.kind !== 'playlist' || run.entry === null || run.step === null) return ''
-  const action = schedules.find(schedule => schedule.id === run.id)?.entries[run.entry]?.action
+  const found = schedules.find(schedule => schedule.id === run.id)
+  const action = (run.override === null ? found?.entries : found?.overrides.find(override => override.id === run.override)?.entries)?.[run.entry]?.action
   const step = action?.type === 'playlist' ? action.steps[run.step] : undefined
   if (!step) return ''
   if (step.view !== 'custom') return step.view

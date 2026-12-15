@@ -67,9 +67,10 @@ function setup(days: SpecialDay[], startAt: string, timeZone = LONDON, scenes: S
   })
   const onChange = vi.fn<(resolution: SpecialDaysResolution) => void>()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
-  const service = createSpecialDaysService({ load, timeZone, onChange, log })
+  const onDataChange = vi.fn<() => void>()
+  const service = createSpecialDaysService({ load, timeZone, onChange, onDataChange, log })
   const last = () => onChange.mock.calls.at(-1)![0]
-  return { service, state, load, onChange, log, last }
+  return { service, state, load, onChange, onDataChange, log, last }
 }
 
 beforeEach(() => {
@@ -318,6 +319,73 @@ describe('refresh', () => {
     expect(vi.getTimerCount()).toBe(0)
     service.start()
     expect(vi.getTimerCount()).toBe(1)
+    service.stop()
+  })
+})
+
+describe('onDataChange', () => {
+  it('is not called for the first read, nor when nothing was edited', () => {
+    const { service, onDataChange } = setup([specialDay()], '2026-06-15T09:00:00Z')
+
+    service.start()
+    service.refresh()
+
+    expect(onDataChange).not.toHaveBeenCalled()
+    service.stop()
+  })
+
+  it('is called when a day moves to a date the resolution does not show (a year ahead), which onChange is not', () => {
+    const { service, state, onChange, onDataChange } = setup([specialDay({ month: 12, day: 25 })], '2026-06-15T09:00:00Z')
+    service.start()
+    onChange.mockClear()
+
+    state.days = [specialDay({ month: 12, day: 26 })]
+    service.refresh()
+
+    expect(onDataChange).toHaveBeenCalledTimes(1)
+    service.stop()
+  })
+
+  it('is called for a day added or deleted, and a scene edited, once for each edit', () => {
+    const { service, state, onDataChange } = setup([specialDay()], '2026-06-15T09:00:00Z', LONDON, [scene()])
+    service.start()
+
+    state.days = [...state.days, specialDay({ id: 'easter', month: 4, day: 5 })]
+    service.refresh()
+    state.scenes = [scene({ greeting: 'Many happy returns' })]
+    service.refresh()
+    service.refresh()
+    state.days = []
+    service.refresh()
+
+    expect(onDataChange).toHaveBeenCalledTimes(3)
+    service.stop()
+  })
+
+  it('is not called when the load fails, and not twice for one edit', () => {
+    const { service, state, onDataChange } = setup([specialDay()], '2026-06-15T09:00:00Z')
+    service.start()
+    state.failure = new Error('disk gone')
+    service.refresh()
+    expect(onDataChange).not.toHaveBeenCalled()
+
+    state.failure = undefined
+    state.days = []
+    service.refresh()
+    expect(onDataChange).toHaveBeenCalledTimes(1)
+    service.stop()
+  })
+
+  it('does not let a throwing callback stop the service', () => {
+    const { service, state, onDataChange, log } = setup([specialDay()], '2026-06-15T09:00:00Z')
+    service.start()
+    onDataChange.mockImplementation(() => { throw new Error('boom') })
+
+    state.days = []
+    service.refresh()
+
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('boom'))
+    expect(service.get()).not.toBeNull()
     service.stop()
   })
 })

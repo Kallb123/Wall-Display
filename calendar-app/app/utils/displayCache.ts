@@ -4,6 +4,8 @@ import { customLayoutSchema } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import { scheduleSchema } from '../../shared/schedules'
 import type { Schedule } from '../../shared/schedules'
+import { parseScheduleOverrideDays } from './scheduleOverrideDays'
+import type { ScheduleOverrideDays } from './scheduleOverrideDays'
 import { starChartSchema } from '../../shared/stars'
 import type { StarChart } from '../../shared/stars'
 import type { CalendarEvent } from '../../shared/types/events'
@@ -32,6 +34,8 @@ export interface DisplayCache {
   layouts?: CustomLayout[]
   /** The schedule library the server last sent, so the wall runs its schedule offline. An entry from before schedules P.6 has none, and loads as an empty list. */
   schedules?: Schedule[]
+  /** The dates the server resolved for each special-day override, by schedule id and override id. An entry from before schedules P.9 has none, and loads as `{}`. */
+  override_days?: ScheduleOverrideDays
   /** The star chart the server last sent, or null for none. An entry from before PR 5.20 has none, and loads as null. */
   stars?: StarChart | null
   /** When it was saved, as an ISO 8601 instant. */
@@ -82,6 +86,7 @@ export function loadCache(storage: Storage | null | undefined, displayId: string
       alarm: alarm.success ? alarm.data : null,
       layouts,
       schedules,
+      override_days: parseScheduleOverrideDays(data.override_days),
       stars: stars.success ? stars.data : null,
       saved_at: data.saved_at,
     }

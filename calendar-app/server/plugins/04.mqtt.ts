@@ -64,6 +64,8 @@ export default defineNitroPlugin(async (nitroApp) => {
     layouts: () => useLayouts().summaries(),
     // The library, and the one the display runs (an effective preference, so read from the config each time).
     schedules: () => useSchedules().get(),
+    // The dates a special-day override covers, for the screen timetable.
+    overrideDays: schedule => useOverrideDays(schedule),
     schedule: displayId => settings.config().displays.find(display => display.id === displayId)?.schedule ?? null,
     // Looked up each time: the special days plugin starts after this one.
     specialDay: () => {

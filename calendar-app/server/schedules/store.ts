@@ -18,6 +18,7 @@ function toSchedule(row: ScheduleRow): Schedule | null {
       id: row.id,
       name: row.name,
       entries: JSON.parse(row.entries),
+      overrides: JSON.parse(row.overrides),
     })
     if (parsed.success) return parsed.data
     console.warn(`[schedules] skipping "${row.id}": ${parsed.error.issues[0]!.path.join('.')} ${parsed.error.issues[0]!.message}`)
@@ -54,6 +55,7 @@ export function createSchedule(db: Db, input: ScheduleInput, now: Date): Schedul
       id: slugFor(input.name, taken, 'schedule'),
       name: input.name,
       entries: JSON.stringify(input.entries),
+      overrides: JSON.stringify(input.overrides),
       createdAt: now,
       updatedAt: now,
     }).returning().get()
@@ -69,6 +71,7 @@ export function updateSchedule(db: Db, id: string, input: ScheduleInput, now: Da
     const row = tx.update(schedules).set({
       name: input.name,
       entries: JSON.stringify(input.entries),
+      overrides: JSON.stringify(input.overrides),
       updatedAt: now,
     }).where(eq(schedules.id, id)).returning().get()
     return row ? toSchedule(row) : null

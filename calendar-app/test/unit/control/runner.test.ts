@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { commandSchema } from '../../../shared/display'
 import type { Schedule } from '../../../shared/schedules'
 import { createScheduleRunner } from '../../../server/control/runner'
 import type { ScheduleRunner } from '../../../server/control/runner'
@@ -27,12 +28,14 @@ const MORNING: Schedule = {
     // 11:00 to 12:00: the screen is off.
     { days: [...ALL], from: '11:00', to: '12:00', action: { type: 'screen_off', wake_on_presence: false } },
   ],
+  overrides: [],
 }
 
 const PHOTOS: Schedule = {
   id: 'photos',
   name: 'Photos',
   entries: [{ days: [...ALL], from: '08:00', to: '20:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600, photo_feed: 'mountains' }] } }],
+  overrides: [],
 }
 
 const runners: ScheduleRunner[] = []
@@ -52,13 +55,14 @@ interface Options {
   library?: Schedule[]
   chosen?: string | null
   layouts?: string[]
+  overrideDays?: Record<string, Record<string, string[]>>
 }
 
 function setup(options: Options = {}) {
   const handle = migratedMemoryDb()
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
-  const mutable = { library: options.library ?? [MORNING, PHOTOS], chosen: options.chosen === undefined ? 'morning' : options.chosen, layouts: options.layouts ?? ['kitchen'] }
+  const mutable = { library: options.library ?? [MORNING, PHOTOS], chosen: options.chosen === undefined ? 'morning' : options.chosen, layouts: options.layouts ?? ['kitchen'], overrideDays: options.overrideDays ?? {} }
   const wired: { runner?: ScheduleRunner } = {}
   const control = createDisplayControl({
     db: handle.db,
@@ -67,6 +71,8 @@ function setup(options: Options = {}) {
     bus,
     refresh: () => Promise.resolve([]),
     nextStepAnchor: displayId => wired.runner?.nextStepAnchor(displayId) ?? null,
+    scheduleExists: id => mutable.library.some(schedule => schedule.id === id),
+    chooseSchedule: (_displayId, id) => { mutable.chosen = id },
     log,
   })
   controls.push(control)
@@ -75,6 +81,7 @@ function setup(options: Options = {}) {
       displays: () => [{ id: 'hallway', schedule: mutable.chosen }],
       schedules: () => mutable.library,
       layoutIds: () => mutable.layouts,
+      overrideDays: schedule => mutable.overrideDays[schedule.id] ?? {},
       timeZone: 'Europe/London',
       control,
       log,
@@ -560,5 +567,162 @@ describe('errors', () => {
     expect(state().view).toBe('agenda')
     goTo('09:15')
     expect(state()).toMatchObject({ view: 'week', schedule: { step: 1 } })
+  })
+})
+
+// Date overrides (PR P.9): the runner hands the schedule's override days to the evaluator.
+
+const HOLIDAYS: Schedule = {
+  ...MORNING,
+  id: 'holidays',
+  name: 'Holidays',
+  overrides: [
+    // A birthday on top of the week, 09:30 to 10:00.
+    { id: 'birthday', name: 'Birthday', dates: { type: 'special_day', scene: 'birthday' }, mode: 'on_top', entries: [{ from: '09:30', to: '10:00', action: { type: 'playlist', steps: [{ view: 'month', seconds: 600 }] } }] },
+    // A bank holiday replaces the day.
+    { id: 'bank-holiday', name: 'Bank holiday', dates: { type: 'special_day', special_day: 'bank-holiday' }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }, { view: 'agenda', seconds: 300 }] } }] },
+  ],
+}
+
+describe('date overrides', () => {
+  it('runs the week on a day no override covers', () => {
+    const { state } = setup({ library: [HOLIDAYS], chosen: 'holidays', overrideDays: { holidays: { birthday: ['2026-10-30'], 'bank-holiday': ['2026-12-25'] } } })
+
+    expect(state()).toMatchObject({ view: 'agenda', schedule: { id: 'holidays', override: null, entry: 0 } })
+  })
+
+  it('runs a replace-day override all day, and names it in the run and the log', () => {
+    const { state, log } = setup({ library: [HOLIDAYS], chosen: 'holidays', overrideDays: { holidays: { birthday: [], 'bank-holiday': ['2026-10-28'] } } })
+
+    expect(state()).toMatchObject({ view: 'photo', schedule: { override: 'bank-holiday', entry: 0, step: 0, kind: 'playlist', window_start: '2026-10-28T00:00:00.000Z', entry_ends_at: '2026-10-29T00:00:00.000Z' } })
+    expect(log.info).toHaveBeenCalledWith('[schedule] hallway: Holidays (Bank holiday: 00:00–00:00) starts: the wall shows photo, then agenda')
+    goTo('09:10')
+    expect(state()).toMatchObject({ view: 'agenda', schedule: { override: 'bank-holiday', step: 1 } })
+  })
+
+  it('puts an on-top override over the week for its window and goes back to the week after', () => {
+    const { state, log } = setup({ library: [HOLIDAYS], chosen: 'holidays', overrideDays: { holidays: { birthday: ['2026-10-28'], 'bank-holiday': [] } } })
+
+    expect(state()).toMatchObject({ view: 'agenda', schedule: { override: null, entry: 0 } })
+    goTo('09:30')
+    expect(state()).toMatchObject({ view: 'month', schedule: { override: 'birthday', entry: 0 } })
+    expect(log.info).toHaveBeenCalledWith('[schedule] hallway: Holidays (Birthday: 09:30–10:00) starts: the wall shows month')
+    goTo('10:00')
+    expect(state()).toMatchObject({ schedule: { override: null, entry: 0 } })
+    goTo('10:01')
+    expect(state().schedule).toMatchObject({ override: null, entry: 0, window_start: '2026-10-28T09:00:00.000Z' })
+  })
+
+  it('lets the higher override win where two cover the same day', () => {
+    const { state } = setup({ library: [HOLIDAYS], chosen: 'holidays', overrideDays: { holidays: { birthday: ['2026-10-28'], 'bank-holiday': ['2026-10-28'] } } })
+
+    // The on-top birthday is first in the list, so it wins at 09:30; the bank holiday carries the rest of the day.
+    expect(state().schedule).toMatchObject({ override: 'bank-holiday' })
+    goTo('09:30')
+    expect(state().schedule).toMatchObject({ override: 'birthday' })
+  })
+
+  it('works the override out again when the special days change (tickAll), and drops it when they no longer cover the day', () => {
+    const { state, runner, mutable } = setup({ library: [HOLIDAYS], chosen: 'holidays' })
+    expect(state().schedule).toMatchObject({ override: null })
+
+    mutable.overrideDays = { holidays: { 'bank-holiday': ['2026-10-28'] } }
+    runner.tickAll()
+    expect(state().schedule).toMatchObject({ override: 'bank-holiday', window_start: '2026-10-28T00:00:00.000Z' })
+
+    mutable.overrideDays = { holidays: { 'bank-holiday': ['2026-10-29'] } }
+    runner.tickAll()
+    expect(state().schedule).toMatchObject({ override: null, entry: 0, window_start: '2026-10-28T09:00:00.000Z' })
+  })
+
+  it('moves the playlist on with next_step inside an override', () => {
+    const { state, control, runner } = setup({ library: [HOLIDAYS], chosen: 'holidays', overrideDays: { holidays: { 'bank-holiday': ['2026-10-28'] } } })
+
+    control.applyCommand('hallway', { type: 'next_step' })
+    runner.tick('hallway')
+
+    expect(state()).toMatchObject({ view: 'agenda', schedule: { override: 'bank-holiday', step: 1 } })
+  })
+})
+
+describe('schedule_until', () => {
+  const NOON_PLUS = '2026-10-28T13:00:00.000Z'
+
+  it('runs that schedule until then without changing the display\'s own choice, and the display goes back after', () => {
+    const { state, mutable, control, runner } = setup({ library: [MORNING, PHOTOS], chosen: 'morning' })
+    expect(state().schedule).toMatchObject({ id: 'morning' })
+
+    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: NOON_PLUS })
+    runner.tick('hallway')
+
+    expect(state()).toMatchObject({ view: 'photo', schedule: { id: 'photos' }, schedule_until: { schedule: 'photos', until: NOON_PLUS } })
+    expect(mutable.chosen).toBe('morning')
+
+    goTo('12:59')
+    expect(state().schedule).toMatchObject({ id: 'photos' })
+    goTo('13:00')
+    expect(state().schedule_until).toBeNull()
+    expect(state().schedule).toMatchObject({ id: 'morning' })
+  })
+
+  it('is ended by a set_schedule without until, which sets the preference as before', () => {
+    const { state, mutable, control, runner } = setup({ library: [MORNING, PHOTOS], chosen: 'morning' })
+    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: NOON_PLUS })
+    runner.tick('hallway')
+
+    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'morning' })
+    runner.tick('hallway')
+
+    expect(state().schedule_until).toBeNull()
+    expect(mutable.chosen).toBe('morning')
+    expect(state().schedule).toMatchObject({ id: 'morning' })
+  })
+
+  it('is ended by choosing none', () => {
+    const { state, mutable, control, runner } = setup({ library: [MORNING, PHOTOS], chosen: 'morning' })
+    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: NOON_PLUS })
+
+    control.applyCommand('hallway', { type: 'set_schedule', schedule: null })
+    runner.tick('hallway')
+
+    expect(state().schedule_until).toBeNull()
+    expect(mutable.chosen).toBeNull()
+  })
+
+  it('runs for a display that has no schedule of its own, and none after', () => {
+    const { state, control, runner } = setup({ library: [MORNING, PHOTOS], chosen: null })
+    expect(state().schedule).toBeNull()
+
+    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: NOON_PLUS })
+    runner.tick('hallway')
+    expect(state().schedule).toMatchObject({ id: 'photos' })
+
+    goTo('13:00')
+    expect(state().schedule_until).toBeNull()
+    expect(state().schedule).toBeNull()
+  })
+
+  it('is kept through a restart and still ends on time', () => {
+    const { state, start, runner, control } = setup({ library: [MORNING, PHOTOS], chosen: 'morning' })
+    control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: NOON_PLUS })
+    runner.tick('hallway')
+    runner.stop()
+
+    start()
+    expect(state().schedule).toMatchObject({ id: 'photos' })
+    goTo('13:00')
+    expect(state().schedule).toMatchObject({ id: 'morning' })
+  })
+
+  it('refuses an until in the past, or more than 30 days ahead, and one without a schedule', () => {
+    const { control, state } = setup({ library: [MORNING, PHOTOS], chosen: 'morning' })
+
+    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: '2026-10-28T08:59:59.000Z' })).toThrow('until must be in the future')
+    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: START.toISOString() })).toThrow('until must be in the future')
+    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: '2026-11-27T09:00:01.000Z' })).toThrow('at most 30 days ahead')
+    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'nope', until: NOON_PLUS })).toThrow('Unknown schedule "nope"')
+    expect(() => control.applyCommand('hallway', { type: 'set_schedule', schedule: 'photos', until: '2026-11-27T09:00:00.000Z' })).not.toThrow()
+    expect(commandSchema.safeParse({ type: 'set_schedule', schedule: null, until: NOON_PLUS }).success).toBe(false)
+    expect(state().schedule_until).toMatchObject({ schedule: 'photos' })
   })
 })

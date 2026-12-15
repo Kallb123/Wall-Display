@@ -18,15 +18,16 @@ const goTo = (time: string) => vi.advanceTimersByTime(at(time).getTime() - Date.
 const MORNING: Schedule = {
   id: 'morning',
   name: 'Morning',
+  overrides: [],
   entries: [
     { days: [...ALL], from: '09:00', to: '11:00', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 300 }, { view: 'week', seconds: 300 }] } },
     { days: [...ALL], from: '11:00', to: '12:00', action: { type: 'screen_off', wake_on_presence: false } },
   ],
 }
-const SATURDAYS: Schedule = { id: 'weekend', name: 'Weekend', entries: [{ days: ['sat'], from: '09:00', to: '10:00', action: { type: 'screen_off', wake_on_presence: false } }] }
+const SATURDAYS: Schedule = { id: 'weekend', name: 'Weekend', overrides: [], entries: [{ days: ['sat'], from: '09:00', to: '10:00', action: { type: 'screen_off', wake_on_presence: false } }] }
 
 function runOf(changes: Partial<ScheduleRun> = {}): ScheduleRun {
-  return { id: 'morning', entry: 0, window_start: '2026-10-28T09:00:00.000Z', entry_ends_at: '2026-10-28T11:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...changes }
+  return { id: 'morning', override: null, entry: 0, window_start: '2026-10-28T09:00:00.000Z', entry_ends_at: '2026-10-28T11:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...changes }
 }
 
 const stateOf = (changes: Partial<DisplayState> = {}): DisplayState => displayStateSchema.parse({ view: 'month', ...changes })
@@ -37,21 +38,23 @@ interface Setup {
   schedules: Ref<Schedule[]>
   timeZone: Ref<string | null>
   layoutIds: Ref<string[]>
+  overrideDays: Ref<Record<string, readonly string[]>>
   stop: () => void
 }
 
 const scopes: (() => void)[] = []
 
-function setup(initial: Partial<DisplayState> = { schedule: runOf() }, options: { active?: boolean, schedules?: Schedule[], timeZone?: string | null } = {}): Setup {
+function setup(initial: Partial<DisplayState> = { schedule: runOf() }, options: { active?: boolean, schedules?: Schedule[], timeZone?: string | null, overrideDays?: Record<string, readonly string[]> } = {}): Setup {
   const state = ref(stateOf(initial)) as Ref<DisplayState>
   const active = ref(options.active ?? true)
   const schedules = ref(options.schedules ?? [MORNING])
   const timeZone = ref<string | null>(options.timeZone === undefined ? 'Europe/London' : options.timeZone)
   const layoutIds = ref<string[]>([])
+  const overrideDays = ref<Record<string, readonly string[]>>(options.overrideDays ?? {})
   const scope = effectScope()
-  scope.run(() => useScheduleRunner(state, { active: () => active.value, schedules: () => schedules.value, timeZone: () => timeZone.value, layoutIds: () => layoutIds.value }))
+  scope.run(() => useScheduleRunner(state, { active: () => active.value, schedules: () => schedules.value, timeZone: () => timeZone.value, layoutIds: () => layoutIds.value, overrideDays: () => overrideDays.value }))
   scopes.push(() => scope.stop())
-  return { state, active, schedules, timeZone, layoutIds, stop: () => scope.stop() }
+  return { state, active, schedules, timeZone, layoutIds, overrideDays, stop: () => scope.stop() }
 }
 
 beforeEach(() => {
@@ -152,7 +155,7 @@ describe('taking over', () => {
     const { state, schedules, timeZone, layoutIds } = setup({ schedule: runOf({ id: 'custom-one' }) }, { schedules: [] })
     expect(state.value.view).toBe('month')
 
-    schedules.value = [{ id: 'custom-one', name: 'One', entries: [{ days: [...ALL], from: '08:00', to: '20:00', action: { type: 'playlist', steps: [{ view: 'custom', layout: 'kitchen', seconds: 600 }] } }] }]
+    schedules.value = [{ id: 'custom-one', name: 'One', overrides: [], entries: [{ days: [...ALL], from: '08:00', to: '20:00', action: { type: 'playlist', steps: [{ view: 'custom', layout: 'kitchen', seconds: 600 }] } }] }]
     await nextTick()
     // The layout is not known, so the step shows nothing.
     expect(state.value.view).toBe('month')
@@ -168,7 +171,7 @@ describe('taking over', () => {
   })
 
   it('shows the step that is due when the run is replaced by another schedule\'s', async () => {
-    const other: Schedule = { id: 'photos', name: 'Photos', entries: [{ days: [...ALL], from: '08:00', to: '20:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600, photo_feed: 'mountains' }] } }] }
+    const other: Schedule = { id: 'photos', name: 'Photos', overrides: [], entries: [{ days: [...ALL], from: '08:00', to: '20:00', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600, photo_feed: 'mountains' }] } }] }
     const { state } = setup(undefined, { schedules: [MORNING, other] })
     expect(state.value.view).toBe('agenda')
 
@@ -299,5 +302,44 @@ describe('a pause by hand', () => {
     expect(state.value).toMatchObject({ view: 'photo', screen: 'on' })
     goTo('11:00')
     expect(state.value).toMatchObject({ screen: 'off', schedule: { kind: 'screen_off', paused_by: null, screen_off: true } })
+  })
+})
+
+describe('date overrides', () => {
+  // Wednesday 28 October 2026. The week shows the agenda and the week alternately from 09:00; the override replaces the day with the photo frame.
+  const BIRTHDAY: Schedule = {
+    ...MORNING,
+    overrides: [{
+      id: 'birthdays',
+      name: 'Birthdays',
+      dates: { type: 'special_day', scene: 'birthday' },
+      mode: 'replace_day',
+      entries: [{ from: '08:00', to: '10:30', action: { type: 'playlist', steps: [{ view: 'photo', seconds: 600 }] } }],
+    }],
+  }
+
+  it('shows the override on a day the server resolved, with no server', () => {
+    const { state } = setup({ view: 'month', schedule: runOf() }, { schedules: [BIRTHDAY], overrideDays: { birthdays: ['2026-10-28'] } })
+
+    expect(state.value).toMatchObject({ view: 'photo', schedule: { id: 'morning', override: 'birthdays', entry: 0 } })
+  })
+
+  it('shows the week when the day is not one of the override\'s', () => {
+    const { state } = setup({ view: 'month', schedule: runOf() }, { schedules: [BIRTHDAY], overrideDays: { birthdays: ['2026-10-29'] } })
+
+    expect(state.value).toMatchObject({ view: 'agenda', schedule: { override: null, entry: 0 } })
+  })
+
+  it('looks again at once when the override days change', async () => {
+    const { state, overrideDays } = setup({ view: 'month', schedule: runOf() }, { schedules: [BIRTHDAY] })
+    expect(state.value.view).toBe('agenda')
+
+    overrideDays.value = { birthdays: ['2026-10-28'] }
+    await nextTick()
+    expect(state.value).toMatchObject({ view: 'photo', schedule: { override: 'birthdays' } })
+
+    // The override's window is over at 10:30, and the replaced week has nothing after it: a gap.
+    goTo('10:30')
+    expect(state.value.schedule).toMatchObject({ override: null, entry: null })
   })
 })

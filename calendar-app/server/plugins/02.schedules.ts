@@ -19,9 +19,16 @@ export default defineNitroPlugin((nitroApp) => {
   })
   setSchedules(service)
 
-  const unsubscribe = bus.on('schedules.updated', ({ schedules }) => {
-    getSocketHub().sendToAll({ type: 'schedules.updated', schedules })
-  })
+  // The wall also gets the dates the special-day overrides cover (PR P.9). They are worked out again, and sent, whenever the special days change
+  // and at midnight (the special days service resolves again then, so its `special_days.updated` is the midnight timer).
+  const sendOverrideDays = () => {
+    getSocketHub().sendToAll({ type: 'schedules.updated', schedules: service.get(), override_days: useLibraryOverrideDays() })
+  }
+  const unsubscribe = [
+    bus.on('schedules.updated', sendOverrideDays),
+    bus.on('special_days.updated', sendOverrideDays),
+    bus.on('special_days.changed', sendOverrideDays),
+  ]
   // A display's `schedules:` from config.yaml are copied into the library once, before the service first reads it.
   importConfigSchedules({
     db: useDb(),
@@ -33,7 +40,7 @@ export default defineNitroPlugin((nitroApp) => {
   console.info(`[schedules] ${service.get().length} ${service.get().length === 1 ? 'schedule' : 'schedules'}`)
 
   nitroApp.hooks.hook('close', () => {
-    unsubscribe()
+    for (const off of unsubscribe) off()
     setSchedules(undefined)
   })
 })

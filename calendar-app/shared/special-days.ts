@@ -626,7 +626,7 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
 }
 
 /** The date `day` falls on in `year`, or null if it has none (a one-off day in another year, a date that does not exist, or a year the day hasn't started yet). */
-function occurrenceIn(day: SpecialDay, year: number): string | null {
+export function occurrenceIn(day: SpecialDay, year: number): string | null {
   if (day.repeat === 'once') {
     if (day.year !== year || day.day > daysInMonth(year, day.month)) return null
     return isoDate(year, day.month, day.day)

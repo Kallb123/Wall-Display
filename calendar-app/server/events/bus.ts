@@ -35,6 +35,8 @@ export interface BusEvents {
   'weather.updated': { weather: WeatherSnapshot }
   /** The special days service re-resolved and the answer changed (an edit, or a new day at midnight). `specialDays` is the whole new resolution. */
   'special_days.updated': { specialDays: SpecialDaysResolution }
+  /** The special days or scenes themselves changed (one was added, edited or deleted), whether or not the resolution for today did: a special-day override of a schedule may cover other dates now (PR P.9). */
+  'special_days.changed': Record<string, never>
   /** The next alarm changed (or was first read). `alarm` is an ISO 8601 instant, or null for none. */
   'alarm.updated': { alarm: NextAlarm }
   /** The custom layouts changed (PR 5.17). `layouts` is the whole new library, by name. */

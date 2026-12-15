@@ -1,8 +1,8 @@
 import type { View } from '../../shared/display'
 import { PHOTO_VIEWS } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
-import { entryOverlaps, MAX_ENTRIES, MAX_SCHEDULE_NAME, MAX_STEP_SECONDS, MAX_STEPS, MIN_STEP_SECONDS, scheduleAt, scheduleInputSchema } from '../../shared/schedules'
-import type { Schedule, ScheduleEntry, ScheduleInput, ScheduleStep } from '../../shared/schedules'
+import { entryAt, entryOverlaps, MAX_ENTRIES, MAX_SCHEDULE_NAME, MAX_STEP_SECONDS, MAX_STEPS, MIN_STEP_SECONDS, scheduleAt, scheduleInputSchema } from '../../shared/schedules'
+import type { OverrideDays, Schedule, ScheduleEntry, ScheduleInput, ScheduleStep } from '../../shared/schedules'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import type { Weekday } from '../../shared/schedule-windows'
 import { wallTimeOf } from '../../shared/zoned-time'
@@ -27,13 +27,13 @@ export function newScheduleEntry(): ScheduleEntry {
 
 /** A new schedule's form: no name, and one entry to start from. */
 export function newScheduleInput(): ScheduleInput {
-  return { name: '', entries: [newScheduleEntry()] }
+  return { name: '', entries: [newScheduleEntry()], overrides: [] }
 }
 
 /** A saved schedule as the form edits it: a deep copy without its id. */
 export function scheduleInputOf(schedule: Schedule): ScheduleInput {
   // A JSON copy, not `structuredClone`: the schedule comes from the manager's reactive list, and a Vue proxy can't be structured-cloned (DataCloneError).
-  return JSON.parse(JSON.stringify({ name: schedule.name, entries: schedule.entries })) as ScheduleInput
+  return JSON.parse(JSON.stringify({ name: schedule.name, entries: schedule.entries, overrides: schedule.overrides })) as ScheduleInput
 }
 
 /** Whether two forms say the same thing, the name compared as it will be saved (trimmed). */
@@ -46,6 +46,8 @@ export function scheduleBody(draft: ScheduleInput): ScheduleInput {
   return {
     name: draft.name.trim(),
     entries: draft.entries.map(entry => ({ ...entry, days: WEEKDAYS.filter(day => entry.days.includes(day)) })),
+    // Kept as they are: the overrides are edited in their own list.
+    overrides: draft.overrides,
   }
 }
 
@@ -301,27 +303,31 @@ export function scheduleClockLabel(instant: Date, timeZone: string, now: Date): 
  * The next starts Mon 06:30.` Null while the form has clashes or no entries,
  * which the checks speak for.
  */
-export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Date, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[]): string | null {
+export function scheduleNowLine(draft: ScheduleInput, timeZone: string, now: Date, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], overrideDays: OverrideDays = {}): string | null {
   const parsed = scheduleInputSchema.safeParse(draft)
   if (!parsed.success || parsed.data.entries.length === 0) return null
   const schedule = parsed.data
-  const at = scheduleAt(schedule, timeZone, now)
+  const at = scheduleAt(schedule, timeZone, now, {}, overrideDays)
   const change = at.next_change_at
   if (at.entry === null) {
     return change ? `Right now no entry is in force, so the wall stays as it is. The next starts ${scheduleClockLabel(change, timeZone, now)}.` : 'Right now no entry is in force, so the wall stays as it is.'
   }
-  const entry = schedule.entries[at.entry]!
+  const entry = entryAt(schedule, at)!
+  // An override in charge is named, as `Christmas Day: Photo frame`.
+  const overrideName = at.override === null ? null : schedule.overrides[at.override]!.name
   if (entry.action.type === 'screen_off') {
-    return at.window ? `Right now the screen is off, until ${scheduleClockLabel(at.window.end, timeZone, now)}.` : 'Right now the screen is off.'
+    const off = at.window ? `the screen is off, until ${scheduleClockLabel(at.window.end, timeZone, now)}` : 'the screen is off'
+    return `Right now ${overrideName === null ? '' : `${overrideName}: `}${off}.`
   }
   const step = entry.action.steps[at.step ?? 0]!
   const showing = scheduleStepLabel(step, layouts)
-  if (!change) return `Right now this shows ${showing}.`
-  const after = scheduleAt(schedule, timeZone, change)
-  const afterEntry = after.entry === null ? null : schedule.entries[after.entry]!
+  const lead = overrideName === null ? 'Right now this shows' : `Right now ${overrideName}: this shows`
+  if (!change) return `${lead} ${showing}.`
+  const after = scheduleAt(schedule, timeZone, change, {}, overrideDays)
+  const afterEntry = entryAt(schedule, after)
   let next: string
   if (afterEntry === null) next = 'then the wall stays as it is'
   else if (afterEntry.action.type === 'screen_off') next = 'then the screen goes off'
   else next = `then ${scheduleStepLabel(afterEntry.action.steps[after.step ?? 0]!, layouts)}`
-  return `Right now this shows ${showing}, ${next} at ${scheduleClockLabel(change, timeZone, now)}.`
+  return `${lead} ${showing}, ${next} at ${scheduleClockLabel(change, timeZone, now)}.`
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `schedules` ADD `overrides` text DEFAULT '[]' NOT NULL;

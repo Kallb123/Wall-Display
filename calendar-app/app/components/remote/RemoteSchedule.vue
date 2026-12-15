@@ -2,7 +2,7 @@
 import { CalendarClock, ChevronDown, Moon, Pause, Play, SkipForward } from 'lucide-vue-next'
 import type { CommandInput, ScheduleRun } from '../../../shared/display'
 import type { CustomLayout } from '../../../shared/layouts'
-import type { Schedule } from '../../../shared/schedules'
+import type { OverrideDays, Schedule } from '../../../shared/schedules'
 import { REMOTE_PAUSE_MINUTES, remoteScheduleStatus } from '~/utils/remoteSchedule'
 
 // The Schedule section (docs/schedules-plan.md §1, PR P.5): what the
@@ -19,6 +19,8 @@ const props = defineProps<{
   schedules: readonly Schedule[] | null
   /** The custom layouts, to name a custom step. */
   layouts: readonly Pick<CustomLayout, 'id' | 'name'>[]
+  /** The dates the server resolved for the running schedule's special-day overrides (PR P.9). */
+  overrideDays?: OverrideDays
   timeZone: string
   /** Sends a command; true if the wall accepted it. */
   send: (command: CommandInput) => Promise<boolean>
@@ -28,7 +30,7 @@ const props = defineProps<{
 const now = useNow(15_000)
 
 const schedule = computed(() => props.run ? props.schedules?.find(candidate => candidate.id === props.run!.id) ?? null : null)
-const status = computed(() => remoteScheduleStatus(props.run, schedule.value, props.timeZone, now.value, props.layouts))
+const status = computed(() => remoteScheduleStatus(props.run, schedule.value, props.timeZone, now.value, props.layouts, props.overrideDays))
 
 /** The picker's choices: None, and the library by name. A run whose schedule has left the library keeps its id, so the picker still says what runs. */
 const options = computed(() => {
@@ -68,6 +70,9 @@ function pick(event: Event) {
         <div class="text">
           <p class="title" data-testid="schedule-title">
             {{ status?.title ?? 'Starting…' }}
+          </p>
+          <p v-if="status?.override" class="hint" data-testid="schedule-override">
+            {{ status.override }}
           </p>
           <p v-if="status?.detail" class="hint" data-testid="schedule-detail">
             {{ status.detail }}

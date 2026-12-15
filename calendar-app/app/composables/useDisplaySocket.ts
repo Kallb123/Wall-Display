@@ -1,5 +1,5 @@
 import { displaySettingsSchema, displayStateSchema, nextAlarmSchema, wallTimersSchema } from '../../shared/display'
-import type { DisplaySettings, DisplayState, NextAlarm, SocketRole, WallTimer } from '../../shared/display'
+import type { DisplaySettings, DisplayState, NextAlarm, SceneLook, SocketRole, WallTimer } from '../../shared/display'
 import { customLayoutSchema } from '../../shared/layouts'
 import { scheduleSchema } from '../../shared/schedules'
 import type { Schedule } from '../../shared/schedules'
@@ -13,6 +13,19 @@ import type { WeatherSnapshot } from '../../shared/weather'
 import { reconnectDelay } from '~/utils/backoff'
 import { parseScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
 import type { ScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
+
+/** `value` as scene looks by scene id, dropping an entry that is the wrong shape. A server from before P.10 sends none: `undefined` then. */
+export function parseSceneLooks(value: unknown): Record<string, SceneLook> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const looks: Record<string, SceneLook> = {}
+  for (const [id, look] of Object.entries(value)) {
+    if (typeof look !== 'object' || look === null) continue
+    const { name, special_days: days } = look as Record<string, unknown>
+    const parsed = specialDaysResolutionSchema.nullable().safeParse(days)
+    if (typeof name === 'string' && parsed.success) looks[id] = { name, special_days: parsed.data }
+  }
+  return looks
+}
 
 export type SocketStatus = 'connecting' | 'open' | 'closed'
 
@@ -42,7 +55,7 @@ export interface DisplaySocketOptions {
  * sent whenever it changes; schedules P.5), kept the same way. `overrideDays` is
  * what that message carries for the date overrides (PR P.9): the dates each
  * special-day override covers, by schedule and override id, `undefined` until
- * heard and `{}` when a message's is missing or bad. `settings` is this display's own settings
+ * heard and `{}` when a message's is missing or bad. `sceneLooks` is the same message's `scene_looks` (PR P.10): what the wall draws for each scene a step shows, by scene id, with a bad entry dropped, `undefined` until heard and when a server from before P.10 sends none. `settings` is this display's own settings
  * (`settings.updated`, sent on connect and whenever the settings page changes
  * them), `undefined` until heard. `photoNext` counts the
  * `photo.next` messages for this display (the server's cue to show another
@@ -66,6 +79,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
   const stars = ref<StarChart | undefined>(undefined)
   const schedules = ref<Schedule[] | undefined>(undefined)
   const overrideDays = ref<ScheduleOverrideDays | undefined>(undefined)
+  const sceneLooks = ref<Record<string, SceneLook> | undefined>(undefined)
   const settings = ref<DisplaySettings | undefined>(undefined)
   const timers = ref<WallTimer[] | undefined>(undefined)
   const photoNext = ref(0)
@@ -120,7 +134,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       return
     }
     if (typeof message !== 'object' || message === null) return
-    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, override_days: nextOverrideDays, settings: nextSettings, timers: nextTimers } = message as Record<string, unknown>
+    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, override_days: nextOverrideDays, scene_looks: nextSceneLooks, settings: nextSettings, timers: nextTimers } = message as Record<string, unknown>
 
     if (type === 'state.updated' && from === id) {
       const parsed = displayStateSchema.safeParse(next)
@@ -154,6 +168,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
         schedules.value = parsed.data
         // A server from before P.9 sends none, and a bad one is as good as none: the wall then has no override days.
         overrideDays.value = parseScheduleOverrideDays(nextOverrideDays)
+        sceneLooks.value = parseSceneLooks(nextSceneLooks)
       }
     } else if (type === 'settings.updated' && from === id) {
       // This display's own settings, as the settings page changes them. One that is the wrong shape, or names another display, is ignored.
@@ -181,6 +196,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
     stars.value = undefined
     schedules.value = undefined
     overrideDays.value = undefined
+    sceneLooks.value = undefined
     settings.value = undefined
     timers.value = undefined
     if (id) connect(id)
@@ -189,5 +205,5 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
 
   onScopeDispose(close)
 
-  return { status, state, weather, specialDays, alarm, layouts, stars, schedules, overrideDays, settings, timers, photoNext, opens }
+  return { status, state, weather, specialDays, alarm, layouts, stars, schedules, overrideDays, sceneLooks, settings, timers, photoNext, opens }
 }

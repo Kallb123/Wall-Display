@@ -1,5 +1,5 @@
 import type { DisplayState, ScheduleRun, View } from './display'
-import { entryAt, scheduleAt } from './schedules'
+import { entryAt, SCENE_STEP_VIEW, scheduleAt } from './schedules'
 import type { OverrideDays, Schedule, ScheduleAnchor, ScheduleRun as EvaluatorRun } from './schedules'
 
 // One tick of a display's schedule (docs/schedules-plan.md §2.3), shared by
@@ -22,8 +22,8 @@ export interface ScheduleTick {
   kind: 'playlist' | 'screen_off' | null
   step: number | null
   wake_on_presence: boolean
-  /** What the step shows, or null when nothing is to be shown (a gap, a screen-off entry, or a step whose layout is not in the library). */
-  show: { view: View, layout: string | null, photo_feed: string | null } | null
+  /** What the step shows, or null when nothing is to be shown (a gap, a screen-off entry, or a step whose layout or scene is not there). A scene step shows `SCENE_STEP_VIEW` with its `scene`. */
+  show: { view: View, layout: string | null, photo_feed: string | null, scene: string | null } | null
 }
 
 export const NO_SCHEDULE_TICK: ScheduleTick = { schedule: null, override: null, entry: null, window_start: null, entry_ends_at: null, kind: null, step: null, wake_on_presence: false, show: null }
@@ -43,16 +43,19 @@ export interface EvaluatedSchedule {
   nextAt: Date | null
   /** The layout a custom step names that is not in `layoutIds`, so that step shows nothing, or null. */
   missingLayout: string | null
+  /** The scene a scene step names that is not in `sceneIds`, so that step shows nothing (PR P.10), or null. */
+  missingScene: string | null
 }
 
 /**
  * What `schedule` does at `at` for a display whose state's run is `run`, as the
  * tick to apply. `schedule` undefined (none chosen, or not in the library)
  * gives the tick that ends any run. A custom step whose layout is not in
- * `layoutIds` shows nothing.
+ * `layoutIds` shows nothing, and so does a scene step whose scene is not in
+ * `sceneIds` (left out: every scene is taken to be there).
  */
-export function evaluateSchedule(schedule: Schedule | undefined, timeZone: string, at: Date, run: ScheduleRun | null, layoutIds: readonly string[], overrideDays: OverrideDays = {}): EvaluatedSchedule {
-  if (schedule === undefined) return { tick: NO_SCHEDULE_TICK, nextAt: null, missingLayout: null }
+export function evaluateSchedule(schedule: Schedule | undefined, timeZone: string, at: Date, run: ScheduleRun | null, layoutIds: readonly string[], overrideDays: OverrideDays = {}, sceneIds?: readonly string[]): EvaluatedSchedule {
+  if (schedule === undefined) return { tick: NO_SCHEDULE_TICK, nextAt: null, missingLayout: null, missingScene: null }
   const own = run?.id === schedule.id ? run : null
   const answer = scheduleAt(schedule, timeZone, at, evaluatorRun(own), overrideDays)
   // When the entry (or the gap) in force ends: in a gap, nothing but a window starting changes the bare answer.
@@ -60,13 +63,21 @@ export function evaluateSchedule(schedule: Schedule | undefined, timeZone: strin
   let show: ScheduleTick['show'] = null
   let wake = false
   let missingLayout: string | null = null
+  let missingScene: string | null = null
   if (answer.entry !== null) {
     const action = entryAt(schedule, answer)!.action
     if (action.type === 'screen_off') wake = action.wake_on_presence
     if (action.type === 'playlist' && answer.step !== null) {
       const step = action.steps[answer.step]!
-      if (step.view === 'custom' && !layoutIds.includes(step.layout ?? '')) missingLayout = step.layout ?? ''
-      else show = { view: step.view, layout: step.layout ?? null, photo_feed: step.photo_feed ?? null }
+      if (step.view === 'scene') {
+        const scene = step.scene ?? ''
+        if (sceneIds !== undefined && !sceneIds.includes(scene)) missingScene = scene
+        else show = { view: SCENE_STEP_VIEW, layout: null, photo_feed: null, scene }
+      } else if (step.view === 'custom' && !layoutIds.includes(step.layout ?? '')) {
+        missingLayout = step.layout ?? ''
+      } else {
+        show = { view: step.view, layout: step.layout ?? null, photo_feed: step.photo_feed ?? null, scene: null }
+      }
     }
   }
   return {
@@ -83,6 +94,7 @@ export function evaluateSchedule(schedule: Schedule | undefined, timeZone: strin
     },
     nextAt: answer.next_change_at,
     missingLayout,
+    missingScene,
   }
 }
 
@@ -110,6 +122,7 @@ export function applyScheduleTick(state: DisplayState, tick: ScheduleTick, now: 
     kind: tick.kind,
     step: tick.step,
     photo_feed: null,
+    scene: null,
     wake_on_presence: tick.wake_on_presence,
     anchor: sameWindow ? previous.anchor : null,
     paused_until: previous?.paused_until ?? null,
@@ -129,7 +142,7 @@ export function applyScheduleTick(state: DisplayState, tick: ScheduleTick, now: 
       run = { ...run, screen_off: true }
     }
     if (tick.kind === 'playlist' && tick.show !== null) {
-      run = { ...run, photo_feed: tick.show.photo_feed }
+      run = { ...run, photo_feed: tick.show.photo_feed, scene: tick.show.scene }
       if (next.shared === null) next = { ...next, view: tick.show.view, layout: tick.show.view === 'custom' ? tick.show.layout : next.layout }
     }
   }

@@ -3,6 +3,7 @@ import { getDisplayControl, setDisplayControl } from '../control/state'
 import { createScheduleRunner } from '../control/runner'
 import { getScheduleRunner, setScheduleRunner } from '../control/runner-state'
 import { photoSourcesOf } from '../settings/displaySettings'
+import { listScenes } from '../special-days/scenes'
 import { getShared } from '../sharing/store'
 import { getSocketHub } from '../ws/hub'
 
@@ -60,6 +61,7 @@ export default defineNitroPlugin((nitroApp) => {
     displays: () => settings.config().displays.map(display => ({ id: display.id, schedule: display.schedule })),
     schedules: () => useSchedules().get(),
     layoutIds: () => useLayouts().get().map(layout => layout.id),
+    sceneIds: () => listScenes(useDb()).map(scene => scene.id),
     // The dates a special-day override covers are read from the special days at each tick.
     overrideDays: schedule => useOverrideDays(schedule),
     timeZone: config.timezone,

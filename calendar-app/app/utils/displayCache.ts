@@ -1,5 +1,5 @@
 import { displayStateSchema, nextAlarmSchema } from '../../shared/display'
-import type { DisplaySettings, DisplayState, NextAlarm } from '../../shared/display'
+import type { DisplaySettings, DisplayState, NextAlarm, SceneLook } from '../../shared/display'
 import { customLayoutSchema } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import { scheduleSchema } from '../../shared/schedules'
@@ -36,6 +36,8 @@ export interface DisplayCache {
   schedules?: Schedule[]
   /** The dates the server resolved for each special-day override, by schedule id and override id. An entry from before schedules P.9 has none, and loads as `{}`. */
   override_days?: ScheduleOverrideDays
+  /** What the wall draws for each scene a schedule step shows, by scene id (PR P.10). An entry from before P.10 has none, and loads without. */
+  scene_looks?: Record<string, SceneLook>
   /** The star chart the server last sent, or null for none. An entry from before PR 5.20 has none, and loads as null. */
   stars?: StarChart | null
   /** When it was saved, as an ISO 8601 instant. */
@@ -76,6 +78,16 @@ export function loadCache(storage: Storage | null | undefined, displayId: string
           return parsed.success ? [parsed.data] : []
         })
       : []
+    // Scene looks one by one too.
+    // An entry from before P.10 has none at all, which is not the same as none being needed.
+    const sceneLooks: Record<string, SceneLook> | undefined = isRecord(data.scene_looks) ? {} : undefined
+    if (sceneLooks && isRecord(data.scene_looks)) {
+      for (const [id, look] of Object.entries(data.scene_looks)) {
+        if (!isRecord(look) || typeof look.name !== 'string') continue
+        const days = specialDaysResolutionSchema.nullable().safeParse(look.special_days)
+        if (days.success) sceneLooks[id] = { name: look.name, special_days: days.data }
+      }
+    }
     const stars = starChartSchema.safeParse(data.stars)
     return {
       settings: data.settings as unknown as DisplaySettings,
@@ -87,6 +99,7 @@ export function loadCache(storage: Storage | null | undefined, displayId: string
       layouts,
       schedules,
       override_days: parseScheduleOverrideDays(data.override_days),
+      scene_looks: sceneLooks,
       stars: stars.success ? stars.data : null,
       saved_at: data.saved_at,
     }

@@ -42,7 +42,7 @@ export default defineWebSocketHandler({
     const layouts: ServerMessage = { type: 'layouts.updated', layouts: useLayouts().get() }
     peer.send(JSON.stringify(layouts))
     // The schedule library, so the wall can run its schedule while the server is out of reach (schedules P.6), with the dates its special-day overrides cover (P.9).
-    const schedules: ServerMessage = { type: 'schedules.updated', schedules: useSchedules().get(), override_days: useLibraryOverrideDays() }
+    const schedules: ServerMessage = { type: 'schedules.updated', schedules: useSchedules().get(), override_days: useLibraryOverrideDays(), scene_looks: useLibrarySceneLooks() }
     peer.send(JSON.stringify(schedules))
     const stars: ServerMessage = { type: 'stars.updated', stars: useStars().get() }
     peer.send(JSON.stringify(stars))

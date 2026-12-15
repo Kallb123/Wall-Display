@@ -331,4 +331,50 @@ describe('schedules', async () => {
       expect((await raw('DELETE', `/api/special-day-scenes/${sceneId}`)).status).toBe(204)
     })
   })
+
+  describe('scene steps', () => {
+    const playlist = (steps: unknown[]) => ({ days: ['sat'], from: '10:00', to: '11:00', action: { type: 'playlist', steps } })
+    const sceneStep = (scene: string) => ({ view: 'scene', scene, seconds: 60 })
+    let sceneId = ''
+    let scheduleId = ''
+
+    it('stores a schedule whose step shows a scene, in the week and in an override', async () => {
+      sceneId = (await send<{ id: string }>('POST', '/api/special-day-scenes', { name: 'Scene step scene', lead: 'week', takeover: true, palette: 'sage' })).id
+      const created = await create({
+        name: 'Scene shower',
+        entries: [playlist([{ view: 'week', seconds: 60 }, sceneStep(sceneId)])],
+        overrides: [{ id: 'xmas', name: 'Christmas', dates: { type: 'date', date: '2026-12-25' }, mode: 'replace_day', entries: [{ from: '00:00', to: '00:00', action: { type: 'playlist', steps: [sceneStep(sceneId)] } }] }],
+      })
+      scheduleId = created.id
+
+      expect(created.entries[0]!.action).toMatchObject({ steps: [{ view: 'week' }, { view: 'scene', scene: sceneId, seconds: 60 }] })
+      expect((await $fetch<Schedule[]>('/api/schedules')).find(item => item.id === scheduleId)!.overrides[0]!.entries[0]!.action).toMatchObject({ steps: [{ view: 'scene', scene: sceneId }] })
+    })
+
+    it('sends scene_looks with the library', async () => {
+      const hallway = connect('display=hallway&role=display')
+      await hallway.opened
+      const first = await hallway.next(message => isSchedules(message) && message.schedules.some(item => item.id === scheduleId)) as { scene_looks?: Record<string, { name: string, special_days: unknown }> }
+
+      expect(first.scene_looks![sceneId]).toMatchObject({ name: 'Scene step scene' })
+      expect(first.scene_looks![sceneId]!.special_days).not.toBeNull()
+      hallway.socket.close()
+    })
+
+    it('answers a scene that does not exist, a missing scene or a photo feed on a scene step with a 400 that names the field', async () => {
+      await expect(create({ name: 'Ghost scene', entries: [playlist([{ view: 'week', seconds: 60 }, sceneStep('no-such-scene')])], overrides: [] })).rejects.toMatchObject(reason(400, 'entries.0.action.steps.1.scene "no-such-scene" is not a special day scene'))
+      await expect(create({ name: 'No scene', entries: [playlist([{ view: 'scene', seconds: 60 }])], overrides: [] })).rejects.toMatchObject(reason(400, 'entries.0.action.steps.0.scene'))
+      await expect(create({ name: 'Feed', entries: [playlist([{ ...sceneStep(sceneId), photo_feed: 'local' }])], overrides: [] })).rejects.toMatchObject(reason(400, 'entries.0.action.steps.0.photo_feed'))
+      await expect(create({ name: 'Stray', entries: [playlist([{ view: 'week', scene: sceneId, seconds: 60 }])], overrides: [] })).rejects.toMatchObject(reason(400, 'entries.0.action.steps.0.scene'))
+      expect((await $fetch<Schedule[]>('/api/schedules')).some(item => ['Ghost scene', 'No scene', 'Feed', 'Stray'].includes(item.name))).toBe(false)
+    })
+
+    it('refuses to delete a scene a step shows, naming the schedule, until the schedule is gone', async () => {
+      await expect(send('DELETE', `/api/special-day-scenes/${sceneId}`)).rejects.toMatchObject(reason(409, 'schedule "Scene shower"'))
+      await expect(send('DELETE', `/api/special-day-scenes/${sceneId}?detach=true`)).rejects.toMatchObject(reason(409, 'schedule "Scene shower"'))
+
+      expect((await raw('DELETE', `/api/schedules/${scheduleId}`)).status).toBe(204)
+      expect((await raw('DELETE', `/api/special-day-scenes/${sceneId}`)).status).toBe(204)
+    })
+  })
 })

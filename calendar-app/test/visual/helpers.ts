@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { todayIn } from '../../shared/dates'
 import { displayStateSchema } from '../../shared/display'
-import type { DisplayState } from '../../shared/display'
+import type { DisplayState, SceneLook } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { StarChart } from '../../shared/stars'
@@ -69,6 +69,8 @@ export interface PlayOptions {
   layouts?: CustomLayout[]
   /** The schedule library the server sends on every connect, after the layouts. Left out, none is sent. */
   schedules?: Schedule[]
+  /** What the server sends with the schedules (`scene_looks`, PR P.10), by scene id: the look of every scene a step shows. Left out, none is sent, as with a server from before P.10. */
+  sceneLooks?: Record<string, SceneLook>
   /** The star chart the server sends on every connect, after the layouts. Left out, none is sent, as with a server that has not got to it. */
   stars?: StarChart
   /**
@@ -136,7 +138,7 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
     socket.send(JSON.stringify({ type: 'weather.updated', weather }))
     if (specialDays !== undefined) socket.send(specialDaysMessage(specialDays))
     if (options.layouts) socket.send(JSON.stringify({ type: 'layouts.updated', layouts: options.layouts }))
-    if (options.schedules) socket.send(JSON.stringify({ type: 'schedules.updated', schedules: options.schedules }))
+    if (options.schedules) socket.send(JSON.stringify({ type: 'schedules.updated', schedules: options.schedules, ...(options.sceneLooks ? { scene_looks: options.sceneLooks } : {}) }))
     if (options.stars) socket.send(JSON.stringify({ type: 'stars.updated', stars: options.stars }))
   })
 

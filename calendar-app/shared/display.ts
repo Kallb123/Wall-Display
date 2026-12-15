@@ -299,6 +299,8 @@ export const scheduleRunSchema = z.strictObject({
   step: z.number().int().min(0).nullable(),
   /** The step's photo feed while the step is on the wall (not paused), else null. §5.1 says what then decides. */
   photo_feed: photoFeedIdSchema.nullable(),
+  /** The special day scene a scene step shows while it is on the wall (not paused), else null (PR P.10). The wall draws its takeover over the month, as Preview on wall does, without the badge. A run stored before P.10 has none. */
+  scene: z.string().nullable().default(null),
   /** For a screen-off entry: whether presence may wake the screen during it. */
   wake_on_presence: z.boolean(),
   /** Where "next step" restarted this window's cycle from, or null. */
@@ -310,6 +312,17 @@ export const scheduleRunSchema = z.strictObject({
   /** Whether this window's screen-off turned the screen off, so its end turns it on again. */
   screen_off: z.boolean(),
 })
+
+/**
+ * A scene that a schedule's step shows, as the server resolves it for the wall
+ * (PR P.10): the scene's name, and the special days the wall shows while the
+ * step is up, the same answer `GET /api/special-days/preview?scene=<id>` gives
+ * (null if the scene has gone).
+ */
+export interface SceneLook {
+  name: string
+  special_days: SpecialDaysResolution | null
+}
 
 export const scheduleUntilSchema = z.strictObject({
   schedule: scheduleIdSchema,
@@ -573,7 +586,7 @@ export type ServerMessage =
   /** To every socket when the custom layouts change (PR 5.17), and to a new socket on connect. The whole library, by name. */
   | { type: 'layouts.updated', layouts: CustomLayout[] }
   /** To every socket when the schedules change (PR P.2). The whole library, by name. */
-  | { type: 'schedules.updated', schedules: Schedule[], /** The dates (`YYYY-MM-DD`) each special-day override covers, by schedule id and then override id (PR P.9). Re-sent when the special days change and after midnight. Left out by a server from before P.9. */ override_days?: Record<string, Record<string, string[]>> }
+  | { type: 'schedules.updated', schedules: Schedule[], /** The dates (`YYYY-MM-DD`) each special-day override covers, by schedule id and then override id (PR P.9). Re-sent when the special days change and after midnight. Left out by a server from before P.9. */ override_days?: Record<string, Record<string, string[]>>, /** Every scene a step of the library shows, by scene id (PR P.10): what the wall draws for a scene step, so it can offline too. Re-sent when the special days or scenes change and after midnight. Left out by a server from before P.10. */ scene_looks?: Record<string, SceneLook> }
   /** To every socket when the star chart changes (PR 5.20), and to a new socket on connect. The whole chart, as `GET /api/stars` has it. */
   | { type: 'stars.updated', stars: StarChart }
 

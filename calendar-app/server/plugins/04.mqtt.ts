@@ -2,6 +2,7 @@ import { createBrightnessPolicy } from '../control/brightness'
 import { createPresencePolicy } from '../control/presence'
 import { createMqttBridge } from '../mqtt/client'
 import { getBrightnessPolicy, getMqttBridge, getPresencePolicy, setBrightnessPolicy, setMqttBridge, setPresencePolicy } from '../mqtt/state'
+import { listScenes } from '../special-days/scenes'
 import { lastSyncAt } from '../sources/store'
 
 // Runs after the control plugin (the 04 prefix). With an `mqtt` block in the
@@ -62,6 +63,7 @@ export default defineNitroPlugin(async (nitroApp) => {
     bus: useEventBus(),
     lastSync: () => lastSyncAt(useDb()),
     layouts: () => useLayouts().summaries(),
+    scenes: () => listScenes(useDb()).map(({ id, name }) => ({ id, name })),
     // The library, and the one the display runs (an effective preference, so read from the config each time).
     schedules: () => useSchedules().get(),
     // The dates a special-day override covers, for the screen timetable.

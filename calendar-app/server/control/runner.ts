@@ -23,6 +23,8 @@ export interface ScheduleRunnerOptions {
   schedules: () => readonly Schedule[]
   /** The ids of the custom layouts there are now. A step that names another is not shown, with a warning. */
   layoutIds: () => readonly string[]
+  /** The ids of the special day scenes there are now. A scene step that names another shows nothing, with a warning (PR P.10). Default: every scene exists. */
+  sceneIds?: () => readonly string[]
   /** The dates each special-day override of a schedule covers from now (`useOverrideDays`). Asked at every tick. Default: none. */
   overrideDays?: (schedule: Schedule) => OverrideDays
   timeZone: string
@@ -56,7 +58,7 @@ function describe(error: unknown): string {
 }
 
 export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRunner {
-  const { displays, schedules, layoutIds, overrideDays = () => ({}), timeZone, control, now = () => new Date(), log = console } = options
+  const { displays, schedules, layoutIds, sceneIds, overrideDays = () => ({}), timeZone, control, now = () => new Date(), log = console } = options
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   // What was last warned about, per display, so a missing schedule or layout is said once and not at every tick.
   const warned = new Map<string, string>()
@@ -83,8 +85,9 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
       if (chosen !== null) warnOnce(displayId, `runs schedule "${chosen}", which is not in the library, so it runs none`)
       return { tick: NO_SCHEDULE_TICK, nextAt: null }
     }
-    const evaluated = evaluateSchedule(schedule, timeZone, at, state.schedule, layoutIds(), overrideDays(schedule))
+    const evaluated = evaluateSchedule(schedule, timeZone, at, state.schedule, layoutIds(), overrideDays(schedule), sceneIds?.())
     if (evaluated.missingLayout !== null) warnOnce(displayId, `${schedule.name} shows layout "${evaluated.missingLayout}", which does not exist, so that step is skipped`)
+    if (evaluated.missingScene !== null) warnOnce(displayId, `${schedule.name} shows scene "${evaluated.missingScene}", which does not exist, so that step shows nothing`)
     // The remote's "until" ends then, and the display goes back to its own schedule.
     const untilAt = state.schedule_until !== null && schedule.id === state.schedule_until.schedule ? new Date(state.schedule_until.until) : null
     const nextAt = untilAt !== null && (evaluated.nextAt === null || untilAt < evaluated.nextAt) ? untilAt : evaluated.nextAt
@@ -106,7 +109,7 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
     const entry = entryAt(schedule, { entry: after.entry, override: overrideIndex(schedule, after.override) })
     if (entry === null) return
     const overrideName = after.override === null ? undefined : schedule.overrides.find(candidate => candidate.id === after.override)?.name
-    const what = entry.action.type === 'screen_off' ? 'the screen goes off' : `the wall shows ${entry.action.steps.map(step => step.view === 'custom' ? `layout ${step.layout}` : step.view).join(', then ')}`
+    const what = entry.action.type === 'screen_off' ? 'the screen goes off' : `the wall shows ${entry.action.steps.map(step => step.view === 'custom' ? `layout ${step.layout}` : step.view === 'scene' ? `scene ${step.scene}` : step.view).join(', then ')}`
     log.info(`[schedule] ${displayId}: ${schedule.name} (${overrideName === undefined ? '' : `${overrideName}: `}${entry.from}–${entry.to}) starts: ${what}${after.paused_by === null ? '' : ' (paused)'}`)
   }
 

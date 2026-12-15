@@ -268,6 +268,31 @@ describe('the cached override days', () => {
   })
 })
 
+describe('the cached scene looks', () => {
+  const look = { name: 'Christmas', special_days: null }
+
+  it('gives back the scene looks that were saved', () => {
+    const storage = new FakeStorage()
+    saveCache(asStorage(storage), 'hallway', { ...entry, scene_looks: { christmas: look } })
+
+    expect(loadCache(asStorage(storage), 'hallway')?.scene_looks).toEqual({ christmas: look })
+  })
+
+  it('loads an entry saved before scene looks without any, so the wall does not take every scene to be gone', () => {
+    const storage = new FakeStorage()
+    storage.setItem('wallcal:display:hallway', JSON.stringify(entry))
+
+    expect(loadCache(asStorage(storage), 'hallway')?.scene_looks).toBeUndefined()
+  })
+
+  it('drops an entry that is the wrong shape and keeps the rest', () => {
+    const storage = new FakeStorage()
+    storage.setItem('wallcal:display:hallway', JSON.stringify({ ...entry, scene_looks: { christmas: look, bad: { name: 'Bad', special_days: { nonsense: 1 } }, worse: 'text', nameless: { special_days: null } } }))
+
+    expect(loadCache(asStorage(storage), 'hallway')?.scene_looks).toEqual({ christmas: look })
+  })
+})
+
 describe('the cached schedules', () => {
   it('gives back the schedule library that was saved', () => {
     const storage = new FakeStorage()

@@ -78,6 +78,8 @@ export interface MqttBridgeOptions {
   specialDay?: () => { name: string | null, person: string | null } | undefined
   /** The custom layouts (PR 5.17), by name, for the Layout select and `layout/state`, and to read `layout/set` with. Called on every check, so it should be cheap. Default: none. */
   layouts?: () => readonly LayoutSummary[]
+  /** The special day scenes (PR P.10), for the name the Schedule step sensor shows during a scene step. Default: none. */
+  scenes?: () => readonly { id: string, name: string }[]
   /** The schedule library, for the Schedule select, `schedule/state`, `schedule/step/state`, reading `schedule/set` and the screen timetable. Called on every check, so it should be cheap. Default: none. */
   schedules?: () => readonly Schedule[]
   /** The dates each special-day override of a schedule covers from now, for the screen timetable (PR P.9). Default: none. */
@@ -212,7 +214,7 @@ interface Link {
 }
 
 export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
-  const { config, timeZone, control, bus, connect = connectWithMqttJs, now = () => new Date(), random = Math.random, log = console, button = DEFAULT_BUTTON, presence, brightness, lastSync = () => null, specialDay = () => undefined, layouts = () => [], schedules = () => [], schedule = () => null, overrideDays = () => ({}) } = options
+  const { config, timeZone, control, bus, connect = connectWithMqttJs, now = () => new Date(), random = Math.random, log = console, button = DEFAULT_BUTTON, presence, brightness, lastSync = () => null, specialDay = () => undefined, layouts = () => [], scenes = () => [], schedules = () => [], schedule = () => null, overrideDays = () => ({}) } = options
   const broker = brokerName(config.url)
   let stopped = false
   let stopping: Promise<void> | undefined
@@ -275,6 +277,16 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       retiredSchedules: link.retiredSchedules,
     })
     for (const { topic, payload } of messages) send(link, topic, topic, payload)
+  }
+
+  /** The scenes, or none if the getter fails (logged). */
+  function scenesNow(link: Link): readonly { id: string, name: string }[] {
+    try {
+      return scenes()
+    } catch (error) {
+      log.error(`[mqtt] ${link.displayId}: could not read the scenes: ${describe(error)}`)
+      return []
+    }
   }
 
   /** The custom layouts, or none if the getter fails (logged), so the rest still goes out. */
@@ -346,7 +358,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       ...Object.entries(statePayloads(state, now(), timeZone, control.weekStartOf(link.displayId))),
       [SCHEDULE_STATE_TOPIC, scheduleStatePayload(scheduleIdNow(link), library)],
       [SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload(state)],
-      [SCHEDULE_STEP_TOPIC, scheduleStepPayload(state, library, layoutsNow(link))],
+      [SCHEDULE_STEP_TOPIC, scheduleStepPayload(state, library, layoutsNow(link), scenesNow(link))],
       [SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload(state, library)],
       [PI_SCREEN_TOPIC, piScreenPayload(state)],
       [PI_SCREEN_ROUTE_TOPIC, piScreenRoutePayload(link.monitor)],
@@ -761,7 +773,11 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   // A new resolution, or midnight, changes `special_day/state` and `special_day/attributes` and nothing else.
   const unsubscribeSpecialDays = bus.on('special_days.updated', () => links.forEach(publishState))
   // A special day that moved can move a special-day override's screen-off windows.
-  const unsubscribeSpecialDaysChanged = bus.on('special_days.changed', () => links.forEach(link => publishTimetable(link)))
+  const unsubscribeSpecialDaysChanged = bus.on('special_days.changed', () => links.forEach((link) => {
+    // A scene's name is what the Schedule step sensor shows during a scene step.
+    publishState(link)
+    publishTimetable(link)
+  }))
   // The Layout select's options are the layout names, so the configs go out again, and the state with them: a layout may have been renamed or deleted.
   const unsubscribeLayouts = bus.on('layouts.updated', () => {
     if (stopped) return

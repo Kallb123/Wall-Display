@@ -53,9 +53,11 @@ const id = useId()
 const now = useNow(60_000)
 const today = computed(() => props.timeZone ? todayIn(now.value, props.timeZone) : new Date().toISOString().slice(0, 10))
 const followables = computed<OverrideFollowables>(() => props.followables ?? { specialDays: [], scenes: [] })
+/** The scenes a scene step can show, or null until known. */
+const stepScenes = computed(() => props.followables?.scenes ?? null)
 
 const reach = computed(() => props.timeZone ? scheduleOverrideReach(props.overrides as Override[], props.overrideDays, props.timeZone, now.value) : null)
-const upcoming = computed(() => props.timeZone && props.overrides.length > 0 ? upcomingOverrideDays(props.overrides as Override[], props.overrideDays, props.timeZone, now.value, props.layouts) : null)
+const upcoming = computed(() => props.timeZone && props.overrides.length > 0 ? upcomingOverrideDays(props.overrides as Override[], props.overrideDays, props.timeZone, now.value, props.layouts, 14, props.followables?.scenes ?? []) : null)
 
 function setOverrides(overrides: Override[]) {
   emit('update:overrides', overrides)
@@ -353,6 +355,7 @@ const modeHints: Record<OverrideMode, string> = {
         :errors-at="errorsAt"
         :layouts="layouts"
         :photo-feeds="photoFeeds"
+        :scenes="stepScenes"
         @update:steps="setSteps(index, entryIndex, $event)"
       />
       <button v-else type="button" class="sd-switch" role="switch" :aria-checked="entry.action.wake_on_presence" data-testid="override-wake" @click="toggleWake(index, entryIndex)">

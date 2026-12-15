@@ -1363,3 +1363,32 @@ describe('date overrides (PR P.9)', () => {
     expect(tid(wrapper, 'schedule-now').text()).toMatch(/^Right now Today: this shows Photo frame/)
   })
 })
+
+describe('scene steps (PR P.10)', () => {
+  const SCENES = [{ id: 'christmas', name: 'Christmas' }, { id: 'birthday', name: 'Birthday' }]
+
+  it('offers a scene once there is one, picks one, and saves it', async () => {
+    const wrapper = await mountManager({ specialDays: [], scenes: SCENES })
+    const view = stepRows(wrapper)[0]!.find('[data-testid="step-view"]')
+    expect(view.findAll('option').map(option => option.text())).toContain('Special day scene')
+
+    await view.setValue('scene')
+    const scene = stepRows(wrapper)[0]!.find('[data-testid="step-scene"]')
+    expect((scene.element as HTMLSelectElement).value).toBe('christmas')
+    await scene.setValue('birthday')
+    expect(entry(wrapper).find('.entry-summary').text()).toBe('Birthday scene 2 min → Month 3 min')
+    await submit(wrapper)
+
+    expect(lastBody().entries[0]!.action).toEqual({ type: 'playlist', steps: [{ view: 'scene', scene: 'birthday', seconds: 120 }, { view: 'month', seconds: 180 }] })
+  })
+
+  it('offers no scene without any, and marks one that has gone', async () => {
+    const none = await mountManager({ specialDays: [], scenes: [] })
+    expect(stepRows(none)[0]!.find('[data-testid="step-view"]').findAll('option').map(option => option.text())).not.toContain('Special day scene')
+
+    library[0]!.entries[0]!.action = { type: 'playlist', steps: [{ view: 'scene', scene: 'gone', seconds: 120 }] }
+    const wrapper = await mountManager({ specialDays: [], scenes: SCENES })
+    expect(stepRows(wrapper)[0]!.find('[data-testid="step-error"]').text()).toBe('That scene no longer exists. Pick another.')
+    expect(saveDisabled(wrapper)).toBe(true)
+  })
+})

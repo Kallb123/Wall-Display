@@ -55,6 +55,7 @@ interface Options {
   library?: Schedule[]
   chosen?: string | null
   layouts?: string[]
+  scenes?: string[]
   overrideDays?: Record<string, Record<string, string[]>>
 }
 
@@ -62,7 +63,7 @@ function setup(options: Options = {}) {
   const handle = migratedMemoryDb()
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
-  const mutable = { library: options.library ?? [MORNING, PHOTOS], chosen: options.chosen === undefined ? 'morning' : options.chosen, layouts: options.layouts ?? ['kitchen'], overrideDays: options.overrideDays ?? {} }
+  const mutable = { library: options.library ?? [MORNING, PHOTOS], chosen: options.chosen === undefined ? 'morning' : options.chosen, layouts: options.layouts ?? ['kitchen'], scenes: options.scenes ?? ['birthday'], overrideDays: options.overrideDays ?? {} }
   const wired: { runner?: ScheduleRunner } = {}
   const control = createDisplayControl({
     db: handle.db,
@@ -81,6 +82,7 @@ function setup(options: Options = {}) {
       displays: () => [{ id: 'hallway', schedule: mutable.chosen }],
       schedules: () => mutable.library,
       layoutIds: () => mutable.layouts,
+      sceneIds: () => mutable.scenes,
       overrideDays: schedule => mutable.overrideDays[schedule.id] ?? {},
       timeZone: 'Europe/London',
       control,
@@ -289,6 +291,39 @@ describe('a step whose layout is missing', () => {
     runner.tickAll()
 
     expect(state()).toMatchObject({ view: 'custom', layout: 'ghost' })
+  })
+})
+
+describe('a scene step', () => {
+  const party: Schedule = {
+    id: 'party',
+    name: 'Party',
+    entries: [{ days: [...ALL], from: '09:00', to: '11:00', action: { type: 'playlist', steps: [{ view: 'scene', scene: 'balloons', seconds: 300 }, { view: 'week', seconds: 300 }] } }],
+    overrides: [],
+  }
+
+  it('shows the scene over the month view and says which scene it is', () => {
+    const { state } = setup({ library: [party], chosen: 'party', scenes: ['balloons'] })
+
+    expect(state()).toMatchObject({ view: 'month', schedule: { step: 0, scene: 'balloons' } })
+  })
+
+  it('shows nothing for a missing scene, with one warning, and clears it when the step ends', () => {
+    const { runner, log, state } = setup({ library: [party], chosen: 'party', scenes: [] })
+
+    expect(state().schedule?.scene).toBeNull()
+    runner.tick('hallway')
+    goTo('09:05')
+    expect(state()).toMatchObject({ view: 'week', schedule: { scene: null } })
+
+    expect(log.warn).toHaveBeenCalledTimes(1)
+    expect(log.warn).toHaveBeenCalledWith('[schedule] hallway: Party shows scene "balloons", which does not exist, so that step shows nothing')
+  })
+
+  it('is named in the log', () => {
+    const { log } = setup({ library: [party], chosen: 'party', scenes: ['balloons'] })
+
+    expect(log.info).toHaveBeenCalledWith('[schedule] hallway: Party (09:00–11:00) starts: the wall shows scene balloons, then week')
   })
 })
 

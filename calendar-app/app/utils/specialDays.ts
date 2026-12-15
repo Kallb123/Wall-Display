@@ -131,3 +131,16 @@ export function greetingSize(greeting: string): number {
   if (greeting.length <= 52) return 46
   return 38
 }
+
+/** Every art file the scene looks' takeovers draw, in both shapes (full art, backdrop and the day's extra layer), once each. For keeping them offline (schedules P.10). */
+export function sceneLookArt(looks: Record<string, { special_days: SpecialDaysResolution | null }> | undefined): string[] {
+  const names = new Set<string>()
+  for (const look of Object.values(looks ?? {})) {
+    const takeover = look.special_days?.takeover
+    if (!takeover) continue
+    for (const name of [takeover.full_art, takeover.full_art_portrait, takeover.backdrop_art, takeover.backdrop_art_portrait, takeover.extra_art, takeover.extra_art_portrait]) {
+      if (name) names.add(name)
+    }
+  }
+  return [...names]
+}

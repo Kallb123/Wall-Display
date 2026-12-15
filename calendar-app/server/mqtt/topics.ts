@@ -422,8 +422,8 @@ export function scheduleOverridePayload(state: Pick<DisplayState, 'schedule'>, s
   return schedules.find(schedule => schedule.id === run.id)?.overrides.find(override => override.id === run.override)?.name ?? ''
 }
 
-/** What `schedule/step/state` carries: `Paused` while paused, `Screen off` in a screen-off entry, a playlist step's view (as the View select shows views, and a custom layout by its name), or empty in a gap, with no schedule, or when the step can't be found. */
-export function scheduleStepPayload(state: Pick<DisplayState, 'schedule'>, schedules: readonly Pick<Schedule, 'id' | 'entries' | 'overrides'>[], layouts: readonly LayoutSummary[]): string {
+/** What `schedule/step/state` carries: `Paused` while paused, `Screen off` in a screen-off entry, a playlist step's view (as the View select shows views, and a custom layout by its name, a scene step by the scene's name, or `Scene` if it has gone), or empty in a gap, with no schedule, or when the step can't be found. */
+export function scheduleStepPayload(state: Pick<DisplayState, 'schedule'>, schedules: readonly Pick<Schedule, 'id' | 'entries' | 'overrides'>[], layouts: readonly LayoutSummary[], scenes: readonly { id: string, name: string }[] = []): string {
   const run = state.schedule
   if (!run) return ''
   if (run.paused_by !== null) return SCHEDULE_STEP_PAUSED
@@ -433,6 +433,7 @@ export function scheduleStepPayload(state: Pick<DisplayState, 'schedule'>, sched
   const action = (run.override === null ? found?.entries : found?.overrides.find(override => override.id === run.override)?.entries)?.[run.entry]?.action
   const step = action?.type === 'playlist' ? action.steps[run.step] : undefined
   if (!step) return ''
+  if (step.view === 'scene') return scenes.find(scene => scene.id === step.scene)?.name ?? 'Scene'
   if (step.view !== 'custom') return step.view
   return layouts.find(layout => layout.id === step.layout)?.name ?? step.view
 }

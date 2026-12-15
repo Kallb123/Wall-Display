@@ -153,6 +153,8 @@ async function loadLayouts() {
 // schedule to choose, or when the display runs one.
 const fetchedSchedules = ref<Schedule[] | null>(null)
 const schedules = computed(() => socket.schedules.value ?? fetchedSchedules.value)
+/** The scenes the library's scene steps show, by name, from the scene looks the socket sends with the library (PR P.10). */
+const sceneNames = computed(() => Object.entries(socket.sceneLooks.value ?? {}).map(([id, look]) => ({ id, name: look.name })))
 const showSchedule = computed(() => state.value?.schedule != null || (schedules.value?.length ?? 0) > 0)
 
 // The display's own schedule, its preference: what "back to" means while a
@@ -358,6 +360,7 @@ function hideCamera() {
           :schedules="schedules"
           :layouts="layouts"
           :override-days="overrideDaysOf(socket.overrideDays.value, state?.schedule?.id)"
+          :scenes="sceneNames"
           :schedule-until="state?.schedule_until ?? null"
           :own-schedule="ownSchedule"
           :time-zone="settings!.timezone"

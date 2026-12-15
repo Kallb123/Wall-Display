@@ -21,6 +21,8 @@ const props = defineProps<{
   layouts: readonly Pick<CustomLayout, 'id' | 'name'>[]
   /** The dates the server resolved for the running schedule's special-day overrides (PR P.9). */
   overrideDays?: OverrideDays
+  /** The scenes the library's scene steps show, to name one (PR P.10). */
+  scenes?: readonly { id: string, name: string }[]
   /** `schedule_until` in the display's state: the schedule run until a time, or null. */
   scheduleUntil?: ScheduleUntil | null
   /** The display's own schedule (its preference): an id, null for none, undefined while not known. */
@@ -39,7 +41,7 @@ const emit = defineEmits<{
 const now = useNow(15_000)
 
 const schedule = computed(() => props.run ? props.schedules?.find(candidate => candidate.id === props.run!.id) ?? null : null)
-const status = computed(() => remoteScheduleStatus(props.run, schedule.value, props.timeZone, now.value, props.layouts, props.overrideDays))
+const status = computed(() => remoteScheduleStatus(props.run, schedule.value, props.timeZone, now.value, props.layouts, props.overrideDays, props.scenes))
 
 /** The picker's choices: None, and the library by name. A run whose schedule has left the library keeps its id, so the picker still says what runs. */
 const options = computed(() => {

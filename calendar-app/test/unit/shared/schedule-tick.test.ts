@@ -33,7 +33,7 @@ const state = (changes: Partial<DisplayState> = {}): DisplayState => ({ ...defau
 
 describe('evaluateSchedule', () => {
   it('gives the tick that ends any run when there is no schedule', () => {
-    expect(evaluateSchedule(undefined, ZONE, at('09:00'), null, [])).toEqual({ tick: NO_SCHEDULE_TICK, nextAt: null, missingLayout: null })
+    expect(evaluateSchedule(undefined, ZONE, at('09:00'), null, [])).toEqual({ tick: NO_SCHEDULE_TICK, nextAt: null, missingLayout: null, missingScene: null })
   })
 
   it('shows the playlist step in force, with the window and entry end', () => {
@@ -48,7 +48,7 @@ describe('evaluateSchedule', () => {
       kind: 'playlist',
       step: 1,
       wake_on_presence: false,
-      show: { view: 'week', layout: null, photo_feed: null },
+      show: { view: 'week', layout: null, photo_feed: null, scene: null },
     })
     expect(nextAt).toEqual(at('09:10'))
     expect(missingLayout).toBeNull()
@@ -72,8 +72,8 @@ describe('evaluateSchedule', () => {
     const custom = evaluateSchedule(MORNING, ZONE, at('13:05'), null, ['kitchen'])
     const photo = evaluateSchedule(MORNING, ZONE, at('13:15'), null, ['kitchen'])
 
-    expect(custom.tick.show).toEqual({ view: 'custom', layout: 'kitchen', photo_feed: null })
-    expect(photo.tick.show).toEqual({ view: 'photo', layout: null, photo_feed: 'mountains' })
+    expect(custom.tick.show).toEqual({ view: 'custom', layout: 'kitchen', photo_feed: null, scene: null })
+    expect(photo.tick.show).toEqual({ view: 'photo', layout: null, photo_feed: 'mountains', scene: null })
   })
 
   it('shows nothing for a custom step whose layout is missing, and names the layout', () => {

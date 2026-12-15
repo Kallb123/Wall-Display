@@ -34,7 +34,7 @@ function state(overrides: Partial<DisplayState> = {}): DisplayState {
 
 /** A playlist step in force in the window that began at 11:00 and ends at 13:00. */
 function playlistTick(over: Partial<ScheduleTick> = {}): ScheduleTick {
-  return { schedule: 'day', override: null, entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, wake_on_presence: false, show: { view: 'agenda', layout: null, photo_feed: null }, ...over }
+  return { schedule: 'day', override: null, entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, wake_on_presence: false, show: { view: 'agenda', layout: null, photo_feed: null, scene: null }, ...over }
 }
 
 /** A screen-off entry in force in the window that began at 11:00 and ends at 13:00. */
@@ -50,7 +50,7 @@ function gapTick(over: Partial<ScheduleTick> = {}): ScheduleTick {
 const tick = (value: ScheduleTick): ControlCommand => ({ type: 'schedule_tick', tick: value })
 
 function runOf(over: Partial<ScheduleRun> = {}): ScheduleRun {
-  return { id: 'day', override: null, entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...over }
+  return { id: 'day', override: null, entry: 0, window_start: WINDOW, entry_ends_at: ENDS, kind: 'playlist', step: 0, photo_feed: null, scene: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, ...over }
 }
 
 /** Applies the commands one after another, each at `now`. */
@@ -63,7 +63,7 @@ const playing = (view: DisplayState['view'] = 'month') => run(state({ view }), t
 
 describe('schedule_tick: a playlist step', () => {
   it('records the entry and step in force, and shows the step', () => {
-    const next = run(state({ view: 'month' }), tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null } })))
+    const next = run(state({ view: 'month' }), tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null, scene: null } })))
 
     expect(next).toMatchObject({ view: 'week' })
     expect(next.schedule).toEqual(runOf({ step: 1 }))
@@ -77,13 +77,13 @@ describe('schedule_tick: a playlist step', () => {
   })
 
   it('moves to the next step in the same window', () => {
-    const next = run(playing(), tick(playlistTick({ step: 1, show: { view: 'photo', layout: null, photo_feed: null } })))
+    const next = run(playing(), tick(playlistTick({ step: 1, show: { view: 'photo', layout: null, photo_feed: null, scene: null } })))
 
     expect(next).toMatchObject({ view: 'photo', schedule: { step: 1, window_start: WINDOW } })
   })
 
   it('puts a layout up for a custom step, and leaves the layout alone for a built-in one', () => {
-    const custom = run(state({ view: 'month' }), tick(playlistTick({ show: { view: 'custom', layout: 'kitchen', photo_feed: null } })))
+    const custom = run(state({ view: 'month' }), tick(playlistTick({ show: { view: 'custom', layout: 'kitchen', photo_feed: null, scene: null } })))
     expect(custom).toMatchObject({ view: 'custom', layout: 'kitchen' })
 
     const builtin = run(state({ view: 'month', layout: 'board' }), tick(playlistTick()))
@@ -207,7 +207,7 @@ describe('a pause by hand', () => {
   it('survives a step change in the same window, and the step is recorded', () => {
     const paused = run(playing(), { type: 'set_view', view: 'week' })
 
-    const next = runAt(paused, later(1 * MINUTE), tick(playlistTick({ step: 2, show: { view: 'month', layout: null, photo_feed: null } })))
+    const next = runAt(paused, later(1 * MINUTE), tick(playlistTick({ step: 2, show: { view: 'month', layout: null, photo_feed: null, scene: null } })))
 
     expect(next.schedule).toMatchObject({ step: 2, paused_by: 'manual' })
     expect(next.view).toBe('week')
@@ -226,7 +226,7 @@ describe('a pause by hand', () => {
   it('ends at the start of a new window, even with time left', () => {
     const paused = run(playing(), { type: 'set_view', view: 'week' })
 
-    const next = runAt(paused, later(20 * MINUTE), tick(playlistTick({ window_start: later(20 * MINUTE), entry_ends_at: later(HOUR), show: { view: 'photo', layout: null, photo_feed: null } })))
+    const next = runAt(paused, later(20 * MINUTE), tick(playlistTick({ window_start: later(20 * MINUTE), entry_ends_at: later(HOUR), show: { view: 'photo', layout: null, photo_feed: null, scene: null } })))
 
     expect(next).toMatchObject({ view: 'photo', schedule: { paused_by: null, paused_until: null } })
   })
@@ -295,8 +295,8 @@ describe('pause_schedule', () => {
   it('holds through ticks until it ends', () => {
     const paused = run(playing(), { type: 'pause_schedule', minutes: 45 })
 
-    expect(runAt(paused, later(44 * MINUTE), tick(playlistTick({ step: 1, show: { view: 'photo', layout: null, photo_feed: null } }))).view).toBe('agenda')
-    expect(runAt(paused, later(45 * MINUTE), tick(playlistTick({ step: 1, show: { view: 'photo', layout: null, photo_feed: null } }))).view).toBe('photo')
+    expect(runAt(paused, later(44 * MINUTE), tick(playlistTick({ step: 1, show: { view: 'photo', layout: null, photo_feed: null, scene: null } }))).view).toBe('agenda')
+    expect(runAt(paused, later(45 * MINUTE), tick(playlistTick({ step: 1, show: { view: 'photo', layout: null, photo_feed: null, scene: null } }))).view).toBe('photo')
   })
 })
 
@@ -456,7 +456,7 @@ describe('the screen-off edge', () => {
   it('turns it on at the start of the next window of another entry, too', () => {
     const off = run(state({ screen: 'on' }), tick(offTick()))
 
-    const next = run(off, tick(playlistTick({ window_start: NEXT_WINDOW, entry: 1, show: { view: 'week', layout: null, photo_feed: null } })))
+    const next = run(off, tick(playlistTick({ window_start: NEXT_WINDOW, entry: 1, show: { view: 'week', layout: null, photo_feed: null, scene: null } })))
 
     expect(next).toMatchObject({ screen: 'on', view: 'week', schedule: { screen_off: false } })
   })
@@ -529,7 +529,7 @@ describe('a playlist under a share', () => {
     const sharing = share(state({ view: 'agenda' }))
     expect(sharing.shared).not.toBeNull()
 
-    const next = run(sharing, tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null } })))
+    const next = run(sharing, tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null, scene: null } })))
 
     expect(next.view).toBe(sharing.view)
     expect(next.shared).toEqual(sharing.shared)
@@ -537,13 +537,13 @@ describe('a playlist under a share', () => {
   })
 
   it('sets the step on the next tick after the share has ended', () => {
-    const sharing = run(share(state({ view: 'month' })), tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null } })))
+    const sharing = run(share(state({ view: 'month' })), tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null, scene: null } })))
 
     const ended = run(sharing, { type: 'end_shared' })
     expect(ended.shared).toBeNull()
     expect(ended.view).toBe('month')
 
-    expect(run(ended, tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null } }))).view).toBe('week')
+    expect(run(ended, tick(playlistTick({ step: 1, show: { view: 'week', layout: null, photo_feed: null, scene: null } }))).view).toBe('week')
   })
 
   it('still carries the feed and screen edge: a screen-off window turns the screen off under a share', () => {

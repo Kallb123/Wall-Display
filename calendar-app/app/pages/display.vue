@@ -2,7 +2,7 @@
 import { Eye } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { currentMonth, DEFAULT_DAY_PARTS, DEFAULT_WEATHER_ON_DATES, DEFAULT_WEEK_HOURS, displayStateSchema, firstDayOfWeek } from '../../shared/display'
-import type { DisplaySettings, DisplayState, NextAlarm, View, WallTimer } from '../../shared/display'
+import type { DisplaySettings, DisplayState, NextAlarm, SceneLook, View, WallTimer } from '../../shared/display'
 import { DEFAULT_PANE_OPTIONS, layoutSummary, paneOptions } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
@@ -31,7 +31,7 @@ import { mediaPlays as mediaMayPlay, motionRuns } from '~/utils/motion'
 import { isOverlayShowing } from '~/utils/overlay'
 import { photoPills } from '~/utils/photoOverlay'
 import { deviceOrientation, orientationQuery, rotationQuery, stageFit, stageTransform, turnedViewport } from '~/utils/stage'
-import { activePreview, isEvening, takeoverArt, takeoverArtOver, takeoverInForce } from '~/utils/specialDays'
+import { activePreview, isEvening, sceneLookArt, takeoverArt, takeoverArtOver, takeoverInForce } from '~/utils/specialDays'
 import { themeStyle, themeTokens } from '~/utils/themes'
 import { NO_SPECIAL_DAYS, stageFor, styleOf } from '~/utils/views'
 import type { ViewProps } from '~/utils/views'
@@ -107,6 +107,8 @@ const stars = ref<StarChart | null>(null)
 const schedules = ref<Schedule[]>([])
 /** The dates the server resolved for each special-day override, by schedule id (the cache's until then). */
 const overrideDays = ref<ScheduleOverrideDays>({})
+/** What the wall draws for each scene a schedule step shows, by scene id (the cache's until then); undefined when no server has ever sent any. */
+const sceneLooks = ref<Record<string, SceneLook> | undefined>(undefined)
 /** The server answered and has no such display. */
 const unknown = ref(false)
 
@@ -125,6 +127,7 @@ function select(id: string) {
   stars.value = cached?.stars ?? null
   schedules.value = cached?.schedules ?? []
   overrideDays.value = cached?.override_days ?? {}
+  sceneLooks.value = cached?.scene_looks
 }
 
 async function loadSettings() {
@@ -193,18 +196,27 @@ const preview = computed(() => activePreview(state.value.preview, now.value))
 const previewing = computed(() => preview.value !== null)
 const previewDays = useSpecialDayPreview(preview, () => socket.specialDays.value).resolution
 
-/** While previewing, the special days of the preview alone: the real ones must not show through it. */
-const activeSpecialDays = computed(() => previewing.value ? previewDays.value : specialDays.value)
+// A scene step (schedules P.10) puts a scene's takeover on the wall as a preview does, without the badge. A real preview wins over it, and so does a pause (the run is then not showing the step). The server sends the scene's look with the schedule, so it works offline; with no look (a server from before P.10, or a scene it did not send) the wall is shown as normal.
+const sceneStep = computed(() => {
+  const run = state.value.schedule
+  if (previewing.value || !run || run.paused_by !== null || !run.scene) return null
+  return sceneLooks.value?.[run.scene]?.special_days ?? null
+})
+
+/** While previewing, the special days of the preview alone: the real ones must not show through it. A scene step likewise shows its scene's. */
+const activeSpecialDays = computed(() => previewing.value ? previewDays.value : (sceneStep.value ?? specialDays.value))
+/** Whether the days shown are not today's: a preview's, or a scene step's, whose date is the scene's own. */
+const showingAnotherDay = computed(() => previewing.value || sceneStep.value !== null)
 
 // A preview shows the month its date is in, whatever month is pinned: the server's word for the date, not one worked out here.
 const shownMonth = computed(() => {
   if (!timezone.value) return null
-  const previewed = previewing.value ? previewDays.value?.today.slice(0, 7) : null
+  const previewed = showingAnotherDay.value ? activeSpecialDays.value?.today.slice(0, 7) : null
   return previewed ?? state.value.month ?? currentMonth(now.value, timezone.value)
 })
 
 // The week view shows the previewed date's week while a preview runs, else the week the server pinned in `state.week`, else today's.
-const weekOf = computed(() => (previewing.value ? previewDays.value?.today : null) ?? state.value.week ?? today.value)
+const weekOf = computed(() => (showingAnotherDay.value ? activeSpecialDays.value?.today : null) ?? state.value.week ?? today.value)
 
 // The week's first day, which is what the events are fetched for. A pinned week can be far from the month grid, so it may need a request of its own.
 const shownWeek = computed(() => settings.value && weekOf.value ? firstDayOfWeek(weekOf.value, settings.value.week_start) : null)
@@ -214,7 +226,7 @@ const takeover = computed(() => takeoverInForce({
   resolution: activeSpecialDays.value,
   view: state.value.view,
   today: today.value,
-  previewing: previewing.value,
+  previewing: showingAnotherDay.value,
   layout: currentLayout.value ? layoutSummary(currentLayout.value) : null,
 }))
 
@@ -371,12 +383,20 @@ watch(socket.overrideDays, (next) => {
   if (next !== undefined) overrideDays.value = next
 })
 
+watch(socket.sceneLooks, (next) => {
+  if (next !== undefined) sceneLooks.value = next
+})
+
+// The art of every scene a step shows is asked for, so the service worker keeps it for offline.
+useSceneArtCache(() => sceneLookArt(sceneLooks.value))
+
 // While the socket is closed the wall runs its schedule itself, from the cache; the server's state replaces it when the socket opens (schedules P.6).
 useScheduleRunner(state, {
   active: () => !unknown.value && socket.status.value !== 'open',
   schedules: () => schedules.value,
   timeZone: () => timezone.value,
   layoutIds: () => layouts.value.map(layout => layout.id),
+  sceneIds: () => sceneLooks.value ? Object.keys(sceneLooks.value) : undefined,
   overrideDays: () => overrideDaysOf(overrideDays.value, state.value.schedule?.id),
 })
 
@@ -399,9 +419,9 @@ watch(socket.settings, (next) => {
 const evening = computed(() => timezone.value !== null && isEvening(now.value, timezone.value))
 useArtPreload(() => previewing.value ? [] : specialDays.value?.tomorrow_art ?? [], evening)
 
-watch([settings, state, events, weather, specialDays, alarm, layouts, schedules, overrideDays, stars], () => {
+watch([settings, state, events, weather, specialDays, alarm, layouts, schedules, overrideDays, sceneLooks, stars], () => {
   if (!displayId.value || !settings.value) return
-  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, schedules: schedules.value, override_days: overrideDays.value, stars: stars.value, saved_at: new Date().toISOString() })
+  saveCache(storage, displayId.value, { settings: settings.value, state: state.value, events: events.value, weather: weather.value, special_days: specialDays.value, alarm: alarm.value, layouts: layouts.value, schedules: schedules.value, override_days: overrideDays.value, scene_looks: sceneLooks.value, stars: stars.value, saved_at: new Date().toISOString() })
   saveLastDisplayId(storage, displayId.value)
 })
 
@@ -438,6 +458,7 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
       :data-theme="settings?.theme ?? 'light'"
       :data-palette="takeover?.palette"
       :data-preview="previewing || undefined"
+      :data-scene-step="sceneStep !== null || undefined"
       :style="stageStyle"
     >
       <!-- Everything the burn-in shift moves. The dimmer is outside it, so it covers the whole stage whatever the offset. -->

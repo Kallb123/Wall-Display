@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from 'lucide-vue-next'
 import { VIEWS } from '../../../shared/display'
-import type { View } from '../../../shared/display'
 import type { CustomLayout } from '../../../shared/layouts'
 import { MAX_STEPS } from '../../../shared/schedules'
-import type { ScheduleStep } from '../../../shared/schedules'
+import type { ScheduleStep, StepView } from '../../../shared/schedules'
+import type { SpecialDayScene } from '../../../shared/special-days'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import { photoFeedOptions } from '~/utils/layoutEditor'
 import { durationParts, moveScheduleItem, newScheduleStep, stepTakesPhotoFeed, stepWithDuration, stepWithView } from '~/utils/scheduleEditor'
@@ -25,7 +25,9 @@ const props = withDefaults(defineProps<{
   errorsAt: (path: string) => string[]
   layouts?: readonly Pick<CustomLayout, 'id' | 'name'>[]
   photoFeeds?: readonly PhotoFeedChoice[] | null
-}>(), { layouts: () => [], photoFeeds: null })
+  /** The special day scenes, for a scene step (PR P.10). Null until they have been read. */
+  scenes?: readonly Pick<SpecialDayScene, 'id' | 'name'>[] | null
+}>(), { layouts: () => [], photoFeeds: null, scenes: null })
 
 const emit = defineEmits<{
   'update:steps': [steps: ScheduleStep[]]
@@ -39,7 +41,11 @@ const addStep = () => {
 const removeStep = (stepIndex: number) => setSteps(props.steps.filter((_, at) => at !== stepIndex))
 const moveStep = (stepIndex: number, delta: -1 | 1) => setSteps(moveScheduleItem(props.steps, stepIndex, delta))
 
-const pickView = (stepIndex: number, view: string) => updateStep(stepIndex, stepWithView(props.steps[stepIndex]!, view as View, props.layouts))
+const pickView = (stepIndex: number, view: string) => updateStep(stepIndex, stepWithView(props.steps[stepIndex]!, view as StepView, props.layouts, props.scenes ?? []))
+
+function pickScene(stepIndex: number, scene: string) {
+  updateStep(stepIndex, { ...props.steps[stepIndex]!, scene })
+}
 
 function pickLayout(stepIndex: number, layout: string) {
   updateStep(stepIndex, { ...props.steps[stepIndex]!, layout })
@@ -66,10 +72,17 @@ function setDuration(stepIndex: number, part: 'minutes' | 'seconds', value: stri
   updateStep(stepIndex, stepWithDuration(step, part === 'minutes' ? number : parts.minutes, part === 'seconds' ? number : parts.seconds))
 }
 
-/** The views a step can show. Custom is offered only when there is a layout, unless the step already shows one. */
-function viewsFor(step: ScheduleStep): readonly View[] {
-  return VIEWS.filter(view => view !== 'custom' || props.layouts.length > 0 || step.view === 'custom')
+/** The views a step can show. Custom is offered only when there is a layout, and a scene only when there is a scene, unless the step already shows one. */
+function viewsFor(step: ScheduleStep): readonly StepView[] {
+  const views: StepView[] = VIEWS.filter(view => view !== 'custom' || props.layouts.length > 0 || step.view === 'custom')
+  if ((props.scenes?.length ?? 0) > 0 || step.view === 'scene') views.push('scene')
+  return views
 }
+
+const stepViewLabel = (view: StepView) => view === 'scene' ? 'Special day scene' : viewLabel(view)
+
+/** Whether a scene step's scene is not among the scenes (once they are known), or not picked yet. */
+const sceneMissing = (step: ScheduleStep) => !step.scene || (props.scenes !== null && !props.scenes.some(scene => scene.id === step.scene))
 </script>
 
 <template>
@@ -81,7 +94,7 @@ function viewsFor(step: ScheduleStep): readonly View[] {
           <span class="group-label">View</span>
           <span class="sd-select">
             <select :value="step.view" class="sd-input" :aria-label="`View of step ${stepIndex + 1}`" data-testid="step-view" @change="pickView(stepIndex, ($event.target as HTMLSelectElement).value)">
-              <option v-for="view in viewsFor(step)" :key="view" :value="view">{{ viewLabel(view) }}</option>
+              <option v-for="view in viewsFor(step)" :key="view" :value="view">{{ stepViewLabel(view) }}</option>
             </select>
             <AppIcon :icon="ChevronDown" :size="20" />
           </span>
@@ -92,6 +105,16 @@ function viewsFor(step: ScheduleStep): readonly View[] {
             <select :value="step.layout ?? ''" class="sd-input" :aria-label="`Layout of step ${stepIndex + 1}`" data-testid="step-layout" @change="pickLayout(stepIndex, ($event.target as HTMLSelectElement).value)">
               <option v-if="!step.layout || !layouts.some(layout => layout.id === step.layout)" value="" disabled>{{ step.layout ? `${step.layout} (deleted)` : 'Pick a layout' }}</option>
               <option v-for="layout in layouts" :key="layout.id" :value="layout.id">{{ layout.name }}</option>
+            </select>
+            <AppIcon :icon="ChevronDown" :size="20" />
+          </span>
+        </label>
+        <label v-if="step.view === 'scene'" class="step-field">
+          <span class="group-label">Scene</span>
+          <span class="sd-select">
+            <select :value="step.scene ?? ''" class="sd-input" :aria-label="`Scene of step ${stepIndex + 1}`" data-testid="step-scene" @change="pickScene(stepIndex, ($event.target as HTMLSelectElement).value)">
+              <option v-if="sceneMissing(step)" :value="step.scene ?? ''" disabled>{{ step.scene ? (scenes === null ? step.scene : `${step.scene} (deleted)`) : 'Pick a scene' }}</option>
+              <option v-for="scene in scenes ?? []" :key="scene.id" :value="scene.id">{{ scene.name }}</option>
             </select>
             <AppIcon :icon="ChevronDown" :size="20" />
           </span>

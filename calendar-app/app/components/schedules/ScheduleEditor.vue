@@ -85,7 +85,7 @@ watch(isDirty, dirty => emit('dirty', dirty), { immediate: true })
 /** The special days and scenes an override can follow, once both are known. */
 const followables = computed<OverrideFollowables | null>(() => props.specialDays && props.scenes ? { specialDays: props.specialDays, scenes: props.scenes } : null)
 const errors = computed(() => {
-  const context = { layouts: props.layouts, photosConfigured: props.photosConfigured, otherNames: props.otherNames }
+  const context = { layouts: props.layouts, photosConfigured: props.photosConfigured, otherNames: props.otherNames, scenes: props.scenes ?? undefined }
   return [...scheduleEditorErrors(draft.value, context), ...scheduleOverrideErrors(draft.value.overrides, { ...context, followables: followables.value })]
 })
 /** The messages at exactly this path. */
@@ -99,7 +99,7 @@ const now = useNow(30_000)
 const stripNow = computed(() => props.timeZone ? weekStripNow(now.value, props.timeZone) : null)
 // The special-day overrides' dates, worked out here as the server does for the wall, so they follow the form before it is saved.
 const overrideDays = computed(() => props.specialDays && props.timeZone ? scheduleOverrideDaysFrom(draft.value.overrides, props.specialDays, todayIn(now.value, props.timeZone)) : {})
-const nowLine = computed(() => props.timeZone ? scheduleNowLine(draft.value, props.timeZone, now.value, props.layouts, overrideDays.value) : null)
+const nowLine = computed(() => props.timeZone ? scheduleNowLine(draft.value, props.timeZone, now.value, props.layouts, overrideDays.value, props.scenes ?? []) : null)
 
 // Entries
 
@@ -217,7 +217,7 @@ const deleteMessage = computed(() => {
           <span class="entry-number" :class="entry.action.type">{{ index + 1 }}</span>
           <span>
             {{ scheduleEntryLabel(entry) }}
-            <span class="entry-summary">{{ scheduleActionLabel(entry.action, layouts) }}</span>
+            <span class="entry-summary">{{ scheduleActionLabel(entry.action, layouts, scenes ?? []) }}</span>
           </span>
         </h3>
         <button type="button" class="icon" :aria-label="`Remove entry ${index + 1}`" title="Remove entry" data-testid="remove-entry" @click="removeEntry(index)">
@@ -289,7 +289,7 @@ const deleteMessage = computed(() => {
       </div>
 
       <template v-if="entry.action.type === 'playlist'">
-        <PlaylistSteps :steps="entry.action.steps" :owner="`entry ${index + 1}`" :path="`entries.${index}`" :errors-at="errorsAt" :layouts="layouts" :photo-feeds="photoFeeds" @update:steps="setSteps(index, $event)" />
+        <PlaylistSteps :steps="entry.action.steps" :owner="`entry ${index + 1}`" :path="`entries.${index}`" :errors-at="errorsAt" :layouts="layouts" :photo-feeds="photoFeeds" :scenes="scenes" @update:steps="setSteps(index, $event)" />
       </template>
 
       <template v-else>

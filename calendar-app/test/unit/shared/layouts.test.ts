@@ -285,7 +285,7 @@ describe('the day grid pane', () => {
   const grid = { rows: 2, columns: 4, start: 'today' }
 
   it('comes between the agenda and the photo, and is not a view', () => {
-    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'photo'])
+    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo'])
     expect(layoutShowsCalendar({ components: ['days'] })).toBe(true)
   })
 
@@ -665,5 +665,39 @@ describe('layers (issue 184)', () => {
     const turned = transposeArrangement(layered().landscape)
     expect(turned.layers).toEqual([{ tiles: [{ component: 'agenda', x: 0, y: 4, width: 2, height: 2 }] }])
     expect(transposeArrangement({ rows: [row(1, ['week', 1])] })).not.toHaveProperty('layers')
+  })
+})
+
+describe('the tiles pane (issue 73)', () => {
+  const withTiles = (): CustomLayoutInput => ({
+    name: 'Tiles',
+    landscape: { rows: [row(3, ['week', 1]), row(1, ['tiles', 1])] },
+    portrait: { rows: [row(3, ['week', 1]), row(1, ['tiles', 1])] },
+    options: {},
+  })
+
+  it('comes between the star chart and the photo, and is not a calendar', () => {
+    expect(LAYOUT_COMPONENTS.indexOf('tiles')).toBe(LAYOUT_COMPONENTS.indexOf('stars') + 1)
+    expect(layoutShowsCalendar({ components: ['tiles'] })).toBe(false)
+    expect(layoutShowsCalendar({ components: ['tiles', 'photo', 'stars'] })).toBe(false)
+    expect(layoutShowsCalendar({ components: ['tiles', 'week'] })).toBe(true)
+    expect(isStyledComponent('tiles')).toBe(false)
+  })
+
+  it('is accepted as a pane, with no grid of its own', () => {
+    const parsed = customLayoutInputSchema.parse(withTiles())
+    expect(layoutComponents(parsed)).toEqual(['week', 'tiles'])
+    expect(layoutHas(layoutSummary({ ...parsed, id: 'tiles' }), 'tiles')).toBe(true)
+    const gridded = withTiles()
+    ;(gridded.landscape.rows[1]!.panes[0] as { grid?: unknown }).grid = DEFAULT_DAY_GRID
+    expect(problem(gridded)).toBe('landscape.rows.1.panes.0.grid: must not be set on a tiles pane, only on a days pane')
+  })
+
+  it('has no options, corners, sizes or style to set', () => {
+    expect(PANE_OPTIONS.tiles).toEqual([])
+    expect(PANE_CORNERS.tiles).toEqual([])
+    expect(PANE_SIZES.tiles).toEqual([])
+    expect(problem({ ...withTiles(), options: { tiles: { show_title: false } } })).toBe('options.tiles.show_title: must not be set on a tiles pane')
+    expect(problem({ ...withTiles(), options: { tiles: { style: 'classic' } } })).toBe('options.tiles.style: must not be set on a tiles pane')
   })
 })

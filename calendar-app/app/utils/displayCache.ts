@@ -8,6 +8,8 @@ import { parseScheduleOverrideDays } from './scheduleOverrideDays'
 import type { ScheduleOverrideDays } from './scheduleOverrideDays'
 import { starChartSchema } from '../../shared/stars'
 import type { StarChart } from '../../shared/stars'
+import { wallTilesSchema } from '../../shared/tiles'
+import type { WallTiles } from '../../shared/tiles'
 import type { CalendarEvent } from '../../shared/types/events'
 import { specialDaysResolutionSchema } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
@@ -40,6 +42,8 @@ export interface DisplayCache {
   scene_looks?: Record<string, SceneLook>
   /** The star chart the server last sent, or null for none. An entry from before PR 5.20 has none, and loads as null. */
   stars?: StarChart | null
+  /** The display's Home Assistant tiles and their last readings (issue 73), so a reload offline still shows the last known values. An entry from before them has none, and loads as no tiles. */
+  tiles?: WallTiles
   /** When it was saved, as an ISO 8601 instant. */
   saved_at: string
 }
@@ -89,6 +93,7 @@ export function loadCache(storage: Storage | null | undefined, displayId: string
       }
     }
     const stars = starChartSchema.safeParse(data.stars)
+    const tiles = wallTilesSchema.safeParse(data.tiles)
     return {
       settings: data.settings as unknown as DisplaySettings,
       state: state.data,
@@ -101,6 +106,7 @@ export function loadCache(storage: Storage | null | undefined, displayId: string
       override_days: parseScheduleOverrideDays(data.override_days),
       scene_looks: sceneLooks,
       stars: stars.success ? stars.data : null,
+      ...(tiles.success && { tiles: tiles.data }),
       saved_at: data.saved_at,
     }
   } catch {

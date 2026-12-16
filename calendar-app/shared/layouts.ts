@@ -15,11 +15,12 @@ export { LAYOUT_ID_PATTERN, layoutIdSchema } from './display'
 
 /**
  * The components a layout can place. Each at most once per layout. Most are
- * also a `View` of their own, but `days` (the day grid) and `stars` (the star
- * chart, PR 5.20) are layout components only: they have no view to choose, and
- * exist only inside a custom layout.
+ * also a `View` of their own, but `days` (the day grid), `stars` (the star
+ * chart, PR 5.20) and `tiles` (Home Assistant entity tiles, issue 73) are layout
+ * components only: they have no view to choose, and exist only inside a custom
+ * layout.
  */
-export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'photo'] as const
+export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo'] as const
 export type LayoutComponent = (typeof LAYOUT_COMPONENTS)[number]
 
 /** The first tile of a day grid: today, or the first day of the week that today is in (the display's `week_start`). */
@@ -220,6 +221,7 @@ export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   agenda: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   days: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   stars: ['show_title'],
+  tiles: [],
   photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'rounded_corners'],
 }
 
@@ -231,6 +233,7 @@ export const PANE_CORNERS: Record<LayoutComponent, readonly PaneCornerKey[]> = {
   agenda: [],
   days: [],
   stars: [],
+  tiles: [],
   photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner'],
 }
 
@@ -242,6 +245,7 @@ export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
   agenda: [],
   days: [],
   stars: [],
+  tiles: [],
   photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'],
 }
 
@@ -393,6 +397,7 @@ const optionsSchema = z.strictObject({
   agenda: paneOptionsSchema.optional(),
   days: paneOptionsSchema.optional(),
   stars: paneOptionsSchema.optional(),
+  tiles: paneOptionsSchema.optional(),
   photo: paneOptionsSchema.optional(),
 })
 
@@ -551,8 +556,10 @@ export const layoutHas = (layout: HasComponents, component: LayoutComponent): bo
 export const layoutShowsWeek = (layout: HasComponents): boolean => layoutHas(layout, 'week') || layoutHas(layout, 'week_parts')
 export const layoutShowsMonth = (layout: HasComponents): boolean => layoutHas(layout, 'month')
 export const layoutShowsPhotos = (layout: HasComponents): boolean => layoutHas(layout, 'photo')
-/** Whether the layout shows any calendar component, which is what a special day's takeover changes. The photo frame and the star chart are not calendars. */
-export const layoutShowsCalendar = (layout: HasComponents): boolean => LAYOUT_COMPONENTS.some(component => component !== 'photo' && component !== 'stars' && layoutHas(layout, component))
+/** The components that are not calendars: the photo frame, the star chart and the tiles. */
+const NOT_CALENDARS: readonly LayoutComponent[] = ['photo', 'stars', 'tiles']
+/** Whether the layout shows any calendar component, which is what a special day's takeover changes. The photo frame, the star chart and the tiles are not calendars. */
+export const layoutShowsCalendar = (layout: HasComponents): boolean => LAYOUT_COMPONENTS.some(component => !NOT_CALENDARS.includes(component) && layoutHas(layout, component))
 /** Whether the layout shows the star chart. */
 export const layoutShowsStars = (layout: HasComponents): boolean => layoutHas(layout, 'stars')
 

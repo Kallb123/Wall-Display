@@ -1,0 +1,307 @@
+import { z } from 'zod'
+import { isSingleEmoji } from './emoji'
+import { OVERLAY_SIZES } from './layouts'
+import { WEEKDAYS, weekdayOf } from './schedule-windows'
+import type { Weekday } from './schedule-windows'
+import { wallTimeOf } from './zoned-time'
+
+// Home Assistant entity tiles (issue 73): small cards on the wall, each showing
+// one entity's state, so the wall is the house's glance screen as well as its
+// calendar. The tiles are set up in the config's `tiles` block; the server reads
+// their entities and sends each display its tiles with the latest readings
+// (`tiles.updated`), and the `tiles` layout component draws them.
+//
+// A tile shows only while every one of its `conditions` holds: a state that is
+// (or is not) one of a list, a number above or below a threshold, or the wall's
+// clock inside a time range on certain weekdays. The state and number checks can
+// read another entity than the tile's own. The checks run on the display, from
+// the readings and the wall's clock, so a time range starts and ends on time
+// without the server sending anything.
+//
+// Pure: no I/O, no Vue, so the server, the display and the tests share it.
+
+/**
+ * The icons a tile can name, as well as any single emoji. Each is drawn from the
+ * app's icon set (lucide) by the display (`app/utils/tiles.ts`). A short list
+ * of what a house shows, so the page does not carry every icon there is.
+ */
+export const TILE_ICONS = [
+  'battery', 'bell', 'bike', 'car', 'cloud-rain', 'coffee', 'door-open', 'droplets', 'fan', 'flame',
+  'gauge', 'home', 'leaf', 'lightbulb', 'lock', 'lock-open', 'mail', 'moon', 'music', 'package',
+  'plug', 'power', 'recycle', 'shirt', 'shopping-cart', 'snowflake', 'sun', 'thermometer', 'trash',
+  'tv', 'umbrella', 'washing-machine', 'wifi', 'wind', 'zap',
+] as const
+export type TileIcon = (typeof TILE_ICONS)[number]
+
+/** Whether `icon` is one of `TILE_ICONS` rather than an emoji. */
+export const isTileIcon = (icon: string): icon is TileIcon => (TILE_ICONS as readonly string[]).includes(icon)
+
+/** The most conditions one tile may have. */
+export const MAX_TILE_CONDITIONS = 8
+/** The most tiles the config may set up. */
+export const MAX_TILES = 48
+/** The longest a tile's label may be. */
+export const MAX_TILE_LABEL = 40
+/** The most decimal places a number may be shown with. */
+export const MAX_TILE_DECIMALS = 4
+
+/** A Home Assistant entity id, such as `sensor.outside_temperature`. */
+export const entityIdSchema = z.string().regex(/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/, 'must be an entity id like "sensor.outside_temperature"')
+
+/** The name of an entity attribute, such as `media_title`. */
+const attributeSchema = z.string().regex(/^[A-Za-z0-9_]+$/, 'must be an attribute name like "media_title"')
+
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be a 24-hour time like "22:30" (quote it)')
+
+/** States to compare with. A number or true/false written bare in YAML is taken as the text Home Assistant would write for it. */
+const stateList = z.array(z.union([z.string().min(1, 'must not be empty'), z.number().finite(), z.boolean()]).transform(String)).min(1, 'must list at least one state')
+
+/**
+ * The tile shows only while the entity's state (or `attribute`) is one of `is`,
+ * and none of `not`. At least one of the two. States are compared as Home
+ * Assistant writes them, so `off` is not `Off`. `entity_id` reads another entity
+ * than the tile's own.
+ */
+const stateCondition = z.strictObject({
+  type: z.literal('state'),
+  entity_id: entityIdSchema.optional(),
+  attribute: attributeSchema.optional(),
+  is: stateList.optional(),
+  not: stateList.optional(),
+}).refine(value => value.is !== undefined || value.not !== undefined, { message: 'must have "is" or "not" (or both): the states to show on, or to hide on' })
+
+/**
+ * The tile shows only while the entity's state (or `attribute`) is a number
+ * above `above` and below `below`, both strictly. At least one of the two. A
+ * state that is not a number (`unavailable`, `unknown`) fails it.
+ */
+const numericCondition = z.strictObject({
+  type: z.literal('numeric'),
+  entity_id: entityIdSchema.optional(),
+  attribute: attributeSchema.optional(),
+  above: z.number().finite().optional(),
+  below: z.number().finite().optional(),
+}).refine(value => value.above !== undefined || value.below !== undefined, { message: 'must have "above" or "below" (or both)' })
+  .refine(value => value.above === undefined || value.below === undefined || value.above < value.below, { message: '"above" must be less than "below"', path: ['above'] })
+
+/**
+ * The tile shows only while the wall's clock is from `after` up to (not
+ * including) `before`, on one of `weekdays`. Any of the three may be left out:
+ * no `after` is from midnight, no `before` is to midnight, no `weekdays` is
+ * every day. An `after` later than `before` runs over midnight (`22:00` to
+ * `06:00`), and the weekday is the one it is now, so a range over midnight on
+ * `fri` covers Friday's evening and Friday's early morning, not Saturday's.
+ */
+const timeCondition = z.strictObject({
+  type: z.literal('time'),
+  after: time.optional(),
+  before: time.optional(),
+  weekdays: z.array(z.enum(WEEKDAYS, { error: `must be one of ${WEEKDAYS.join(', ')}` })).min(1, 'must list at least one weekday (or leave weekdays out for every day)').optional(),
+}).refine(value => value.after !== undefined || value.before !== undefined || value.weekdays !== undefined, { message: 'must have "after", "before" or "weekdays"' })
+  .refine(value => value.after === undefined || value.after !== value.before, { message: '"after" and "before" must differ', path: ['before'] })
+
+export const tileConditionSchema = z.discriminatedUnion('type', [stateCondition, numericCondition, timeCondition], { error: 'type must be "state", "numeric" or "time"' })
+export type TileCondition = z.output<typeof tileConditionSchema>
+export type StateCondition = z.output<typeof stateCondition>
+export type NumericCondition = z.output<typeof numericCondition>
+export type TimeCondition = z.output<typeof timeCondition>
+
+/** What one tile looks like and when it shows, as the config sets it up and the display draws it. Everything but the entity and the label has a default. */
+export const tileSchema = z.strictObject({
+  /** Unique among the tiles. */
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be lowercase letters, digits and hyphens, starting with a letter or digit'),
+  label: z.string().trim().min(1, 'must not be empty').max(MAX_TILE_LABEL, `must be at most ${MAX_TILE_LABEL} characters`),
+  entity_id: entityIdSchema,
+  /** Show this attribute of the entity in place of its state, such as a media player's `media_title`. */
+  attribute: attributeSchema.optional(),
+  /** One emoji, or the name of one of `TILE_ICONS`. None when left out. */
+  icon: z.string().refine(value => isTileIcon(value) || isSingleEmoji(value), `must be a single emoji or one of ${TILE_ICONS.join(', ')}`).optional(),
+  /** The tint of the icon and the value. The theme's text colour when left out. */
+  colour: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour like "#C67139" (quote it, as # starts a YAML comment)').optional(),
+  /** How big the tile is drawn, on the photo frame's overlay scale. */
+  size: z.enum(OVERLAY_SIZES, { error: `must be ${OVERLAY_SIZES.slice(0, -1).join(', ')} or ${OVERLAY_SIZES.at(-1)}` }).default('m'),
+  /** Round a number to this many decimal places. A state that is not a number is shown as it is. Left out, a number is shown as Home Assistant has it. */
+  decimals: z.number().int().min(0).max(MAX_TILE_DECIMALS).optional(),
+  /** The unit after the value. Left out, the entity's `unit_of_measurement` (for its state, not an attribute); an empty string shows none. */
+  unit: z.string().max(12, 'must be at most 12 characters').optional(),
+  /** Friendly words for raw states, such as `on: Running`. A state that is not listed is shown as it is. */
+  states: z.record(z.string(), z.string().max(MAX_TILE_LABEL, `must be at most ${MAX_TILE_LABEL} characters`)).optional(),
+  /** Every one must hold for the tile to show. None: it always shows. */
+  conditions: z.array(tileConditionSchema).max(MAX_TILE_CONDITIONS, `must have at most ${MAX_TILE_CONDITIONS} conditions`).default([]),
+})
+export type Tile = z.output<typeof tileSchema>
+export type TileInput = z.input<typeof tileSchema>
+
+/** A value Home Assistant gave for an attribute that a tile reads: only plain values are kept. */
+export type ReadingValue = string | number | boolean | null
+
+/**
+ * What the server last read of one entity, cut down to what the tiles use: its
+ * state, its unit, and the attributes a tile or a condition names (an entity's
+ * other attributes can be large, and some, like a media player's picture,
+ * carry a token).
+ */
+export const entityReadingSchema = z.object({
+  state: z.string(),
+  /** The entity's `unit_of_measurement`, or null for none. */
+  unit: z.string().nullable(),
+  attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  /** The server has not been able to read it again for longer than `stale_seconds`, so this is its last known reading. */
+  stale: z.boolean(),
+})
+export type EntityReading = z.output<typeof entityReadingSchema>
+
+/** What `tiles.updated` carries: a display's tiles in config order, and the readings of every entity they read, by entity id. An entity not read yet has no entry. */
+export const wallTilesSchema = z.object({
+  tiles: z.array(tileSchema),
+  readings: z.record(z.string(), entityReadingSchema),
+})
+export type WallTiles = z.output<typeof wallTilesSchema>
+
+/** No tiles: a display with none set up, and before the server has said. */
+export const NO_TILES: WallTiles = Object.freeze({ tiles: [], readings: {} }) as WallTiles
+
+/** The states Home Assistant uses for "no value". */
+const NO_VALUE_STATES = new Set(['unavailable', 'unknown', ''])
+
+/** Every entity a tile reads: its own, then the ones its conditions name, without repeats. */
+export function tileEntities(tile: Pick<Tile, 'entity_id' | 'conditions'>): string[] {
+  const ids = [tile.entity_id]
+  for (const condition of tile.conditions) {
+    if (condition.type !== 'time' && condition.entity_id !== undefined) ids.push(condition.entity_id)
+  }
+  return [...new Set(ids)]
+}
+
+/** The attributes of each entity that the tiles read, by entity id. */
+export function tileAttributes(tiles: readonly Pick<Tile, 'entity_id' | 'attribute' | 'conditions'>[]): Map<string, Set<string>> {
+  const wanted = new Map<string, Set<string>>()
+  const want = (entityId: string, attribute: string | undefined) => {
+    const set = wanted.get(entityId) ?? new Set<string>()
+    if (attribute !== undefined) set.add(attribute)
+    wanted.set(entityId, set)
+  }
+  for (const tile of tiles) {
+    want(tile.entity_id, tile.attribute)
+    for (const condition of tile.conditions) {
+      if (condition.type !== 'time') want(condition.entity_id ?? tile.entity_id, condition.attribute)
+    }
+  }
+  return wanted
+}
+
+/**
+ * The reading of an entity state object from Home Assistant (REST or
+ * WebSocket), keeping only `attributes` of its attributes, or null for one that
+ * is not a state object. A value that is not plain (a list, an object) is left
+ * out.
+ */
+export function readingOf(raw: unknown, attributes: ReadonlySet<string>, stale = false): EntityReading | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const { state, attributes: all } = raw as { state?: unknown, attributes?: unknown }
+  if (typeof state !== 'string') return null
+  const source = typeof all === 'object' && all !== null ? all as Record<string, unknown> : {}
+  const kept: Record<string, ReadingValue> = {}
+  for (const name of attributes) {
+    const value = source[name]
+    if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) kept[name] = value
+  }
+  const unit = source.unit_of_measurement
+  return { state, unit: typeof unit === 'string' && unit !== '' ? unit : null, attributes: kept, stale }
+}
+
+/** The raw value a tile or a condition reads: the entity's state, or one attribute as text. Null when the entity is not read yet, or the attribute is missing. */
+function rawValue(readings: WallTiles['readings'], entityId: string, attribute: string | undefined): string | null {
+  const reading = readings[entityId]
+  if (!reading) return null
+  if (attribute === undefined) return reading.state
+  const value = reading.attributes[attribute]
+  return value === undefined || value === null ? null : String(value)
+}
+
+/** The value as a number, or null when it is not one. */
+function numberOf(value: string | null): number | null {
+  if (value === null || value.trim() === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+/** Minutes since midnight of an `HH:MM` time. */
+function minutesOf(time: string): number {
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
+}
+
+/** Whether the wall's clock is inside a time condition's range now. */
+export function timeConditionHolds(condition: Pick<TimeCondition, 'after' | 'before' | 'weekdays'>, now: Date, timeZone: string): boolean {
+  const wall = wallTimeOf(now, timeZone)
+  if (condition.weekdays) {
+    const weekday: Weekday = weekdayOf({ year: wall.year, month: wall.month, day: wall.day })
+    if (!condition.weekdays.includes(weekday)) return false
+  }
+  const minute = wall.hour * 60 + wall.minute
+  const from = condition.after === undefined ? 0 : minutesOf(condition.after)
+  const to = condition.before === undefined ? 24 * 60 : minutesOf(condition.before)
+  // A range that ends before it starts runs over midnight.
+  return from < to ? minute >= from && minute < to : minute >= from || minute < to
+}
+
+/** Whether one condition holds for a tile now. */
+export function conditionHolds(condition: TileCondition, tile: Pick<Tile, 'entity_id'>, readings: WallTiles['readings'], now: Date, timeZone: string): boolean {
+  if (condition.type === 'time') return timeConditionHolds(condition, now, timeZone)
+  const value = rawValue(readings, condition.entity_id ?? tile.entity_id, condition.attribute)
+  if (condition.type === 'state') {
+    // An entity not read yet has no state to compare: it is in no list, so `not` holds and `is` does not.
+    if (condition.is && (value === null || !condition.is.includes(value))) return false
+    if (condition.not && value !== null && condition.not.includes(value)) return false
+    return true
+  }
+  const number = numberOf(value)
+  if (number === null) return false
+  if (condition.above !== undefined && !(number > condition.above)) return false
+  if (condition.below !== undefined && !(number < condition.below)) return false
+  return true
+}
+
+/** Whether a tile shows now: every condition holds (a tile with none always shows). */
+export function tileVisible(tile: Pick<Tile, 'entity_id' | 'conditions'>, readings: WallTiles['readings'], now: Date, timeZone: string): boolean {
+  return tile.conditions.every(condition => conditionHolds(condition, tile, readings, now, timeZone))
+}
+
+/** What a tile says: its value as text, the unit after it (or null), and whether the reading is stale. */
+export interface TileValue {
+  /** The value to show: a friendly word from `states`, a number rounded to `decimals`, the raw state, or a dash for none. */
+  text: string
+  unit: string | null
+  /** The entity has not been read for a while, so the value is its last known one. */
+  stale: boolean
+  /** Whether there is a value at all (an entity not read yet, `unavailable` or `unknown` has none, unless `states` names it). */
+  known: boolean
+}
+
+/** The dash a tile shows for no value. */
+export const NO_VALUE = '–'
+
+/** How a tile's value reads, from the latest readings. */
+export function tileValue(tile: Pick<Tile, 'entity_id' | 'attribute' | 'decimals' | 'unit' | 'states'>, readings: WallTiles['readings']): TileValue {
+  const reading = readings[tile.entity_id]
+  const stale = reading?.stale ?? false
+  const value = rawValue(readings, tile.entity_id, tile.attribute)
+  const unitOf = () => tile.unit !== undefined ? (tile.unit === '' ? null : tile.unit) : tile.attribute === undefined ? reading?.unit ?? null : null
+  if (value !== null && tile.states && Object.hasOwn(tile.states, value)) {
+    return { text: tile.states[value]!, unit: null, stale, known: true }
+  }
+  if (value === null || NO_VALUE_STATES.has(value)) return { text: NO_VALUE, unit: null, stale, known: false }
+  const number = numberOf(value)
+  if (number !== null && tile.decimals !== undefined) {
+    return { text: formatNumber(number, tile.decimals), unit: unitOf(), stale, known: true }
+  }
+  return { text: value, unit: number === null && tile.unit === undefined ? null : unitOf(), stale, known: true }
+}
+
+/** A number with exactly `decimals` places, with a true minus sign, and never `-0`. */
+export function formatNumber(value: number, decimals: number): string {
+  const text = value.toFixed(decimals)
+  // `-0.0` and the like are no colder than zero.
+  const negative = text.startsWith('-') && Number(text) !== 0
+  return negative ? `−${text.slice(1)}` : text.replace(/^-/, '')
+}

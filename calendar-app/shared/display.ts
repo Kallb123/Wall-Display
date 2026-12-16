@@ -4,6 +4,7 @@ import type { CustomLayout } from './layouts'
 import type { Schedule } from './schedules'
 import type { SpecialDaysResolution } from './special-days'
 import type { StarChart } from './stars'
+import type { WallTiles } from './tiles'
 import { STYLES } from './styles'
 import type { WeatherSnapshot } from './weather'
 
@@ -581,6 +582,8 @@ export type ServerMessage =
   | { type: 'alarm.updated', alarm: NextAlarm }
   /** To a display's sockets when its timers change (a timer started, paused, ended or cancelled in Home Assistant), and to a new socket on connect. Only the timers of sources that show on that display. Empty with no `timers` block. */
   | { type: 'timers.updated', display_id: string, timers: WallTimer[] }
+  /** To a display's sockets when one of its tiles' readings changes (issue 73), and to a new socket on connect. Only the tiles that show on that display, and the readings of the entities they read. No tiles with no `tiles` block. */
+  | { type: 'tiles.updated', display_id: string, tiles: WallTiles }
   /** To the display's sockets when its settings change on the settings page (PR 5.6), and to a new socket on connect. The whole of them, as `GET /api/displays` has them. */
   | { type: 'settings.updated', display_id: string, settings: DisplaySettings }
   /** To every socket when the custom layouts change (PR 5.17), and to a new socket on connect. The whole library, by name. */

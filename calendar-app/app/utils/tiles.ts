@@ -1,0 +1,106 @@
+import type { Component } from 'vue'
+import {
+  Battery, Bell, Bike, Car, CloudRain, Coffee, DoorOpen, Droplets, Fan, Flame, Gauge, House, Leaf, Lightbulb, Lock, LockOpen,
+  Mail, Moon, Music, Package, Plug, Power, Recycle, Shirt, ShoppingCart, Snowflake, Sun, Thermometer, Trash2, Tv, Umbrella,
+  WashingMachine, Wifi, Wind, Zap,
+} from 'lucide-vue-next'
+import { isTileIcon, tileValue, tileVisible } from '../../shared/tiles'
+import type { Tile, TileIcon, TileValue, WallTiles } from '../../shared/tiles'
+import { OVERLAY_SIZE_SCALES } from './photoOverlay'
+
+// What the `tiles` pane draws (issue 73): the tiles that show now, each with
+// its icon, tint, size and value. Which show, and what each says, is
+// shared/tiles.ts; this only turns that into what the view needs. Pure apart
+// from the icon components.
+
+/** The icon component for each name a tile can use. */
+export const TILE_ICON_COMPONENTS: Record<TileIcon, Component> = {
+  'battery': Battery,
+  'bell': Bell,
+  'bike': Bike,
+  'car': Car,
+  'cloud-rain': CloudRain,
+  'coffee': Coffee,
+  'door-open': DoorOpen,
+  'droplets': Droplets,
+  'fan': Fan,
+  'flame': Flame,
+  'gauge': Gauge,
+  'home': House,
+  'leaf': Leaf,
+  'lightbulb': Lightbulb,
+  'lock': Lock,
+  'lock-open': LockOpen,
+  'mail': Mail,
+  'moon': Moon,
+  'music': Music,
+  'package': Package,
+  'plug': Plug,
+  'power': Power,
+  'recycle': Recycle,
+  'shirt': Shirt,
+  'shopping-cart': ShoppingCart,
+  'snowflake': Snowflake,
+  'sun': Sun,
+  'thermometer': Thermometer,
+  'trash': Trash2,
+  'tv': Tv,
+  'umbrella': Umbrella,
+  'washing-machine': WashingMachine,
+  'wifi': Wifi,
+  'wind': Wind,
+  'zap': Zap,
+}
+
+/** One tile as the pane draws it. */
+export interface ShownTile {
+  id: string
+  label: string
+  /** The icon to draw: a component for a named icon, a string for an emoji, or null for none. */
+  icon: Component | string | null
+  /** The tint of the icon and the value, or null for the theme's text colour. */
+  colour: string | null
+  /** The factor the tile is drawn at, from its size (1 for `m`). */
+  scale: number
+  value: TileValue
+}
+
+/** The tiles a pane shows now, in config order: the ones whose conditions all hold, with what each says. */
+export function shownTiles(tiles: WallTiles, now: Date, timeZone: string): ShownTile[] {
+  return tiles.tiles
+    .filter(tile => tileVisible(tile, tiles.readings, now, timeZone))
+    .map(tile => ({
+      id: tile.id,
+      label: tile.label,
+      icon: iconOf(tile),
+      colour: tile.colour ?? null,
+      scale: OVERLAY_SIZE_SCALES[tile.size],
+      value: tileValue(tile, tiles.readings),
+    }))
+}
+
+function iconOf(tile: Pick<Tile, 'icon'>): Component | string | null {
+  if (tile.icon === undefined) return null
+  return isTileIcon(tile.icon) ? TILE_ICON_COMPONENTS[tile.icon] : tile.icon
+}
+
+/** The smallest a pane's tiles are shrunk to, to fit it: below this they would be too small to read, and the pane clips the rest. */
+export const MIN_TILES_FIT = 0.25
+
+/**
+ * The largest factor, from `min` up to 1, at which `fits` says the tiles fit
+ * their pane: 1 when they fit as they are, else a binary search in `steps`
+ * halvings, so to within (1 − min) / 2^steps. `min` when even that does not
+ * fit. `fits` is assumed to hold for every factor below one where it holds.
+ */
+export function largestFit(fits: (scale: number) => boolean, min = MIN_TILES_FIT, steps = 8): number {
+  if (fits(1)) return 1
+  let low = min
+  let high = 1
+  for (let step = 0; step < steps; step++) {
+    const middle = (low + high) / 2
+    if (fits(middle)) low = middle
+    else high = middle
+  }
+  return low
+}

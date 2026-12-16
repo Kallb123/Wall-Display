@@ -6,6 +6,7 @@ import { photoFeedIdSchema } from '../../shared/photos'
 import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { STYLES } from '../../shared/styles'
 import { WEEKDAYS } from '../../shared/schedule-windows'
+import { MAX_TILES, tileSchema } from '../../shared/tiles'
 import type { Weekday } from '../../shared/schedule-windows'
 import { isSourceName, photoFeedIdsOf, resolveImmich } from '../photos/feeds'
 
@@ -569,6 +570,28 @@ const timers = z.strictObject({
   done_seconds: z.number().int().min(0).max(600).default(60),
 })
 
+// Home Assistant entity tiles (issue 73): small cards a custom layout's `tiles`
+// pane draws, each showing one entity's state, with an icon, a tint and a size,
+// and shown only while all of its `conditions` hold (shared/tiles.ts). Each
+// shows on the listed displays, or on every display if `displays` is left out.
+// They are read through the `homeassistant` block, by polling every
+// `poll_seconds` and, when the token allows it, as Home Assistant reports
+// changes. A reading that cannot be refreshed for `stale_seconds` is kept, and
+// marked as stale. The block may also be just the list of tiles, with every
+// other setting at its default.
+const tileConfig = z.strictObject({
+  ...tileSchema.shape,
+  displays: z.array(slug).min(1, 'must list at least one display id (or leave displays out for every display)').optional(),
+})
+const tiles = z.preprocess(
+  value => Array.isArray(value) ? { items: value } : value,
+  z.strictObject({
+    items: z.array(tileConfig).min(1, 'must list at least one tile').max(MAX_TILES, `must list at most ${MAX_TILES} tiles`),
+    poll_seconds: z.number().int().min(5).default(60),
+    stale_seconds: z.number().int().min(60).default(900),
+  }),
+)
+
 // Immich (architecture §5.2). `mode` says which photos make the pool: the
 // albums in `album_ids`, a random pick from the whole library (narrowed by the
 // `random` filters), or today's memories. Left out, it is `albums` when there
@@ -872,6 +895,7 @@ export function createConfigSchema(baseDir: string) {
     weather: weather.optional(),
     alarm: alarm.optional(),
     timers: timers.optional(),
+    tiles: tiles.optional(),
     photos: photos(baseDir).optional(),
     share: share.prefault({}),
     cameras: z.array(camera).default([]),
@@ -890,6 +914,7 @@ type RawConfig = {
   weather?: unknown
   alarm?: unknown
   timers?: { entities: { entity_id: string, displays?: string[] | undefined }[] } | undefined
+  tiles?: { items: { id: string, displays?: string[] | undefined }[] } | undefined
   cameras: { id: string }[]
   triggers: { id: string, displays?: string[] | undefined, actions: { type: string, camera?: string | null }[] }[]
 }
@@ -991,6 +1016,17 @@ function crossChecks(config: RawConfig, ctx: z.RefinementCtx) {
       })
     })
   }
+  if (config.tiles) {
+    if (!config.homeassistant) {
+      issue(['tiles'], 'reads Home Assistant entities, but there is no "homeassistant" block (it needs a url and token)')
+    }
+    unique(config.tiles.items, ['tiles', 'items'])
+    config.tiles.items.forEach((tile, index) => {
+      tile.displays?.forEach((id, i) => {
+        if (!displayIds.has(id)) issue(['tiles', 'items', index, 'displays', i], `unknown display "${id}" (must be the id of an entry in displays)`)
+      })
+    })
+  }
   const cameraIds = new Set(config.cameras.map(camera => camera.id))
   config.triggers.forEach((trigger, index) => {
     if (!config.homeassistant) {
@@ -1069,6 +1105,8 @@ export type WeatherConfig = NonNullable<AppConfig['weather']>
 export type AlarmConfig = NonNullable<AppConfig['alarm']>
 export type TimersConfig = NonNullable<AppConfig['timers']>
 export type TimerEntityConfig = TimersConfig['entities'][number]
+export type TilesConfig = NonNullable<AppConfig['tiles']>
+export type TileConfig = TilesConfig['items'][number]
 export type MonitorConfig = NonNullable<DisplayConfig['monitor']>
 export type ShareConfig = AppConfig['share']
 export type PhotosConfig = NonNullable<AppConfig['photos']>

@@ -209,6 +209,28 @@ describe('the display cache', () => {
     expect(loadCache(asStorage(storage), 'hallway')?.layouts).toEqual([])
   })
 
+  const tiles = {
+    tiles: [{ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', size: 'm' as const, conditions: [] }],
+    readings: { 'sensor.outside': { state: '4', unit: '°C', attributes: {}, stale: false } },
+  }
+
+  it('keeps the tiles and their last readings that were saved', () => {
+    const storage = new FakeStorage()
+    saveCache(asStorage(storage), 'hallway', { ...entry, tiles })
+
+    expect(loadCache(asStorage(storage), 'hallway')?.tiles).toEqual(tiles)
+  })
+
+  it('loads an entry saved before the tiles, or with bad ones, with none', () => {
+    const storage = new FakeStorage()
+    storage.setItem('wallcal:display:hallway', JSON.stringify(entry))
+    expect(loadCache(asStorage(storage), 'hallway')?.tiles).toBeUndefined()
+
+    storage.setItem('wallcal:display:hallway', JSON.stringify({ ...entry, tiles: { tiles: [{ id: 'x' }], readings: {} } }))
+    expect(loadCache(asStorage(storage), 'hallway')?.tiles).toBeUndefined()
+    expect(loadCache(asStorage(storage), 'hallway')?.stars).toBeNull()
+  })
+
   it('keeps the special days that were saved', () => {
     const storage = new FakeStorage()
     saveCache(asStorage(storage), 'hallway', { ...entry, special_days: specialDays })

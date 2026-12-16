@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:visual": "playwright test",
     "test:visual:update": "playwright test --update-snapshots",
+    "test:visual:browser": "sh scripts/visual-browser.sh",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

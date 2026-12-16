@@ -2,11 +2,11 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
+import { CARD_STYLES, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions } from '../../../shared/layouts'
+import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
-import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
+import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
 import type { MoveDirection, Orientation, PaneAt, PaneTilesLookKey, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
@@ -97,6 +97,10 @@ const toggleOption = (key: PaneOptionKey) => {
 const styled = computed(() => isStyledComponent(selected.value))
 const pickStyle = (value: PaneStyle) => {
   draft.value = setPaneStyle(draft.value, selected.value, value)
+}
+/** What the photo frame's overlay pills or the Tiles pane's cards are drawn on: the theme's tile colour, or glass. */
+const pickCardStyle = (key: PaneCardStyleKey, value: CardStyle) => {
+  draft.value = setPaneCardStyle(draft.value, key, value)
 }
 /** The selected pane's corner choices: where the photo frame's overlays sit. */
 const cornerKeys = computed(() => PANE_CORNERS[selected.value])
@@ -448,6 +452,22 @@ function confirmDelete() {
             </button>
           </div>
         </div>
+        <div v-if="selected === 'photo'" class="group cards" role="group" aria-label="Overlays" data-testid="overlay-style">
+          <span class="group-label">Overlays</span>
+          <div class="switch">
+            <button
+              v-for="choice in CARD_STYLES"
+              :key="choice"
+              type="button"
+              class="seg"
+              :aria-pressed="optionValues.overlay_style === choice"
+              :data-testid="`overlay_style-${choice}`"
+              @click="pickCardStyle('overlay_style', choice)"
+            >
+              {{ CARD_STYLE_LABELS[choice] }}
+            </button>
+          </div>
+        </div>
         <div class="chips">
           <button
             v-for="key in optionKeys"
@@ -514,6 +534,8 @@ function confirmDelete() {
         <p class="sd-hint option-hint">
           These apply to the landscape and the portrait arrangement alike.<template v-if="cornerKeys.length > 0">
             Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
+          </template><template v-if="selected === 'photo'">
+            Overlays sit on the theme's tile colour or on dark blurred glass.
           </template><template v-if="sizeKeys.length > 0">
             M is the standard size.
           </template><template v-if="selected === 'photo' && photoFeeds">
@@ -572,6 +594,22 @@ function confirmDelete() {
           <strong>How the tiles look</strong>
           <span>Both orientations</span>
         </p>
+        <div class="group cards" role="group" aria-label="Cards" data-testid="tiles-card-style">
+          <span class="group-label">Cards</span>
+          <div class="switch">
+            <button
+              v-for="choice in CARD_STYLES"
+              :key="choice"
+              type="button"
+              class="seg"
+              :aria-pressed="tilesLook.card_style === choice"
+              :data-testid="`card_style-${choice}`"
+              @click="pickCardStyle('card_style', choice)"
+            >
+              {{ CARD_STYLE_LABELS[choice] }}
+            </button>
+          </div>
+        </div>
         <label class="group corner" data-testid="tiles-size">
           <span class="group-label">Size</span>
           <span class="sd-select">
@@ -596,7 +634,7 @@ function confirmDelete() {
           </label>
         </div>
         <p class="sd-hint option-hint">
-          {{ tileSizeNote(tilesLook.tile_size) }} Background is the pane's own ground, seen when the pane floats on a layer{{ tilesFloat ? '' : ' (put it on a layer to fade it)' }}; at 0% only the cards float. Foreground fades everything on the pane.
+          Cards are the theme's tile colour or dark blurred glass, like the photo's overlays. {{ tileSizeNote(tilesLook.tile_size) }} Background is the pane's own ground, seen when the pane floats on a layer{{ tilesFloat ? '' : ' (put it on a layer to fade it)' }}; at 0% only the cards float. Foreground fades everything on the pane.
         </p>
         <ul v-if="styledTiles.length > 0" class="tile-styles" data-testid="tile-styles">
           <li v-for="choice in styledTiles" :key="choice.id" class="tile-style" :data-testid="`tile-style-${choice.id}`">
@@ -897,13 +935,15 @@ code {
 }
 
 .starts,
-.styles {
+.styles,
+.cards {
   flex: 1 1 320px;
   min-width: 0;
 }
 
 .starts .switch,
-.styles .switch {
+.styles .switch,
+.cards .switch {
   flex: 1;
   min-width: 0;
 }
@@ -914,7 +954,8 @@ code {
 }
 
 .starts .seg,
-.styles .seg {
+.styles .seg,
+.cards .seg {
   white-space: nowrap;
   padding: 0 8px;
 }

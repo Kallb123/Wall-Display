@@ -6,7 +6,7 @@ import {
 } from 'lucide-vue-next'
 import { isTileIcon, tileValue, tileVisible } from '../../shared/tiles'
 import type { Tile, TileIcon, TileValue, WallTiles } from '../../shared/tiles'
-import type { ResolvedPaneOptions } from '../../shared/layouts'
+import type { CardStyle, ResolvedPaneOptions } from '../../shared/layouts'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
 // What the `tiles` pane draws (issue 73): the tiles that show now, each with
@@ -65,23 +65,25 @@ export interface ShownTile {
   value: TileValue
 }
 
-/** How a pane draws one of its tiles: the factor it is drawn at (1 for `m`), and how opaque its card's background and its icon and text are, from 0 to 1. */
+/** How a pane draws one of its tiles: the factor it is drawn at (1 for `m`), how opaque its card's background and its icon and text are, from 0 to 1, and what the card is (the theme's tile colour, or glass). */
 export interface TileLook {
   scale: number
   background: number
   foreground: number
+  card: CardStyle
 }
 
-/** A tile drawn as it always was: the middle size, and opaque. What a full-screen view and the tile editor's preview draw. */
-export const PLAIN_TILE_LOOK: TileLook = { scale: 1, background: 1, foreground: 1 }
+/** A tile drawn as it always was: the middle size, opaque, on the theme's colour. What a full-screen view and the tile editor's preview draw. */
+export const PLAIN_TILE_LOOK: TileLook = { scale: 1, background: 1, foreground: 1, card: 'theme' }
 
-/** How the pane with `options` draws the tile `id`: what the layout sets for that tile, else what it sets for all of them. */
-export function tileLookOf(options: Pick<ResolvedPaneOptions, 'tile_size' | 'background_opacity' | 'foreground_opacity' | 'tile_styles'>, id: string): TileLook {
+/** How the pane with `options` draws the tile `id`: what the layout sets for that tile, else what it sets for all of them. Every tile of a pane has the same card. */
+export function tileLookOf(options: Pick<ResolvedPaneOptions, 'tile_size' | 'background_opacity' | 'foreground_opacity' | 'tile_styles' | 'card_style'>, id: string): TileLook {
   const own = options.tile_styles[id]
   return {
     scale: OVERLAY_SIZE_SCALES[own?.size ?? options.tile_size],
     background: (own?.background_opacity ?? 100) / 100,
     foreground: (own?.foreground_opacity ?? 100) / 100,
+    card: options.card_style,
   }
 }
 

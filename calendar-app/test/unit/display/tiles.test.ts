@@ -43,10 +43,16 @@ describe('tileLookOf', () => {
       foreground_opacity: 50,
       tile_styles: { bins: { size: 'xl' as const, background_opacity: 40 }, door: { foreground_opacity: 75 } },
     }
-    expect(tileLookOf(options, 'bins')).toEqual({ scale: 1.5, background: 0.4, foreground: 1 })
-    expect(tileLookOf(options, 'door')).toEqual({ scale: 0.8, background: 1, foreground: 0.75 })
+    expect(tileLookOf(options, 'bins')).toEqual({ scale: 1.5, background: 0.4, foreground: 1, card: 'theme' })
+    expect(tileLookOf(options, 'door')).toEqual({ scale: 0.8, background: 1, foreground: 0.75, card: 'theme' })
     // The pane's own background and foreground are drawn by the pane, not each card.
-    expect(tileLookOf(options, 'other')).toEqual({ scale: 0.8, background: 1, foreground: 1 })
+    expect(tileLookOf(options, 'other')).toEqual({ scale: 0.8, background: 1, foreground: 1, card: 'theme' })
+  })
+
+  it('draws every card of the pane on glass when the layout says so', () => {
+    const options = { ...DEFAULT_PANE_OPTIONS, card_style: 'glass' as const, tile_styles: { bins: { size: 'xl' as const } } }
+    expect(tileLookOf(options, 'bins').card).toBe('glass')
+    expect(tileLookOf(options, 'other').card).toBe('glass')
   })
 })
 

@@ -92,6 +92,19 @@
   /* Soft, warm shadows rather than grey ones. */
   --shadow-soft: 0 6px 20px oklch(40% 0.04 60 / 0.1);
   --shadow-lift: 0 14px 40px oklch(40% 0.05 55 / 0.18);
+
+  /*
+   * Glass: dark, frosted, with white text, which reads on a snowfield as well
+   * as a night sky. The photo frame's overlay pills are drawn on it, and the
+   * Tiles pane's cards can be (a layout's `overlay_style` and `card_style`).
+   */
+  --glass: rgba(20, 18, 16, 0.55);
+  --glass-blur: 28px;
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  --glass-text: #fff;
+  --glass-quiet: rgba(255, 255, 255, 0.7);
+  --glass-faint: rgba(255, 255, 255, 0.55);
+  --glass-text-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 /* Black behind the stage, so a screen that is not 16:9 gets a plain letterbox. */

@@ -1,9 +1,9 @@
-import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
+import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, PANE_CARD_STYLE_KEYS, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
+import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
 // What the layout editor does to the layout it is editing (architecture §7.6,
@@ -115,6 +115,12 @@ export const PANE_SIZE_LABELS: Record<PaneSizeKey, string> = {
   date_size: 'Date size',
   forecast_size: 'Forecast size',
   photo_date_size: 'Photo date size',
+}
+
+/** The words the editor uses for each card style. */
+export const CARD_STYLE_LABELS: Record<CardStyle, string> = {
+  theme: 'Theme',
+  glass: 'Glass',
 }
 
 /** The words the editor uses for each size, as on a clothes label. */
@@ -439,6 +445,23 @@ export function setPaneTiles(input: CustomLayoutInput, tileIds: readonly string[
   if (JSON.stringify(current.tile_ids ?? null) === JSON.stringify(tileIds)) return input
   const set: PaneOptions = tileIds === null ? withoutKey(current, 'tile_ids') : { ...current, tile_ids: [...tileIds] }
   const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
+  return { ...input, options }
+}
+
+/**
+ * Sets what a component's cards are drawn on (`theme` or `glass`): the Tiles
+ * pane's cards (`card_style`) or the photo frame's overlay pills
+ * (`overlay_style`). Only a style that differs from the default is kept; a key
+ * for another component, or a component the input does not show, changes
+ * nothing.
+ */
+export function setPaneCardStyle(input: CustomLayoutInput, key: PaneCardStyleKey, value: CardStyle): CustomLayoutInput {
+  const component = PANE_CARD_STYLE_KEYS[key]
+  if (!componentsOf(input).includes(component)) return input
+  const current = input.options[component] ?? {}
+  if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
+  const set: PaneOptions = value === DEFAULT_PANE_OPTIONS[key] ? withoutKey(current, key) : { ...current, [key]: value }
+  const options = Object.keys(set).length > 0 ? { ...input.options, [component]: set } : withoutKey(input.options, component)
   return { ...input, options }
 }
 

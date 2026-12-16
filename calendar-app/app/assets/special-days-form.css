@@ -171,8 +171,10 @@ select.sd-input {
   cursor: default;
 }
 
+/* Border-box, so the knob's 3 px inset is the same on every side of the 2 px border. */
 .sd-switch .track {
   position: relative;
+  box-sizing: border-box;
   flex: none;
   width: 56px;
   height: 32px;

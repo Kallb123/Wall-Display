@@ -1,6 +1,7 @@
 import { LOOK_FIELDS, SPECIAL_DAY_PALETTES, effectiveLook, fillGreeting, hasOwnPicture, linkedPerson, specialDayInputSchema, specialDaySceneInputSchema, unfillablePlaceholders } from '../../shared/special-days'
 import type { GreetingFacts, GreetingPlaceholder, PictureField, SpecialDay, SpecialDayLead, SpecialDayLook, SpecialDayPalette, SpecialDayPerson, SpecialDayRepeat, SpecialDayScene } from '../../shared/special-days'
 import { personNamed } from '../../shared/people'
+import { sameJson } from '../../shared/same-json'
 import { requestFailure } from './remote'
 import { SERVER_UNREACHABLE } from './settings'
 
@@ -262,17 +263,14 @@ export function validateScene(draft: SceneDraft): SceneFieldErrors {
   return parsed.success ? {} : fieldErrors(parsed.error.issues, SCENE_FIELDS)
 }
 
-/** The draft's body as text, so two drafts that would save the same thing compare equal. */
-const same = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => JSON.stringify(a) === JSON.stringify(b)
-
-/** Whether saving the draft would change anything. A new day (`saved` null) is compared with a blank one, so it is dirty once anything has been typed. */
+/** Whether saving the draft would change anything (the bodies compared whatever order their keys are in). A new day (`saved` null) is compared with a blank one, so it is dirty once anything has been typed. */
 export function dayIsDirty(draft: DayDraft, saved: SpecialDay | null, today: string): boolean {
-  return !same(dayBody(draft), dayBody(saved ? dayDraftFrom(saved) : newDayDraft(today)))
+  return !sameJson(dayBody(draft), dayBody(saved ? dayDraftFrom(saved) : newDayDraft(today)))
 }
 
 /** `dayIsDirty` for a scene; a new one (`saved` null) is compared with a blank one. */
 export function sceneIsDirty(draft: SceneDraft, saved: SpecialDayScene | null): boolean {
-  return !same(sceneBody(draft), sceneBody(saved ? sceneDraftFrom(saved) : newSceneDraft()))
+  return !sameJson(sceneBody(draft), sceneBody(saved ? sceneDraftFrom(saved) : newSceneDraft()))
 }
 
 // Scene or own

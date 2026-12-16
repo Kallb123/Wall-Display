@@ -102,6 +102,17 @@ describe('scheduleInputOf and sameScheduleInput', () => {
     shorter.entries.pop()
     expect(sameScheduleInput(kitchen(), shorter)).toBe(false)
   })
+
+  it('finds nothing to save once a schedule has been saved, though the server sends its keys in another order and the days in week order', () => {
+    const draft = kitchen()
+    draft.entries[0]!.days = [...draft.entries[0]!.days].reverse()
+    // Keys in another order than the form made them, as a server answering with its schema's order would.
+    const stored = JSON.parse(JSON.stringify(scheduleBody(draft), (_key, value: unknown) =>
+      value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).reverse()) : value)) as ScheduleInput
+
+    expect(JSON.stringify(stored)).not.toBe(JSON.stringify(draft))
+    expect(sameScheduleInput(draft, stored)).toBe(true)
+  })
 })
 
 describe('scheduleBody', () => {

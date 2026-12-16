@@ -4,6 +4,7 @@ import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
 import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
+import { sameJson } from '../../shared/same-json'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
 // What the layout editor does to the layout it is editing (architecture §7.6,
@@ -170,9 +171,9 @@ export function inputOf(layout: CustomLayout): CustomLayoutInput {
   return copy({ name: layout.name, landscape: layout.landscape, portrait: layout.portrait, options: layout.options, photo_feed: layout.photo_feed })
 }
 
-/** Whether two inputs are the same, for knowing if there is anything to save. */
+/** Whether two inputs would save the same layout, for knowing if there is anything to save: the name compared as it will be saved (trimmed), and the keys in any order. */
 export function sameInput(a: CustomLayoutInput, b: CustomLayoutInput): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
+  return sameJson({ ...a, name: a.name.trim() }, { ...b, name: b.name.trim() })
 }
 
 /** Where `component` is in the arrangement, or null if it is not there. */

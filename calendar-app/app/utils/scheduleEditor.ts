@@ -3,6 +3,7 @@ import type { CustomLayout } from '../../shared/layouts'
 import { entryAt, entryOverlaps, MAX_ENTRIES, MAX_SCHEDULE_NAME, MAX_STEP_SECONDS, MAX_STEPS, MIN_STEP_SECONDS, scheduleAt, scheduleInputSchema } from '../../shared/schedules'
 import type { OverrideDays, Schedule, ScheduleEntry, ScheduleInput, ScheduleStep, StepView } from '../../shared/schedules'
 import type { SpecialDayScene } from '../../shared/special-days'
+import { sameJson } from '../../shared/same-json'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import type { Weekday } from '../../shared/schedule-windows'
 import { wallTimeOf } from '../../shared/zoned-time'
@@ -36,9 +37,9 @@ export function scheduleInputOf(schedule: Schedule): ScheduleInput {
   return JSON.parse(JSON.stringify({ name: schedule.name, entries: schedule.entries, overrides: schedule.overrides ?? [] })) as ScheduleInput
 }
 
-/** Whether two forms say the same thing, the name compared as it will be saved (trimmed). */
+/** Whether two forms say the same thing: compared as they will be sent (names trimmed, days in week order), with the keys in any order. */
 export function sameScheduleInput(a: ScheduleInput, b: ScheduleInput): boolean {
-  return JSON.stringify({ ...a, name: a.name.trim() }) === JSON.stringify({ ...b, name: b.name.trim() })
+  return sameJson(scheduleBody(a), scheduleBody(b))
 }
 
 /** What a form sends: the name trimmed and every entry's days in week order. */

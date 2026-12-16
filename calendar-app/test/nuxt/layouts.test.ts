@@ -566,6 +566,23 @@ describe('the layouts editor', () => {
     expect(wrapper.findAll('[data-testid^="tile-style-"]:is(li)').map(row => row.attributes('data-testid'))).toEqual(['tile-style-bins'])
   })
 
+  it('puts the tiles\' cards and the photo\'s overlays on the theme\'s colour or on glass', async () => {
+    const wrapper = await mountManager({ tiles: [{ id: 'outside', label: 'Outside' }] })
+    // The layout has a photo pane already.
+    await click(wrapper, 'toggle-tiles')
+
+    await wrapper.find('[data-testid="layout-editor"] [data-component="tiles"]').trigger('click')
+    expect(wrapper.find('[data-testid="card_style-theme"]').attributes('aria-pressed')).toBe('true')
+    await click(wrapper, 'card_style-glass')
+    expect(wrapper.find('[data-testid="card_style-glass"]').attributes('aria-pressed')).toBe('true')
+
+    await wrapper.find('[data-testid="layout-editor"] [data-component="photo"]').trigger('click')
+    expect(wrapper.find('[data-testid="overlay_style-glass"]').attributes('aria-pressed')).toBe('true')
+    await click(wrapper, 'overlay_style-theme')
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ tiles: { card_style: 'glass' }, photo: { overlay_style: 'theme' } })
+  })
+
   it('fades the ground of a Tiles pane that floats on a layer', async () => {
     const floating = { rows: [{ size: 1, panes: [{ component: 'week' as const, size: 1 }] }], layers: [{ tiles: [{ component: 'tiles' as const, x: 0, y: 4, width: 6, height: 2 }] }] }
     library[0] = { ...library[0]!, landscape: floating, portrait: floating, options: {} }

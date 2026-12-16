@@ -79,9 +79,11 @@ import type { ViewProps } from '../../utils/views'
 // one does. Each overlay also has a size, XXS to XXL (issue 185), drawn as a
 // CSS zoom on just that overlay (`overlaySizeStyle`), so the pill grows or
 // shrinks round it and is measured as drawn. The next event, on a full-screen
-// frame, rides under the clock and keeps the standard size. The
-// full-screen frame and the week and photo view use the defaults: the time and
-// the weather in the walking corner, and no date and no forecast.
+// frame, rides under the clock and keeps the standard size. The pills are on
+// dark glass, or on the theme's tile colour with its text colours when the
+// layout says so (`overlay_style`), so they can match the Tiles pane's cards.
+// The full-screen frame and the week and photo view use the defaults: the time
+// and the weather in the walking corner, on glass, and no date and no forecast.
 //
 // A layout can also turn on today's forecast (`show_forecast`, off unless asked
 // for, with a corner of its own): a row of four columns in a pill, under the
@@ -743,7 +745,7 @@ function joinedHeight(corner: Corner): number | undefined {
 </script>
 
 <template>
-  <section ref="root" class="view" :class="{ pane, bleeding: !!bleedStyle }" :style="bleedStyle" data-testid="photo-view">
+  <section ref="root" class="view" :class="{ pane, 'bleeding': !!bleedStyle, 'theme-overlays': options.overlay_style === 'theme' }" :style="bleedStyle" data-testid="photo-view">
     <template v-for="(url, index) in layers" :key="index">
       <img
         class="layer"
@@ -835,7 +837,7 @@ function joinedHeight(corner: Corner): number | undefined {
         </div>
 
         <div v-if="pill.time && upcoming" class="next" data-testid="photo-next-event">
-          <span class="marker" :style="{ background: upcoming.event.people[0]?.colour ?? 'rgba(255, 255, 255, 0.6)' }" />
+          <span class="marker" :style="{ background: upcoming.event.people[0]?.colour ?? 'var(--pill-marker)' }" />
           <span class="when" data-testid="photo-next-time">{{ upcoming.time }}</span>
           <span class="what" data-testid="photo-next-title">{{ eventLabel(upcoming.event) }}</span>
         </div>
@@ -859,6 +861,23 @@ function joinedHeight(corner: Corner): number | undefined {
   isolation: isolate;
   /* So the pane's sizes could be asked of the box it is in rather than of the stage. */
   container-type: size;
+  /* What the overlay pills are drawn on: glass, unless the layout puts them on the theme's tile colour (`overlay_style`). */
+  --pill-bg: var(--glass);
+  --pill-text: var(--glass-text);
+  --pill-quiet: var(--glass-quiet);
+  --pill-faint: var(--glass-faint);
+  --pill-marker: rgba(255, 255, 255, 0.6);
+  --pill-text-shadow: var(--glass-text-shadow);
+}
+
+/* The overlays on the theme's tile colour, with its text colours, as the Tiles pane draws its cards: no blur and no shadow on the text. */
+.view.theme-overlays {
+  --pill-bg: var(--tile);
+  --pill-text: var(--text);
+  --pill-quiet: var(--muted);
+  --pill-faint: color-mix(in srgb, var(--muted) 70%, transparent);
+  --pill-marker: var(--muted);
+  --pill-text-shadow: none;
 }
 
 /* Drawn past the box on the sides it bleeds over, and clipped by the pane it is in. */
@@ -991,7 +1010,7 @@ function joinedHeight(corner: Corner): number | undefined {
   font-size: 64px;
 }
 
-/* Dark glass in white, not the theme's colours: it has to read on a snowfield as well as a night sky. It sits in a corner, never the bottom centre where the overlay banner is or the top centre where the preview badge is. */
+/* Dark glass in white, not the theme's colours, unless the layout asks for them: it has to read on a snowfield as well as a night sky. It sits in a corner, never the bottom centre where the overlay banner is or the top centre where the preview badge is. */
 .pill {
   position: absolute;
   z-index: 3;
@@ -1004,12 +1023,12 @@ function joinedHeight(corner: Corner): number | undefined {
   max-width: min(1400px, calc(100% - 128px));
   padding: 28px 52px 28px 44px;
   border-radius: var(--radius-md);
-  background: rgba(20, 18, 16, 0.55);
-  -webkit-backdrop-filter: blur(28px);
-  backdrop-filter: blur(28px);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
-  color: #fff;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  background: var(--pill-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--glass-shadow);
+  color: var(--pill-text);
+  text-shadow: var(--pill-text-shadow);
 }
 
 /* The pill's content: a column, whose height is what the pill wants before it is stretched to join its neighbour (measured in the script). */
@@ -1028,11 +1047,18 @@ function joinedHeight(corner: Corner): number | undefined {
   left: 64px;
   right: 64px;
   border-radius: var(--radius-md);
-  background: rgba(20, 18, 16, 0.55);
-  -webkit-backdrop-filter: blur(28px);
-  backdrop-filter: blur(28px);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+  background: var(--pill-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--glass-shadow);
   pointer-events: none;
+}
+
+/* An opaque card has nothing behind it to blur. */
+.theme-overlays .pill,
+.theme-overlays .bridge {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .bridge.edge-top {
@@ -1235,7 +1261,7 @@ function joinedHeight(corner: Corner): number | undefined {
 }
 
 .tomorrow {
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--pill-quiet);
   font-size: 40px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -1260,7 +1286,7 @@ function joinedHeight(corner: Corner): number | undefined {
 }
 
 .part-label {
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--pill-quiet);
   font-size: 36px;
   font-weight: 600;
 }
@@ -1284,7 +1310,7 @@ function joinedHeight(corner: Corner): number | undefined {
 
 /* Nothing coming down: still said, but quietly. */
 .part-rain.dry {
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--pill-faint);
 }
 
 .compact .forecast {

@@ -253,6 +253,23 @@ const tilesFloating = layout(
   },
 )
 
+// The tiles on glass, floating over the bottom of a photo with no ground of
+// their own, as the photo's pills are drawn: so the two match.
+const tilesOnGlass = layout(
+  'tiles-glass',
+  { rows: [row(1, ['photo', 1])], layers: [{ tiles: [{ component: 'tiles', x: 0, y: 4, width: 6, height: 2 }] }] },
+  { rows: [row(1, ['photo', 1])], layers: [{ tiles: [{ component: 'tiles', x: 0, y: 4, width: 6, height: 2 }] }] },
+  { tiles: { card_style: 'glass', background_opacity: 0, tile_size: 's' } },
+)
+
+// The photo's pills on the theme's tile colour, as the tiles are drawn: the time and the weather top left and the date bottom left, beside the agenda.
+const photoThemeOverlays = layout(
+  'photo-theme-overlays',
+  { rows: [row(1, ['photo', 2], ['agenda', 1])] },
+  { rows: [row(2, ['photo', 1]), row(1, ['agenda', 1])] },
+  { photo: { show_date: true, date_corner: 'bottom-left', overlay_style: 'theme' } },
+)
+
 /** The server's own render of the fixture photo `id`, asked for on a display no spec here shows a photo on. */
 async function photoNamed(request: APIRequestContext, id: string): Promise<PhotoInfo> {
   const seen: string[] = []
@@ -267,8 +284,8 @@ async function photoNamed(request: APIRequestContext, id: string): Promise<Photo
 }
 
 /** Opens `display` showing `shown` with `photo` in its photo pane, and waits for the photo to be drawn at full strength. */
-async function openWithPhoto(page: Page, display: string, shown: CustomLayout, photo: PhotoInfo) {
-  await playServer(page, { view: 'custom', layout: shown.id }, events, weather, { layouts: [shown] })
+async function openWithPhoto(page: Page, display: string, shown: CustomLayout, photo: PhotoInfo, tiles?: WallTiles) {
+  await playServer(page, { view: 'custom', layout: shown.id }, events, weather, { layouts: [shown], tiles })
   // Routes added last are tried first, so this answers before the one `playServer` may have set.
   await page.route('**/api/photos/next**', route => route.fulfill({ json: { photo } }))
   await page.goto(`/display?id=${display}`)
@@ -478,6 +495,23 @@ test.describe('the photo frame\'s overlays', () => {
     await expect(pills.nth(1)).toHaveAttribute('data-corner', 'bottom-right')
     await expect(pills.nth(1).getByTestId('photo-taken-date')).toHaveText('14 July 2019')
     await expect(page).toHaveScreenshot('custom-photo-dated-light.png')
+  })
+
+  test('on the theme\'s tile colour, as the tiles are drawn, beside the agenda', async ({ page, request }) => {
+    await openWithPhoto(page, 'hallway', photoThemeOverlays, await photoNamed(request, 'local:sunset-landscape.jpg'))
+    await settle(page)
+
+    await expect(page.getByTestId('photo-view')).toHaveClass(/theme-overlays/)
+    await expect(page.getByTestId('layout-pane-photo').getByTestId('photo-pill')).toHaveCount(2)
+    await expect(page).toHaveScreenshot('custom-photo-theme-overlays-light.png')
+  })
+
+  test('tiles on glass floating over the photo, as its pills are drawn', async ({ page, request }) => {
+    await openWithPhoto(page, 'hallway', tilesOnGlass, await photoNamed(request, 'local:sunset-landscape.jpg'), wallTiles)
+
+    await expect(page.getByTestId('tile-outside')).toHaveClass(/glass/)
+    await expect(page.getByTestId('tile-outside')).toHaveCSS('backdrop-filter', 'blur(28px)')
+    await expect(page).toHaveScreenshot('custom-tiles-glass-light.png')
   })
 
   test('an XXL clock beside an XS weather, and an XS date, beside the agenda', async ({ page, request }) => {

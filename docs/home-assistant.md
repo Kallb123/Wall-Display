@@ -300,10 +300,11 @@ By default the pane draws every tile set up for its display. To show only some, 
 
 Each layout also sets how its Tiles pane draws the tiles, under **How the tiles look** in the layout editor, for both orientations:
 
+- **Cards** is what every card is drawn on. **Theme** is the theme's tile colour with its text colours. **Glass** is the dark, blurred glass of the photo frame's overlays, with white text, so tiles over a photo match its pills. The photo pane has the same choice under **Overlays**, so the two can match either way.
 - **Size** is how big every card is, on the same scale as the photo frame's overlays, from XXS to XXL. M is the standard size. The label, value and icon all grow or shrink with it.
 - **Background** is how opaque the pane's own ground is. It only shows when the pane floats on a layer over other panes. At 0% the ground and its shadow are gone, and only the cards float over the panes below.
 - **Foreground** fades everything on the pane, cards and all.
-- Each tile the pane draws has a row of its own. Its **size** is the pane's until you pick another. Its **Background** fades its card, and its **Foreground** fades its icon, label and value. So a tile can be a bare value over a photo, or a dim card that stays out of the way.
+- Each tile the pane draws has a row of its own. Its **size** is the pane's until you pick another. Its **Background** fades its card (and a glass card's blur and shadow with it), and its **Foreground** fades its icon, label and value. So a tile can be a bare value over a photo, or a dim card that stays out of the way.
 
 A tile's own size and opacities belong to the layout, so the same tile can be large on a kitchen layout and small on the hallway's. Deleting a tile takes it out of every layout's styles too.
 

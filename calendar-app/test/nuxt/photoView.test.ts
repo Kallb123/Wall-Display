@@ -684,7 +684,8 @@ describe('the pill', () => {
     answers = [gives(A)]
     const view = await open({ events: [event({ people: [] })] })
 
-    expect(view.wrapper.find('.marker').attributes('style')).toContain('rgba(255, 255, 255, 0.6)')
+    // The pill's own marker colour: white on glass, the theme's muted colour on its tile colour.
+    expect(view.wrapper.find('.marker').attributes('style')).toContain('var(--pill-marker)')
   })
 
   it('leaves the chip out when there is no event to come', async () => {
@@ -753,6 +754,17 @@ describe('the overlays a layout chooses', () => {
     expect(view.wrapper.find('[data-testid="photo-clock"]').exists()).toBe(true)
     expect(view.wrapper.find('[data-testid="photo-weather"]').exists()).toBe(true)
     expect(view.wrapper.find('[data-testid="photo-date"]').exists()).toBe(false)
+  })
+
+  it('draws the pills on glass unless the layout puts them on the theme\'s colour', async () => {
+    answers = [gives(A)]
+    const glass = await open(overlays({}))
+    expect(glass.wrapper.find('[data-testid="photo-view"]').classes()).not.toContain('theme-overlays')
+
+    answers = [gives(A)]
+    const theme = await open(overlays({ overlay_style: 'theme' }))
+    expect(theme.wrapper.find('[data-testid="photo-view"]').classes()).toContain('theme-overlays')
+    expect(pills(theme)).toHaveLength(1)
   })
 
   it('draws each overlay at the size the layout chose, and the standard size with no zoom', async () => {

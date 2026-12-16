@@ -215,13 +215,27 @@ export type PaneTileStyleOptions = {
 /** The keys of `PaneTileStyleOptions`, which only a `tiles` pane may set. */
 export const PANE_TILE_STYLE_KEYS = ['tile_size', 'background_opacity', 'foreground_opacity', 'tile_styles'] as const
 
+/**
+ * What a card is drawn on: `theme`, the theme's tile colour with its text
+ * colours, or `glass`, dark frosted glass that blurs what is behind it, with
+ * white text, which reads over any photo. The Tiles pane's cards
+ * (`card_style`) start as the theme's, and the photo frame's overlay pills
+ * (`overlay_style`) as glass, which is how each has always been drawn.
+ */
+export const CARD_STYLES = ['theme', 'glass'] as const
+export type CardStyle = (typeof CARD_STYLES)[number]
+
+/** The pane options that are a card style, and the one component each applies to. */
+export const PANE_CARD_STYLE_KEYS = { card_style: 'tiles', overlay_style: 'photo' } as const satisfies Record<string, LayoutComponent>
+export type PaneCardStyleKey = keyof typeof PANE_CARD_STYLE_KEYS
+
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle>>
 
 /** The options a view draws by: every key present. `tile_ids` is null for every tile. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle>
 
-/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, and no date, no forecast and no photo date. */
+/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, on glass, and no date, no forecast and no photo date. Tiles are drawn on the theme's cards. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   show_title: true,
   show_sidebar: true,
@@ -252,6 +266,8 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   background_opacity: 100,
   foreground_opacity: 100,
   tile_styles: {},
+  card_style: 'theme',
+  overlay_style: 'glass',
 }
 
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
@@ -416,6 +432,8 @@ const paneTileStyleSchema = z.strictObject({
   foreground_opacity: opacityOption,
 })
 
+const cardStyleOption = z.enum(CARD_STYLES, { error: `must be ${CARD_STYLES.join(' or ')}` }).optional()
+
 const styleOption = z.enum(PANE_STYLES, { error: `must be ${PANE_STYLES.slice(0, -1).join(', ')} or ${PANE_STYLES.at(-1)}` }).optional()
 
 const paneOptionsSchema = z.strictObject({
@@ -454,6 +472,8 @@ const paneOptionsSchema = z.strictObject({
   tile_styles: z.record(tileIdSchema, paneTileStyleSchema)
     .refine(styles => Object.keys(styles).length <= MAX_PANE_TILE_IDS, `must style at most ${MAX_PANE_TILE_IDS} tiles`)
     .optional(),
+  card_style: cardStyleOption,
+  overlay_style: cardStyleOption,
 })
 
 const optionsSchema = z.strictObject({
@@ -563,6 +583,11 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
     }
     for (const key of ['tile_ids', ...PANE_TILE_STYLE_KEYS] as const) {
       if (set[key] !== undefined && component !== 'tiles') {
+        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
+      }
+    }
+    for (const [key, owner] of Object.entries(PANE_CARD_STYLE_KEYS) as [PaneCardStyleKey, LayoutComponent][]) {
+      if (set[key] !== undefined && component !== owner) {
         ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
       }
     }

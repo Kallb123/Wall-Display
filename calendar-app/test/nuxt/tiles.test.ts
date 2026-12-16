@@ -74,6 +74,7 @@ describe('TilesView', () => {
       const card = wrapper.get(`[data-testid="tile-${id}"]`)
       expect(card.attributes('style') ?? '').not.toMatch(/zoom|--card-alpha|--content-alpha/)
       expect(card.classes()).not.toContain('see-through')
+      expect(card.classes()).not.toContain('glass')
     }
     expect(wrapper.get('.tiles').attributes('style') ?? '').not.toContain('opacity')
   })
@@ -98,6 +99,22 @@ describe('TilesView', () => {
     expect(bins.classes()).toContain('see-through')
     // Everything on the pane fades together.
     expect(wrapper.get('.tiles').attributes('style')).toContain('opacity: 0.8')
+  })
+
+  it('draws every card on glass when the layout says so', async () => {
+    const wrapper = await open({ paneOptions: { ...DEFAULT_PANE_OPTIONS, card_style: 'glass' } })
+
+    for (const id of ['outside', 'bins']) expect(wrapper.get(`[data-testid="tile-${id}"]`).classes()).toContain('glass')
+  })
+
+  it('fades each glass card by the pane\'s foreground rather than the whole list, so the glass still blurs', async () => {
+    const wrapper = await open({ paneOptions: { ...DEFAULT_PANE_OPTIONS, card_style: 'glass', foreground_opacity: 80, tile_styles: { bins: { background_opacity: 50 } } } })
+
+    expect(wrapper.get('.tiles').attributes('style') ?? '').not.toContain('opacity')
+    const outside = wrapper.get('[data-testid="tile-outside"]').attributes('style')
+    expect(outside).toContain('--card-alpha: 80%')
+    expect(outside).toContain('--content-alpha: 0.8')
+    expect(wrapper.get('[data-testid="tile-bins"]').attributes('style')).toContain('--card-alpha: 40%')
   })
 
   it('draws a named icon as an icon and an emoji as text', async () => {

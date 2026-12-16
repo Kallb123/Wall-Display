@@ -10,6 +10,9 @@ import type { ShownTile, TileLook } from '../../utils/tiles'
 // theme's text colour. How the pane draws it (`look`, from its layout) scales
 // the whole card, on the photo frame's overlay scale (`OVERLAY_SIZE_SCALES`),
 // and fades the card's background and, apart from it, the icon and the text.
+// The card is the theme's tile colour, or the photo frame's dark glass, which
+// blurs what is behind it and has white text (its blur and shadow fade with the
+// background).
 // A reading the server has not
 // been able to refresh for a while is still shown, faded and with a small clock
 // by the label, so it reads as old. A tile with no value (not read yet, or
@@ -19,7 +22,7 @@ const props = withDefaults(defineProps<{ tile: ShownTile, look?: TileLook }>(), 
 const style = computed(() => ({
   ...(props.tile.colour && { '--tint': props.tile.colour }),
   ...(props.look.scale !== 1 && { zoom: props.look.scale }),
-  ...(props.look.background !== 1 && { '--card-alpha': `${Math.round(props.look.background * 100)}%` }),
+  ...(props.look.background !== 1 && { '--card-alpha': `${Math.round(props.look.background * 100)}%`, '--card-fade': props.look.background }),
   ...(props.look.foreground !== 1 && { '--content-alpha': props.look.foreground }),
 }))
 </script>
@@ -27,7 +30,7 @@ const style = computed(() => ({
 <template>
   <article
     class="tile"
-    :class="{ 'stale': tile.value.stale, 'unknown': !tile.value.known, 'see-through': look.background !== 1 }"
+    :class="{ 'stale': tile.value.stale, 'unknown': !tile.value.known, 'see-through': look.background !== 1, 'glass': look.card === 'glass' }"
     :style="style"
     :data-testid="`tile-${tile.id}`"
   >
@@ -47,7 +50,9 @@ const style = computed(() => ({
 
 <style scoped>
 .tile {
+  --card: var(--tile);
   --tint: var(--text);
+  --quiet: var(--muted);
 
   display: flex;
   align-items: center;
@@ -57,12 +62,25 @@ const style = computed(() => ({
   max-width: 100%;
   padding: 32px 48px 32px 36px;
   border-radius: 36px;
-  background: var(--tile);
+  background: var(--card);
+}
+
+/* The photo frame's glass: dark, blurred and lifted, with white text that reads over a photo. Its blur and its shadow fade with the background. */
+.tile.glass {
+  --card: var(--glass);
+  --tint: var(--glass-text);
+  --quiet: var(--glass-quiet);
+
+  color: var(--glass-text);
+  text-shadow: var(--glass-text-shadow);
+  box-shadow: 0 8px 32px rgb(0 0 0 / calc(var(--card-fade, 1) * 25%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * var(--card-fade, 1)));
+  backdrop-filter: blur(calc(var(--glass-blur) * var(--card-fade, 1)));
 }
 
 /* The layout fades the card's background; the icon and the text keep their own opacity. */
 .tile.see-through {
-  background: color-mix(in srgb, var(--tile) var(--card-alpha), transparent);
+  background: color-mix(in srgb, var(--card) var(--card-alpha), transparent);
 }
 
 .icon {
@@ -94,7 +112,7 @@ const style = computed(() => ({
   align-items: center;
   gap: 12px;
   overflow: hidden;
-  color: var(--muted);
+  color: var(--quiet);
   font-size: 40px;
   font-weight: 700;
   line-height: 1.2;
@@ -118,7 +136,7 @@ const style = computed(() => ({
 }
 
 .tile.unknown .value {
-  color: var(--muted);
+  color: var(--quiet);
 }
 
 /* The last known value, not refreshed for a while: faded, with a clock by the label. */

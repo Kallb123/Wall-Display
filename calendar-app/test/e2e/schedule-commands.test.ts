@@ -114,9 +114,12 @@ describe('schedule commands', async () => {
     const answer = await command({ type: 'pause_schedule', minutes: 30 })
 
     expect(answer.schedule?.paused_by).toBe('manual')
+    // A pause never outlasts the entry it pauses: in the half hour before noon
+    // or midnight, the end of the entry comes first.
     const paused = Date.parse(answer.schedule!.paused_until!)
-    expect(paused - Date.now()).toBeGreaterThan(29 * 60_000)
-    expect(paused - Date.now()).toBeLessThanOrEqual(30 * 60_000)
+    const due = Math.min(Date.now() + 30 * 60_000, Date.parse(answer.schedule!.entry_ends_at!))
+    expect(due - paused).toBeGreaterThanOrEqual(0)
+    expect(due - paused).toBeLessThan(60_000)
     expect(answer.view).toBe(before.view)
     expect((await getState()).schedule).toMatchObject({ paused_by: 'manual' })
   })

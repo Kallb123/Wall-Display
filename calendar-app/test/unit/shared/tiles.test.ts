@@ -26,8 +26,8 @@ function problem(value: unknown): string | undefined {
 const at = (time: string, day = '2026-12-15') => new Date(`${day}T${time}:00Z`)
 
 describe('tileSchema', () => {
-  it('fills in the size and an empty list of conditions', () => {
-    expect(tile()).toEqual({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', size: 'm', conditions: [] })
+  it('fills in an empty list of conditions', () => {
+    expect(tile()).toEqual({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', conditions: [] })
   })
 
   it('takes everything a tile can have', () => {
@@ -35,13 +35,12 @@ describe('tileSchema', () => {
       attribute: 'temperature',
       icon: 'thermometer',
       colour: '#6F9CCB',
-      size: 'xl',
       decimals: 1,
       unit: '°C',
       states: { on: 'Running' },
       conditions: [{ type: 'numeric', below: 1 }, { type: 'time', after: '16:00', before: '23:00', weekdays: ['mon', 'fri'] }],
     })
-    expect(full.size).toBe('xl')
+    expect(full.colour).toBe('#6F9CCB')
     expect(full.conditions).toHaveLength(2)
   })
 
@@ -55,9 +54,9 @@ describe('tileSchema', () => {
     expect(new Set(TILE_ICONS).size).toBe(TILE_ICONS.length)
   })
 
-  it('checks the colour, the size, the decimals and the label', () => {
+  it('checks the colour, the decimals and the label, and leaves the size to the layout', () => {
     expect(problem({ colour: 'blue' })).toBe('colour: must be a colour like "#C67139"')
-    expect(problem({ size: 'huge' })).toBe('size: must be xxs, xs, s, m, l, xl or xxl')
+    expect(problem({ size: 'm' })).toMatch(/size/)
     expect(problem({ decimals: 5 })).toMatch(/^decimals:/)
     expect(problem({ label: '   ' })).toBe('label: must not be empty')
     expect(problem({ entity_id: 'outside' })).toBe('entity_id: must be an entity id like "sensor.outside_temperature"')

@@ -1,10 +1,10 @@
 import type { CustomLayoutInput } from '../../shared/layouts'
 import { unknownChosenTile } from '../tiles/layouts'
 
-/** Refuses (400) a layout body whose Tiles pane chooses a tile there isn't. */
+/** Refuses (400) a layout body whose Tiles pane chooses or styles a tile there isn't. */
 export function checkLayoutTiles(input: CustomLayoutInput): void {
   const unknown = unknownChosenTile(input, useTileLibrary().get().map(tile => tile.id))
   if (unknown !== undefined) {
-    throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: `options.tiles.tile_ids: unknown tile "${unknown}" (make it on Settings > Tiles)` })
+    throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: `options.tiles.${unknown.key}: unknown tile "${unknown.id}" (make it on Settings > Tiles)` })
   }
 }

@@ -10,11 +10,11 @@ import { NOW, fontsReady } from './helpers'
 
 const STAMP = '2026-10-01T10:00:00.000Z'
 const saved = (tile: Omit<SavedTile, 'created_at' | 'updated_at' | 'size' | 'conditions' | 'displays'> & Partial<SavedTile>): SavedTile =>
-  ({ size: 'm', conditions: [], displays: null, created_at: STAMP, updated_at: STAMP, ...tile })
+  ({ conditions: [], displays: null, created_at: STAMP, updated_at: STAMP, ...tile })
 
 const TILES: SavedTile[] = [
   saved({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside_temperature', icon: 'thermometer', colour: '#3F7FBF', decimals: 1, conditions: [{ type: 'numeric', below: 5 }] }),
-  saved({ id: 'washing', label: 'Washing', entity_id: 'sensor.washing_machine', icon: 'washing-machine', colour: '#C67139', size: 'l', states: { running: 'Running', done: 'Done' }, conditions: [{ type: 'state', not: ['idle'] }, { type: 'time', after: '07:00', before: '22:00' }] }),
+  saved({ id: 'washing', label: 'Washing', entity_id: 'sensor.washing_machine', icon: 'washing-machine', colour: '#C67139', states: { running: 'Running', done: 'Done' }, conditions: [{ type: 'state', not: ['idle'] }, { type: 'time', after: '07:00', before: '22:00' }] }),
   saved({ id: 'bins', label: 'Bins tomorrow', entity_id: 'sensor.bins', icon: '🗑️', displays: ['hallway'], conditions: [{ type: 'time', after: '18:00', weekdays: ['sun', 'wed'] }] }),
 ]
 

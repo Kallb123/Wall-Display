@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { NO_TILES } from '../../../shared/tiles'
-import { chosenTiles, largestFit, shownTiles } from '../../utils/tiles'
+import { chosenTiles, largestFit, shownTiles, tileLookOf } from '../../utils/tiles'
 import type { ViewProps } from '../../utils/views'
 import TileCard from './TileCard.vue'
 
@@ -12,7 +13,10 @@ import TileCard from './TileCard.vue'
 // close up; with none to show the pane is empty.
 //
 // Each card is a TileCard, which the settings page's tile editor also draws as
-// its preview.
+// its preview. The layout sets how the cards are drawn (`tileLookOf`): the size
+// of every tile and of each one, and how opaque each card's background and
+// content are; and how opaque everything on the pane is (`foreground_opacity`).
+// The pane's own background is the layout view's (CustomLayoutView).
 //
 // When the tiles do not fit the pane they are all shrunk together, by the
 // largest factor at which they do (`largestFit`): they are laid out across the
@@ -27,7 +31,10 @@ const props = defineProps<ViewProps>()
 
 // The pane may have chosen some of the tiles (its `tile_ids` option); a full-screen view draws them all.
 const wall = computed(() => chosenTiles(props.tiles ?? NO_TILES, props.paneOptions?.tile_ids ?? null))
-const tiles = computed(() => shownTiles(wall.value, props.now, props.timezone))
+const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
+const tiles = computed(() => shownTiles(wall.value, props.now, props.timezone).map(tile => ({ tile, look: tileLookOf(options.value, tile.id) })))
+/** How opaque everything the pane draws is, from 0 to 1. */
+const foreground = computed(() => options.value.foreground_opacity / 100)
 
 const root = ref<HTMLElement | null>(null)
 const list = ref<HTMLElement | null>(null)
@@ -46,7 +53,7 @@ function measure() {
   const style = getComputedStyle(box)
   const width = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
   const height = box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-  const signature = JSON.stringify([width, height, tiles.value.map(({ id, value, scale }) => [id, value, scale])])
+  const signature = JSON.stringify([width, height, tiles.value.map(({ tile, look }) => [tile.id, tile.value, look.scale])])
   if (signature === fitted) return
   fitted = signature
   if (width <= 0 || height <= 0) return
@@ -93,16 +100,16 @@ onBeforeUnmount(() => {
       v-else
       ref="list"
       class="tiles"
-      :style="fit.width === null ? undefined : { width: `${fit.width}px`, transform: `scale(${fit.scale})` }"
+      :style="{ ...(fit.width !== null && { width: `${fit.width}px`, transform: `scale(${fit.scale})` }), ...(foreground !== 1 && { opacity: foreground }) }"
       :data-fit="fit.scale"
     >
-      <TileCard v-for="tile in tiles" :key="tile.id" :tile="tile" />
+      <TileCard v-for="{ tile, look } in tiles" :key="tile.id" :tile="tile" :look="look" />
     </div>
   </section>
 </template>
 
 <style scoped>
-/* Sizes are px on the stage the view is laid out on, at the middle size; a tile's own size zooms its card. */
+/* Sizes are px on the stage the view is laid out on, at the middle size; the size the layout sets zooms each card. */
 .view {
   position: absolute;
   inset: 0;

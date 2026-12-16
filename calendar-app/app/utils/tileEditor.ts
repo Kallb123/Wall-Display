@@ -1,8 +1,6 @@
-import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 import { TILE_ICON_COMPONENTS } from './tiles'
 import type { ShownTile } from './tiles'
 import { WEEKDAYS } from '../../shared/schedule-windows'
-import type { OverlaySize } from '../../shared/layouts'
 import { conditionHolds, isTileIcon, tileBodySchema, tileValue } from '../../shared/tiles'
 import type { EntityReading, SavedTile, Tile, TileBodyInput, TileCheck, TileCondition, TileIcon } from '../../shared/tiles'
 
@@ -50,7 +48,6 @@ export interface TileDraft {
   /** Whether the icon and the value are tinted with `colour`. */
   tinted: boolean
   colour: string
-  size: OverlaySize
   decimals: string
   /** Whether the unit is the form's own (`unit`, empty for none) rather than the entity's. */
   ownUnit: boolean
@@ -101,7 +98,6 @@ export function emptyTileDraft(): TileDraft {
     icon: '',
     tinted: false,
     colour: DEFAULT_TILE_COLOUR,
-    size: 'm',
     decimals: '',
     ownUnit: false,
     unit: '',
@@ -134,7 +130,6 @@ export function tileDraftOf(tile: SavedTile): TileDraft {
     icon: tile.icon ?? '',
     tinted: tile.colour !== undefined,
     colour: tile.colour ?? DEFAULT_TILE_COLOUR,
-    size: tile.size,
     decimals: text(tile.decimals),
     ownUnit: tile.unit !== undefined,
     unit: tile.unit ?? '',
@@ -183,7 +178,6 @@ export function tileInputOf(draft: TileDraft): TileBodyInput {
     attribute: optional(draft.attribute),
     icon: optional(draft.icon),
     colour: draft.tinted ? draft.colour : undefined,
-    size: draft.size,
     decimals: numberOf(draft.decimals),
     unit: draft.ownUnit ? draft.unit.trim() : undefined,
     states: states.length > 0 ? Object.fromEntries(states.map(row => [row.from.trim(), row.to.trim()])) : undefined,
@@ -221,7 +215,6 @@ function previewTileOf(draft: TileDraft): Tile {
     attribute: input.attribute,
     icon: input.icon,
     colour: input.colour !== undefined && /^#[0-9a-fA-F]{6}$/.test(input.colour) ? input.colour : undefined,
-    size: draft.size,
     decimals,
     unit: input.unit,
     states: input.states,
@@ -229,19 +222,12 @@ function previewTileOf(draft: TileDraft): Tile {
   }
 }
 
-/** The preview card: the tile as the wall would draw it, at its size, with the reading from the last check (none before one). */
+/** The preview card: the tile as the wall would draw it, at the middle size, with the reading from the last check (none before one). */
 export function previewTile(draft: TileDraft, reading: EntityReading | null): ShownTile {
   const tile = previewTileOf(draft)
   const readings = reading ? { [tile.entity_id]: reading } : {}
   const icon = tile.icon === undefined ? null : isTileIcon(tile.icon) ? TILE_ICON_COMPONENTS[tile.icon] : tile.icon
-  return { id: 'preview', label: tile.label, icon, colour: tile.colour ?? null, scale: OVERLAY_SIZE_SCALES[tile.size], value: tileValue(tile, readings) }
-}
-
-/** How much bigger or smaller than the middle size a tile is drawn, in words, for the hint under the size. */
-export function tileSizeNote(size: OverlaySize): string {
-  const scale = OVERLAY_SIZE_SCALES[size]
-  if (scale === 1) return 'The middle size.'
-  return `${Math.round(scale * 100)}% of the middle size.`
+  return { id: 'preview', label: tile.label, icon, colour: tile.colour ?? null, value: tileValue(tile, readings) }
 }
 
 /**
@@ -263,10 +249,9 @@ export function previewShowsNow(draft: TileDraft, check: TileCheck | null, now: 
   return { shows: true, failing: null }
 }
 
-/** One line about a saved tile for its card in the list: the entity (and attribute), the size, and how many conditions and displays. */
+/** One line about a saved tile for its card in the list: the entity (and attribute), and how many conditions and displays. */
 export function tileSummary(tile: SavedTile, displayNames: ReadonlyMap<string, string>): string[] {
   const parts = [tile.attribute ? `${tile.entity_id} · ${tile.attribute}` : tile.entity_id]
-  parts.push(`Size ${tile.size.toUpperCase()}`)
   parts.push(tile.conditions.length === 0 ? 'Always shows' : `${tile.conditions.length} ${tile.conditions.length === 1 ? 'condition' : 'conditions'}`)
   parts.push(tile.displays === null ? 'Every display' : tile.displays.map(id => displayNames.get(id) ?? id).join(', '))
   return parts

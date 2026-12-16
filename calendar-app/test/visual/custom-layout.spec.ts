@@ -204,18 +204,18 @@ const monthAgenda = (id: string, options: LayoutOptions = {}) => layout(
 )
 
 // Home Assistant tiles (issue 73) at 09:41 on Wednesday 28 October: the outside
-// temperature tinted blue, the bins at XL with an emoji, the washing machine
+// temperature tinted blue, the bins with an emoji, the washing machine
 // mapped to a friendly word, a stale reading faded with its clock, a tile with
 // no value yet, and two that do not show (one is off, one only shows at night).
 const tile = (input: Record<string, unknown>) => tileSchema.parse(input)
 const wallTiles: WallTiles = {
   tiles: [
     tile({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#5F94C4', decimals: 1 }),
-    tile({ id: 'bins', label: 'Bins', entity_id: 'sensor.bins', icon: '🗑️', size: 'xl' }),
+    tile({ id: 'bins', label: 'Bins', entity_id: 'sensor.bins', icon: '🗑️' }),
     tile({ id: 'washing', label: 'Washing', entity_id: 'sensor.washing', icon: 'washing-machine', colour: '#7A8A5E', states: { running: 'Running' }, conditions: [{ type: 'state', not: ['off'] }] }),
     tile({ id: 'dryer', label: 'Dryer', entity_id: 'sensor.dryer', icon: 'fan', conditions: [{ type: 'state', not: ['off'] }] }),
     tile({ id: 'door', label: 'Back door', entity_id: 'binary_sensor.back_door', icon: 'door-open', colour: '#C67139', conditions: [{ type: 'time', after: '22:00', before: '06:00' }] }),
-    tile({ id: 'power', label: 'Power', entity_id: 'sensor.power', icon: 'zap', size: 's', decimals: 0 }),
+    tile({ id: 'power', label: 'Power', entity_id: 'sensor.power', icon: 'zap', decimals: 0 }),
     tile({ id: 'kitchen', label: 'Kitchen', entity_id: 'media_player.kitchen', icon: 'music', attribute: 'media_title' }),
   ],
   readings: {
@@ -227,11 +227,30 @@ const wallTiles: WallTiles = {
   },
 }
 
-// A strip of tiles under the week, and in portrait a block of them under the week.
+// A strip of tiles under the week, and in portrait a block of them under the
+// week. The layout draws the bins at XL and the power at S.
 const tilesStrip = layout(
   'tiles-strip',
   { rows: [row(3, ['week', 1]), row(1, ['tiles', 1])] },
   { rows: [row(2, ['week', 1]), row(1, ['tiles', 1])] },
+  { tiles: { tile_styles: { bins: { size: 'xl' }, power: { size: 's' } } } },
+)
+
+// Tiles floating on a layer over the bottom of the week, see-through: no ground
+// under them, everything on the pane at 90%, the tiles at S, the outside
+// temperature's card at 40%, the bins at L and the washing's text at 60%.
+const tilesFloating = layout(
+  'tiles-floating',
+  { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'tiles', x: 0, y: 4, width: 6, height: 2 }] }] },
+  { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'tiles', x: 0, y: 4, width: 6, height: 2 }] }] },
+  {
+    tiles: {
+      tile_size: 's',
+      background_opacity: 0,
+      foreground_opacity: 90,
+      tile_styles: { outside: { background_opacity: 40 }, bins: { size: 'l' }, washing: { foreground_opacity: 60 } },
+    },
+  },
 )
 
 /** The server's own render of the fixture photo `id`, asked for on a display no spec here shows a photo on. */
@@ -385,6 +404,16 @@ test.describe('landscape tiles', () => {
     await open(page, 'kitchen', tilesStrip, undefined, wallTiles)
 
     await expect(page).toHaveScreenshot('custom-tiles-strip-dark.png')
+  })
+
+  test('see-through tiles floating over the week, with their own sizes and opacities', async ({ page }) => {
+    await open(page, 'hallway', tilesFloating, undefined, wallTiles)
+
+    const pane = page.getByTestId('layout-pane-tiles')
+    await expect(pane).toHaveCSS('background-color', 'color(srgb 0 0 0 / 0)')
+    await expect(page.getByTestId('tile-bins')).toHaveCSS('zoom', '1.25')
+    await expect(page.getByTestId('tile-power')).toHaveCSS('zoom', '0.8')
+    await expect(page).toHaveScreenshot('custom-tiles-floating-light.png')
   })
 })
 

@@ -619,7 +619,7 @@ describe('useDisplaySocket display.reload', () => {
 
 describe('useDisplaySocket tiles', () => {
   const tiles = {
-    tiles: [{ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', size: 'm', conditions: [] }],
+    tiles: [{ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', conditions: [] }],
     readings: { 'sensor.outside': { state: '4', unit: '°C', attributes: {}, stale: false } },
   }
 

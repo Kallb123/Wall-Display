@@ -4,10 +4,10 @@ import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shar
 import type { PaneStyle } from '../../../shared/styles'
 import { DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey } from '../../../shared/layouts'
+import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
-import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPhotoFeed, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
-import type { MoveDirection, Orientation, PaneAt, Place, TileAt } from '~/utils/layoutEditor'
+import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
+import type { MoveDirection, Orientation, PaneAt, PaneTilesLookKey, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
 // The editor for one layout (PR 5.17): its name, the components it shows, and
@@ -128,6 +128,18 @@ const toggleTile = (tileId: string) => {
 }
 /** Chosen tiles that are no longer in the Tiles tab (deleted since), so they can be taken out. */
 const missingTiles = computed(() => (chosenTiles.value ?? []).filter(id => !tileOrder.value.includes(id)))
+// How the Tiles pane draws its tiles: one size for all, how opaque its own ground (only seen when it floats on a layer) and everything on it are, and each tile's own size and opacities.
+const tilesLook = computed(() => paneOptions(draft.value, 'tiles'))
+const tilesFloat = computed(() => (layerOf(draft.value.landscape, 'tiles') ?? 0) > 0 || (layerOf(draft.value.portrait, 'tiles') ?? 0) > 0)
+const pickTilesLook = <K extends PaneTilesLookKey>(key: K, value: ResolvedPaneOptions[K]) => {
+  draft.value = setPaneTilesLook(draft.value, key, value)
+}
+/** The tiles the pane draws, to style one by one: the chosen ones, or every one. */
+const styledTiles = computed(() => (props.tiles ?? []).filter(choice => chosenTiles.value === null || chosenTiles.value.includes(choice.id)))
+const pickTileStyle = <K extends keyof PaneTileStyle>(tileId: string, key: K, value: PaneTileStyle[K] | null) => {
+  draft.value = setPaneTileStyle(draft.value, tileId, key, value)
+}
+const percent = (event: Event): number => Number((event.target as HTMLInputElement).value)
 const tilesError = computed(() => errors.value.find(error => error.path === 'options.tiles.tile_ids')?.message ?? null)
 
 const errors = computed(() => editorErrors(draft.value))
@@ -555,6 +567,76 @@ function confirmDelete() {
         </p>
       </div>
 
+      <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="How the tiles look" data-testid="tile-look">
+        <p class="selection">
+          <strong>How the tiles look</strong>
+          <span>Both orientations</span>
+        </p>
+        <label class="group corner" data-testid="tiles-size">
+          <span class="group-label">Size</span>
+          <span class="sd-select">
+            <select :value="tilesLook.tile_size" class="sd-input" data-testid="option-tile_size" @change="pickTilesLook('tile_size', ($event.target as HTMLSelectElement).value as OverlaySize)">
+              <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
+                {{ OVERLAY_SIZE_LABELS[size] }}
+              </option>
+            </select>
+            <AppIcon :icon="ChevronDown" :size="22" />
+          </span>
+        </label>
+        <div class="opacities">
+          <label class="group opacity" data-testid="tiles-background">
+            <span class="group-label">Background</span>
+            <input type="range" min="0" max="100" step="5" :value="tilesLook.background_opacity" :disabled="!tilesFloat" data-testid="option-background_opacity" @input="pickTilesLook('background_opacity', percent($event))">
+            <output>{{ tilesLook.background_opacity }}%</output>
+          </label>
+          <label class="group opacity" data-testid="tiles-foreground">
+            <span class="group-label">Foreground</span>
+            <input type="range" min="0" max="100" step="5" :value="tilesLook.foreground_opacity" data-testid="option-foreground_opacity" @input="pickTilesLook('foreground_opacity', percent($event))">
+            <output>{{ tilesLook.foreground_opacity }}%</output>
+          </label>
+        </div>
+        <p class="sd-hint option-hint">
+          {{ tileSizeNote(tilesLook.tile_size) }} Background is the pane's own ground, seen when the pane floats on a layer{{ tilesFloat ? '' : ' (put it on a layer to fade it)' }}; at 0% only the cards float. Foreground fades everything on the pane.
+        </p>
+        <ul v-if="styledTiles.length > 0" class="tile-styles" data-testid="tile-styles">
+          <li v-for="choice in styledTiles" :key="choice.id" class="tile-style" :data-testid="`tile-style-${choice.id}`">
+            <strong class="tile-name">{{ choice.label }}</strong>
+            <label class="group">
+              <span class="sd-select">
+                <select
+                  :value="tilesLook.tile_styles[choice.id]?.size ?? ''"
+                  class="sd-input"
+                  :aria-label="`Size of ${choice.label}`"
+                  :data-testid="`tile-style-${choice.id}-size`"
+                  @change="pickTileStyle(choice.id, 'size', (($event.target as HTMLSelectElement).value || null) as OverlaySize | null)"
+                >
+                  <option value="">
+                    Pane's ({{ OVERLAY_SIZE_LABELS[tilesLook.tile_size] }})
+                  </option>
+                  <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
+                    {{ OVERLAY_SIZE_LABELS[size] }}
+                  </option>
+                </select>
+                <AppIcon :icon="ChevronDown" :size="22" />
+              </span>
+            </label>
+            <label class="group opacity">
+              <span class="group-label">Background</span>
+              <input type="range" min="0" max="100" step="5" :value="tilesLook.tile_styles[choice.id]?.background_opacity ?? 100" :data-testid="`tile-style-${choice.id}-background`" @input="pickTileStyle(choice.id, 'background_opacity', percent($event))">
+              <output>{{ tilesLook.tile_styles[choice.id]?.background_opacity ?? 100 }}%</output>
+            </label>
+            <label class="group opacity">
+              <span class="group-label">Foreground</span>
+              <input type="range" min="0" max="100" step="5" :value="tilesLook.tile_styles[choice.id]?.foreground_opacity ?? 100" :data-testid="`tile-style-${choice.id}-foreground`" @input="pickTileStyle(choice.id, 'foreground_opacity', percent($event))">
+              <output>{{ tilesLook.tile_styles[choice.id]?.foreground_opacity ?? 100 }}%</output>
+            </label>
+          </li>
+        </ul>
+        <p v-if="styledTiles.length > 0" class="sd-hint option-hint">
+          Each tile can have its own size. Its background is its card, and its foreground is its icon, label and value.
+        </p>
+      </div>
+
       <SettingsPillButton v-if="which === 'portrait'" data-testid="reset-portrait" @click="draft = resetPortrait(draft)">
         <AppIcon :icon="RotateCcw" :size="20" />
         Start again from landscape
@@ -741,6 +823,70 @@ code {
   min-width: 0;
 }
 
+.opacities {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.opacity {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.opacity input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.opacity input[type='range']:disabled {
+  opacity: 0.5;
+}
+
+.opacity output {
+  min-width: 3.2em;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.tile-styles {
+  display: grid;
+  flex: 1 0 100%;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One tile's own look: its name and size, then its two opacities. */
+.tile-style {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 20px;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.tile-name {
+  overflow: hidden;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-style .sd-select {
+  flex: 1;
+  min-width: 0;
+}
+
 .corner .group-label {
   min-width: 8.5em;
 }
@@ -850,5 +996,12 @@ code {
   color: var(--muted);
   font-size: 14px;
   font-weight: 700;
+}
+
+/* On a phone each tile's name, size and opacities stack. */
+@media (max-width: 560px) {
+  .tile-style {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

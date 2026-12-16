@@ -32,7 +32,6 @@ describe('the form', () => {
       attribute: 'temperature',
       icon: 'thermometer',
       colour: '#3F7FBF',
-      size: 'xl',
       decimals: 0,
       unit: '',
       states: { on: 'Running', off: 'Stopped' },
@@ -52,7 +51,7 @@ describe('the form', () => {
   it('leaves out what is empty, so it takes its default', () => {
     const draft = { ...emptyTileDraft(), label: ' Outside ', entityId: 'sensor.outside ', decimals: ' ', states: [{ key: 1, from: '', to: '' }] }
 
-    expect(tileInputOf(draft)).toEqual({ label: 'Outside', entity_id: 'sensor.outside', size: 'm', conditions: [], displays: null })
+    expect(tileInputOf(draft)).toEqual({ label: 'Outside', entity_id: 'sensor.outside', conditions: [], displays: null })
   })
 
   it('sends a condition\'s own fields only, and the weekdays in order', () => {
@@ -85,11 +84,11 @@ describe('the form', () => {
 })
 
 describe('the preview', () => {
-  it('draws the tile with the reading, its words and its size', () => {
-    const draft = tileDraftOf(saved({ icon: '🧺', colour: '#C67139', size: 'l', states: { on: 'Running' } }))
+  it('draws the tile with the reading and its words', () => {
+    const draft = tileDraftOf(saved({ icon: '🧺', colour: '#C67139', states: { on: 'Running' } }))
     const card = previewTile(draft, { state: 'on', unit: null, attributes: {}, stale: false })
 
-    expect(card).toMatchObject({ label: 'Outside', icon: '🧺', colour: '#C67139', scale: 1.25, value: { text: 'Running', known: true } })
+    expect(card).toMatchObject({ label: 'Outside', icon: '🧺', colour: '#C67139', value: { text: 'Running', known: true } })
     expect(previewTile(draft, null).value.text).toBe('–')
   })
 
@@ -115,8 +114,8 @@ describe('the preview', () => {
 describe('the list\'s words', () => {
   it('sums a tile up', () => {
     const names = new Map([['hallway', 'Hallway']])
-    expect(tileSummary(saved({ attribute: 'temperature', size: 'xl', conditions: [{ type: 'numeric', below: 5 }] }), names)).toEqual(['sensor.outside · temperature', 'Size XL', '1 condition', 'Every display'])
-    expect(tileSummary(saved({ displays: ['hallway', 'garage'] }), names)).toEqual(['sensor.outside', 'Size M', 'Always shows', 'Hallway, garage'])
+    expect(tileSummary(saved({ attribute: 'temperature', conditions: [{ type: 'numeric', below: 5 }] }), names)).toEqual(['sensor.outside · temperature', '1 condition', 'Every display'])
+    expect(tileSummary(saved({ displays: ['hallway', 'garage'] }), names)).toEqual(['sensor.outside', 'Always shows', 'Hallway, garage'])
   })
 
   it('says each condition in a few words', () => {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ChevronDown, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { WEEKDAYS } from '../../../shared/schedule-windows'
-import { MAX_TILE_CONDITIONS, MAX_TILE_LABEL, TILE_ICONS } from '../../../shared/tiles'
-import type { SavedTile, TileBodyInput, TileCheck } from '../../../shared/tiles'
+import { MAX_TILE_CONDITIONS, MAX_TILE_LABEL, TILE_ICONS, tileBodySchema } from '../../../shared/tiles'
+import type { SavedTile, TileBody, TileBodyInput, TileCheck } from '../../../shared/tiles'
 import {
   CONDITION_TYPE_LABELS,
   TILE_ICON_LABELS,
@@ -136,10 +136,22 @@ function toggleDisplay(displayId: string) {
     : props.displays.map(display => display.id).filter(other => other === displayId || draft.value.displays.includes(other))
 }
 
+// The code (issue 202): the body the form sends, as YAML or JSON. Once what is typed passes, it is the draft.
+
+const { mode } = useEditorMode()
+const codeInvalid = ref(false)
+const input = computed(() => tileInputOf(draft.value))
+/** The form's own checks, beyond the schema's, for the code to show. */
+const codeProblems = computed(() => Object.entries(errors.value).map(([path, message]) => `${path}: ${message}`))
+
+function applyCode(body: unknown) {
+  draft.value = tileDraftOf({ ...(body as TileBody), id: props.tile?.id ?? '' } as SavedTile)
+}
+
 function save() {
   submitted.value = true
-  if (Object.keys(errors.value).length > 0) return
-  emit('save', tileInputOf(draft.value))
+  if (Object.keys(errors.value).length > 0 || (mode.value === 'code' && codeInvalid.value)) return
+  emit('save', input.value)
 }
 
 /** The attributes the last check found, for the attribute boxes to offer. */
@@ -149,8 +161,21 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
 <template>
   <form class="editor" novalidate data-testid="tile-editor" @submit.prevent="save">
     <SettingsCard>
+      <div class="mode">
+        <SettingsModeSwitch v-model="mode" />
+      </div>
       <div class="layout">
-        <div class="form">
+        <SettingsCodeView
+          v-if="mode === 'code'"
+          kind="tile"
+          label="The tile"
+          :value="input"
+          :schema="tileBodySchema"
+          :checks="codeProblems"
+          @update="applyCode"
+          @invalid="codeInvalid = $event"
+        />
+        <div v-else class="form">
           <section class="group" :aria-labelledby="`${id}-what`">
             <h3 :id="`${id}-what`" class="subhead">
               What it shows
@@ -587,6 +612,12 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
 <style scoped>
 .editor {
   min-width: 0;
+}
+
+.mode {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -8px;
 }
 
 .layout {

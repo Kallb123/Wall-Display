@@ -68,6 +68,23 @@ test.describe('the settings tab', () => {
     await expect(page.getByTestId('tile-editor')).toHaveScreenshot('tiles-editor.png')
   })
 
+  test('edits a tile as code, the preview following it (issue 202)', async ({ page }) => {
+    await editOutside(page)
+    await page.getByTestId('editor-mode-code').click()
+
+    await expect(page.getByTestId('code-ok')).toBeVisible()
+    await expect(page.getByTestId('tile-editor')).toHaveScreenshot('tiles-editor-code.png')
+  })
+
+  test('says what is wrong with the code, line by line', async ({ page }) => {
+    await editOutside(page)
+    await page.getByTestId('editor-mode-code').click()
+    await page.getByTestId('code-text').fill('label: Garden\nentity_id: Outside Temperature\ndecimals: 9\n')
+
+    await expect(page.getByTestId('code-problems')).toContainText('Line 2: entity_id')
+    await expect(page.getByTestId('tile-editor')).toHaveScreenshot('tiles-editor-code-problems.png')
+  })
+
   test('says what is wrong with a new tile once Save is tried', async ({ page }) => {
     await openTiles(page, [], false)
     await expect(page.getByTestId('tiles-empty')).toBeVisible()

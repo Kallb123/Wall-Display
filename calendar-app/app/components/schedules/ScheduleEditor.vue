@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Copy, Plus, Trash2 } from 'lucide-vue-next'
 import type { CustomLayout } from '../../../shared/layouts'
-import { MAX_ENTRIES } from '../../../shared/schedules'
+import { MAX_ENTRIES, scheduleInputSchema } from '../../../shared/schedules'
 import type { Schedule, ScheduleEntry, ScheduleInput, ScheduleStep } from '../../../shared/schedules'
 import { WEEKDAYS } from '../../../shared/schedule-windows'
 import type { Weekday } from '../../../shared/schedule-windows'
@@ -151,8 +151,24 @@ function setSteps(index: number, steps: ScheduleStep[]) {
 
 // Actions
 
+// The code (issue 202): the schedule as YAML or JSON. Once what is typed passes, it is the draft, and the week strip follows it.
+const { mode } = useEditorMode()
+const codeInvalid = ref(false)
+/** The editor's own checks, beyond the schema's (overlaps, a layout that has gone), for the code to show. */
+const codeProblems = computed(() => errors.value.map(error => error.path ? `${error.path}: ${error.message}` : error.message))
+
+/** A bar of the week strip picked: its entry, in the form. */
+function pickEntry(index: number) {
+  if (mode.value === 'code') {
+    mode.value = 'form'
+    void nextTick(() => focusEntry(index))
+  } else {
+    focusEntry(index)
+  }
+}
+
 function save() {
-  if (canSave.value) emit('save', scheduleBody(draft.value))
+  if (canSave.value && !(mode.value === 'code' && codeInvalid.value)) emit('save', scheduleBody(draft.value))
 }
 
 function confirmDelete() {
@@ -169,7 +185,22 @@ const deleteMessage = computed(() => {
 
 <template>
   <form class="editor" novalidate data-testid="schedule-editor" @submit.prevent="save">
-    <SettingsCard>
+    <div class="mode">
+      <SettingsModeSwitch v-model="mode" />
+    </div>
+
+    <SettingsCard v-if="mode === 'code'">
+      <SettingsCodeView
+        kind="schedule"
+        label="The schedule"
+        :value="draft"
+        :schema="scheduleInputSchema"
+        :checks="codeProblems"
+        @update="draft = $event as ScheduleInput"
+        @invalid="codeInvalid = $event"
+      />
+    </SettingsCard>
+    <SettingsCard v-else>
       <div class="sd-field">
         <label :for="`${id}-name`" class="sd-label">Name</label>
         <input
@@ -190,7 +221,7 @@ const deleteMessage = computed(() => {
     </SettingsCard>
 
     <SettingsCard>
-      <WeekStrip :entries="entries" :now="stripNow" @pick="focusEntry" />
+      <WeekStrip :entries="entries" :now="stripNow" @pick="pickEntry" />
       <p v-if="nowLine" class="now-line" role="status" data-testid="schedule-now">
         {{ nowLine }}
       </p>
@@ -202,134 +233,137 @@ const deleteMessage = computed(() => {
       </p>
     </SettingsCard>
 
-    <SettingsCard
-      v-for="(entry, index) in entries"
-      :id="`${id}-entry-${index}`"
-      :key="index"
-      class="entry"
-      tabindex="-1"
-      :aria-labelledby="`${id}-entry-${index}-title`"
-      :data-entry="index"
-      data-testid="schedule-entry"
-    >
-      <div class="entry-head">
-        <h3 :id="`${id}-entry-${index}-title`" class="entry-title">
-          <span class="entry-number" :class="entry.action.type">{{ index + 1 }}</span>
-          <span>
-            {{ scheduleEntryLabel(entry) }}
-            <span class="entry-summary">{{ scheduleActionLabel(entry.action, layouts, scenes ?? []) }}</span>
-          </span>
-        </h3>
-        <button type="button" class="icon" :aria-label="`Remove entry ${index + 1}`" title="Remove entry" data-testid="remove-entry" @click="removeEntry(index)">
-          <AppIcon :icon="Trash2" :size="20" />
-        </button>
-      </div>
+    <template v-if="mode === 'form'">
 
-      <p v-for="message in errorsAt(`entries.${index}`)" :key="message" class="sd-error" data-testid="entry-error">
-        {{ message }}
-      </p>
-
-      <div class="sd-field">
-        <span :id="`${id}-entry-${index}-days`" class="sd-label">Days</span>
-        <div class="chips" role="group" :aria-labelledby="`${id}-entry-${index}-days`">
-          <button
-            v-for="preset in SCHEDULE_DAY_PRESETS"
-            :key="preset.label"
-            type="button"
-            class="chip preset"
-            :aria-pressed="isDayPreset(entry.days, preset.days)"
-            :data-testid="`preset-${preset.label.toLowerCase().replace(' ', '-')}`"
-            @click="setDays(index, preset.days)"
-          >
-            {{ preset.label }}
+      <SettingsCard
+        v-for="(entry, index) in entries"
+        :id="`${id}-entry-${index}`"
+        :key="index"
+        class="entry"
+        tabindex="-1"
+        :aria-labelledby="`${id}-entry-${index}-title`"
+        :data-entry="index"
+        data-testid="schedule-entry"
+      >
+        <div class="entry-head">
+          <h3 :id="`${id}-entry-${index}-title`" class="entry-title">
+            <span class="entry-number" :class="entry.action.type">{{ index + 1 }}</span>
+            <span>
+              {{ scheduleEntryLabel(entry) }}
+              <span class="entry-summary">{{ scheduleActionLabel(entry.action, layouts, scenes ?? []) }}</span>
+            </span>
+          </h3>
+          <button type="button" class="icon" :aria-label="`Remove entry ${index + 1}`" title="Remove entry" data-testid="remove-entry" @click="removeEntry(index)">
+            <AppIcon :icon="Trash2" :size="20" />
           </button>
         </div>
-        <div class="chips days" role="group" :aria-label="`Days of entry ${index + 1}`">
-          <button
-            v-for="day in WEEKDAYS"
-            :key="day"
-            type="button"
-            class="chip day"
-            :aria-pressed="entry.days.includes(day)"
-            :data-testid="`day-${day}`"
-            @click="toggleDay(index, day)"
-          >
-            {{ SCHEDULE_DAY_LABELS[day] }}
-          </button>
-        </div>
-        <p v-for="message in errorsAt(`entries.${index}.days`)" :key="message" class="sd-error" data-testid="days-error">
+
+        <p v-for="message in errorsAt(`entries.${index}`)" :key="message" class="sd-error" data-testid="entry-error">
           {{ message }}
         </p>
-      </div>
 
-      <div class="times">
         <div class="sd-field">
-          <label :for="`${id}-entry-${index}-from`" class="sd-label">From</label>
-          <input :id="`${id}-entry-${index}-from`" :value="entry.from" class="sd-input" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="HH:MM" required data-testid="entry-from" @change="setTime(index, 'from', normaliseClockTime(($event.target as HTMLInputElement).value))">
+          <span :id="`${id}-entry-${index}-days`" class="sd-label">Days</span>
+          <div class="chips" role="group" :aria-labelledby="`${id}-entry-${index}-days`">
+            <button
+              v-for="preset in SCHEDULE_DAY_PRESETS"
+              :key="preset.label"
+              type="button"
+              class="chip preset"
+              :aria-pressed="isDayPreset(entry.days, preset.days)"
+              :data-testid="`preset-${preset.label.toLowerCase().replace(' ', '-')}`"
+              @click="setDays(index, preset.days)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+          <div class="chips days" role="group" :aria-label="`Days of entry ${index + 1}`">
+            <button
+              v-for="day in WEEKDAYS"
+              :key="day"
+              type="button"
+              class="chip day"
+              :aria-pressed="entry.days.includes(day)"
+              :data-testid="`day-${day}`"
+              @click="toggleDay(index, day)"
+            >
+              {{ SCHEDULE_DAY_LABELS[day] }}
+            </button>
+          </div>
+          <p v-for="message in errorsAt(`entries.${index}.days`)" :key="message" class="sd-error" data-testid="days-error">
+            {{ message }}
+          </p>
         </div>
-        <div class="sd-field">
-          <label :for="`${id}-entry-${index}-to`" class="sd-label">To</label>
-          <input :id="`${id}-entry-${index}-to`" :value="entry.to" class="sd-input" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="HH:MM" required data-testid="entry-to" @change="setTime(index, 'to', normaliseClockTime(($event.target as HTMLInputElement).value))">
+
+        <div class="times">
+          <div class="sd-field">
+            <label :for="`${id}-entry-${index}-from`" class="sd-label">From</label>
+            <input :id="`${id}-entry-${index}-from`" :value="entry.from" class="sd-input" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="HH:MM" required data-testid="entry-from" @change="setTime(index, 'from', normaliseClockTime(($event.target as HTMLInputElement).value))">
+          </div>
+          <div class="sd-field">
+            <label :for="`${id}-entry-${index}-to`" class="sd-label">To</label>
+            <input :id="`${id}-entry-${index}-to`" :value="entry.to" class="sd-input" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="HH:MM" required data-testid="entry-to" @change="setTime(index, 'to', normaliseClockTime(($event.target as HTMLInputElement).value))">
+          </div>
         </div>
-      </div>
-      <p v-if="runsPastMidnight(entry)" class="sd-hint" data-testid="past-midnight">
-        Ends at {{ entry.to }} the next day.
-      </p>
-      <p v-for="message in errorsAt(`entries.${index}.to`)" :key="message" class="sd-error" data-testid="time-error">
-        {{ message }}
-      </p>
-
-      <div class="switch" role="group" :aria-label="`What entry ${index + 1} does`">
-        <button type="button" class="seg" :aria-pressed="entry.action.type === 'playlist'" data-testid="kind-playlist" @click="setKind(index, 'playlist')">
-          Playlist
-        </button>
-        <button type="button" class="seg" :aria-pressed="entry.action.type === 'screen_off'" data-testid="kind-screen_off" @click="setKind(index, 'screen_off')">
-          Screen off
-        </button>
-      </div>
-
-      <template v-if="entry.action.type === 'playlist'">
-        <PlaylistSteps :steps="entry.action.steps" :owner="`entry ${index + 1}`" :path="`entries.${index}`" :errors-at="errorsAt" :layouts="layouts" :photo-feeds="photoFeeds" :scenes="scenes" @update:steps="setSteps(index, $event)" />
-      </template>
-
-      <template v-else>
-        <button
-          type="button"
-          class="sd-switch"
-          role="switch"
-          :aria-checked="entry.action.wake_on_presence"
-          :aria-describedby="`${id}-entry-${index}-wake-hint`"
-          data-testid="wake-on-presence"
-          @click="toggleWake(index)"
-        >
-          <span class="track" aria-hidden="true"><span class="knob" /></span>
-          <span>Wake the screen if someone's there</span>
-        </button>
-        <p :id="`${id}-entry-${index}-wake-hint`" class="sd-hint">
-          The screen goes off when the entry starts and on again when it ends. With this on, presence can turn it on in between, and it goes off again once nobody is there.
+        <p v-if="runsPastMidnight(entry)" class="sd-hint" data-testid="past-midnight">
+          Ends at {{ entry.to }} the next day.
         </p>
-      </template>
-    </SettingsCard>
+        <p v-for="message in errorsAt(`entries.${index}.to`)" :key="message" class="sd-error" data-testid="time-error">
+          {{ message }}
+        </p>
 
-    <p v-if="entries.length === 0" class="empty" data-testid="entries-empty">
-      No entries yet, so this schedule leaves the wall as it is. Add one to put views on it at set times.
-    </p>
+        <div class="switch" role="group" :aria-label="`What entry ${index + 1} does`">
+          <button type="button" class="seg" :aria-pressed="entry.action.type === 'playlist'" data-testid="kind-playlist" @click="setKind(index, 'playlist')">
+            Playlist
+          </button>
+          <button type="button" class="seg" :aria-pressed="entry.action.type === 'screen_off'" data-testid="kind-screen_off" @click="setKind(index, 'screen_off')">
+            Screen off
+          </button>
+        </div>
 
-    <SettingsPillButton class="add-entry" :disabled="entries.length >= MAX_ENTRIES" data-testid="add-entry" @click="addEntry">
-      <AppIcon :icon="Plus" :size="20" />
-      Add an entry
-    </SettingsPillButton>
+        <template v-if="entry.action.type === 'playlist'">
+          <PlaylistSteps :steps="entry.action.steps" :owner="`entry ${index + 1}`" :path="`entries.${index}`" :errors-at="errorsAt" :layouts="layouts" :photo-feeds="photoFeeds" :scenes="scenes" @update:steps="setSteps(index, $event)" />
+        </template>
 
-    <ScheduleOverrides
-      :overrides="draft.overrides"
-      :errors-at="errorsAt"
-      :followables="followables"
-      :override-days="overrideDays"
-      :layouts="layouts"
-      :photo-feeds="photoFeeds"
-      :time-zone="timeZone"
-      @update:overrides="draft = { ...draft, overrides: $event }"
-    />
+        <template v-else>
+          <button
+            type="button"
+            class="sd-switch"
+            role="switch"
+            :aria-checked="entry.action.wake_on_presence"
+            :aria-describedby="`${id}-entry-${index}-wake-hint`"
+            data-testid="wake-on-presence"
+            @click="toggleWake(index)"
+          >
+            <span class="track" aria-hidden="true"><span class="knob" /></span>
+            <span>Wake the screen if someone's there</span>
+          </button>
+          <p :id="`${id}-entry-${index}-wake-hint`" class="sd-hint">
+            The screen goes off when the entry starts and on again when it ends. With this on, presence can turn it on in between, and it goes off again once nobody is there.
+          </p>
+        </template>
+      </SettingsCard>
+
+      <p v-if="entries.length === 0" class="empty" data-testid="entries-empty">
+        No entries yet, so this schedule leaves the wall as it is. Add one to put views on it at set times.
+      </p>
+
+      <SettingsPillButton class="add-entry" :disabled="entries.length >= MAX_ENTRIES" data-testid="add-entry" @click="addEntry">
+        <AppIcon :icon="Plus" :size="20" />
+        Add an entry
+      </SettingsPillButton>
+
+      <ScheduleOverrides
+        :overrides="draft.overrides"
+        :errors-at="errorsAt"
+        :followables="followables"
+        :override-days="overrideDays"
+        :layouts="layouts"
+        :photo-feeds="photoFeeds"
+        :time-zone="timeZone"
+        @update:overrides="draft = { ...draft, overrides: $event }"
+      />
+    </template>
 
     <SettingsNotice v-if="serverError" tone="error" data-testid="schedule-server-error">
       {{ serverError }}
@@ -374,6 +408,12 @@ const deleteMessage = computed(() => {
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+}
+
+.mode {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -8px;
 }
 
 .now-line {

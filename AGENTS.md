@@ -20,6 +20,7 @@ pnpm test
 
 ```bash
 pnpm build
+pnpm test:visual:browser   # once per machine: the Chromium the baselines need
 pnpm test:visual
 ```
 
@@ -55,12 +56,27 @@ When the change is intended:
 
 Baselines must come from the Chromium build that matches the pinned
 `@playwright/test` version in `package.json`, because a different build draws
-different pixels. Locally, `pnpm exec playwright install chromium` gets the
-right one. In a Claude Code cloud session that build is already in
-`/opt/pw-browsers`, so run Playwright with `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`
-and don't install another one. If the baselines that you didn't touch fail on
-your machine too, your renderer doesn't match CI's. Fix that rather than
-regenerating them.
+different pixels. Get it with:
+
+```bash
+pnpm test:visual:browser
+```
+
+This runs `scripts/visual-browser.sh`. It asks Playwright which build it wants
+and installs it where Playwright looks (`PLAYWRIGHT_BROWSERS_PATH`, else its
+default cache). If that build is already there, it does nothing, so run it
+before the visual tests every time. Run it again after a Playwright upgrade.
+
+In a Claude Code cloud session, don't trust the Chromium that comes in
+`/opt/pw-browsers`. It is whatever build the session image was made with, and
+it can be older than the pinned Playwright: the tests then fail to launch with
+"Executable doesn't exist". `playwright install` can't fix it there, because
+its download host (cdn.playwright.dev) is blocked. The script gets the same
+build (Chrome for Testing) from storage.googleapis.com, which is allowed, and
+adds it to `/opt/pw-browsers`. After that, `pnpm test:visual` works as it is.
+
+If the baselines that you didn't touch fail on your machine too, your renderer
+doesn't match CI's. Fix that rather than regenerating them.
 
 ## Other things that have caught people out
 

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import { parse } from 'yaml'
+import { clearNuxtState } from '#imports'
 import TilesManager from '~/components/tiles/TilesManager.vue'
 import type { SavedTile, TileCheck, TilesResponse } from '../../shared/tiles'
 
@@ -39,6 +41,7 @@ async function server(url: string, options: { method?: string, body?: unknown } 
   const method = options.method ?? 'GET'
   requests.push({ method, url, body: options.body })
   if (url === '/api/remote') return { pin_required: false }
+  if (url === '/api/schemas/tile') return { type: 'object', title: 'tile' }
   if (method === 'GET') return structuredClone(response)
   if (failure) throw refusal(failure.code, failure.message)
   if (url === '/api/tiles/check') return CHECK
@@ -79,6 +82,9 @@ beforeEach(() => {
 afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   fetchMock.mockReset()
+  // Form or code is one choice for every editor, kept in the browser.
+  localStorage.clear()
+  clearNuxtState('settings-editor-mode')
 })
 
 describe('the tiles list', () => {
@@ -251,5 +257,107 @@ describe('the editor', () => {
     await find(wrapper, 'condition-before').setValue(`${hour}:01`)
 
     expect(find(wrapper, 'tile-preview-hidden').text()).toBe('Hidden right now: condition 2 doesn\'t hold.')
+  })
+})
+
+describe('the code view (issue 202)', () => {
+  const code = (wrapper: Wrapper) => find(wrapper, 'code-text').element as HTMLTextAreaElement
+  const previewLabel = (wrapper: Wrapper) => find(wrapper, 'tile-editor-preview').find('.label').text()
+
+  async function openInCode() {
+    const wrapper = await mountManager()
+    await find(wrapper, 'tile-edit').trigger('click')
+    await find(wrapper, 'editor-mode-code').trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('shows the tile as the YAML the form would send, and saves what is typed', async () => {
+    const wrapper = await openInCode()
+    expect(find(wrapper, 'tile-label').exists()).toBe(false)
+    expect(parse(code(wrapper).value)).toEqual({ label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#3F7FBF', decimals: 1, conditions: [{ type: 'numeric', below: 5 }], displays: null })
+    expect(find(wrapper, 'code-ok').exists()).toBe(true)
+
+    await find(wrapper, 'code-text').setValue('label: Garden\nentity_id: sensor.outside\nicon: 🌡️\nunit: °\ndisplays: [kitchen]\n')
+    // The preview follows what is typed.
+    expect(previewLabel(wrapper)).toBe('Garden')
+
+    await find(wrapper, 'tile-editor').trigger('submit')
+    await flushPromises()
+    expect(writes()).toEqual([{
+      method: 'PUT',
+      url: '/api/tiles/outside',
+      body: { label: 'Garden', entity_id: 'sensor.outside', icon: '🌡️', unit: '°', conditions: [], displays: ['kitchen'] },
+    }])
+  })
+
+  it('says what is wrong and on which line, keeps the last tile that passed, and saves nothing', async () => {
+    const wrapper = await openInCode()
+
+    await find(wrapper, 'code-text').setValue('label: Garden\nentity_id: Sensor Outside\n')
+    expect(find(wrapper, 'code-problems').text()).toContain('Line 2: entity_id: must be an entity id')
+    expect(code(wrapper).getAttribute('aria-invalid')).toBe('true')
+    expect(previewLabel(wrapper)).toBe('Outside')
+
+    await find(wrapper, 'code-text').setValue('label: [Garden\n')
+    expect(find(wrapper, 'code-problems').text()).toMatch(/Line \d/)
+
+    await find(wrapper, 'tile-editor').trigger('submit')
+    await flushPromises()
+    expect(writes()).toEqual([])
+
+    // Back in the form, the tile is as it last passed.
+    await find(wrapper, 'editor-mode-form').trigger('click')
+    expect((find(wrapper, 'tile-label').element as HTMLInputElement).value).toBe('Outside')
+  })
+
+  it('carries a change made in the form into the code, and back, and keeps the choice for the next editor', async () => {
+    const wrapper = await mountManager()
+    await find(wrapper, 'tile-edit').trigger('click')
+    await find(wrapper, 'tile-label').setValue('Patio')
+    await find(wrapper, 'editor-mode-code').trigger('click')
+    expect(parse(code(wrapper).value).label).toBe('Patio')
+
+    await find(wrapper, 'code-text').setValue(code(wrapper).value.replace('label: Patio', 'label: Porch'))
+    await find(wrapper, 'editor-mode-form').trigger('click')
+    expect((find(wrapper, 'tile-label').element as HTMLInputElement).value).toBe('Porch')
+
+    await find(wrapper, 'editor-mode-code').trigger('click')
+    expect(JSON.parse(localStorage.getItem('wallcal.settings.editor')!)).toEqual({ mode: 'code', format: 'yaml' })
+    await find(wrapper, 'tile-cancel').trigger('click')
+    await find(wrapper, 'new-tile').trigger('click')
+    expect(find(wrapper, 'code-view').exists()).toBe(true)
+  })
+
+  it('writes JSON when asked, and reads either', async () => {
+    const wrapper = await openInCode()
+    await find(wrapper, 'code-format-json').trigger('click')
+    expect(JSON.parse(code(wrapper).value)).toMatchObject({ label: 'Outside' })
+
+    await find(wrapper, 'code-text').setValue('label: Yard\nentity_id: sensor.outside\n')
+    expect(previewLabel(wrapper)).toBe('Yard')
+  })
+
+  it('pastes an answer from a chat, code fence and all, and copies a prompt with the schema', async () => {
+    const clipboard = { readText: vi.fn(), writeText: vi.fn().mockResolvedValue(undefined) }
+    vi.stubGlobal('navigator', { ...navigator, clipboard })
+    try {
+      const wrapper = await openInCode()
+
+      await find(wrapper, 'code-copy-ai').trigger('click')
+      await flushPromises()
+      const prompt = clipboard.writeText.mock.calls[0]![0] as string
+      expect(prompt).toContain('label: Outside')
+      expect(prompt).toContain('"title": "tile"')
+
+      clipboard.readText.mockResolvedValue('Here it is:\n\n```yaml\nlabel: Shed\nentity_id: sensor.shed\n```\n')
+      await find(wrapper, 'code-paste').trigger('click')
+      await flushPromises()
+      expect(code(wrapper).value).toBe('label: Shed\nentity_id: sensor.shed\n')
+      expect(previewLabel(wrapper)).toBe('Shed')
+      expect(find(wrapper, 'code-status').text()).toBe('Pasted.')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import { DISPLAY_PREFERENCE_KEYS, PERSON_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
 import { STYLES } from '../../shared/styles'
 import type { DisplayPreferenceKey, DisplayPreferences, PersonPreferenceKey, PersonPreferences, SharedPreferenceKey, SharedPreferences } from '../../shared/settings'
@@ -108,6 +108,12 @@ const personSchemas: Record<PersonPreferenceKey, z.ZodType> = {
   colour: personFields.colour,
   initial: personFields.initial,
 }
+
+/** What a display's preferences can be set to, key by key, for `GET /api/schemas/display_preferences`. Every key may be left out. */
+export const displayPreferencesSchema = z.strictObject(displaySchemas).partial()
+
+/** The same for the preferences every display shares. */
+export const sharedPreferencesSchema = z.strictObject(sharedSchemas).partial()
 
 /** The first problem zod found, in a short phrase that reads after the key's name: "must be ...". */
 function describeIssue(issue: z.core.$ZodIssue): string {

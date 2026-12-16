@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, Copy, Eye, Trash2 } from 'lucide-vue-next'
-import { MAX_SPECIAL_DAY_GREETING, MAX_SPECIAL_DAY_NAME } from '../../../shared/special-days'
+import { MAX_SPECIAL_DAY_GREETING, MAX_SPECIAL_DAY_NAME, specialDaySceneInputSchema } from '../../../shared/special-days'
 import type { GreetingPlaceholder, SpecialDay, SpecialDayLead, SpecialDayPerson, SpecialDayScene } from '../../../shared/special-days'
 import type { ArtSlot } from '~/utils/artUpload'
 import {
@@ -114,8 +114,20 @@ const previewLine = computed(() => {
   return `On ${value.day}: ${value.text}${warning}`
 })
 
+// The code (issue 202): the scene's body as YAML or JSON. Once what is typed passes, it is the draft.
+const { mode } = useEditorMode()
+const codeInvalid = ref(false)
+const body = computed(() => sceneBody(draft.value))
+/** The form's problems once Save has been tried, for the code to show. */
+const codeProblems = computed(() => Object.entries(errors.value).filter(([field]) => field !== 'form').map(([, message]) => message))
+
+function applyCode(value: unknown) {
+  draft.value = sceneDraftFrom(value as SpecialDayScene)
+}
+
 async function submit() {
   attempted.value = true
+  if (mode.value === 'code' && codeInvalid.value) return
   const found = errors.value
   const first = FIELD_ORDER.find(field => found[field])
   if (first || found.form) {
@@ -131,190 +143,213 @@ const running = (action: string) => props.busy === action
 
 <template>
   <form class="editor" novalidate data-testid="scene-editor" @submit.prevent="submit">
-    <SettingsCard aria-labelledby="scene-heading-scene">
-      <h2 id="scene-heading-scene" class="sd-heading">
-        The scene
-      </h2>
+    <div class="mode">
+      <SettingsModeSwitch v-model="mode" />
+    </div>
 
-      <div class="sd-field">
-        <label for="scene-name" class="sd-label">Name</label>
-        <input
-          id="scene-name"
-          v-model="draft.name"
-          class="sd-input"
-          type="text"
-          autocomplete="off"
-          placeholder="Birthday"
-          :maxlength="MAX_SPECIAL_DAY_NAME"
-          :aria-invalid="invalid('name')"
-          :aria-describedby="describedby('name')"
-          data-testid="scene-name"
-        >
-        <p v-if="errors.name" id="scene-name-error" class="sd-error" data-testid="field-error-name">
-          {{ errors.name }}
-        </p>
-      </div>
-
-      <SpecialDaysArtDrop
-        label="Tile art"
-        art-slot="tile"
-        :art="saved?.tile_art ?? null"
-        aspect="square"
-        :progress="uploads.tile?.progress ?? null"
-        :error="uploads.tile?.error ?? null"
-        :disabled="saved === null"
-        :hint="saved === null ? 'Save the scene first to add art' : 'PNG, WebP or SVG, up to 2 MB'"
-        :clearable="saved?.tile_art != null"
-        @file="emit('upload', 'tile', $event)"
-        @clear="emit('clear-art', ['tile'])"
+    <SettingsCard v-if="mode === 'code'">
+      <SettingsCodeView
+        kind="special_day_scene"
+        label="The scene"
+        :value="body"
+        :schema="specialDaySceneInputSchema"
+        :checks="codeProblems"
+        @update="applyCode"
+        @invalid="codeInvalid = $event"
       />
-
-      <div class="sd-field">
-        <span class="sd-label">Show on the calendar from</span>
-        <SpecialDaysLeadPicker
-          :model-value="draft.lead"
-          :lead-days="draft.lead_days"
-          label="Show on the calendar from"
-          input-id="scene-lead-days"
-          :invalid="Boolean(errors.lead_days)"
-          :describedby="describedby('lead_days')"
-          @update:model-value="setLead"
-          @update:lead-days="draft.lead_days = $event"
-        />
-        <p v-if="errors.lead_days" id="scene-lead_days-error" class="sd-error" data-testid="field-error-lead_days">
-          {{ errors.lead_days }}
-        </p>
-      </div>
-
-      <div class="sd-field">
-        <span class="sd-label">Palette</span>
-        <SpecialDaysPaletteSwatches v-model="draft.palette" label="Palette" />
-        <p class="sd-hint">
-          Tints the tile, and the whole wall when it takes over.
-        </p>
-      </div>
-    </SettingsCard>
-
-    <SettingsCard aria-labelledby="scene-takeover-label">
-      <button
-        type="button"
-        class="sd-switch"
-        role="switch"
-        :aria-checked="draft.takeover"
-        aria-labelledby="scene-takeover-label"
-        aria-describedby="scene-takeover-hint"
-        data-testid="takeover"
-        @click="draft.takeover = !draft.takeover"
-      >
-        <span class="track" aria-hidden="true"><span class="knob" /></span>
-        <span id="scene-takeover-label">Full-screen takeover</span>
-      </button>
-      <p id="scene-takeover-hint" class="sd-hint hint-flush">
-        On the day itself, or from earlier if you choose, the wall shows the scene's picture across the whole screen, with a greeting.
+      <p v-if="previewLine" class="sd-hint" aria-live="polite" data-testid="code-greeting-preview">
+        {{ previewLine }}
       </p>
-
-      <div class="takeover-body" :class="{ faded: !draft.takeover }" :inert="draft.takeover ? undefined : true" data-testid="takeover-body">
-        <div class="sd-field">
-          <span class="sd-label">Take over the wall from</span>
-          <SpecialDaysLeadPicker
-            :model-value="draft.takeover_lead"
-            :lead-days="draft.takeover_lead_days"
-            label="Take over the wall from"
-            input-id="scene-takeover-lead-days"
-            testid="takeover-lead"
-            :invalid="Boolean(errors.takeover_lead_days)"
-            :describedby="describedby('takeover_lead_days')"
-            @update:model-value="setTakeoverLead"
-            @update:lead-days="draft.takeover_lead_days = $event"
-          />
-          <p v-if="errors.takeover_lead_days" id="scene-takeover_lead_days-error" class="sd-error" data-testid="field-error-takeover_lead_days">
-            {{ errors.takeover_lead_days }}
-          </p>
-        </div>
-        <div class="art-pair">
-          <SpecialDaysArtDrop
-            label="Full-screen art"
-            art-slot="full"
-            :art="saved?.full_art ?? null"
-            aspect="wide"
-            :progress="uploads.full?.progress ?? null"
-            :error="uploads.full?.error ?? null"
-            :disabled="saved === null"
-            :hint="saved === null ? 'Save the scene first to add art' : 'Any picture, up to 20 MB'"
-            :clearable="saved?.full_art != null"
-            @file="emit('upload', 'full', $event)"
-            @clear="emit('clear-art', ['full'])"
-          />
-          <SpecialDaysArtDrop
-            label="Portrait art"
-            art-slot="full-portrait"
-            :art="saved?.full_art_portrait ?? null"
-            aspect="tall"
-            :progress="uploads['full-portrait']?.progress ?? null"
-            :error="uploads['full-portrait']?.error ?? null"
-            :disabled="saved === null"
-            :hint="saved === null ? 'Save the scene first to add art' : 'For a portrait wall, up to 20 MB'"
-            :clearable="saved?.full_art_portrait != null"
-            @file="emit('upload', 'full-portrait', $event)"
-            @clear="emit('clear-art', ['full-portrait'])"
-          />
-        </div>
-
-        <div class="art-pair">
-          <SpecialDaysArtDrop
-            label="Backdrop"
-            art-slot="backdrop"
-            :art="saved?.backdrop_art ?? null"
-            aspect="wide"
-            :progress="uploads.backdrop?.progress ?? null"
-            :error="uploads.backdrop?.error ?? null"
-            :disabled="saved === null"
-            :hint="saved === null ? 'Save the scene first to add art' : 'Optional: a sky or ground that always stays behind the calendar, even on a wall that puts the art over it'"
-            :clearable="saved?.backdrop_art != null"
-            @file="emit('upload', 'backdrop', $event)"
-            @clear="emit('clear-art', ['backdrop'])"
-          />
-          <SpecialDaysArtDrop
-            label="Portrait backdrop"
-            art-slot="backdrop-portrait"
-            :art="saved?.backdrop_art_portrait ?? null"
-            aspect="tall"
-            :progress="uploads['backdrop-portrait']?.progress ?? null"
-            :error="uploads['backdrop-portrait']?.error ?? null"
-            :disabled="saved === null"
-            :hint="saved === null ? 'Save the scene first to add art' : 'The backdrop for a portrait wall'"
-            :clearable="saved?.backdrop_art_portrait != null"
-            @file="emit('upload', 'backdrop-portrait', $event)"
-            @clear="emit('clear-art', ['backdrop-portrait'])"
-          />
-        </div>
+      <p class="sd-hint">
+        Its pictures aren't part of the code: add or change them in the form.
+      </p>
+    </SettingsCard>
+    <template v-else>
+      <SettingsCard aria-labelledby="scene-heading-scene">
+        <h2 id="scene-heading-scene" class="sd-heading">
+          The scene
+        </h2>
 
         <div class="sd-field">
-          <label for="scene-greeting" class="sd-label">Greeting</label>
+          <label for="scene-name" class="sd-label">Name</label>
           <input
-            id="scene-greeting"
-            v-model="draft.greeting"
+            id="scene-name"
+            v-model="draft.name"
             class="sd-input"
             type="text"
             autocomplete="off"
-            placeholder="Happy {nth} birthday, {who}!"
-            :maxlength="MAX_SPECIAL_DAY_GREETING"
-            :aria-invalid="invalid('greeting')"
-            :aria-describedby="describedby('greeting', 'scene-greeting-hint')"
-            data-testid="scene-greeting"
+            placeholder="Birthday"
+            :maxlength="MAX_SPECIAL_DAY_NAME"
+            :aria-invalid="invalid('name')"
+            :aria-describedby="describedby('name')"
+            data-testid="scene-name"
           >
-          <p id="scene-greeting-hint" class="sd-hint">
-            Use {who}, {initial}, {years} and {nth} to fill in each day's name, initial and years.
-          </p>
-          <p v-if="previewLine" class="preview" aria-live="polite" data-testid="greeting-preview">
-            {{ previewLine }}
-          </p>
-          <p v-if="errors.greeting" id="scene-greeting-error" class="sd-error" data-testid="field-error-greeting">
-            {{ errors.greeting }}
+          <p v-if="errors.name" id="scene-name-error" class="sd-error" data-testid="field-error-name">
+            {{ errors.name }}
           </p>
         </div>
-      </div>
-    </SettingsCard>
+
+        <SpecialDaysArtDrop
+          label="Tile art"
+          art-slot="tile"
+          :art="saved?.tile_art ?? null"
+          aspect="square"
+          :progress="uploads.tile?.progress ?? null"
+          :error="uploads.tile?.error ?? null"
+          :disabled="saved === null"
+          :hint="saved === null ? 'Save the scene first to add art' : 'PNG, WebP or SVG, up to 2 MB'"
+          :clearable="saved?.tile_art != null"
+          @file="emit('upload', 'tile', $event)"
+          @clear="emit('clear-art', ['tile'])"
+        />
+
+        <div class="sd-field">
+          <span class="sd-label">Show on the calendar from</span>
+          <SpecialDaysLeadPicker
+            :model-value="draft.lead"
+            :lead-days="draft.lead_days"
+            label="Show on the calendar from"
+            input-id="scene-lead-days"
+            :invalid="Boolean(errors.lead_days)"
+            :describedby="describedby('lead_days')"
+            @update:model-value="setLead"
+            @update:lead-days="draft.lead_days = $event"
+          />
+          <p v-if="errors.lead_days" id="scene-lead_days-error" class="sd-error" data-testid="field-error-lead_days">
+            {{ errors.lead_days }}
+          </p>
+        </div>
+
+        <div class="sd-field">
+          <span class="sd-label">Palette</span>
+          <SpecialDaysPaletteSwatches v-model="draft.palette" label="Palette" />
+          <p class="sd-hint">
+            Tints the tile, and the whole wall when it takes over.
+          </p>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard aria-labelledby="scene-takeover-label">
+        <button
+          type="button"
+          class="sd-switch"
+          role="switch"
+          :aria-checked="draft.takeover"
+          aria-labelledby="scene-takeover-label"
+          aria-describedby="scene-takeover-hint"
+          data-testid="takeover"
+          @click="draft.takeover = !draft.takeover"
+        >
+          <span class="track" aria-hidden="true"><span class="knob" /></span>
+          <span id="scene-takeover-label">Full-screen takeover</span>
+        </button>
+        <p id="scene-takeover-hint" class="sd-hint hint-flush">
+          On the day itself, or from earlier if you choose, the wall shows the scene's picture across the whole screen, with a greeting.
+        </p>
+
+        <div class="takeover-body" :class="{ faded: !draft.takeover }" :inert="draft.takeover ? undefined : true" data-testid="takeover-body">
+          <div class="sd-field">
+            <span class="sd-label">Take over the wall from</span>
+            <SpecialDaysLeadPicker
+              :model-value="draft.takeover_lead"
+              :lead-days="draft.takeover_lead_days"
+              label="Take over the wall from"
+              input-id="scene-takeover-lead-days"
+              testid="takeover-lead"
+              :invalid="Boolean(errors.takeover_lead_days)"
+              :describedby="describedby('takeover_lead_days')"
+              @update:model-value="setTakeoverLead"
+              @update:lead-days="draft.takeover_lead_days = $event"
+            />
+            <p v-if="errors.takeover_lead_days" id="scene-takeover_lead_days-error" class="sd-error" data-testid="field-error-takeover_lead_days">
+              {{ errors.takeover_lead_days }}
+            </p>
+          </div>
+          <div class="art-pair">
+            <SpecialDaysArtDrop
+              label="Full-screen art"
+              art-slot="full"
+              :art="saved?.full_art ?? null"
+              aspect="wide"
+              :progress="uploads.full?.progress ?? null"
+              :error="uploads.full?.error ?? null"
+              :disabled="saved === null"
+              :hint="saved === null ? 'Save the scene first to add art' : 'Any picture, up to 20 MB'"
+              :clearable="saved?.full_art != null"
+              @file="emit('upload', 'full', $event)"
+              @clear="emit('clear-art', ['full'])"
+            />
+            <SpecialDaysArtDrop
+              label="Portrait art"
+              art-slot="full-portrait"
+              :art="saved?.full_art_portrait ?? null"
+              aspect="tall"
+              :progress="uploads['full-portrait']?.progress ?? null"
+              :error="uploads['full-portrait']?.error ?? null"
+              :disabled="saved === null"
+              :hint="saved === null ? 'Save the scene first to add art' : 'For a portrait wall, up to 20 MB'"
+              :clearable="saved?.full_art_portrait != null"
+              @file="emit('upload', 'full-portrait', $event)"
+              @clear="emit('clear-art', ['full-portrait'])"
+            />
+          </div>
+
+          <div class="art-pair">
+            <SpecialDaysArtDrop
+              label="Backdrop"
+              art-slot="backdrop"
+              :art="saved?.backdrop_art ?? null"
+              aspect="wide"
+              :progress="uploads.backdrop?.progress ?? null"
+              :error="uploads.backdrop?.error ?? null"
+              :disabled="saved === null"
+              :hint="saved === null ? 'Save the scene first to add art' : 'Optional: a sky or ground that always stays behind the calendar, even on a wall that puts the art over it'"
+              :clearable="saved?.backdrop_art != null"
+              @file="emit('upload', 'backdrop', $event)"
+              @clear="emit('clear-art', ['backdrop'])"
+            />
+            <SpecialDaysArtDrop
+              label="Portrait backdrop"
+              art-slot="backdrop-portrait"
+              :art="saved?.backdrop_art_portrait ?? null"
+              aspect="tall"
+              :progress="uploads['backdrop-portrait']?.progress ?? null"
+              :error="uploads['backdrop-portrait']?.error ?? null"
+              :disabled="saved === null"
+              :hint="saved === null ? 'Save the scene first to add art' : 'The backdrop for a portrait wall'"
+              :clearable="saved?.backdrop_art_portrait != null"
+              @file="emit('upload', 'backdrop-portrait', $event)"
+              @clear="emit('clear-art', ['backdrop-portrait'])"
+            />
+          </div>
+
+          <div class="sd-field">
+            <label for="scene-greeting" class="sd-label">Greeting</label>
+            <input
+              id="scene-greeting"
+              v-model="draft.greeting"
+              class="sd-input"
+              type="text"
+              autocomplete="off"
+              placeholder="Happy {nth} birthday, {who}!"
+              :maxlength="MAX_SPECIAL_DAY_GREETING"
+              :aria-invalid="invalid('greeting')"
+              :aria-describedby="describedby('greeting', 'scene-greeting-hint')"
+              data-testid="scene-greeting"
+            >
+            <p id="scene-greeting-hint" class="sd-hint">
+              Use {who}, {initial}, {years} and {nth} to fill in each day's name, initial and years.
+            </p>
+            <p v-if="previewLine" class="preview" aria-live="polite" data-testid="greeting-preview">
+              {{ previewLine }}
+            </p>
+            <p v-if="errors.greeting" id="scene-greeting-error" class="sd-error" data-testid="field-error-greeting">
+              {{ errors.greeting }}
+            </p>
+          </div>
+        </div>
+      </SettingsCard>
+    </template>
 
     <SettingsCard aria-labelledby="scene-heading-used">
       <h2 id="scene-heading-used" class="sd-heading">
@@ -381,6 +416,12 @@ const running = (action: string) => props.busy === action
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+}
+
+.mode {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -8px;
 }
 
 .sd-heading {

@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { CARD_STYLES, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
+import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
@@ -221,8 +221,14 @@ const MOVES: { direction: MoveDirection, icon: typeof ArrowUp, word: string }[] 
 const pickedDisplay = ref('')
 const target = computed(() => props.displays.find(display => display.id === pickedDisplay.value) ?? props.displays[0] ?? null)
 
+// The code (issue 202): the layout as YAML or JSON. Once what is typed passes, it is the draft, and the picture below follows it.
+const { mode } = useEditorMode()
+const codeInvalid = ref(false)
+/** The editor's own checks, beyond the schema's, for the code to show. */
+const codeProblems = computed(() => errors.value.map(error => error.path ? `${error.path}: ${error.message}` : error.message))
+
 function save() {
-  if (canSave.value) emit('save', { ...draft.value, name: draft.value.name.trim() })
+  if (canSave.value && !(mode.value === 'code' && codeInvalid.value)) emit('save', { ...draft.value, name: draft.value.name.trim() })
 }
 
 function confirmDelete() {
@@ -233,424 +239,334 @@ function confirmDelete() {
 
 <template>
   <form class="editor" novalidate data-testid="layout-editor" @submit.prevent="save">
-    <SettingsCard>
-      <div class="sd-field">
-        <label :for="`${id}-name`" class="sd-label">Name</label>
-        <input
-          :id="`${id}-name`"
-          v-model="draft.name"
-          class="sd-input"
-          type="text"
-          autocomplete="off"
-          placeholder="Kitchen"
-          :aria-invalid="nameError ? 'true' : undefined"
-          :aria-describedby="nameError ? `${id}-name-error` : undefined"
-          data-testid="layout-name"
-        >
-        <p v-if="nameError" :id="`${id}-name-error`" class="sd-error" data-testid="layout-name-error">
-          Name {{ nameError }}
-        </p>
+    <div class="mode">
+      <SettingsModeSwitch v-model="mode" />
+    </div>
+
+    <template v-if="mode === 'code'">
+      <SettingsCard>
+        <SettingsCodeView
+          kind="layout"
+          label="The layout"
+          :value="draft"
+          :schema="customLayoutInputSchema"
+          :checks="codeProblems"
+          @update="draft = $event as CustomLayoutInput"
+          @invalid="codeInvalid = $event"
+        />
         <p v-if="saved" class="sd-hint" data-testid="layout-id">
           Its id is <code>{{ saved.id }}</code>, which the HTTP API and Home Assistant use to show it.
         </p>
-      </div>
-
-      <div class="sd-field">
-        <span :id="`${id}-shows`" class="sd-label">Shows</span>
-        <div class="chips" role="group" :aria-labelledby="`${id}-shows`">
+      </SettingsCard>
+      <SettingsCard>
+        <div class="switch" role="group" aria-label="Arrangement for">
           <button
-            v-for="component in LAYOUT_COMPONENTS"
-            :key="component"
+            v-for="orientation in (['landscape', 'portrait'] as const)"
+            :key="orientation"
             type="button"
-            class="chip"
-            :aria-pressed="components.includes(component)"
-            :disabled="toggleDisabled(component)"
-            :data-testid="`toggle-${component}`"
-            @click="toggle(component)"
+            class="seg"
+            :aria-pressed="which === orientation"
+            :data-testid="`switch-${orientation}`"
+            @click="which = orientation"
           >
-            {{ COMPONENT_LABELS[component] }}
-            <span v-if="component === 'photo' && !photosConfigured && !components.includes('photo')" class="not-set-up">Not set up</span>
+            {{ orientation === 'landscape' ? 'Landscape' : 'Portrait' }}
           </button>
         </div>
-      </div>
-    </SettingsCard>
+        <LayoutPreview :arrangement="arrangement" :orientation="which" />
+      </SettingsCard>
+    </template>
 
-    <SettingsCard>
-      <div class="switch" role="group" aria-label="Arrangement for">
-        <button
-          v-for="orientation in (['landscape', 'portrait'] as const)"
-          :key="orientation"
-          type="button"
-          class="seg"
-          :aria-pressed="which === orientation"
-          :data-testid="`switch-${orientation}`"
-          @click="which = orientation"
-        >
-          {{ orientation === 'landscape' ? 'Landscape' : 'Portrait' }}
-        </button>
-      </div>
+    <template v-else>
+      <SettingsCard>
+        <div class="sd-field">
+          <label :for="`${id}-name`" class="sd-label">Name</label>
+          <input
+            :id="`${id}-name`"
+            v-model="draft.name"
+            class="sd-input"
+            type="text"
+            autocomplete="off"
+            placeholder="Kitchen"
+            :aria-invalid="nameError ? 'true' : undefined"
+            :aria-describedby="nameError ? `${id}-name-error` : undefined"
+            data-testid="layout-name"
+          >
+          <p v-if="nameError" :id="`${id}-name-error`" class="sd-error" data-testid="layout-name-error">
+            Name {{ nameError }}
+          </p>
+          <p v-if="saved" class="sd-hint" data-testid="layout-id">
+            Its id is <code>{{ saved.id }}</code>, which the HTTP API and Home Assistant use to show it.
+          </p>
+        </div>
 
-      <LayoutPreview
-        :arrangement="arrangement"
-        :orientation="which"
-        :selected="selected"
-        interactive
-        @select="picked = $event"
-      />
-      <p class="sd-hint">
-        Tap a pane, then move or resize it. Raise a pane to float it on a layer over the others (up to {{ MAX_LAYOUT_LAYERS }}), on a grid of {{ LAYER_COLUMNS }} by {{ LAYER_ROWS }} cells. A wall shows the landscape or the portrait arrangement, whichever way up it is.
-      </p>
+        <div class="sd-field">
+          <span :id="`${id}-shows`" class="sd-label">Shows</span>
+          <div class="chips" role="group" :aria-labelledby="`${id}-shows`">
+            <button
+              v-for="component in LAYOUT_COMPONENTS"
+              :key="component"
+              type="button"
+              class="chip"
+              :aria-pressed="components.includes(component)"
+              :disabled="toggleDisabled(component)"
+              :data-testid="`toggle-${component}`"
+              @click="toggle(component)"
+            >
+              {{ COMPONENT_LABELS[component] }}
+              <span v-if="component === 'photo' && !photosConfigured && !components.includes('photo')" class="not-set-up">Not set up</span>
+            </button>
+          </div>
+        </div>
+      </SettingsCard>
 
-      <div class="controls" role="group" :aria-label="`Move and resize the ${COMPONENT_LABELS[selected]} pane`" data-testid="pane-controls">
-        <p class="selection">
-          <strong>{{ COMPONENT_LABELS[selected] }}</strong>
-          <span data-testid="pane-place">{{ placeLabel }}</span>
+      <SettingsCard>
+        <div class="switch" role="group" aria-label="Arrangement for">
+          <button
+            v-for="orientation in (['landscape', 'portrait'] as const)"
+            :key="orientation"
+            type="button"
+            class="seg"
+            :aria-pressed="which === orientation"
+            :data-testid="`switch-${orientation}`"
+            @click="which = orientation"
+          >
+            {{ orientation === 'landscape' ? 'Landscape' : 'Portrait' }}
+          </button>
+        </div>
+
+        <LayoutPreview
+          :arrangement="arrangement"
+          :orientation="which"
+          :selected="selected"
+          interactive
+          @select="picked = $event"
+        />
+        <p class="sd-hint">
+          Tap a pane, then move or resize it. Raise a pane to float it on a layer over the others (up to {{ MAX_LAYOUT_LAYERS }}), on a grid of {{ LAYER_COLUMNS }} by {{ LAYER_ROWS }} cells. A wall shows the landscape or the portrait arrangement, whichever way up it is.
         </p>
 
-        <div class="group" role="group" aria-label="Move">
-          <button
-            v-for="move_ in MOVES"
-            :key="move_.direction"
-            type="button"
-            class="icon"
-            :aria-label="`Move ${COMPONENT_LABELS[selected]} ${move_.word}`"
-            :title="`Move ${move_.word}`"
-            :disabled="cannotMove(move_.direction)"
-            :data-testid="`move-${move_.direction}`"
-            @click="move(move_.direction)"
-          >
-            <AppIcon :icon="move_.icon" :size="22" />
-          </button>
-        </div>
+        <div class="controls" role="group" :aria-label="`Move and resize the ${COMPONENT_LABELS[selected]} pane`" data-testid="pane-controls">
+          <p class="selection">
+            <strong>{{ COMPONENT_LABELS[selected] }}</strong>
+            <span data-testid="pane-place">{{ placeLabel }}</span>
+          </p>
 
-        <template v-if="paneAt">
-          <div class="group" role="group" aria-label="Width">
-            <span class="group-label">Width {{ paneSize }}</span>
-            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} narrower`" title="Narrower" :disabled="paneSize <= 1" data-testid="narrower" @click="resizeWidth(-1)">
-              <AppIcon :icon="Minus" :size="22" />
-            </button>
-            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} wider`" title="Wider" :disabled="paneSize >= 4" data-testid="wider" @click="resizeWidth(1)">
-              <AppIcon :icon="Plus" :size="22" />
-            </button>
-          </div>
-
-          <div class="group" role="group" aria-label="Row height">
-            <span class="group-label">Row height {{ rowSize }}</span>
-            <button type="button" class="icon" aria-label="Make the row shorter" title="Shorter" :disabled="rowSize <= 1" data-testid="shorter" @click="resizeHeight(-1)">
-              <AppIcon :icon="Minus" :size="22" />
-            </button>
-            <button type="button" class="icon" aria-label="Make the row taller" title="Taller" :disabled="rowSize >= 4" data-testid="taller" @click="resizeHeight(1)">
-              <AppIcon :icon="Plus" :size="22" />
-            </button>
-          </div>
-
-          <div v-if="rowCount > 1" class="group" role="group" aria-label="Row order">
-            <span class="group-label">Row</span>
-            <button type="button" class="icon" aria-label="Move the row up" title="Row up" :disabled="paneAt.row === 0" data-testid="row-up" @click="shiftRow('up')">
-              <AppIcon :icon="ArrowUp" :size="22" />
-            </button>
-            <button type="button" class="icon" aria-label="Move the row down" title="Row down" :disabled="paneAt.row === rowCount - 1" data-testid="row-down" @click="shiftRow('down')">
-              <AppIcon :icon="ArrowDown" :size="22" />
-            </button>
-          </div>
-        </template>
-        <template v-else-if="tile">
-          <div class="group" role="group" aria-label="Width">
-            <span class="group-label">Width {{ tile.width }}/{{ LAYER_COLUMNS }}</span>
-            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} narrower`" title="Narrower" :disabled="resizedTile('width', -1) === draft" data-testid="narrower" @click="sizeTile('width', -1)">
-              <AppIcon :icon="Minus" :size="22" />
-            </button>
-            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} wider`" title="Wider" :disabled="resizedTile('width', 1) === draft" data-testid="wider" @click="sizeTile('width', 1)">
-              <AppIcon :icon="Plus" :size="22" />
-            </button>
-          </div>
-
-          <div class="group" role="group" aria-label="Height">
-            <span class="group-label">Height {{ tile.height }}/{{ LAYER_ROWS }}</span>
-            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} shorter`" title="Shorter" :disabled="resizedTile('height', -1) === draft" data-testid="shorter" @click="sizeTile('height', -1)">
-              <AppIcon :icon="Minus" :size="22" />
-            </button>
-            <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} taller`" title="Taller" :disabled="resizedTile('height', 1) === draft" data-testid="taller" @click="sizeTile('height', 1)">
-              <AppIcon :icon="Plus" :size="22" />
-            </button>
-          </div>
-        </template>
-
-        <div class="group" role="group" aria-label="Layer">
-          <span class="group-label" data-testid="layer-label">{{ layer === 0 ? 'Rows' : `Layer ${layer}` }}</span>
-          <button type="button" class="icon" :aria-label="layer === 1 ? `Put ${COMPONENT_LABELS[selected]} back in the rows` : `Lower ${COMPONENT_LABELS[selected]} a layer`" title="Lower" :disabled="layered(-1) === draft" data-testid="layer-down" @click="shiftLayer(-1)">
-            <AppIcon :icon="SendToBack" :size="22" />
-          </button>
-          <button type="button" class="icon" :aria-label="layer === 0 ? `Float ${COMPONENT_LABELS[selected]} on a layer over the rows` : `Raise ${COMPONENT_LABELS[selected]} a layer`" title="Raise" :disabled="layered(1) === draft" data-testid="layer-up" @click="shiftLayer(1)">
-            <AppIcon :icon="BringToFront" :size="22" />
-          </button>
-        </div>
-      </div>
-
-      <div v-if="gridShape" class="controls grid-controls" role="group" :aria-label="`${gridShape.name} for ${which}`" data-testid="grid-controls">
-        <p class="selection">
-          <strong>{{ gridShape.name }}</strong>
-          <span>{{ which }} only, {{ gridShape.rows }} × {{ gridShape.columns }}</span>
-        </p>
-
-        <div class="group" role="group" aria-label="Rows">
-          <span class="group-label" data-testid="grid-rows">Rows {{ gridShape.rows }}</span>
-          <button type="button" class="icon" :aria-label="`Fewer rows in the ${which} ${gridShape.noun}`" title="Fewer rows" :disabled="gridShape.rows <= gridShape.minRows" data-testid="rows-fewer" @click="gridRows(-1)">
-            <AppIcon :icon="Minus" :size="22" />
-          </button>
-          <button type="button" class="icon" :aria-label="`More rows in the ${which} ${gridShape.noun}`" title="More rows" :disabled="gridShape.rows >= gridShape.maxRows" data-testid="rows-more" @click="gridRows(1)">
-            <AppIcon :icon="Plus" :size="22" />
-          </button>
-        </div>
-
-        <div class="group" role="group" aria-label="Columns">
-          <span class="group-label" data-testid="grid-columns">Columns {{ gridShape.columns }}</span>
-          <button type="button" class="icon" :aria-label="`Fewer columns in the ${which} ${gridShape.noun}`" title="Fewer columns" :disabled="gridShape.columns <= gridShape.minColumns" data-testid="columns-fewer" @click="gridColumns(-1)">
-            <AppIcon :icon="Minus" :size="22" />
-          </button>
-          <button type="button" class="icon" :aria-label="`More columns in the ${which} ${gridShape.noun}`" title="More columns" :disabled="gridShape.columns >= gridShape.maxColumns" data-testid="columns-more" @click="gridColumns(1)">
-            <AppIcon :icon="Plus" :size="22" />
-          </button>
-        </div>
-
-        <div v-if="dayGrid" class="group starts" role="group" aria-label="Starts">
-          <span class="group-label">Starts</span>
-          <div class="switch">
+          <div class="group" role="group" aria-label="Move">
             <button
-              v-for="start in DAY_GRID_STARTS"
-              :key="start"
+              v-for="move_ in MOVES"
+              :key="move_.direction"
               type="button"
-              class="seg"
-              :aria-pressed="dayGrid.start === start"
-              :data-testid="`start-${start}`"
-              @click="gridStart(start)"
+              class="icon"
+              :aria-label="`Move ${COMPONENT_LABELS[selected]} ${move_.word}`"
+              :title="`Move ${move_.word}`"
+              :disabled="cannotMove(move_.direction)"
+              :data-testid="`move-${move_.direction}`"
+              @click="move(move_.direction)"
             >
-              {{ START_LABELS[start] }}
+              <AppIcon :icon="move_.icon" :size="22" />
             </button>
           </div>
-        </div>
-      </div>
 
-      <div v-if="optionKeys.length > 0 || cornerKeys.length > 0" class="controls option-controls" role="group" :aria-label="`Display options for the ${COMPONENT_LABELS[selected]} pane`" data-testid="option-controls">
-        <p class="selection">
-          <strong>Display</strong>
-          <span>{{ COMPONENT_LABELS[selected] }}, both orientations</span>
-        </p>
-        <div v-if="styled" class="group styles" role="group" aria-label="Style">
-          <span class="group-label">Style</span>
-          <div class="switch">
-            <button
-              v-for="choice in PANE_STYLES"
-              :key="choice"
-              type="button"
-              class="seg"
-              :aria-pressed="optionValues.style === choice"
-              :data-testid="`style-${choice}`"
-              @click="pickStyle(choice)"
-            >
-              {{ PANE_STYLE_LABELS[choice] }}
-            </button>
-          </div>
-        </div>
-        <div v-if="selected === 'photo'" class="group cards" role="group" aria-label="Overlays" data-testid="overlay-style">
-          <span class="group-label">Overlays</span>
-          <div class="switch">
-            <button
-              v-for="choice in CARD_STYLES"
-              :key="choice"
-              type="button"
-              class="seg"
-              :aria-pressed="optionValues.overlay_style === choice"
-              :data-testid="`overlay_style-${choice}`"
-              @click="pickCardStyle('overlay_style', choice)"
-            >
-              {{ CARD_STYLE_LABELS[choice] }}
-            </button>
-          </div>
-        </div>
-        <div class="chips">
-          <button
-            v-for="key in optionKeys"
-            :key="key"
-            type="button"
-            class="chip"
-            :aria-pressed="optionValues[key]"
-            :disabled="paneOptionDisabled(key, optionValues)"
-            :data-testid="`option-${key}`"
-            @click="toggleOption(key)"
-          >
-            {{ paneOptionLabel(selected, key) }}
-          </button>
-        </div>
-        <div v-if="cornerKeys.length > 0" class="corners">
-          <label v-if="selected === 'photo' && photoFeeds" class="group corner" data-testid="photo-feed">
-            <span class="group-label">Photos from</span>
-            <span class="sd-select">
-              <select :value="feedIndex" class="sd-input" data-testid="option-photo_feed" @change="pickFeed(($event.target as HTMLSelectElement).value)">
-                <option v-for="(option, index) in feedOptions" :key="option.value ?? ''" :value="index">
-                  {{ option.label }}
-                </option>
-              </select>
-              <AppIcon :icon="ChevronDown" :size="22" />
-            </span>
-          </label>
-          <label v-for="key in cornerKeys" :key="key" class="group corner" :data-testid="`corner-${key}`">
-            <span class="group-label">{{ PANE_CORNER_LABELS[key] }}</span>
-            <span class="sd-select">
-              <select
-                :value="optionValues[key]"
-                class="sd-input"
-                :disabled="paneCornerDisabled(key, optionValues)"
-                :data-testid="`option-${key}`"
-                @change="pickCorner(key, ($event.target as HTMLSelectElement).value)"
-              >
-                <option v-for="corner in OVERLAY_CORNERS" :key="corner" :value="corner">
-                  {{ OVERLAY_CORNER_LABELS[corner] }}
-                </option>
-              </select>
-              <AppIcon :icon="ChevronDown" :size="22" />
-            </span>
-          </label>
-        </div>
-        <div v-if="sizeKeys.length > 0" class="corners sizes" data-testid="overlay-sizes">
-          <label v-for="key in sizeKeys" :key="key" class="group corner" :data-testid="`size-${key}`">
-            <span class="group-label">{{ PANE_SIZE_LABELS[key] }}</span>
-            <span class="sd-select">
-              <select
-                :value="optionValues[key]"
-                class="sd-input"
-                :disabled="paneSizeDisabled(key, optionValues)"
-                :data-testid="`option-${key}`"
-                @change="pickSize(key, ($event.target as HTMLSelectElement).value)"
-              >
-                <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
-                  {{ OVERLAY_SIZE_LABELS[size] }}
-                </option>
-              </select>
-              <AppIcon :icon="ChevronDown" :size="22" />
-            </span>
-          </label>
-        </div>
-        <p class="sd-hint option-hint">
-          These apply to the landscape and the portrait arrangement alike.<template v-if="cornerKeys.length > 0">
-            Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
-          </template><template v-if="selected === 'photo'">
-            Overlays sit on the theme's tile colour or on dark blurred glass.
-          </template><template v-if="sizeKeys.length > 0">
-            M is the standard size.
-          </template><template v-if="selected === 'photo' && photoFeeds">
-            Default photos come from whatever the display is set to.
+          <template v-if="paneAt">
+            <div class="group" role="group" aria-label="Width">
+              <span class="group-label">Width {{ paneSize }}</span>
+              <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} narrower`" title="Narrower" :disabled="paneSize <= 1" data-testid="narrower" @click="resizeWidth(-1)">
+                <AppIcon :icon="Minus" :size="22" />
+              </button>
+              <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} wider`" title="Wider" :disabled="paneSize >= 4" data-testid="wider" @click="resizeWidth(1)">
+                <AppIcon :icon="Plus" :size="22" />
+              </button>
+            </div>
+
+            <div class="group" role="group" aria-label="Row height">
+              <span class="group-label">Row height {{ rowSize }}</span>
+              <button type="button" class="icon" aria-label="Make the row shorter" title="Shorter" :disabled="rowSize <= 1" data-testid="shorter" @click="resizeHeight(-1)">
+                <AppIcon :icon="Minus" :size="22" />
+              </button>
+              <button type="button" class="icon" aria-label="Make the row taller" title="Taller" :disabled="rowSize >= 4" data-testid="taller" @click="resizeHeight(1)">
+                <AppIcon :icon="Plus" :size="22" />
+              </button>
+            </div>
+
+            <div v-if="rowCount > 1" class="group" role="group" aria-label="Row order">
+              <span class="group-label">Row</span>
+              <button type="button" class="icon" aria-label="Move the row up" title="Row up" :disabled="paneAt.row === 0" data-testid="row-up" @click="shiftRow('up')">
+                <AppIcon :icon="ArrowUp" :size="22" />
+              </button>
+              <button type="button" class="icon" aria-label="Move the row down" title="Row down" :disabled="paneAt.row === rowCount - 1" data-testid="row-down" @click="shiftRow('down')">
+                <AppIcon :icon="ArrowDown" :size="22" />
+              </button>
+            </div>
           </template>
-        </p>
-      </div>
+          <template v-else-if="tile">
+            <div class="group" role="group" aria-label="Width">
+              <span class="group-label">Width {{ tile.width }}/{{ LAYER_COLUMNS }}</span>
+              <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} narrower`" title="Narrower" :disabled="resizedTile('width', -1) === draft" data-testid="narrower" @click="sizeTile('width', -1)">
+                <AppIcon :icon="Minus" :size="22" />
+              </button>
+              <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} wider`" title="Wider" :disabled="resizedTile('width', 1) === draft" data-testid="wider" @click="sizeTile('width', 1)">
+                <AppIcon :icon="Plus" :size="22" />
+              </button>
+            </div>
 
-      <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="Tiles to show" data-testid="tile-choice">
-        <p class="selection">
-          <strong>Tiles to show</strong>
-          <span>Both orientations</span>
-        </p>
-        <button type="button" class="sd-switch" role="switch" :aria-checked="chosenTiles === null" data-testid="tiles-every" @click="toggleEveryTile">
-          <span class="track"><span class="knob" /></span>
-          Every tile
-        </button>
-        <div v-if="chosenTiles !== null" class="chips" data-testid="tile-chips">
-          <button
-            v-for="choice in tiles"
-            :key="choice.id"
-            type="button"
-            class="chip"
-            :aria-pressed="chosenTiles.includes(choice.id)"
-            :data-testid="`tile-choice-${choice.id}`"
-            @click="toggleTile(choice.id)"
-          >
-            {{ choice.label }}
-          </button>
-          <button
-            v-for="missing in missingTiles"
-            :key="missing"
-            type="button"
-            class="chip"
-            aria-pressed="true"
-            :title="`No tile has the id ${missing} any more`"
-            :data-testid="`tile-choice-${missing}`"
-            @click="toggleTile(missing)"
-          >
-            {{ missing }} (deleted)
-          </button>
-        </div>
-        <p v-if="chosenTiles !== null && tilesError" class="sd-error option-hint" data-testid="tile-choice-error">
-          Choose at least one tile, or switch on Every tile.
-        </p>
-        <p v-else-if="tiles.length === 0" class="sd-hint option-hint" data-testid="tile-choice-none">
-          There are no tiles yet. Make them on Settings › Tiles.
-        </p>
-        <p v-else class="sd-hint option-hint">
-          {{ chosenTiles === null ? 'The pane draws every tile set up for the display.' : 'The pane draws only the tiles picked here.' }} Each tile still shows only on the displays it is set for and while its conditions hold, in the order of the Tiles tab.
-        </p>
-      </div>
+            <div class="group" role="group" aria-label="Height">
+              <span class="group-label">Height {{ tile.height }}/{{ LAYER_ROWS }}</span>
+              <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} shorter`" title="Shorter" :disabled="resizedTile('height', -1) === draft" data-testid="shorter" @click="sizeTile('height', -1)">
+                <AppIcon :icon="Minus" :size="22" />
+              </button>
+              <button type="button" class="icon" :aria-label="`Make ${COMPONENT_LABELS[selected]} taller`" title="Taller" :disabled="resizedTile('height', 1) === draft" data-testid="taller" @click="sizeTile('height', 1)">
+                <AppIcon :icon="Plus" :size="22" />
+              </button>
+            </div>
+          </template>
 
-      <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="How the tiles look" data-testid="tile-look">
-        <p class="selection">
-          <strong>How the tiles look</strong>
-          <span>Both orientations</span>
-        </p>
-        <div class="group cards" role="group" aria-label="Cards" data-testid="tiles-card-style">
-          <span class="group-label">Cards</span>
-          <div class="switch">
-            <button
-              v-for="choice in CARD_STYLES"
-              :key="choice"
-              type="button"
-              class="seg"
-              :aria-pressed="tilesLook.card_style === choice"
-              :data-testid="`card_style-${choice}`"
-              @click="pickCardStyle('card_style', choice)"
-            >
-              {{ CARD_STYLE_LABELS[choice] }}
+          <div class="group" role="group" aria-label="Layer">
+            <span class="group-label" data-testid="layer-label">{{ layer === 0 ? 'Rows' : `Layer ${layer}` }}</span>
+            <button type="button" class="icon" :aria-label="layer === 1 ? `Put ${COMPONENT_LABELS[selected]} back in the rows` : `Lower ${COMPONENT_LABELS[selected]} a layer`" title="Lower" :disabled="layered(-1) === draft" data-testid="layer-down" @click="shiftLayer(-1)">
+              <AppIcon :icon="SendToBack" :size="22" />
+            </button>
+            <button type="button" class="icon" :aria-label="layer === 0 ? `Float ${COMPONENT_LABELS[selected]} on a layer over the rows` : `Raise ${COMPONENT_LABELS[selected]} a layer`" title="Raise" :disabled="layered(1) === draft" data-testid="layer-up" @click="shiftLayer(1)">
+              <AppIcon :icon="BringToFront" :size="22" />
             </button>
           </div>
         </div>
-        <label class="group corner" data-testid="tiles-size">
-          <span class="group-label">Size</span>
-          <span class="sd-select">
-            <select :value="tilesLook.tile_size" class="sd-input" data-testid="option-tile_size" @change="pickTilesLook('tile_size', ($event.target as HTMLSelectElement).value as OverlaySize)">
-              <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
-                {{ OVERLAY_SIZE_LABELS[size] }}
-              </option>
-            </select>
-            <AppIcon :icon="ChevronDown" :size="22" />
-          </span>
-        </label>
-        <div class="opacities">
-          <label class="group opacity" data-testid="tiles-background">
-            <span class="group-label">Background</span>
-            <input type="range" min="0" max="100" step="5" :value="tilesLook.background_opacity" :disabled="!tilesFloat" data-testid="option-background_opacity" @input="pickTilesLook('background_opacity', percent($event))">
-            <output>{{ tilesLook.background_opacity }}%</output>
-          </label>
-          <label class="group opacity" data-testid="tiles-foreground">
-            <span class="group-label">Foreground</span>
-            <input type="range" min="0" max="100" step="5" :value="tilesLook.foreground_opacity" data-testid="option-foreground_opacity" @input="pickTilesLook('foreground_opacity', percent($event))">
-            <output>{{ tilesLook.foreground_opacity }}%</output>
-          </label>
+
+        <div v-if="gridShape" class="controls grid-controls" role="group" :aria-label="`${gridShape.name} for ${which}`" data-testid="grid-controls">
+          <p class="selection">
+            <strong>{{ gridShape.name }}</strong>
+            <span>{{ which }} only, {{ gridShape.rows }} × {{ gridShape.columns }}</span>
+          </p>
+
+          <div class="group" role="group" aria-label="Rows">
+            <span class="group-label" data-testid="grid-rows">Rows {{ gridShape.rows }}</span>
+            <button type="button" class="icon" :aria-label="`Fewer rows in the ${which} ${gridShape.noun}`" title="Fewer rows" :disabled="gridShape.rows <= gridShape.minRows" data-testid="rows-fewer" @click="gridRows(-1)">
+              <AppIcon :icon="Minus" :size="22" />
+            </button>
+            <button type="button" class="icon" :aria-label="`More rows in the ${which} ${gridShape.noun}`" title="More rows" :disabled="gridShape.rows >= gridShape.maxRows" data-testid="rows-more" @click="gridRows(1)">
+              <AppIcon :icon="Plus" :size="22" />
+            </button>
+          </div>
+
+          <div class="group" role="group" aria-label="Columns">
+            <span class="group-label" data-testid="grid-columns">Columns {{ gridShape.columns }}</span>
+            <button type="button" class="icon" :aria-label="`Fewer columns in the ${which} ${gridShape.noun}`" title="Fewer columns" :disabled="gridShape.columns <= gridShape.minColumns" data-testid="columns-fewer" @click="gridColumns(-1)">
+              <AppIcon :icon="Minus" :size="22" />
+            </button>
+            <button type="button" class="icon" :aria-label="`More columns in the ${which} ${gridShape.noun}`" title="More columns" :disabled="gridShape.columns >= gridShape.maxColumns" data-testid="columns-more" @click="gridColumns(1)">
+              <AppIcon :icon="Plus" :size="22" />
+            </button>
+          </div>
+
+          <div v-if="dayGrid" class="group starts" role="group" aria-label="Starts">
+            <span class="group-label">Starts</span>
+            <div class="switch">
+              <button
+                v-for="start in DAY_GRID_STARTS"
+                :key="start"
+                type="button"
+                class="seg"
+                :aria-pressed="dayGrid.start === start"
+                :data-testid="`start-${start}`"
+                @click="gridStart(start)"
+              >
+                {{ START_LABELS[start] }}
+              </button>
+            </div>
+          </div>
         </div>
-        <p class="sd-hint option-hint">
-          Cards are the theme's tile colour or dark blurred glass, like the photo's overlays. {{ tileSizeNote(tilesLook.tile_size) }} Background is the pane's own ground, seen when the pane floats on a layer{{ tilesFloat ? '' : ' (put it on a layer to fade it)' }}; at 0% only the cards float. Foreground fades everything on the pane.
-        </p>
-        <ul v-if="styledTiles.length > 0" class="tile-styles" data-testid="tile-styles">
-          <li v-for="choice in styledTiles" :key="choice.id" class="tile-style" :data-testid="`tile-style-${choice.id}`">
-            <strong class="tile-name">{{ choice.label }}</strong>
-            <label class="group">
+
+        <div v-if="optionKeys.length > 0 || cornerKeys.length > 0" class="controls option-controls" role="group" :aria-label="`Display options for the ${COMPONENT_LABELS[selected]} pane`" data-testid="option-controls">
+          <p class="selection">
+            <strong>Display</strong>
+            <span>{{ COMPONENT_LABELS[selected] }}, both orientations</span>
+          </p>
+          <div v-if="styled" class="group styles" role="group" aria-label="Style">
+            <span class="group-label">Style</span>
+            <div class="switch">
+              <button
+                v-for="choice in PANE_STYLES"
+                :key="choice"
+                type="button"
+                class="seg"
+                :aria-pressed="optionValues.style === choice"
+                :data-testid="`style-${choice}`"
+                @click="pickStyle(choice)"
+              >
+                {{ PANE_STYLE_LABELS[choice] }}
+              </button>
+            </div>
+          </div>
+          <div v-if="selected === 'photo'" class="group cards" role="group" aria-label="Overlays" data-testid="overlay-style">
+            <span class="group-label">Overlays</span>
+            <div class="switch">
+              <button
+                v-for="choice in CARD_STYLES"
+                :key="choice"
+                type="button"
+                class="seg"
+                :aria-pressed="optionValues.overlay_style === choice"
+                :data-testid="`overlay_style-${choice}`"
+                @click="pickCardStyle('overlay_style', choice)"
+              >
+                {{ CARD_STYLE_LABELS[choice] }}
+              </button>
+            </div>
+          </div>
+          <div class="chips">
+            <button
+              v-for="key in optionKeys"
+              :key="key"
+              type="button"
+              class="chip"
+              :aria-pressed="optionValues[key]"
+              :disabled="paneOptionDisabled(key, optionValues)"
+              :data-testid="`option-${key}`"
+              @click="toggleOption(key)"
+            >
+              {{ paneOptionLabel(selected, key) }}
+            </button>
+          </div>
+          <div v-if="cornerKeys.length > 0" class="corners">
+            <label v-if="selected === 'photo' && photoFeeds" class="group corner" data-testid="photo-feed">
+              <span class="group-label">Photos from</span>
+              <span class="sd-select">
+                <select :value="feedIndex" class="sd-input" data-testid="option-photo_feed" @change="pickFeed(($event.target as HTMLSelectElement).value)">
+                  <option v-for="(option, index) in feedOptions" :key="option.value ?? ''" :value="index">
+                    {{ option.label }}
+                  </option>
+                </select>
+                <AppIcon :icon="ChevronDown" :size="22" />
+              </span>
+            </label>
+            <label v-for="key in cornerKeys" :key="key" class="group corner" :data-testid="`corner-${key}`">
+              <span class="group-label">{{ PANE_CORNER_LABELS[key] }}</span>
               <span class="sd-select">
                 <select
-                  :value="tilesLook.tile_styles[choice.id]?.size ?? ''"
+                  :value="optionValues[key]"
                   class="sd-input"
-                  :aria-label="`Size of ${choice.label}`"
-                  :data-testid="`tile-style-${choice.id}-size`"
-                  @change="pickTileStyle(choice.id, 'size', (($event.target as HTMLSelectElement).value || null) as OverlaySize | null)"
+                  :disabled="paneCornerDisabled(key, optionValues)"
+                  :data-testid="`option-${key}`"
+                  @change="pickCorner(key, ($event.target as HTMLSelectElement).value)"
                 >
-                  <option value="">
-                    Pane's ({{ OVERLAY_SIZE_LABELS[tilesLook.tile_size] }})
+                  <option v-for="corner in OVERLAY_CORNERS" :key="corner" :value="corner">
+                    {{ OVERLAY_CORNER_LABELS[corner] }}
                   </option>
+                </select>
+                <AppIcon :icon="ChevronDown" :size="22" />
+              </span>
+            </label>
+          </div>
+          <div v-if="sizeKeys.length > 0" class="corners sizes" data-testid="overlay-sizes">
+            <label v-for="key in sizeKeys" :key="key" class="group corner" :data-testid="`size-${key}`">
+              <span class="group-label">{{ PANE_SIZE_LABELS[key] }}</span>
+              <span class="sd-select">
+                <select
+                  :value="optionValues[key]"
+                  class="sd-input"
+                  :disabled="paneSizeDisabled(key, optionValues)"
+                  :data-testid="`option-${key}`"
+                  @change="pickSize(key, ($event.target as HTMLSelectElement).value)"
+                >
                   <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
                     {{ OVERLAY_SIZE_LABELS[size] }}
                   </option>
@@ -658,28 +574,157 @@ function confirmDelete() {
                 <AppIcon :icon="ChevronDown" :size="22" />
               </span>
             </label>
-            <label class="group opacity">
-              <span class="group-label">Background</span>
-              <input type="range" min="0" max="100" step="5" :value="tilesLook.tile_styles[choice.id]?.background_opacity ?? 100" :data-testid="`tile-style-${choice.id}-background`" @input="pickTileStyle(choice.id, 'background_opacity', percent($event))">
-              <output>{{ tilesLook.tile_styles[choice.id]?.background_opacity ?? 100 }}%</output>
-            </label>
-            <label class="group opacity">
-              <span class="group-label">Foreground</span>
-              <input type="range" min="0" max="100" step="5" :value="tilesLook.tile_styles[choice.id]?.foreground_opacity ?? 100" :data-testid="`tile-style-${choice.id}-foreground`" @input="pickTileStyle(choice.id, 'foreground_opacity', percent($event))">
-              <output>{{ tilesLook.tile_styles[choice.id]?.foreground_opacity ?? 100 }}%</output>
-            </label>
-          </li>
-        </ul>
-        <p v-if="styledTiles.length > 0" class="sd-hint option-hint">
-          Each tile can have its own size. Its background is its card, and its foreground is its icon, label and value.
-        </p>
-      </div>
+          </div>
+          <p class="sd-hint option-hint">
+            These apply to the landscape and the portrait arrangement alike.<template v-if="cornerKeys.length > 0">
+              Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
+            </template><template v-if="selected === 'photo'">
+              Overlays sit on the theme's tile colour or on dark blurred glass.
+            </template><template v-if="sizeKeys.length > 0">
+              M is the standard size.
+            </template><template v-if="selected === 'photo' && photoFeeds">
+              Default photos come from whatever the display is set to.
+            </template>
+          </p>
+        </div>
 
-      <SettingsPillButton v-if="which === 'portrait'" data-testid="reset-portrait" @click="draft = resetPortrait(draft)">
-        <AppIcon :icon="RotateCcw" :size="20" />
-        Start again from landscape
-      </SettingsPillButton>
-    </SettingsCard>
+        <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="Tiles to show" data-testid="tile-choice">
+          <p class="selection">
+            <strong>Tiles to show</strong>
+            <span>Both orientations</span>
+          </p>
+          <button type="button" class="sd-switch" role="switch" :aria-checked="chosenTiles === null" data-testid="tiles-every" @click="toggleEveryTile">
+            <span class="track"><span class="knob" /></span>
+            Every tile
+          </button>
+          <div v-if="chosenTiles !== null" class="chips" data-testid="tile-chips">
+            <button
+              v-for="choice in tiles"
+              :key="choice.id"
+              type="button"
+              class="chip"
+              :aria-pressed="chosenTiles.includes(choice.id)"
+              :data-testid="`tile-choice-${choice.id}`"
+              @click="toggleTile(choice.id)"
+            >
+              {{ choice.label }}
+            </button>
+            <button
+              v-for="missing in missingTiles"
+              :key="missing"
+              type="button"
+              class="chip"
+              aria-pressed="true"
+              :title="`No tile has the id ${missing} any more`"
+              :data-testid="`tile-choice-${missing}`"
+              @click="toggleTile(missing)"
+            >
+              {{ missing }} (deleted)
+            </button>
+          </div>
+          <p v-if="chosenTiles !== null && tilesError" class="sd-error option-hint" data-testid="tile-choice-error">
+            Choose at least one tile, or switch on Every tile.
+          </p>
+          <p v-else-if="tiles.length === 0" class="sd-hint option-hint" data-testid="tile-choice-none">
+            There are no tiles yet. Make them on Settings › Tiles.
+          </p>
+          <p v-else class="sd-hint option-hint">
+            {{ chosenTiles === null ? 'The pane draws every tile set up for the display.' : 'The pane draws only the tiles picked here.' }} Each tile still shows only on the displays it is set for and while its conditions hold, in the order of the Tiles tab.
+          </p>
+        </div>
+
+        <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="How the tiles look" data-testid="tile-look">
+          <p class="selection">
+            <strong>How the tiles look</strong>
+            <span>Both orientations</span>
+          </p>
+          <div class="group cards" role="group" aria-label="Cards" data-testid="tiles-card-style">
+            <span class="group-label">Cards</span>
+            <div class="switch">
+              <button
+                v-for="choice in CARD_STYLES"
+                :key="choice"
+                type="button"
+                class="seg"
+                :aria-pressed="tilesLook.card_style === choice"
+                :data-testid="`card_style-${choice}`"
+                @click="pickCardStyle('card_style', choice)"
+              >
+                {{ CARD_STYLE_LABELS[choice] }}
+              </button>
+            </div>
+          </div>
+          <label class="group corner" data-testid="tiles-size">
+            <span class="group-label">Size</span>
+            <span class="sd-select">
+              <select :value="tilesLook.tile_size" class="sd-input" data-testid="option-tile_size" @change="pickTilesLook('tile_size', ($event.target as HTMLSelectElement).value as OverlaySize)">
+                <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
+                  {{ OVERLAY_SIZE_LABELS[size] }}
+                </option>
+              </select>
+              <AppIcon :icon="ChevronDown" :size="22" />
+            </span>
+          </label>
+          <div class="opacities">
+            <label class="group opacity" data-testid="tiles-background">
+              <span class="group-label">Background</span>
+              <input type="range" min="0" max="100" step="5" :value="tilesLook.background_opacity" :disabled="!tilesFloat" data-testid="option-background_opacity" @input="pickTilesLook('background_opacity', percent($event))">
+              <output>{{ tilesLook.background_opacity }}%</output>
+            </label>
+            <label class="group opacity" data-testid="tiles-foreground">
+              <span class="group-label">Foreground</span>
+              <input type="range" min="0" max="100" step="5" :value="tilesLook.foreground_opacity" data-testid="option-foreground_opacity" @input="pickTilesLook('foreground_opacity', percent($event))">
+              <output>{{ tilesLook.foreground_opacity }}%</output>
+            </label>
+          </div>
+          <p class="sd-hint option-hint">
+            Cards are the theme's tile colour or dark blurred glass, like the photo's overlays. {{ tileSizeNote(tilesLook.tile_size) }} Background is the pane's own ground, seen when the pane floats on a layer{{ tilesFloat ? '' : ' (put it on a layer to fade it)' }}; at 0% only the cards float. Foreground fades everything on the pane.
+          </p>
+          <ul v-if="styledTiles.length > 0" class="tile-styles" data-testid="tile-styles">
+            <li v-for="choice in styledTiles" :key="choice.id" class="tile-style" :data-testid="`tile-style-${choice.id}`">
+              <strong class="tile-name">{{ choice.label }}</strong>
+              <label class="group">
+                <span class="sd-select">
+                  <select
+                    :value="tilesLook.tile_styles[choice.id]?.size ?? ''"
+                    class="sd-input"
+                    :aria-label="`Size of ${choice.label}`"
+                    :data-testid="`tile-style-${choice.id}-size`"
+                    @change="pickTileStyle(choice.id, 'size', (($event.target as HTMLSelectElement).value || null) as OverlaySize | null)"
+                  >
+                    <option value="">
+                      Pane's ({{ OVERLAY_SIZE_LABELS[tilesLook.tile_size] }})
+                    </option>
+                    <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
+                      {{ OVERLAY_SIZE_LABELS[size] }}
+                    </option>
+                  </select>
+                  <AppIcon :icon="ChevronDown" :size="22" />
+                </span>
+              </label>
+              <label class="group opacity">
+                <span class="group-label">Background</span>
+                <input type="range" min="0" max="100" step="5" :value="tilesLook.tile_styles[choice.id]?.background_opacity ?? 100" :data-testid="`tile-style-${choice.id}-background`" @input="pickTileStyle(choice.id, 'background_opacity', percent($event))">
+                <output>{{ tilesLook.tile_styles[choice.id]?.background_opacity ?? 100 }}%</output>
+              </label>
+              <label class="group opacity">
+                <span class="group-label">Foreground</span>
+                <input type="range" min="0" max="100" step="5" :value="tilesLook.tile_styles[choice.id]?.foreground_opacity ?? 100" :data-testid="`tile-style-${choice.id}-foreground`" @input="pickTileStyle(choice.id, 'foreground_opacity', percent($event))">
+                <output>{{ tilesLook.tile_styles[choice.id]?.foreground_opacity ?? 100 }}%</output>
+              </label>
+            </li>
+          </ul>
+          <p v-if="styledTiles.length > 0" class="sd-hint option-hint">
+            Each tile can have its own size. Its background is its card, and its foreground is its icon, label and value.
+          </p>
+        </div>
+
+        <SettingsPillButton v-if="which === 'portrait'" data-testid="reset-portrait" @click="draft = resetPortrait(draft)">
+          <AppIcon :icon="RotateCcw" :size="20" />
+          Start again from landscape
+        </SettingsPillButton>
+      </SettingsCard>
+    </template>
 
     <SettingsNotice v-if="serverError" tone="error" data-testid="layout-server-error">
       {{ serverError }}
@@ -744,6 +789,12 @@ function confirmDelete() {
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+}
+
+.mode {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -8px;
 }
 
 code {

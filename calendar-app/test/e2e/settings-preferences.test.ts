@@ -295,10 +295,16 @@ describe('the preferences API', async () => {
   })
 
   it('PUT /api/settings/people/:id saves a colour, the events carry it at once and every wall is told to reload them', async () => {
-    // The first sync of the ICS fixtures may still be going when the tests start, so wait for Theo's events.
-    const theosEvents = async () => (await $fetch<EventsResponse>('/api/events', { query: { from: '2026-10-01', to: '2026-11-30' } })).events.flatMap(event => event.people).filter(person => person.id === 'theo')
+    // The first sync of the ICS fixtures may still be going when the tests start. Wait for both calendars' events, not
+    // just Theo's: a calendar whose first sync lands after the socket opens sends an `events.updated` of its own, for it alone.
+    const events = async () => (await $fetch<EventsResponse>('/api/events', { query: { from: '2026-10-01', to: '2026-11-30' } })).events
+    const theosEvents = async () => (await events()).flatMap(event => event.people).filter(person => person.id === 'theo')
+    const bothSynced = async () => {
+      const synced = new Set((await events()).map(event => event.calendar_id))
+      return synced.has('family') && synced.has('dad-work') && (await theosEvents()).length > 0
+    }
     const synced = Date.now() + 20_000
-    while ((await theosEvents()).length === 0 && Date.now() < synced) await new Promise(resolve => setTimeout(resolve, 100))
+    while (!(await bothSynced()) && Date.now() < synced) await new Promise(resolve => setTimeout(resolve, 100))
 
     const messages: ServerMessage[] = []
     const socket = new WebSocket(url('/_ws?display=hallway&role=display').replace(/^http/, 'ws'))

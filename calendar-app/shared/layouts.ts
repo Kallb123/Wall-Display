@@ -179,11 +179,23 @@ export type PaneSizeKey = (typeof PANE_SIZE_KEYS)[number]
  */
 export type PaneStyleOption = { style: PaneStyle }
 
-/** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption>
+/**
+ * The pane option that chooses tiles: which of the Home Assistant tiles made on
+ * Settings > Tiles the `tiles` pane draws, by id. Left out (null once
+ * resolved), the pane draws every tile of its display. A chosen tile is still
+ * drawn only on the displays it is set for, and only while its conditions
+ * hold, in the Tiles tab's order.
+ */
+export type PaneTilesOption = { tile_ids: string[] }
 
-/** The options a view draws by: every key present. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption
+/** The most tiles a pane can choose: as many as there can be (`MAX_TILES` in shared/tiles.ts, which imports this file). */
+export const MAX_PANE_TILE_IDS = 48
+
+/** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption>
+
+/** The options a view draws by: every key present. `tile_ids` is null for every tile. */
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null }
 
 /** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, and no date, no forecast and no photo date. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
@@ -211,6 +223,7 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   forecast_size: 'm',
   photo_date_size: 'm',
   style: 'display',
+  tile_ids: null,
 }
 
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
@@ -388,6 +401,11 @@ const paneOptionsSchema = z.strictObject({
   forecast_size: sizeOption,
   photo_date_size: sizeOption,
   style: styleOption,
+  tile_ids: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be tile ids'))
+    .min(1, 'must choose at least one tile (or be left out for every tile)')
+    .max(MAX_PANE_TILE_IDS, `must choose at most ${MAX_PANE_TILE_IDS} tiles`)
+    .refine(ids => new Set(ids).size === ids.length, 'must not choose a tile twice')
+    .optional(),
 })
 
 const optionsSchema = z.strictObject({
@@ -494,6 +512,9 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
     }
     if (set.style !== undefined && !isStyledComponent(component)) {
       ctx.addIssue({ code: 'custom', path: ['options', component, 'style'], message: `must not be set on a ${component} pane` })
+    }
+    if (set.tile_ids !== undefined && component !== 'tiles') {
+      ctx.addIssue({ code: 'custom', path: ['options', component, 'tile_ids'], message: `must not be set on a ${component} pane` })
     }
   }
 }

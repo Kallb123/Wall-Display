@@ -4,6 +4,7 @@ import TilesView from '~/components/views/TilesView.vue'
 import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
 import { NO_SPECIAL_DAYS } from '~/utils/views'
 import type { ViewProps } from '~/utils/views'
+import { DEFAULT_PANE_OPTIONS } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import { tileSchema } from '../../shared/tiles'
 import type { EntityReading, WallTiles } from '../../shared/tiles'
@@ -57,6 +58,12 @@ describe('TilesView', () => {
     expect(outside.text()).toContain('Outside')
     expect(outside.get('[data-testid="tile-value"]').text()).toBe('4.3°C')
     expect(outside.get('.unit').text()).toBe('°C')
+  })
+
+  it('draws only the tiles its pane chose, in their own order, ignoring an id there is no tile for', async () => {
+    const wrapper = await open({ paneOptions: { ...DEFAULT_PANE_OPTIONS, tile_ids: ['bins', 'gone', 'washing'] } })
+    // The washing tile is chosen but its condition doesn't hold.
+    expect(ids(wrapper)).toEqual(['tile-bins'])
   })
 
   it('tints the tile with its colour and scales it by its size', async () => {

@@ -426,6 +426,35 @@ export function setPaneStyle(input: CustomLayoutInput, component: LayoutComponen
   return { ...input, options }
 }
 
+/**
+ * Chooses which tiles the Tiles pane draws, in no particular order (the wall
+ * draws them in the Tiles tab's), or null for every tile, which is the default
+ * and is not kept. An empty list is kept, so the editor can say a choice needs
+ * at least one tile. A layout with no Tiles pane changes nothing.
+ */
+export function setPaneTiles(input: CustomLayoutInput, tileIds: readonly string[] | null): CustomLayoutInput {
+  if (!componentsOf(input).includes('tiles')) return input
+  const current = input.options.tiles ?? {}
+  if (JSON.stringify(current.tile_ids ?? null) === JSON.stringify(tileIds)) return input
+  const set: PaneOptions = tileIds === null ? withoutKey(current, 'tile_ids') : { ...current, tile_ids: [...tileIds] }
+  const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
+  return { ...input, options }
+}
+
+/** Ticks a tile in the Tiles pane's choice, or unticks it, keeping the choice in the order of `order` (the Tiles tab's). */
+export function togglePaneTile(input: CustomLayoutInput, tileId: string, order: readonly string[]): CustomLayoutInput {
+  const current = input.options.tiles?.tile_ids ?? []
+  const next = current.includes(tileId) ? current.filter(id => id !== tileId) : [...current, tileId]
+  const ranked = [...next].sort((a, b) => rank(order, a) - rank(order, b))
+  return setPaneTiles(input, ranked)
+}
+
+/** Where an id comes in `order`, with one that isn't there last. */
+const rank = (order: readonly string[], id: string) => {
+  const at = order.indexOf(id)
+  return at === -1 ? order.length : at
+}
+
 /** Chooses the photo feed the photo pane draws from, or null for the display's own choice. Handing back the same input when nothing would change, or when there is no photo pane to choose for. */
 export function setPhotoFeed(input: CustomLayoutInput, feed: string | null): CustomLayoutInput {
   if (!componentsOf(input).includes('photo') || (input.photo_feed ?? null) === feed) return input

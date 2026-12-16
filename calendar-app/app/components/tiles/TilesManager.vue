@@ -192,6 +192,9 @@ const cardPreview = (tile: SavedTile) => previewTile(tileDraftOf(tile), response
               <p class="facts" data-testid="tile-card-summary">
                 <span v-for="(part, at) in tileSummary(tile, displayNames)" :key="at" class="fact">{{ part }}</span>
               </p>
+              <p v-if="response.chosen_by[tile.id]" class="chosen" data-testid="tile-card-chosen">
+                Picked by {{ response.chosen_by[tile.id]!.length === 1 ? 'layout' : 'layouts' }} {{ response.chosen_by[tile.id]!.join(', ') }}
+              </p>
               <ul v-if="tile.conditions.length > 0" class="conditions" data-testid="tile-card-conditions">
                 <li v-for="(condition, at) in tile.conditions" :key="at">
                   {{ conditionSummary(condition, tile) }}
@@ -340,6 +343,13 @@ const cardPreview = (tile: SavedTile) => previewTile(tileDraftOf(tile), response
 
 .fact {
   overflow-wrap: anywhere;
+}
+
+.chosen {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .conditions {

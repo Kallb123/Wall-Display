@@ -30,7 +30,7 @@ async function playTiles(page: Page, tiles: SavedTile[] = TILES, homeassistant =
   const readings: TilesResponse['readings'] = homeassistant
     ? { 'sensor.outside_temperature': { state: '3.62', unit: '°C', attributes: {}, stale: false }, 'sensor.washing_machine': { state: 'running', unit: null, attributes: {}, stale: false } }
     : {}
-  const response: TilesResponse = { tiles, readings, homeassistant, displays: [{ id: 'hallway', name: 'Hallway' }, { id: 'kitchen', name: 'Kitchen' }] }
+  const response: TilesResponse = { tiles, readings, chosen_by: {}, homeassistant, displays: [{ id: 'hallway', name: 'Hallway' }, { id: 'kitchen', name: 'Kitchen' }] }
   await page.route('**/api/tiles', route => route.fulfill({ json: response }))
   await page.route('**/api/tiles/check', route => route.fulfill({ json: CHECK }))
   await page.route('**/api/remote', route => route.fulfill({ json: { pin_required: false } }))

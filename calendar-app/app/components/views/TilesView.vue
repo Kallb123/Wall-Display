@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NO_TILES } from '../../../shared/tiles'
-import { largestFit, shownTiles } from '../../utils/tiles'
+import { chosenTiles, largestFit, shownTiles } from '../../utils/tiles'
 import type { ViewProps } from '../../utils/views'
 import TileCard from './TileCard.vue'
 
@@ -25,7 +25,8 @@ import TileCard from './TileCard.vue'
 // Nothing moves or blinks: a wall that is left on must not burn in or flicker.
 const props = defineProps<ViewProps>()
 
-const wall = computed(() => props.tiles ?? NO_TILES)
+// The pane may have chosen some of the tiles (its `tile_ids` option); a full-screen view draws them all.
+const wall = computed(() => chosenTiles(props.tiles ?? NO_TILES, props.paneOptions?.tile_ids ?? null))
 const tiles = computed(() => shownTiles(wall.value, props.now, props.timezone))
 
 const root = ref<HTMLElement | null>(null)

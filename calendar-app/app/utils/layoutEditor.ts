@@ -3,7 +3,8 @@ import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
-import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
+import type { CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
+import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
 // What the layout editor does to the layout it is editing (architecture §7.6,
 // PR 5.17): turning a component on or off, moving a pane, making a pane or a
@@ -439,6 +440,51 @@ export function setPaneTiles(input: CustomLayoutInput, tileIds: readonly string[
   const set: PaneOptions = tileIds === null ? withoutKey(current, 'tile_ids') : { ...current, tile_ids: [...tileIds] }
   const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
   return { ...input, options }
+}
+
+/** The Tiles pane options that are one value for every tile. */
+export type PaneTilesLookKey = 'tile_size' | 'background_opacity' | 'foreground_opacity'
+
+/**
+ * Sets how the Tiles pane draws all its tiles: their size, or how opaque its
+ * background or everything on it is (percent). Only a value that differs from
+ * the default is kept; a layout with no Tiles pane changes nothing.
+ */
+export function setPaneTilesLook<K extends PaneTilesLookKey>(input: CustomLayoutInput, key: K, value: ResolvedPaneOptions[K]): CustomLayoutInput {
+  if (!componentsOf(input).includes('tiles')) return input
+  const current = input.options.tiles ?? {}
+  if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
+  const set: PaneOptions = value === DEFAULT_PANE_OPTIONS[key] ? withoutKey(current, key) : { ...current, [key]: value }
+  const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
+  return { ...input, options }
+}
+
+/**
+ * Sets how the Tiles pane draws one tile apart from the rest: its size (null
+ * for the pane's), or how opaque its card's background or its icon and text
+ * are (percent; 100, the default, is not kept). A tile left with nothing of
+ * its own is dropped, and so are the styles when none is left. A layout with no
+ * Tiles pane changes nothing.
+ */
+export function setPaneTileStyle<K extends keyof PaneTileStyle>(input: CustomLayoutInput, tileId: string, key: K, value: PaneTileStyle[K] | null): CustomLayoutInput {
+  if (!componentsOf(input).includes('tiles')) return input
+  const current = input.options.tiles ?? {}
+  const styles = current.tile_styles ?? {}
+  const own = styles[tileId] ?? {}
+  const kept = value === null || (key !== 'size' && value === 100) ? undefined : value
+  if (own[key] === kept) return input
+  const nextOwn: PaneTileStyle = kept === undefined ? withoutKey(own, key) : { ...own, [key]: kept }
+  const nextStyles = Object.keys(nextOwn).length > 0 ? { ...styles, [tileId]: nextOwn } : withoutKey(styles, tileId)
+  const set: PaneOptions = Object.keys(nextStyles).length > 0 ? { ...current, tile_styles: nextStyles } : withoutKey(current, 'tile_styles')
+  const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
+  return { ...input, options }
+}
+
+/** How much bigger or smaller than the middle size a size is drawn, in words, for the hint under a Tiles pane's size. */
+export function tileSizeNote(size: OverlaySize): string {
+  const scale = OVERLAY_SIZE_SCALES[size]
+  if (scale === 1) return 'The middle size.'
+  return `${Math.round(scale * 100)}% of the middle size.`
 }
 
 /** Ticks a tile in the Tiles pane's choice, or unticks it, keeping the choice in the order of `order` (the Tiles tab's). */

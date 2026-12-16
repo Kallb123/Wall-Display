@@ -1,24 +1,34 @@
 <script setup lang="ts">
 import { History } from 'lucide-vue-next'
-import type { ShownTile } from '../../utils/tiles'
+import { PLAIN_TILE_LOOK } from '../../utils/tiles'
+import type { ShownTile, TileLook } from '../../utils/tiles'
 
 // One Home Assistant tile (issue 73), as the `tiles` pane draws it and the
 // settings page's tile editor previews it. The tile's icon (a named icon or an
 // emoji) is on the left, and on the right its label over its value and unit.
 // The tile's colour tints the icon and the value; without one they are the
-// theme's text colour. A tile's size scales the whole card, on the photo
-// frame's overlay scale (`OVERLAY_SIZE_SCALES`). A reading the server has not
+// theme's text colour. How the pane draws it (`look`, from its layout) scales
+// the whole card, on the photo frame's overlay scale (`OVERLAY_SIZE_SCALES`),
+// and fades the card's background and, apart from it, the icon and the text.
+// A reading the server has not
 // been able to refresh for a while is still shown, faded and with a small clock
 // by the label, so it reads as old. A tile with no value (not read yet, or
 // unavailable) shows a dash. Sizes are px on the wall's stage, at the middle size.
-defineProps<{ tile: ShownTile }>()
+const props = withDefaults(defineProps<{ tile: ShownTile, look?: TileLook }>(), { look: () => PLAIN_TILE_LOOK })
+
+const style = computed(() => ({
+  ...(props.tile.colour && { '--tint': props.tile.colour }),
+  ...(props.look.scale !== 1 && { zoom: props.look.scale }),
+  ...(props.look.background !== 1 && { '--card-alpha': `${Math.round(props.look.background * 100)}%` }),
+  ...(props.look.foreground !== 1 && { '--content-alpha': props.look.foreground }),
+}))
 </script>
 
 <template>
   <article
     class="tile"
-    :class="{ stale: tile.value.stale, unknown: !tile.value.known }"
-    :style="{ ...(tile.colour && { '--tint': tile.colour }), ...(tile.scale !== 1 && { zoom: tile.scale }) }"
+    :class="{ 'stale': tile.value.stale, 'unknown': !tile.value.known, 'see-through': look.background !== 1 }"
+    :style="style"
     :data-testid="`tile-${tile.id}`"
   >
     <span v-if="tile.icon" class="icon" aria-hidden="true">
@@ -50,6 +60,11 @@ defineProps<{ tile: ShownTile }>()
   background: var(--tile);
 }
 
+/* The layout fades the card's background; the icon and the text keep their own opacity. */
+.tile.see-through {
+  background: color-mix(in srgb, var(--tile) var(--card-alpha), transparent);
+}
+
 .icon {
   display: flex;
   flex: none;
@@ -58,6 +73,7 @@ defineProps<{ tile: ShownTile }>()
   width: 112px;
   height: 112px;
   color: var(--tint);
+  opacity: var(--content-alpha, 1);
 }
 
 .emoji {
@@ -66,6 +82,7 @@ defineProps<{ tile: ShownTile }>()
 }
 
 .text {
+  opacity: var(--content-alpha, 1);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -105,9 +122,12 @@ defineProps<{ tile: ShownTile }>()
 }
 
 /* The last known value, not refreshed for a while: faded, with a clock by the label. */
-.tile.stale .value,
-.tile.stale .icon {
+.tile.stale .value {
   opacity: 0.5;
+}
+
+.tile.stale .icon {
+  opacity: calc(var(--content-alpha, 1) * 0.5);
 }
 
 .old {

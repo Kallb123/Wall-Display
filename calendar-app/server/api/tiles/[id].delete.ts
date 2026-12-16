@@ -3,9 +3,9 @@ import { listLayouts, updateLayout } from '../../layouts/store'
 import { deleteTile, getTile } from '../../tiles/store'
 
 // Deletes a tile and answers 204, or 404 if there is no such tile. The other
-// tiles keep their order. A layout whose Tiles pane chose it has it taken out
-// of its choice; one that chose only this tile is a 409 naming the layout, as
-// its pane would be left with nothing to draw.
+// tiles keep their order. A layout whose Tiles pane chose or styles it has it
+// taken out of its choice and styles; one that chose only this tile is a 409
+// naming the layout, as its pane would be left with nothing to draw.
 export default defineEventHandler((event): null => {
   const id = getRouterParam(event, 'id') ?? ''
   const db = useDb()

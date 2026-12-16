@@ -17,7 +17,7 @@ const body = (input: Partial<TileBodyInput> = {}) => tileBodySchema.parse({ labe
 describe('the tile store', () => {
   it('stores a tile under a slug of its label, last, and gives it back', () => {
     const { db } = migratedMemoryDb()
-    const first = createTile(db, body({ icon: 'thermometer', colour: '#C67139', size: 'l', conditions: [{ type: 'numeric', above: 20 }] }), NOW)
+    const first = createTile(db, body({ icon: 'thermometer', colour: '#C67139', conditions: [{ type: 'numeric', above: 20 }] }), NOW)
     const second = createTile(db, body({ displays: ['kitchen'] }), NOW)
 
     expect(first).toEqual({
@@ -26,7 +26,6 @@ describe('the tile store', () => {
       entity_id: 'sensor.outside',
       icon: 'thermometer',
       colour: '#C67139',
-      size: 'l',
       conditions: [{ type: 'numeric', above: 20 }],
       displays: null,
       created_at: NOW.toISOString(),
@@ -35,7 +34,7 @@ describe('the tile store', () => {
     expect(second.id).toBe('outside-2')
     expect(getTile(db, 'outside-2')!.displays).toEqual(['kitchen'])
     expect(listTiles(db).map(tile => tile.id)).toEqual(['outside', 'outside-2'])
-    expect(wallTileOf(first)).toEqual({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#C67139', size: 'l', conditions: [{ type: 'numeric', above: 20 }] })
+    expect(wallTileOf(first)).toEqual({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#C67139', conditions: [{ type: 'numeric', above: 20 }] })
   })
 
   it('falls back to "tile" for a label with nothing to slug', () => {
@@ -102,6 +101,14 @@ describe('the tile store', () => {
     expect(getTile(db, 'broken')).toBeUndefined()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[tiles] skipping "broken": entity_id'))
     warn.mockRestore()
+  })
+
+  it('reads a tile saved when tiles had their own size, without it (the layout sizes tiles now)', () => {
+    const { db } = migratedMemoryDb()
+    db.insert(tiles).values({ id: 'old', position: 0, body: JSON.stringify({ label: 'Old', entity_id: 'sensor.old', size: 'xl', conditions: [], displays: null }), createdAt: NOW, updatedAt: NOW }).run()
+
+    expect(getTile(db, 'old')).toMatchObject({ id: 'old', label: 'Old', entity_id: 'sensor.old' })
+    expect(getTile(db, 'old')).not.toHaveProperty('size')
   })
 })
 

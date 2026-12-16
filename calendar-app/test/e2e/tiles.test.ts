@@ -110,11 +110,11 @@ describe('Home Assistant tiles', async () => {
     const created = await response.json() as SavedTile
 
     expect(response.status).toBe(201)
-    expect(created).toMatchObject({ id: 'outside', label: 'Outside', size: 'm', displays: null, conditions: [{ type: 'numeric', below: 10 }] })
+    expect(created).toMatchObject({ id: 'outside', label: 'Outside', displays: null, conditions: [{ type: 'numeric', below: 10 }] })
     expect((await list()).tiles).toEqual([created])
     for (const display of [hallway, kitchen]) {
       await expect.poll(() => display.tiles()?.readings['sensor.outside']?.state, { timeout: 10_000 }).toBe('4.27')
-      expect(display.tiles()!.tiles).toEqual([{ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#C67139', size: 'm', decimals: 1, conditions: [{ type: 'numeric', below: 10 }] }])
+      expect(display.tiles()!.tiles).toEqual([{ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#C67139', decimals: 1, conditions: [{ type: 'numeric', below: 10 }] }])
     }
     // The list has the reading too, for the tab's previews.
     expect((await list()).readings).toEqual({ 'sensor.outside': { state: '4.27', unit: '°C', attributes: {}, stale: false } })
@@ -132,9 +132,9 @@ describe('Home Assistant tiles', async () => {
 
   it('PUT /api/tiles/:id replaces a tile, and a display it no longer shows on stops drawing it', async () => {
     await send('POST', '/api/tiles', { label: 'Now playing', entity_id: 'media_player.kitchen', attribute: 'media_title', icon: '🎵' })
-    const updated = await send<SavedTile>('PUT', '/api/tiles/now-playing', { label: 'Now playing', entity_id: 'media_player.kitchen', attribute: 'media_title', displays: ['kitchen'], size: 'l' })
+    const updated = await send<SavedTile>('PUT', '/api/tiles/now-playing', { label: 'Now playing', entity_id: 'media_player.kitchen', attribute: 'media_title', displays: ['kitchen'] })
 
-    expect(updated).toMatchObject({ id: 'now-playing', displays: ['kitchen'], size: 'l' })
+    expect(updated).toMatchObject({ id: 'now-playing', displays: ['kitchen'] })
     expect(updated).not.toHaveProperty('icon')
     await expect.poll(() => kitchen.tiles()?.readings['media_player.kitchen'], { timeout: 10_000 }).toEqual({ state: 'playing', unit: null, attributes: { media_title: 'Song' }, stale: false })
     expect(kitchen.tiles()!.tiles.map(t => t.id)).toEqual(['outside', 'now-playing'])
@@ -179,19 +179,24 @@ describe('Home Assistant tiles', async () => {
     }
   })
 
-  const tilesLayout = (name: string, tileIds?: string[]) => {
+  const tilesLayout = (name: string, tileIds?: string[], look: Record<string, unknown> = {}) => {
     const arrangement = { rows: [{ size: 1, panes: [{ component: 'tiles', size: 1 }] }] }
-    return { name, landscape: arrangement, portrait: arrangement, options: tileIds ? { tiles: { tile_ids: tileIds } } : {} }
+    const tiles = { ...(tileIds && { tile_ids: tileIds }), ...look }
+    return { name, landscape: arrangement, portrait: arrangement, options: Object.keys(tiles).length > 0 ? { tiles } : {} }
   }
+  // The Wall layout draws its tiles at L, the outside temperature at XL and what is playing faded.
+  const wallLook = { tile_size: 'l', tile_styles: { 'outside': { size: 'xl' }, 'now-playing': { foreground_opacity: 50 } } }
 
   it('lets a layout\'s Tiles pane choose tiles, but only ones there are', async () => {
-    const wall = await send<CustomLayout>('POST', '/api/layouts', tilesLayout('Wall', ['outside', 'now-playing']))
-    expect(wall.options).toEqual({ tiles: { tile_ids: ['outside', 'now-playing'] } })
+    const wall = await send<CustomLayout>('POST', '/api/layouts', tilesLayout('Wall', ['outside', 'now-playing'], wallLook))
+    expect(wall.options).toEqual({ tiles: { tile_ids: ['outside', 'now-playing'], ...wallLook } })
     await send('POST', '/api/layouts', tilesLayout('Only outside', ['outside']))
 
     expect((await list()).chosen_by).toEqual({ 'outside': ['Only outside', 'Wall'], 'now-playing': ['Wall'] })
     await expect(send('POST', '/api/layouts', tilesLayout('Garage', ['garage']))).rejects.toMatchObject(reason(400, 'unknown tile "garage"'))
     await expect(send('POST', '/api/layouts', tilesLayout('Empty', []))).rejects.toMatchObject(reason(400, 'must choose at least one tile'))
+    await expect(send('POST', '/api/layouts', tilesLayout('Shed', undefined, { tile_styles: { shed: { size: 's' } } }))).rejects.toMatchObject(reason(400, 'options.tiles.tile_styles: unknown tile "shed"'))
+    await expect(send('POST', '/api/layouts', tilesLayout('Faint', undefined, { background_opacity: 150 }))).rejects.toMatchObject(reason(400, 'must be from 0 to 100'))
   })
 
   it('refuses to delete the only tile a layout chose, and names the layout', async () => {
@@ -203,9 +208,9 @@ describe('Home Assistant tiles', async () => {
   it('DELETE /api/tiles/:id answers 204, and the displays stop drawing it', async () => {
     expect((await fetch('/api/tiles/outside', { method: 'DELETE', headers: right })).status).toBe(204)
     expect((await list()).tiles.map(t => t.id)).toEqual(['now-playing'])
-    // It is taken out of the choice of the layout that picked it with another.
+    // It is taken out of the choice and the styles of the layout that picked it with another.
     const layouts = await $fetch<CustomLayout[]>('/api/layouts')
-    expect(layouts.find(layout => layout.name === 'Wall')!.options).toEqual({ tiles: { tile_ids: ['now-playing'] } })
+    expect(layouts.find(layout => layout.name === 'Wall')!.options).toEqual({ tiles: { 'tile_ids': ['now-playing'], 'tile_size': 'l', 'tile_styles': { 'now-playing': { foreground_opacity: 50 } } } })
     expect((await list()).chosen_by).toEqual({ 'now-playing': ['Only outside', 'Wall'] })
     await expect.poll(() => hallway.tiles(), { timeout: 10_000 }).toEqual({ tiles: [], readings: {} })
     expect((await fetch('/api/tiles/outside', { method: 'DELETE', headers: right })).status).toBe(404)

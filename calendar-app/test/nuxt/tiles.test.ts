@@ -21,7 +21,7 @@ const reading = (state: string, extra: Partial<EntityReading> = {}): EntityReadi
 const TILES: WallTiles = {
   tiles: [
     tile({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#6F9CCB', decimals: 1 }),
-    tile({ id: 'bins', label: 'Bins', entity_id: 'sensor.bins', icon: '🗑️', size: 'xl' }),
+    tile({ id: 'bins', label: 'Bins', entity_id: 'sensor.bins', icon: '🗑️' }),
     tile({ id: 'washing', label: 'Washing', entity_id: 'sensor.washing', states: { on: 'Running' }, conditions: [{ type: 'state', not: ['off'] }] }),
     tile({ id: 'night', label: 'Door', entity_id: 'binary_sensor.door', conditions: [{ type: 'time', after: '22:00', before: '06:00' }] }),
   ],
@@ -66,12 +66,38 @@ describe('TilesView', () => {
     expect(ids(wrapper)).toEqual(['tile-bins'])
   })
 
-  it('tints the tile with its colour and scales it by its size', async () => {
+  it('tints the tile with its colour, and draws it plain when the layout sets nothing', async () => {
     const wrapper = await open()
 
     expect(wrapper.get('[data-testid="tile-outside"]').attributes('style')).toContain('--tint: #6F9CCB')
-    expect(wrapper.get('[data-testid="tile-outside"]').attributes('style') ?? '').not.toContain('zoom')
-    expect(wrapper.get('[data-testid="tile-bins"]').attributes('style')).toContain('zoom: 1.5')
+    for (const id of ['outside', 'bins']) {
+      const card = wrapper.get(`[data-testid="tile-${id}"]`)
+      expect(card.attributes('style') ?? '').not.toMatch(/zoom|--card-alpha|--content-alpha/)
+      expect(card.classes()).not.toContain('see-through')
+    }
+    expect(wrapper.get('.tiles').attributes('style') ?? '').not.toContain('opacity')
+  })
+
+  it('draws the tiles at the layout\'s size and each tile\'s own, with the opacities it sets', async () => {
+    const wrapper = await open({
+      paneOptions: {
+        ...DEFAULT_PANE_OPTIONS,
+        tile_size: 's',
+        foreground_opacity: 80,
+        tile_styles: { bins: { size: 'xl', background_opacity: 0, foreground_opacity: 50 } },
+      },
+    })
+
+    const outside = wrapper.get('[data-testid="tile-outside"]')
+    expect(outside.attributes('style')).toContain('zoom: 0.8')
+    expect(outside.classes()).not.toContain('see-through')
+    const bins = wrapper.get('[data-testid="tile-bins"]')
+    expect(bins.attributes('style')).toContain('zoom: 1.5')
+    expect(bins.attributes('style')).toContain('--card-alpha: 0%')
+    expect(bins.attributes('style')).toContain('--content-alpha: 0.5')
+    expect(bins.classes()).toContain('see-through')
+    // Everything on the pane fades together.
+    expect(wrapper.get('.tiles').attributes('style')).toContain('opacity: 0.8')
   })
 
   it('draws a named icon as an icon and an emoji as text', async () => {
@@ -129,5 +155,30 @@ describe('the tiles pane of a custom layout', () => {
     expect(pane.attributes('style')).toContain('height: 360px')
     expect(pane.get('.virtual-stage').attributes('data-scale')).toBe('1')
     expect(pane.findAll('article').map(article => article.attributes('data-testid'))).toEqual(['tile-outside', 'tile-bins'])
+    // On the rows it has no ground of its own to fade.
+    expect(pane.classes()).not.toContain('see-through')
+  })
+
+  it('fades the ground of a Tiles pane floating on a layer, as its layout sets', async () => {
+    const arrangement = { rows: [{ size: 1, panes: [{ component: 'agenda' as const, size: 1 }] }], layers: [{ tiles: [{ component: 'tiles' as const, x: 0, y: 4, width: 6, height: 2 }] }] }
+    const layout = (background_opacity: number): CustomLayout => ({
+      id: 'kitchen',
+      name: 'Kitchen',
+      landscape: arrangement,
+      portrait: arrangement,
+      options: { tiles: { background_opacity } },
+      photo_feed: null,
+      created_at: '2026-10-01T09:00:00.000Z',
+      updated_at: '2026-10-01T09:00:00.000Z',
+    })
+    const faded = await mountSuspended(CustomLayoutView, { props: props({ layout: layout(25), stage: { width: 2560, height: 1440, orientation: 'landscape' } }) })
+    mounted.push(faded)
+    const pane = faded.get('[data-testid="layout-pane-tiles"]')
+    expect(pane.classes()).toEqual(expect.arrayContaining(['tile', 'see-through']))
+    expect(pane.attributes('style')).toContain('--ground-alpha: 0.25')
+
+    const opaque = await mountSuspended(CustomLayoutView, { props: props({ layout: layout(100), stage: { width: 2560, height: 1440, orientation: 'landscape' } }) })
+    mounted.push(opaque)
+    expect(opaque.get('[data-testid="layout-pane-tiles"]').classes()).not.toContain('see-through')
   })
 })

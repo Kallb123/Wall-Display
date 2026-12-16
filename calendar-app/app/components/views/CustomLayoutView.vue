@@ -2,7 +2,7 @@
 import type { Component } from 'vue'
 import type { View } from '../../../shared/display'
 import { paneOptions } from '../../../shared/layouts'
-import type { LayoutComponent } from '../../../shared/layouts'
+import type { LayoutComponent, ResolvedPaneOptions } from '../../../shared/layouts'
 import { bleeds, edgeBleed, NO_BLEED, PANE_RADIUS, paneClipPath } from '../../utils/bleed'
 import type { Bleed } from '../../utils/bleed'
 import { layoutPanes, paneFit } from '../../utils/layouts'
@@ -47,7 +47,9 @@ import WeekView from './WeekView.vue'
 // A layer's tiles (issue 184) float over the rows: each is a pane like any
 // other, but stacked above the rows by its layer, with every corner rounded that
 // is not the stage's, the ground under it so it is opaque, and a soft shadow so
-// it reads as lifted. The rows under a tile do not move.
+// it reads as lifted. The rows under a tile do not move. A Tiles pane on a layer
+// can be see-through: its layout's `background_opacity` fades its ground and
+// its shadow, down to none at 0, so only its cards float over the rows.
 // A boolean prop that is left out is false to Vue, but a clip plays when `mediaPlays` is left out (utils/views.ts), so it is given no default instead.
 const props = withDefaults(defineProps<ViewProps>(), { mediaPlays: undefined })
 
@@ -98,9 +100,13 @@ const viewOf = (component: LayoutComponent): View => (component === 'days' || co
 
 const SQUARE: RoundedCorners = { topLeft: false, topRight: false, bottomRight: false, bottomLeft: false }
 
-const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
+/** How opaque a pane on a layer draws its ground, from 0 to 1: only a Tiles pane's can be faded. */
+const groundOf = (box: PaneBox, options: ResolvedPaneOptions): number => box.layer > 0 && box.component === 'tiles' ? options.background_opacity / 100 : 1
+
+const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean, ground: number) => {
   const rounded = roundedCorners ? box.rounded : SQUARE
   return {
+    ...(ground !== 1 && { '--ground-alpha': ground }),
     left: `${box.x}px`,
     top: `${box.y}px`,
     width: `${box.width}px`,
@@ -119,8 +125,8 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
       v-for="{ box, fit, options, bleed, styles, view } in panes"
       :key="box.component"
       class="pane"
-      :class="{ photo: box.component === 'photo', bleeding: bleeds(bleed), tile: box.layer > 0 }"
-      :style="boxStyle(box, bleed, options.rounded_corners)"
+      :class="{ 'photo': box.component === 'photo', 'bleeding': bleeds(bleed), 'tile': box.layer > 0, 'see-through': groundOf(box, options) !== 1 }"
+      :style="boxStyle(box, bleed, options.rounded_corners, groundOf(box, options))"
       :data-testid="`layout-pane-${box.component}`"
       :data-layer="box.layer > 0 ? box.layer : undefined"
     >
@@ -160,6 +166,12 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean) => {
 .pane.tile {
   background: var(--bg);
   box-shadow: 0 12px 40px rgb(0 0 0 / 28%);
+}
+
+/* A Tiles pane on a layer whose layout fades its ground: the ground and the shadow fade together. */
+.pane.tile.see-through {
+  background: color-mix(in srgb, var(--bg) calc(var(--ground-alpha) * 100%), transparent);
+  box-shadow: 0 12px 40px rgb(0 0 0 / calc(var(--ground-alpha) * 28%));
 }
 
 .pane.tile.photo {

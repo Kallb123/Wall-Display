@@ -24,11 +24,12 @@ export class TileError extends Error {
   }
 }
 
-/** A row as the wire format, or null if what it holds no longer parses. */
+/** A row as the wire format, or null if what it holds no longer parses. A tile saved when tiles had their own size keeps it in the row; it is dropped, as the layout's Tiles pane now sizes its tiles. */
 function toTile(row: TileRow): SavedTile | null {
   try {
+    const { size: _size, ...body } = JSON.parse(row.body) as Record<string, unknown>
     const parsed = savedTileSchema.safeParse({
-      ...JSON.parse(row.body),
+      ...body,
       id: row.id,
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),

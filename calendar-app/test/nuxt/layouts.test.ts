@@ -535,6 +535,50 @@ describe('the layouts editor', () => {
     expect((writes[0]!.body as { options: unknown }).options).toEqual({ tiles: { tile_ids: ['outside'] } })
   })
 
+  it('sets how the Tiles pane draws its tiles: one size, its opacities, and each tile\'s own', async () => {
+    const tiles = [{ id: 'outside', label: 'Outside' }, { id: 'washing', label: 'Washing' }, { id: 'bins', label: 'Bins' }]
+    const wrapper = await mountManager({ tiles })
+    await click(wrapper, 'toggle-tiles')
+    await wrapper.find('[data-testid="layout-editor"] [data-component="tiles"]').trigger('click')
+
+    // On the rows the pane has no ground of its own, so its background can't be faded.
+    expect(wrapper.find('[data-testid="option-background_opacity"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="tile-look"]').text()).toContain('put it on a layer to fade it')
+    expect(wrapper.findAll('[data-testid^="tile-style-"]:is(li)').map(row => row.attributes('data-testid'))).toEqual(['tile-style-outside', 'tile-style-washing', 'tile-style-bins'])
+
+    await wrapper.find('[data-testid="option-tile_size"]').setValue('l')
+    expect(wrapper.find('[data-testid="tile-look"]').text()).toContain('125% of the middle size.')
+    await wrapper.find('[data-testid="option-foreground_opacity"]').setValue('70')
+    expect(wrapper.find('[data-testid="tiles-foreground"]').text()).toContain('70%')
+    // Each tile's size follows the pane's until it has its own.
+    expect(wrapper.find('[data-testid="tile-style-bins-size"] option').text()).toBe('Pane\'s (L)')
+    await wrapper.find('[data-testid="tile-style-bins-size"]').setValue('xl')
+    await wrapper.find('[data-testid="tile-style-bins-background"]').setValue('0')
+    await wrapper.find('[data-testid="tile-style-washing-foreground"]').setValue('55')
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({
+      tiles: { tile_size: 'l', foreground_opacity: 70, tile_styles: { bins: { size: 'xl', background_opacity: 0 }, washing: { foreground_opacity: 55 } } },
+    })
+
+    // Only the chosen tiles are styled one by one.
+    await click(wrapper, 'tiles-every')
+    await click(wrapper, 'tile-choice-bins')
+    expect(wrapper.findAll('[data-testid^="tile-style-"]:is(li)').map(row => row.attributes('data-testid'))).toEqual(['tile-style-bins'])
+  })
+
+  it('fades the ground of a Tiles pane that floats on a layer', async () => {
+    const floating = { rows: [{ size: 1, panes: [{ component: 'week' as const, size: 1 }] }], layers: [{ tiles: [{ component: 'tiles' as const, x: 0, y: 4, width: 6, height: 2 }] }] }
+    library[0] = { ...library[0]!, landscape: floating, portrait: floating, options: {} }
+    const wrapper = await mountManager({ tiles: [{ id: 'outside', label: 'Outside' }] })
+    await wrapper.find('[data-testid="layout-editor"] [data-component="tiles"]').trigger('click')
+
+    const background = wrapper.find('[data-testid="option-background_opacity"]')
+    expect(background.attributes('disabled')).toBeUndefined()
+    await background.setValue('0')
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ tiles: { background_opacity: 0 } })
+  })
+
   it('keeps a saved feed that is no longer set up on show, and offers no feed on a layout without a photo pane', async () => {
     library[0]!.photo_feed = 'gone'
     const wrapper = await mountManager({ photoFeeds: [{ id: 'unsplash', name: 'Unsplash', source: 'unsplash' }] })

@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { ChevronDown, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
-import { OVERLAY_SIZES } from '../../../shared/layouts'
 import { WEEKDAYS } from '../../../shared/schedule-windows'
 import { MAX_TILE_CONDITIONS, MAX_TILE_LABEL, TILE_ICONS } from '../../../shared/tiles'
 import type { SavedTile, TileBodyInput, TileCheck } from '../../../shared/tiles'
-import { OVERLAY_SIZE_LABELS } from '~/utils/layoutEditor'
 import {
   CONDITION_TYPE_LABELS,
   TILE_ICON_LABELS,
@@ -16,7 +14,6 @@ import {
   tileDraftErrors,
   tileDraftOf,
   tileInputOf,
-  tileSizeNote,
 } from '~/utils/tileEditor'
 import type { ConditionDraft, TileConditionType, TileDraft } from '~/utils/tileEditor'
 import { TILE_ICON_COMPONENTS } from '~/utils/tiles'
@@ -371,20 +368,6 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
                 </div>
                 <p class="sd-hint">
                   Tints the icon and the value.
-                </p>
-              </div>
-              <div class="sd-field">
-                <label :for="`${id}-size`" class="sd-label">Size</label>
-                <span class="sd-select">
-                  <select :id="`${id}-size`" v-model="draft.size" class="sd-input" data-testid="tile-size">
-                    <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
-                      {{ OVERLAY_SIZE_LABELS[size] }}
-                    </option>
-                  </select>
-                  <AppIcon :icon="ChevronDown" :size="22" />
-                </span>
-                <p class="sd-hint" data-testid="tile-size-note">
-                  {{ tileSizeNote(draft.size) }}
                 </p>
               </div>
             </div>

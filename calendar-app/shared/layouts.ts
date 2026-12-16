@@ -3,6 +3,7 @@ import { WEEK_VIEWS, layoutIdSchema, showsPhotos } from './display'
 import type { View } from './display'
 import { photoFeedIdSchema } from './photos'
 import { isStyledComponent, PANE_STYLES } from './styles'
+import { MAX_TILES } from './tiles'
 import type { PaneStyle } from './styles'
 
 // Custom layouts (PR 5.17): the view components a user arranges into rows and
@@ -188,14 +189,37 @@ export type PaneStyleOption = { style: PaneStyle }
  */
 export type PaneTilesOption = { tile_ids: string[] }
 
-/** The most tiles a pane can choose: as many as there can be (`MAX_TILES` in shared/tiles.ts, which imports this file). */
-export const MAX_PANE_TILE_IDS = 48
+/** The most tiles a pane can choose or style: as many as there can be. */
+export const MAX_PANE_TILE_IDS = MAX_TILES
+
+/**
+ * How one tile is drawn in a layout's `tiles` pane: its size (the pane's
+ * `tile_size` when left out), and how opaque its card's background and its
+ * icon, label and value are, in percent (100 when left out).
+ */
+export type PaneTileStyle = { size?: OverlaySize, background_opacity?: number, foreground_opacity?: number }
+
+/**
+ * The pane options that style the `tiles` pane (they apply to it alone). The
+ * size every tile is drawn at; how opaque the pane's own background (seen when
+ * it floats over other panes) and everything drawn on it are, in percent; and,
+ * by tile id, what one tile changes of that (`PaneTileStyle`).
+ */
+export type PaneTileStyleOptions = {
+  tile_size: OverlaySize
+  background_opacity: number
+  foreground_opacity: number
+  tile_styles: Record<string, PaneTileStyle>
+}
+
+/** The keys of `PaneTileStyleOptions`, which only a `tiles` pane may set. */
+export const PANE_TILE_STYLE_KEYS = ['tile_size', 'background_opacity', 'foreground_opacity', 'tile_styles'] as const
 
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions>
 
 /** The options a view draws by: every key present. `tile_ids` is null for every tile. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null }
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions
 
 /** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, and no date, no forecast and no photo date. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
@@ -224,6 +248,10 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   photo_date_size: 'm',
   style: 'display',
   tile_ids: null,
+  tile_size: 'm',
+  background_opacity: 100,
+  foreground_opacity: 100,
+  tile_styles: {},
 }
 
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
@@ -374,6 +402,20 @@ const cornerOption = z.enum(OVERLAY_CORNERS, { error: `must be ${OVERLAY_CORNERS
 
 const sizeOption = z.enum(OVERLAY_SIZES, { error: `must be ${OVERLAY_SIZES.slice(0, -1).join(', ')} or ${OVERLAY_SIZES.at(-1)}` }).optional()
 
+const opacityOption = z.number({ error: 'must be a percentage' })
+  .int('must be a whole number')
+  .min(0, 'must be from 0 to 100')
+  .max(100, 'must be from 0 to 100')
+  .optional()
+
+const tileIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be tile ids')
+
+const paneTileStyleSchema = z.strictObject({
+  size: sizeOption,
+  background_opacity: opacityOption,
+  foreground_opacity: opacityOption,
+})
+
 const styleOption = z.enum(PANE_STYLES, { error: `must be ${PANE_STYLES.slice(0, -1).join(', ')} or ${PANE_STYLES.at(-1)}` }).optional()
 
 const paneOptionsSchema = z.strictObject({
@@ -401,10 +443,16 @@ const paneOptionsSchema = z.strictObject({
   forecast_size: sizeOption,
   photo_date_size: sizeOption,
   style: styleOption,
-  tile_ids: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be tile ids'))
+  tile_ids: z.array(tileIdSchema)
     .min(1, 'must choose at least one tile (or be left out for every tile)')
     .max(MAX_PANE_TILE_IDS, `must choose at most ${MAX_PANE_TILE_IDS} tiles`)
     .refine(ids => new Set(ids).size === ids.length, 'must not choose a tile twice')
+    .optional(),
+  tile_size: sizeOption,
+  background_opacity: opacityOption,
+  foreground_opacity: opacityOption,
+  tile_styles: z.record(tileIdSchema, paneTileStyleSchema)
+    .refine(styles => Object.keys(styles).length <= MAX_PANE_TILE_IDS, `must style at most ${MAX_PANE_TILE_IDS} tiles`)
     .optional(),
 })
 
@@ -513,8 +561,10 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
     if (set.style !== undefined && !isStyledComponent(component)) {
       ctx.addIssue({ code: 'custom', path: ['options', component, 'style'], message: `must not be set on a ${component} pane` })
     }
-    if (set.tile_ids !== undefined && component !== 'tiles') {
-      ctx.addIssue({ code: 'custom', path: ['options', component, 'tile_ids'], message: `must not be set on a ${component} pane` })
+    for (const key of ['tile_ids', ...PANE_TILE_STYLE_KEYS] as const) {
+      if (set[key] !== undefined && component !== 'tiles') {
+        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
+      }
     }
   }
 }

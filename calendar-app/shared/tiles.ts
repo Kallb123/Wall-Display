@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { isSingleEmoji } from './emoji'
-import { OVERLAY_SIZES } from './layouts'
 import { WEEKDAYS, weekdayOf } from './schedule-windows'
 import type { Weekday } from './schedule-windows'
 import { wallTimeOf } from './zoned-time'
@@ -119,8 +118,6 @@ export const tileSchema = z.strictObject({
   icon: z.string().refine(value => isTileIcon(value) || isSingleEmoji(value), `must be a single emoji or one of ${TILE_ICONS.join(', ')}`).optional(),
   /** The tint of the icon and the value. The theme's text colour when left out. */
   colour: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour like "#C67139"').optional(),
-  /** How big the tile is drawn, on the photo frame's overlay scale. */
-  size: z.enum(OVERLAY_SIZES, { error: `must be ${OVERLAY_SIZES.slice(0, -1).join(', ')} or ${OVERLAY_SIZES.at(-1)}` }).default('m'),
   /** Round a number to this many decimal places. A state that is not a number is shown as it is. Left out, a number is shown as Home Assistant has it. */
   decimals: z.number().int().min(0).max(MAX_TILE_DECIMALS).optional(),
   /** The unit after the value. Left out, the entity's `unit_of_measurement` (for its state, not an attribute); an empty string shows none. */

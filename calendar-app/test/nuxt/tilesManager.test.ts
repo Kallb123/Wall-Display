@@ -17,7 +17,6 @@ const tile = (changes: Partial<SavedTile> = {}): SavedTile => ({
   entity_id: 'sensor.outside',
   icon: 'thermometer',
   colour: '#3F7FBF',
-  size: 'm',
   decimals: 1,
   conditions: [{ type: 'numeric', below: 5 }],
   displays: null,
@@ -146,7 +145,6 @@ describe('the editor', () => {
     await find(wrapper, 'tile-label').setValue('Washing')
     await find(wrapper, 'tile-icon-washing-machine').setValue(true)
     await find(wrapper, 'tile-tinted').trigger('click')
-    await find(wrapper, 'tile-size').setValue('l')
     await find(wrapper, 'tile-add-state').trigger('click')
     await find(wrapper, 'tile-state-from').setValue('running')
     await find(wrapper, 'tile-state-to').setValue('Running')
@@ -175,7 +173,6 @@ describe('the editor', () => {
           entity_id: 'sensor.washer',
           icon: 'washing-machine',
           colour: '#C67139',
-          size: 'l',
           states: { running: 'Running' },
           conditions: [{ type: 'state', not: ['idle', 'off'] }, { type: 'time', after: '07:00', before: '22:00', weekdays: ['mon', 'sat'] }],
           displays: ['kitchen'],
@@ -184,6 +181,8 @@ describe('the editor', () => {
     ])
     expect(find(wrapper, 'tile-editor').exists()).toBe(false)
     expect(find(wrapper, 'tiles-note').text()).toBe('Added Washing.')
+    // A tile has no size of its own: the layout sizes its tiles.
+    expect(find(wrapper, 'tile-size').exists()).toBe(false)
   })
 
   it('changes a saved tile with a PUT to its id, keeping what it does not touch', async () => {
@@ -200,7 +199,7 @@ describe('the editor', () => {
     expect(writes()).toEqual([{
       method: 'PUT',
       url: '/api/tiles/outside',
-      body: { label: 'Outside', entity_id: 'sensor.outside', icon: '🌡️', colour: '#3F7FBF', size: 'm', decimals: 1, unit: '°', conditions: [{ type: 'numeric', below: 5 }], displays: null },
+      body: { label: 'Outside', entity_id: 'sensor.outside', icon: '🌡️', colour: '#3F7FBF', decimals: 1, unit: '°', conditions: [{ type: 'numeric', below: 5 }], displays: null },
     }])
   })
 

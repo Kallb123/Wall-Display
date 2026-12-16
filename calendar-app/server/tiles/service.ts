@@ -1,6 +1,5 @@
-import { readingOf, tileAttributes, tileEntities } from '../../shared/tiles'
-import type { EntityReading, Tile, WallTiles } from '../../shared/tiles'
-import type { TileConfig } from '../config/schema'
+import { readingOf, tileAttributes, tileEntities, tileShowsOn, wallTileOf } from '../../shared/tiles'
+import type { EntityReading, TileBody, WallTiles } from '../../shared/tiles'
 import { safeErrorMessage } from '../sources/errors'
 import { MAX_JITTER_MS, retryDelayMs } from '../sources/scheduler'
 
@@ -17,10 +16,17 @@ import { MAX_JITTER_MS, retryDelayMs } from '../sources/scheduler'
 // day, so the display checks them against its own clock (shared/tiles.ts), and
 // is sent every tile with the readings it needs. What a fetch does is injected,
 // so this file holds no network code and a test drives it with fake timers.
+//
+// The tiles are edited on the settings page, so the list can change while the
+// service runs (`update`): an entity that is still read keeps its reading, one
+// that is new is read at once, and one that no tile reads any more is dropped.
+
+/** A tile as the service is given it: what the display draws, and which displays it shows on (null for every one). */
+export type ServiceTile = TileBody & { id: string }
 
 export interface TilesServiceOptions {
-  /** The tiles, in the config's order. */
-  tiles: readonly TileConfig[]
+  /** The tiles, in the order they are drawn. */
+  tiles: readonly ServiceTile[]
   /** The ids of the displays in the config: where a tile with no `displays` shows. */
   displayIds: readonly string[]
   /** Fetches one entity's state object, unread. May throw: the service backs off and tries again. */
@@ -58,8 +64,14 @@ export interface TilesService {
   start: () => void
   /** Cancels everything that is waiting and ignores whatever is still in flight. */
   stop: () => void
-  /** A display's tiles in config order, with the readings of the entities they read. No tiles for a display that has none. */
+  /** A display's tiles in order, with the readings of the entities they read. No tiles for a display that has none. */
   get: (displayId: string) => WallTiles
+  /** Takes a new list of tiles (after an edit), reads the entities it adds at once, drops those it no longer needs, and tells each display whose tiles changed. */
+  update: (tiles: readonly ServiceTile[]) => void
+  /** The entities the tiles read now, in the order they were first needed. */
+  entities: () => string[]
+  /** The last reading of every entity the tiles read, by entity id. None for an entity not read yet. */
+  readings: () => WallTiles['readings']
   /** A state from the WebSocket, applied at once: the entity's state object, or null for an entity that was removed. Entities that are not read are ignored. */
   push: (entityId: string, state: unknown) => void
   status: () => TilesStatus
@@ -86,19 +98,13 @@ interface Tracked {
   running: Promise<void> | undefined
 }
 
-/** A tile as a display is sent it: everything but which displays it is for. */
-function wallTile(tile: TileConfig): Tile {
-  const { displays: _displays, ...rest } = tile
-  return rest
-}
-
 export function createTilesService(options: TilesServiceOptions): TilesService {
   const { load, intervalMs, staleMs, onChange, random = Math.random, log = console } = options
   let started = false
   let stopped = false
 
-  const attributes = tileAttributes(options.tiles)
-  const tracked: Tracked[] = [...attributes].map(([entityId, wanted]) => ({
+  const tracked = new Map<string, Tracked>()
+  const newTracked = (entityId: string, wanted: ReadonlySet<string>): Tracked => ({
     entityId,
     attributes: wanted,
     reading: null,
@@ -110,21 +116,48 @@ export function createTilesService(options: TilesServiceOptions): TilesService {
     timer: undefined,
     staleTimer: undefined,
     running: undefined,
-  }))
-  const byEntity = new Map(tracked.map(entity => [entity.entityId, entity]))
+  })
 
-  /** Each display's tiles, and the entities they read, worked out once. */
-  const perDisplay = new Map(options.displayIds.map((displayId) => {
-    const tiles = options.tiles.filter(tile => (tile.displays ?? options.displayIds).includes(displayId))
-    return [displayId, { tiles: tiles.map(wallTile), entities: [...new Set(tiles.flatMap(tileEntities))] }]
-  }))
+  /** Each display's tiles, and the entities they read, worked out when the tiles change. */
+  let perDisplay = new Map<string, { tiles: WallTiles['tiles'], entities: string[] }>()
+
+  /** Takes a list of tiles: which entities to read, with which attributes, and what each display gets. Returns the entities it starts reading, and those whose attributes grew. */
+  function take(list: readonly ServiceTile[]): Tracked[] {
+    const wanted = tileAttributes(list)
+    const toRead: Tracked[] = []
+    for (const [entityId, entity] of tracked) {
+      if (wanted.has(entityId)) continue
+      clearTimeout(entity.timer)
+      clearTimeout(entity.staleTimer)
+      tracked.delete(entityId)
+    }
+    for (const [entityId, attributes] of wanted) {
+      const entity = tracked.get(entityId)
+      if (!entity) {
+        const fresh = newTracked(entityId, attributes)
+        tracked.set(entityId, fresh)
+        toRead.push(fresh)
+      } else if ([...attributes].some(name => !entity.attributes.has(name))) {
+        entity.attributes = attributes
+        toRead.push(entity)
+      } else {
+        entity.attributes = attributes
+      }
+    }
+    perDisplay = new Map(options.displayIds.map((displayId) => {
+      const mine = list.filter(tile => tileShowsOn(tile, displayId))
+      return [displayId, { tiles: mine.map(wallTileOf), entities: [...new Set(mine.flatMap(tileEntities))] }]
+    }))
+    return toRead
+  }
+  take(options.tiles)
 
   function tilesFor(displayId: string): WallTiles {
     const mine = perDisplay.get(displayId)
     if (!mine) return { tiles: [], readings: {} }
     const readings: WallTiles['readings'] = {}
     for (const entityId of mine.entities) {
-      const reading = byEntity.get(entityId)?.reading
+      const reading = tracked.get(entityId)?.reading
       if (reading) readings[entityId] = reading
     }
     return { tiles: mine.tiles, readings }
@@ -165,7 +198,7 @@ export function createTilesService(options: TilesServiceOptions): TilesService {
   function schedule(entity: Tracked, delayMs: number): void {
     clearTimeout(entity.timer)
     // A refresh before start() fetches once and leaves the timing to start().
-    if (stopped || !started) return
+    if (stopped || !started || tracked.get(entity.entityId) !== entity) return
     entity.timer = setTimeout(() => {
       entity.timer = undefined
       void run(entity)
@@ -192,7 +225,7 @@ export function createTilesService(options: TilesServiceOptions): TilesService {
       raw = await load(entity.entityId)
     } catch (error) {
       const message = safeErrorMessage(error)
-      if (stopped) return
+      if (stopped || tracked.get(entity.entityId) !== entity) return
       entity.failures++
       entity.lastError = message
       const delay = retryDelayMs(intervalMs, entity.failures)
@@ -204,8 +237,8 @@ export function createTilesService(options: TilesServiceOptions): TilesService {
       schedule(entity, delay)
       return
     }
-    // After stop() the app may be shutting down. Say nothing, do nothing.
-    if (stopped) return
+    // After stop() the app may be shutting down, and an entity no tile reads any more is forgotten. Say nothing, do nothing.
+    if (stopped || tracked.get(entity.entityId) !== entity) return
 
     if (entity.loggedError !== null) log.info(`[tiles] ${entity.entityId}: working again after ${entity.failures} failed ${entity.failures === 1 ? 'attempt' : 'attempts'}`)
     entity.failures = 0
@@ -222,12 +255,12 @@ export function createTilesService(options: TilesServiceOptions): TilesService {
     start() {
       if (started || stopped) return
       started = true
-      for (const entity of tracked) schedule(entity, random() * Math.min(MAX_JITTER_MS, intervalMs))
+      for (const entity of tracked.values()) schedule(entity, random() * Math.min(MAX_JITTER_MS, intervalMs))
     },
 
     stop() {
       stopped = true
-      for (const entity of tracked) {
+      for (const entity of tracked.values()) {
         clearTimeout(entity.timer)
         clearTimeout(entity.staleTimer)
         entity.timer = undefined
@@ -237,8 +270,24 @@ export function createTilesService(options: TilesServiceOptions): TilesService {
 
     get: displayId => tilesFor(displayId),
 
+    update(list) {
+      if (stopped) return
+      const toRead = take(list)
+      // The new ones are read now, not after a jitter: someone has just saved a tile and is looking at the wall.
+      if (started) for (const entity of toRead) void (entity.running ?? run(entity))
+      publish()
+    },
+
+    entities: () => [...tracked.keys()],
+
+    readings() {
+      const all: WallTiles['readings'] = {}
+      for (const [entityId, entity] of tracked) if (entity.reading) all[entityId] = entity.reading
+      return all
+    },
+
     push(entityId, state) {
-      const entity = byEntity.get(entityId)
+      const entity = tracked.get(entityId)
       if (!entity || stopped) return
       entity.version++
       apply(entity, state)
@@ -246,17 +295,18 @@ export function createTilesService(options: TilesServiceOptions): TilesService {
     },
 
     status() {
-      const successes = tracked.map(entity => entity.lastSuccessAt).filter((at): at is string => at !== null).sort()
+      const all = [...tracked.values()]
+      const successes = all.map(entity => entity.lastSuccessAt).filter((at): at is string => at !== null).sort()
       return {
         last_success_at: successes.at(-1) ?? null,
-        last_error: tracked.find(entity => entity.lastError !== null)?.lastError ?? null,
-        entities: tracked.map(entity => ({ entity_id: entity.entityId, last_success_at: entity.lastSuccessAt, last_error: entity.lastError })),
+        last_error: all.find(entity => entity.lastError !== null)?.lastError ?? null,
+        entities: all.map(entity => ({ entity_id: entity.entityId, last_success_at: entity.lastSuccessAt, last_error: entity.lastError })),
       }
     },
 
     async refresh() {
       if (stopped) return
-      await Promise.all(tracked.map(entity => entity.running ?? run(entity)))
+      await Promise.all([...tracked.values()].map(entity => entity.running ?? run(entity)))
     },
   }
 }

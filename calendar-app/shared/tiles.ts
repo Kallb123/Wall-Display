@@ -7,9 +7,10 @@ import { wallTimeOf } from './zoned-time'
 
 // Home Assistant entity tiles (issue 73): small cards on the wall, each showing
 // one entity's state, so the wall is the house's glance screen as well as its
-// calendar. The tiles are set up in the config's `tiles` block; the server reads
-// their entities and sends each display its tiles with the latest readings
-// (`tiles.updated`), and the `tiles` layout component draws them.
+// calendar. The tiles are set up on the settings page (the Tiles tab) and kept
+// in the database; the server reads their entities and sends each display its
+// tiles with the latest readings (`tiles.updated`), and the `tiles` layout
+// component draws them.
 //
 // A tile shows only while every one of its `conditions` holds: a state that is
 // (or is not) one of a list, a number above or below a threshold, or the wall's
@@ -38,7 +39,7 @@ export const isTileIcon = (icon: string): icon is TileIcon => (TILE_ICONS as rea
 
 /** The most conditions one tile may have. */
 export const MAX_TILE_CONDITIONS = 8
-/** The most tiles the config may set up. */
+/** The most tiles there may be. */
 export const MAX_TILES = 48
 /** The longest a tile's label may be. */
 export const MAX_TILE_LABEL = 40
@@ -51,7 +52,7 @@ export const entityIdSchema = z.string().regex(/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/, 
 /** The name of an entity attribute, such as `media_title`. */
 const attributeSchema = z.string().regex(/^[A-Za-z0-9_]+$/, 'must be an attribute name like "media_title"')
 
-const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be a 24-hour time like "22:30" (quote it)')
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be a 24-hour time like "22:30"')
 
 /** States to compare with. A number or true/false written bare in YAML is taken as the text Home Assistant would write for it. */
 const stateList = z.array(z.union([z.string().min(1, 'must not be empty'), z.number().finite(), z.boolean()]).transform(String)).min(1, 'must list at least one state')
@@ -106,7 +107,7 @@ export type StateCondition = z.output<typeof stateCondition>
 export type NumericCondition = z.output<typeof numericCondition>
 export type TimeCondition = z.output<typeof timeCondition>
 
-/** What one tile looks like and when it shows, as the config sets it up and the display draws it. Everything but the entity and the label has a default. */
+/** What one tile looks like and when it shows, as the display draws it. Everything but the entity and the label has a default. */
 export const tileSchema = z.strictObject({
   /** Unique among the tiles. */
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be lowercase letters, digits and hyphens, starting with a letter or digit'),
@@ -117,7 +118,7 @@ export const tileSchema = z.strictObject({
   /** One emoji, or the name of one of `TILE_ICONS`. None when left out. */
   icon: z.string().refine(value => isTileIcon(value) || isSingleEmoji(value), `must be a single emoji or one of ${TILE_ICONS.join(', ')}`).optional(),
   /** The tint of the icon and the value. The theme's text colour when left out. */
-  colour: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour like "#C67139" (quote it, as # starts a YAML comment)').optional(),
+  colour: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour like "#C67139"').optional(),
   /** How big the tile is drawn, on the photo frame's overlay scale. */
   size: z.enum(OVERLAY_SIZES, { error: `must be ${OVERLAY_SIZES.slice(0, -1).join(', ')} or ${OVERLAY_SIZES.at(-1)}` }).default('m'),
   /** Round a number to this many decimal places. A state that is not a number is shown as it is. Left out, a number is shown as Home Assistant has it. */
@@ -125,12 +126,78 @@ export const tileSchema = z.strictObject({
   /** The unit after the value. Left out, the entity's `unit_of_measurement` (for its state, not an attribute); an empty string shows none. */
   unit: z.string().max(12, 'must be at most 12 characters').optional(),
   /** Friendly words for raw states, such as `on: Running`. A state that is not listed is shown as it is. */
-  states: z.record(z.string(), z.string().max(MAX_TILE_LABEL, `must be at most ${MAX_TILE_LABEL} characters`)).optional(),
+  states: z.record(z.string().min(1, 'must not be an empty state'), z.string().min(1, 'must not be empty').max(MAX_TILE_LABEL, `must be at most ${MAX_TILE_LABEL} characters`)).optional(),
   /** Every one must hold for the tile to show. None: it always shows. */
   conditions: z.array(tileConditionSchema).max(MAX_TILE_CONDITIONS, `must have at most ${MAX_TILE_CONDITIONS} conditions`).default([]),
 })
 export type Tile = z.output<typeof tileSchema>
 export type TileInput = z.input<typeof tileSchema>
+
+/** A display id, as the config's `displays` have them. */
+const displayIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be a display id')
+
+/**
+ * What the settings page sends to make or change a tile: everything the display
+ * draws but the id (which the server gives a new tile and keeps), and which
+ * displays it shows on, `null` for every display. Strict, so a typo is refused.
+ */
+export const tileBodySchema = tileSchema.omit({ id: true }).extend({
+  displays: z.array(displayIdSchema).min(1, 'must list at least one display (or be null for every display)').nullable().default(null),
+})
+export type TileBody = z.output<typeof tileBodySchema>
+export type TileBodyInput = z.input<typeof tileBodySchema>
+
+/** A tile as the server stores it and `/api/tiles` serves it, in the order the tiles are drawn. */
+export const savedTileSchema = tileBodySchema.extend({
+  id: tileSchema.shape.id,
+  /** ISO 8601 instants. */
+  created_at: z.iso.datetime(),
+  updated_at: z.iso.datetime(),
+})
+export type SavedTile = z.output<typeof savedTileSchema>
+
+/** The tile a display is sent for a saved one: what it draws, without which displays it is for or when it was saved. */
+export function wallTileOf(saved: SavedTile | (TileBody & { id: string })): Tile {
+  const { displays: _displays, created_at: _created, updated_at: _updated, ...tile } = saved as SavedTile
+  return tile
+}
+
+/** Whether a saved tile shows on `displayId`. */
+export const tileShowsOn = (tile: Pick<TileBody, 'displays'>, displayId: string): boolean => tile.displays === null || tile.displays.includes(displayId)
+
+/** What `GET /api/tiles` answers: the tiles in order, the server's last reading of each entity they read, whether Home Assistant is set up to read them, and the displays a tile can show on. */
+export interface TilesResponse {
+  tiles: SavedTile[]
+  /** By entity id, cut down to what the tiles use, as the displays are sent them. None for an entity not read yet. */
+  readings: Record<string, EntityReading>
+  /** False when the config has no `homeassistant` block: the tiles are kept, but nothing reads them. */
+  homeassistant: boolean
+  displays: { id: string, name: string }[]
+}
+
+/** The body of `PUT /api/tiles`: every tile's id, in the new order. */
+export const tileOrderSchema = z.strictObject({
+  ids: z.array(z.string()).max(MAX_TILES, `must list at most ${MAX_TILES} tiles`),
+})
+
+/** The body of `POST /api/tiles/check`: an entity to read now, and the attribute to show of it, if any. */
+export const tileCheckSchema = z.strictObject({
+  entity_id: entityIdSchema,
+  attribute: attributeSchema.optional(),
+})
+export type TileCheckInput = z.input<typeof tileCheckSchema>
+
+/**
+ * What `POST /api/tiles/check` answers, for the editor's preview: the entity's
+ * reading (with the one attribute asked for), its friendly name, and the names,
+ * without values, of its other attributes that hold a plain value, to choose from.
+ */
+export interface TileCheck {
+  entity_id: string
+  name: string | null
+  reading: EntityReading
+  attributes: string[]
+}
 
 /** A value Home Assistant gave for an attribute that a tile reads: only plain values are kept. */
 export type ReadingValue = string | number | boolean | null
@@ -146,12 +213,12 @@ export const entityReadingSchema = z.object({
   /** The entity's `unit_of_measurement`, or null for none. */
   unit: z.string().nullable(),
   attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
-  /** The server has not been able to read it again for longer than `stale_seconds`, so this is its last known reading. */
+  /** The server has not been able to read it again for a while (15 minutes), so this is its last known reading. */
   stale: z.boolean(),
 })
 export type EntityReading = z.output<typeof entityReadingSchema>
 
-/** What `tiles.updated` carries: a display's tiles in config order, and the readings of every entity they read, by entity id. An entity not read yet has no entry. */
+/** What `tiles.updated` carries: a display's tiles in order, and the readings of every entity they read, by entity id. An entity not read yet has no entry. */
 export const wallTilesSchema = z.object({
   tiles: z.array(tileSchema),
   readings: z.record(z.string(), entityReadingSchema),

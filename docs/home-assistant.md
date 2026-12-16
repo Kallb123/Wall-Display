@@ -294,59 +294,23 @@ Assist's own built-in timers ("set a timer for ten minutes" with no automation) 
 
 The wall can show a few values from HA as small cards, so it is the house's glance screen as well as its calendar: the outside temperature, the next bin day, the washing machine finishing, a door left open, what is playing in the kitchen. Each tile reads one entity, its state or one of its attributes. Tiles are read only: the wall shows them and never controls anything.
 
-Set them up in a `tiles` block, then add a **Tiles** pane to a custom layout on the settings page (Settings > Layouts). The pane draws the tiles that show now, in config order, wrapping onto as many lines as they need and centred. A tile that doesn't show takes no room.
+Make them on the settings page, under **Settings > Tiles**, then add a **Tiles** pane to a custom layout (Settings > Layouts). The pane draws the tiles that show now, in the order of the Tiles tab, wrapping onto as many lines as they need and centred. A tile that doesn't show takes no room. The tiles need the `homeassistant` block in the config; without it they are kept, but nothing reads them and the tab says so.
 
-```yaml
-tiles:
-  items:
-    - id: outside
-      label: Outside
-      entity_id: sensor.outside_temperature
-      icon: thermometer
-      colour: "#6F9CCB"
-      decimals: 1
-    - id: washing
-      label: Washing
-      icon: washing-machine
-      entity_id: sensor.washing_machine_state
-      states: { running: Running, finished: Done }
-      conditions:
-        - { type: state, not: ["off", idle] }
-    - id: frost
-      label: Frost tonight
-      icon: snowflake
-      size: l
-      entity_id: sensor.forecast_low
-      unit: "°C"
-      conditions:
-        - { type: numeric, below: 1 }
-        - { type: time, after: "16:00", before: "23:00" }
-    - id: playing
-      label: Kitchen
-      icon: music
-      entity_id: media_player.kitchen
-      attribute: media_title
-      conditions:
-        - { type: state, is: [playing] }
-  poll_seconds: 60
-  stale_seconds: 900
-```
+Each tile has a form with a preview of the card beside it. **Read now** asks HA for the entity's value, so the preview shows what the wall would, the label can be filled from the entity's name, and the attribute box offers the entity's attributes. The tab lists the tiles with the last value the app read for each, and the arrows put them in order. Saving, deleting and reading an entity ask for the remote's PIN when there is one.
 
-The block can also be just the list of tiles (`tiles: [ ... ]`), with `poll_seconds` and `stale_seconds` at their defaults.
+- **What it shows.** An entity, such as `sensor.outside_temperature`, and a label. An attribute shows that attribute of the entity in place of its state, such as a media player's `media_title`. **Words for states** maps raw states to friendly words, such as `on` → Running; a state that isn't listed is shown as it is. **Decimal places** rounds a number. The unit after the value is the entity's `unit_of_measurement`, unless the tile gives its own (left empty, it shows none); a tile showing an attribute has no unit unless it gives one. A tile with no value yet, or whose entity is `unavailable` or `unknown`, shows a dash.
+- **How it looks.** An icon from the grid (a thermometer, a washing machine, a bin and so on) or any single emoji. A colour tints the icon and the value; without one they are the theme's text colour. The size is how big the whole card is, on the same scale as the photo frame's overlays, from XXS to XXL.
+- **When it shows.** A list of conditions, and the tile shows only while every one of them holds; with none it always shows. There are three kinds:
+  - **State**: the state is one of the states listed under "Is one of", and none of those under "Is none of" (states separated by commas). One of the two is needed. States are compared exactly as HA writes them, so `off` is not `Off`.
+  - **Number range**: the state is a number above "Above" and below "Below", both strictly. One of the two is needed. A state that isn't a number fails it.
+  - **Time**: the wall's clock, in the config's time zone, is from "From" up to "Until", on one of the ticked days. Any of them may be left empty. A range that ends earlier than it starts runs over midnight (22:00 to 06:00); the day is today's.
 
-- **A tile.** `id` (lowercase letters, digits and hyphens, unique), `label` and `entity_id` are needed. `attribute` shows that attribute of the entity in place of its state. `displays` limits a tile to some displays; left out, every display shows it.
-- **How it looks.** `icon` is a single emoji, or one of these names: `battery`, `bell`, `bike`, `car`, `cloud-rain`, `coffee`, `door-open`, `droplets`, `fan`, `flame`, `gauge`, `home`, `leaf`, `lightbulb`, `lock`, `lock-open`, `mail`, `moon`, `music`, `package`, `plug`, `power`, `recycle`, `shirt`, `shopping-cart`, `snowflake`, `sun`, `thermometer`, `trash`, `tv`, `umbrella`, `washing-machine`, `wifi`, `wind`, `zap`. `colour` (`"#RRGGBB"`, quoted) tints the icon and the value; left out, they are the theme's text colour. `size` is how big the whole card is, on the same scale as the photo frame's overlays: `xxs`, `xs`, `s`, `m` (the default), `l`, `xl` or `xxl`.
-- **What it says.** `states` maps raw states to friendly words, such as `on: Running`; a state that isn't listed is shown as it is. `decimals` rounds a number to that many places. The unit after the value is the entity's `unit_of_measurement`, unless `unit` sets another (`unit: ""` shows none); a tile showing an attribute has no unit unless `unit` gives one. A tile with no value yet, or whose entity is `unavailable` or `unknown`, shows a dash.
-- **When it shows.** `conditions` is a list, and the tile shows only while every one of them holds; with none it always shows. There are three kinds:
-  - `{ type: state, is: [...], not: [...] }`: the state is one of `is`, and none of `not`. One of the two is needed. States are compared as text, exactly as HA writes them (so `off` is not `Off`); a bare number in the list is taken as its text.
-  - `{ type: numeric, above: N, below: N }`: the state is a number above `above` and below `below`. One of the two is needed. A state that isn't a number fails it.
-  - `{ type: time, after: "HH:MM", before: "HH:MM", weekdays: [mon, tue, ...] }`: the wall's clock, in the config's time zone, is from `after` up to `before` on one of `weekdays`. Any of the three may be left out. `after` later than `before` runs over midnight (`"22:00"` to `"06:00"`); the weekday is today's.
+  A state or number condition reads the tile's own entity unless it names another, and can read an attribute. So a "Door open" tile can show only at night, or a "Bins" tile only the evening before collection, or an umbrella only when the rain sensor says so. The time is checked on the wall itself, so a tile comes and goes on time even while the app is out of reach. The preview says when a condition doesn't hold right now.
+- **Where it shows.** Every display (and any added later), or only the ones ticked.
+- **How the values get to the wall.** As for [kitchen timers](#kitchen-timers): a WebSocket subscription to the entities' state changes when the token is an administrator's (otherwise the log says `[tiles] Home Assistant refused trigger "tiles": Unauthorized`), and a poll of each entity every minute either way. An edit on the Tiles tab reaches the walls at once, and a new entity is read straight away. A failing HA is retried after a growing wait, and problems are logged once with a `[tiles]` prefix, never with the URL or the token. Only the state, the unit and the attributes a tile or condition names are sent to the displays and the settings page.
+- **When HA is down.** The wall keeps the last known value. Once the app hasn't been able to read an entity for a quarter of an hour its tiles fade and show a small clock by the label, until a fresh value comes. The wall also keeps the last values it had through a reload while the app is out of reach.
 
-  A state or numeric condition reads the tile's own entity unless it names another with `entity_id`, and can read an attribute with `attribute`. So a "Door open" tile can show only at night, or a "Bins" tile only the evening before collection, or an umbrella only when the rain sensor says so. The time is checked on the wall itself, so a tile comes and goes on time even while the app is out of reach.
-- **How the values get to the wall.** As for [kitchen timers](#kitchen-timers): a WebSocket subscription to the entities' state changes when the token is an administrator's (otherwise the log says `[tiles] Home Assistant refused trigger "tiles": Unauthorized`), and a poll of each entity every `poll_seconds` (60 by default) either way. A failing HA is retried after a growing wait, and problems are logged once with a `[tiles]` prefix, never with the URL or the token. Only the state, the unit and the attributes a tile or condition names are sent to the displays.
-- **When HA is down.** The wall keeps the last known value. Once the app hasn't been able to read an entity for `stale_seconds` (900, a quarter of an hour, by default) its tiles fade and show a small clock by the label, until a fresh value comes. The wall also keeps the last values it had through a reload while the app is out of reach.
-
-The config is refused at start-up if the `homeassistant` block is missing, a tile id is used twice, an icon isn't an emoji or one of the names above, a colour isn't `"#RRGGBB"`, a condition has nothing to check, or a display id is unknown.
+There can be up to 48 tiles, each with up to 8 conditions.
 
 ## Doorbell camera
 

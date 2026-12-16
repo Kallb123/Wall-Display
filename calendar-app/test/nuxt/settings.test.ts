@@ -264,14 +264,14 @@ describe('the settings shell', () => {
     ['/settings/schedules', 'Schedules'],
     ['/settings/displays', 'Displays'],
     ['/settings/setup', 'Setup'],
-  ])('shows the eight tabs, with the one for %s marked as the current page', async (route, active) => {
+  ])('shows the nine tabs, with the one for %s marked as the current page', async (route, active) => {
     const wrapper = await mountAt(App, route)
 
     expect(wrapper.find('h1').text()).toBe('Settings')
     const tabs = wrapper.findAll('nav a')
-    expect(tabs.map(tab => tab.text())).toEqual(['Calendars', 'Photos', 'Special days', 'Layouts', 'Schedules', 'Stars', 'Displays', 'Setup'])
+    expect(tabs.map(tab => tab.text())).toEqual(['Calendars', 'Photos', 'Special days', 'Layouts', 'Tiles', 'Schedules', 'Stars', 'Displays', 'Setup'])
     expect(tabs.filter(tab => tab.attributes('aria-current') === 'page').map(tab => tab.text())).toEqual([active])
-    expect(tabs.map(tab => tab.attributes('href'))).toEqual(['/settings/calendars', '/settings/photos', '/settings/special-days', '/settings/layouts', '/settings/schedules', '/settings/stars', '/settings/displays', '/settings/setup'])
+    expect(tabs.map(tab => tab.attributes('href'))).toEqual(['/settings/calendars', '/settings/photos', '/settings/special-days', '/settings/layouts', '/settings/tiles', '/settings/schedules', '/settings/stars', '/settings/displays', '/settings/setup'])
   })
 
   it('shows the tab\'s page below the tabs', async () => {

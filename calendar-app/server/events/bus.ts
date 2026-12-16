@@ -11,6 +11,7 @@ import type { PhotoPool } from '../../shared/photoPools'
 import type { Schedule } from '../../shared/schedules'
 import type { StarChart } from '../../shared/stars'
 import type { SpecialDaysResolution } from '../../shared/special-days'
+import type { SavedTile } from '../../shared/tiles'
 import type { WeatherSnapshot } from '../../shared/weather'
 
 /** The events on the bus, by name, with their payloads. */
@@ -41,6 +42,8 @@ export interface BusEvents {
   'alarm.updated': { alarm: NextAlarm }
   /** The custom layouts changed (PR 5.17). `layouts` is the whole new library, by name. */
   'layouts.updated': { layouts: CustomLayout[] }
+  /** The Home Assistant tiles made on the settings page changed (issue 73): one was added, edited, deleted or moved. `tiles` is the whole new list, in order. */
+  'tiles.library.updated': { tiles: SavedTile[] }
   /** The schedules changed (docs/schedules-plan.md, PR P.2). `schedules` is the whole new library, by name. */
   'schedules.updated': { schedules: Schedule[] }
   /** The photo pools made on the Photos tab changed: one was added, edited or deleted. `pools` is the whole new list. */

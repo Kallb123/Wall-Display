@@ -69,6 +69,7 @@ beforeEach(() => {
   response = {
     tiles: [tile(), tile({ id: 'bins', label: 'Bins', entity_id: 'sensor.bins', icon: '🗑️', colour: undefined, decimals: undefined, displays: ['hallway'], conditions: [{ type: 'time', after: '18:00', weekdays: ['sun', 'wed'] }] })],
     readings: { 'sensor.outside': { state: '3.62', unit: '°C', attributes: {}, stale: false } },
+    chosen_by: { bins: ['Kitchen'] },
     homeassistant: true,
     displays: [{ id: 'hallway', name: 'Hallway' }, { id: 'kitchen', name: 'Kitchen' }],
   }
@@ -93,11 +94,13 @@ describe('the tiles list', () => {
     expect(cards[1]!.find('[data-testid="tile-value"]').text()).toBe('–')
     expect(cards[1]!.find('[data-testid="tile-card-summary"]').text()).toContain('Hallway')
     expect(cards[1]!.find('[data-testid="tile-card-conditions"]').text()).toBe('18:00–24:00 on Sun, Wed')
+    expect(cards[0]!.find('[data-testid="tile-card-chosen"]').exists()).toBe(false)
+    expect(cards[1]!.find('[data-testid="tile-card-chosen"]').text()).toBe('Picked by layout Kitchen')
     expect(find(wrapper, 'tiles-no-ha').exists()).toBe(false)
   })
 
   it('has an empty state, and says when Home Assistant is not set up', async () => {
-    response = { ...response, tiles: [], readings: {}, homeassistant: false }
+    response = { ...response, tiles: [], readings: {}, chosen_by: {}, homeassistant: false }
     const wrapper = await mountManager()
 
     expect(find(wrapper, 'tiles-empty').exists()).toBe(true)

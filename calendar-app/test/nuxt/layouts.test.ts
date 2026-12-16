@@ -493,6 +493,48 @@ describe('the layouts editor', () => {
     expect((writes[1]!.body as { photo_feed: unknown }).photo_feed).toBeNull()
   })
 
+  it('chooses which tiles the Tiles pane draws, and leaves the choice out where the tiles are not known', async () => {
+    const tiles = [{ id: 'outside', label: 'Outside' }, { id: 'washing', label: 'Washing' }, { id: 'bins', label: 'Bins' }]
+    const without = await mountManager()
+    await click(without, 'toggle-tiles')
+    await without.find('[data-testid="layout-editor"] [data-component="tiles"]').trigger('click')
+    expect(without.find('[data-testid="tile-choice"]').exists()).toBe(false)
+
+    const wrapper = await mountManager({ tiles })
+    await click(wrapper, 'toggle-tiles')
+    await wrapper.find('[data-testid="layout-editor"] [data-component="tiles"]').trigger('click')
+    expect(wrapper.find('[data-testid="tiles-every"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-testid="tile-chips"]').exists()).toBe(false)
+
+    // Switched off, nothing is ticked, and Save waits for a choice.
+    await click(wrapper, 'tiles-every')
+    expect(wrapper.find('[data-testid="tile-choice-error"]').text()).toContain('Choose at least one tile')
+    expect(wrapper.find('[data-testid="layout-save"]').attributes('disabled')).toBeDefined()
+
+    await click(wrapper, 'tile-choice-bins')
+    await click(wrapper, 'tile-choice-outside')
+    expect(wrapper.find('[data-testid="tile-choice-outside"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="tile-choice-washing"]').attributes('aria-pressed')).toBe('false')
+    await submit(wrapper)
+    // In the Tiles tab's order, whatever order they were ticked in.
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ tiles: { tile_ids: ['outside', 'bins'] } })
+
+    await click(wrapper, 'tiles-every')
+    await submit(wrapper)
+    expect((writes[1]!.body as { options: unknown }).options).toEqual({})
+  })
+
+  it('shows a chosen tile that has since been deleted, so it can be taken out', async () => {
+    library[0] = { ...library[0]!, landscape: arrangement([1, ['tiles', 1]]), portrait: arrangement([1, ['tiles', 1]]), options: { tiles: { tile_ids: ['outside', 'gone'] } } }
+    const wrapper = await mountManager({ tiles: [{ id: 'outside', label: 'Outside' }] })
+    await wrapper.find('[data-testid="layout-editor"] [data-component="tiles"]').trigger('click')
+
+    expect(wrapper.find('[data-testid="tile-choice-gone"]').text()).toBe('gone (deleted)')
+    await click(wrapper, 'tile-choice-gone')
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ tiles: { tile_ids: ['outside'] } })
+  })
+
   it('keeps a saved feed that is no longer set up on show, and offers no feed on a layout without a photo pane', async () => {
     library[0]!.photo_feed = 'gone'
     const wrapper = await mountManager({ photoFeeds: [{ id: 'unsplash', name: 'Unsplash', source: 'unsplash' }] })

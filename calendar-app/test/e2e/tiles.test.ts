@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, fetch, setup, url } from '@nuxt/test-utils/e2e'
 import type { ServerMessage } from '../../shared/display'
+import type { CustomLayout } from '../../shared/layouts'
 import { PIN_HEADER } from '../../shared/remote'
 import type { SavedTile, TileCheck, TilesResponse } from '../../shared/tiles'
 import { builtApp } from '../helpers/builtApp'
@@ -88,7 +89,7 @@ describe('Home Assistant tiles', async () => {
   it('GET /api/tiles is empty to begin with, open without the PIN, and says Home Assistant is set up', async () => {
     hallway = connect('hallway')
     kitchen = connect('kitchen')
-    expect(await list()).toEqual({ tiles: [], readings: {}, homeassistant: true, displays: [{ id: 'hallway', name: 'Hallway' }, { id: 'kitchen', name: 'Kitchen' }] })
+    expect(await list()).toEqual({ tiles: [], readings: {}, chosen_by: {}, homeassistant: true, displays: [{ id: 'hallway', name: 'Hallway' }, { id: 'kitchen', name: 'Kitchen' }] })
   })
 
   it('needs the PIN for every write, and to check an entity', async () => {
@@ -178,9 +179,34 @@ describe('Home Assistant tiles', async () => {
     }
   })
 
+  const tilesLayout = (name: string, tileIds?: string[]) => {
+    const arrangement = { rows: [{ size: 1, panes: [{ component: 'tiles', size: 1 }] }] }
+    return { name, landscape: arrangement, portrait: arrangement, options: tileIds ? { tiles: { tile_ids: tileIds } } : {} }
+  }
+
+  it('lets a layout\'s Tiles pane choose tiles, but only ones there are', async () => {
+    const wall = await send<CustomLayout>('POST', '/api/layouts', tilesLayout('Wall', ['outside', 'now-playing']))
+    expect(wall.options).toEqual({ tiles: { tile_ids: ['outside', 'now-playing'] } })
+    await send('POST', '/api/layouts', tilesLayout('Only outside', ['outside']))
+
+    expect((await list()).chosen_by).toEqual({ 'outside': ['Only outside', 'Wall'], 'now-playing': ['Wall'] })
+    await expect(send('POST', '/api/layouts', tilesLayout('Garage', ['garage']))).rejects.toMatchObject(reason(400, 'unknown tile "garage"'))
+    await expect(send('POST', '/api/layouts', tilesLayout('Empty', []))).rejects.toMatchObject(reason(400, 'must choose at least one tile'))
+  })
+
+  it('refuses to delete the only tile a layout chose, and names the layout', async () => {
+    await expect(send('DELETE', '/api/tiles/outside')).rejects.toMatchObject(reason(409, 'the only tile layout "Only outside" shows'))
+    expect((await list()).tiles.map(t => t.id)).toContain('outside')
+    await send('PUT', '/api/layouts/only-outside', tilesLayout('Only outside', ['now-playing']))
+  })
+
   it('DELETE /api/tiles/:id answers 204, and the displays stop drawing it', async () => {
     expect((await fetch('/api/tiles/outside', { method: 'DELETE', headers: right })).status).toBe(204)
     expect((await list()).tiles.map(t => t.id)).toEqual(['now-playing'])
+    // It is taken out of the choice of the layout that picked it with another.
+    const layouts = await $fetch<CustomLayout[]>('/api/layouts')
+    expect(layouts.find(layout => layout.name === 'Wall')!.options).toEqual({ tiles: { tile_ids: ['now-playing'] } })
+    expect((await list()).chosen_by).toEqual({ 'now-playing': ['Only outside', 'Wall'] })
     await expect.poll(() => hallway.tiles(), { timeout: 10_000 }).toEqual({ tiles: [], readings: {} })
     expect((await fetch('/api/tiles/outside', { method: 'DELETE', headers: right })).status).toBe(404)
   })

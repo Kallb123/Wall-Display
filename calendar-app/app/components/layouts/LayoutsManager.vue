@@ -26,9 +26,11 @@ const props = withDefaults(defineProps<{
   photosConfigured?: boolean
   /** The photo feeds that are set up, for a layout's "Photos from". Null where they are not known, which leaves that choice out. */
   photoFeeds?: readonly PhotoFeedChoice[] | null
+  /** The Home Assistant tiles, in order, for the Tiles pane's choice of tiles. Null where they are not known, which leaves that choice out. */
+  tiles?: readonly { id: string, label: string }[] | null
   /** The list from the socket, when there is one. */
   live?: readonly CustomLayout[] | null
-}>(), { compact: false, displays: () => [], photosConfigured: true, photoFeeds: null, live: null })
+}>(), { compact: false, displays: () => [], photosConfigured: true, photoFeeds: null, tiles: null, live: null })
 
 const emit = defineEmits<{
   /** The list changed, after a load or a write. */
@@ -289,6 +291,7 @@ const showEditor = computed(() => selected.value !== null && (selected.value ===
           :server-error="serverError"
           :displays="displays"
           :photo-feeds="photoFeeds"
+          :tiles="tiles"
           @dirty="dirty = $event"
           @save="save"
           @delete="remove"

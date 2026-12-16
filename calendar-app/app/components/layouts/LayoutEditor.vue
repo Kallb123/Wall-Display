@@ -6,7 +6,7 @@ import { DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYO
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import type { CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCornerKey, PaneOptionKey, PaneSizeKey } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
-import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPhotoFeed, toggleComponent } from '~/utils/layoutEditor'
+import { COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPhotoFeed, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
 import type { MoveDirection, Orientation, PaneAt, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
@@ -36,7 +36,9 @@ const props = withDefaults(defineProps<{
   displays?: readonly { id: string, name: string }[]
   /** The photo feeds that are set up, for the photo pane's "Photos from". Null while they are not known (or where the page cannot ask), which leaves the choice out. */
   photoFeeds?: readonly PhotoFeedChoice[] | null
-}>(), { busy: null, serverError: null, displays: () => [], photoFeeds: null })
+  /** The Home Assistant tiles, in order, for the Tiles pane's choice. Null while they are not known (or where the page cannot ask), which leaves the choice out. */
+  tiles?: readonly { id: string, label: string }[] | null
+}>(), { busy: null, serverError: null, displays: () => [], photoFeeds: null, tiles: null })
 
 const emit = defineEmits<{
   dirty: [dirty: boolean]
@@ -113,6 +115,20 @@ const feedIndex = computed(() => Math.max(0, feedOptions.value.findIndex(option 
 const pickFeed = (index: string) => {
   draft.value = setPhotoFeed(draft.value, feedOptions.value[Number(index)]?.value ?? null)
 }
+
+/** Which tiles the Tiles pane draws: null for every tile, else the ids ticked. */
+const chosenTiles = computed(() => draft.value.options.tiles?.tile_ids ?? null)
+const tileOrder = computed(() => (props.tiles ?? []).map(tile => tile.id))
+function toggleEveryTile() {
+  // Switching "Every tile" off starts from nothing ticked, so the choice is made rather than assumed.
+  draft.value = setPaneTiles(draft.value, chosenTiles.value === null ? [] : null)
+}
+const toggleTile = (tileId: string) => {
+  draft.value = togglePaneTile(draft.value, tileId, tileOrder.value)
+}
+/** Chosen tiles that are no longer in the Tiles tab (deleted since), so they can be taken out. */
+const missingTiles = computed(() => (chosenTiles.value ?? []).filter(id => !tileOrder.value.includes(id)))
+const tilesError = computed(() => errors.value.find(error => error.path === 'options.tiles.tile_ids')?.message ?? null)
 
 const errors = computed(() => editorErrors(draft.value))
 const nameError = computed(() => draft.value.name !== '' ? errors.value.find(error => error.path === 'name')?.message ?? null : null)
@@ -491,6 +507,51 @@ function confirmDelete() {
           </template><template v-if="selected === 'photo' && photoFeeds">
             Default photos come from whatever the display is set to.
           </template>
+        </p>
+      </div>
+
+      <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="Tiles to show" data-testid="tile-choice">
+        <p class="selection">
+          <strong>Tiles to show</strong>
+          <span>Both orientations</span>
+        </p>
+        <button type="button" class="sd-switch" role="switch" :aria-checked="chosenTiles === null" data-testid="tiles-every" @click="toggleEveryTile">
+          <span class="track"><span class="knob" /></span>
+          Every tile
+        </button>
+        <div v-if="chosenTiles !== null" class="chips" data-testid="tile-chips">
+          <button
+            v-for="choice in tiles"
+            :key="choice.id"
+            type="button"
+            class="chip"
+            :aria-pressed="chosenTiles.includes(choice.id)"
+            :data-testid="`tile-choice-${choice.id}`"
+            @click="toggleTile(choice.id)"
+          >
+            {{ choice.label }}
+          </button>
+          <button
+            v-for="missing in missingTiles"
+            :key="missing"
+            type="button"
+            class="chip"
+            aria-pressed="true"
+            :title="`No tile has the id ${missing} any more`"
+            :data-testid="`tile-choice-${missing}`"
+            @click="toggleTile(missing)"
+          >
+            {{ missing }} (deleted)
+          </button>
+        </div>
+        <p v-if="chosenTiles !== null && tilesError" class="sd-error option-hint" data-testid="tile-choice-error">
+          Choose at least one tile, or switch on Every tile.
+        </p>
+        <p v-else-if="tiles.length === 0" class="sd-hint option-hint" data-testid="tile-choice-none">
+          There are no tiles yet. Make them on Settings › Tiles.
+        </p>
+        <p v-else class="sd-hint option-hint">
+          {{ chosenTiles === null ? 'The pane draws every tile set up for the display.' : 'The pane draws only the tiles picked here.' }} Each tile still shows only on the displays it is set for and while its conditions hold, in the order of the Tiles tab.
         </p>
       </div>
 

@@ -63,6 +63,21 @@ test.describe('the settings tab', () => {
     await expect(page.getByTestId('layout-editor')).toHaveScreenshot('layouts-settings-layer.png')
   })
 
+  test('chooses which tiles the Tiles pane draws', async ({ page }) => {
+    const glance: CustomLayout = { id: 'glance', name: 'Glance', landscape: arrangement([3, ['week', 1]], [1, ['tiles', 1]]), portrait: arrangement([3, ['week', 1]], [1, ['tiles', 1]]), options: { tiles: { tile_ids: ['outside', 'bins'] } }, created_at: STAMP, updated_at: STAMP }
+    const tiles = [['outside', 'Outside'], ['washing', 'Washing'], ['bins', 'Bins tomorrow'], ['door', 'Back door']].map(([id, label]) => ({ id, label, entity_id: `sensor.${id}`, size: 'm', conditions: [], displays: null, created_at: STAMP, updated_at: STAMP }))
+    await page.clock.setFixedTime(NOW)
+    await page.route('**/api/layouts', route => route.fulfill({ json: [glance] }))
+    await page.route('**/api/tiles', route => route.fulfill({ json: { tiles, readings: {}, chosen_by: {}, homeassistant: true, displays: [] } }))
+    await page.route('**/api/remote', route => route.fulfill({ json: { pin_required: false } }))
+    await page.goto('/settings/layouts')
+    await page.getByTestId('layout-editor').locator('[data-component="tiles"]').first().click()
+    await expect(page.getByTestId('tile-choice-bins')).toHaveAttribute('aria-pressed', 'true')
+    await fontsReady(page)
+
+    await expect(page.getByTestId('tile-choice')).toHaveScreenshot('layouts-settings-tile-choice.png')
+  })
+
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 } })
 

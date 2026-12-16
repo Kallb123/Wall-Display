@@ -170,6 +170,8 @@ export interface TilesResponse {
   tiles: SavedTile[]
   /** By entity id, cut down to what the tiles use, as the displays are sent them. None for an entity not read yet. */
   readings: Record<string, EntityReading>
+  /** For each tile a layout's Tiles pane chose, the names of those layouts. A tile no layout chose has no entry (every pane that shows all tiles still draws it). */
+  chosen_by: Record<string, string[]>
   /** False when the config has no `homeassistant` block: the tiles are kept, but nothing reads them. */
   homeassistant: boolean
   displays: { id: string, name: string }[]

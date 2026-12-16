@@ -65,6 +65,13 @@ export interface ShownTile {
   value: TileValue
 }
 
+/** The tiles a pane draws: the ones it chose (`tile_ids`, a pane option), in their own order, or every one when it chose none (null). An id no tile has any more is ignored. */
+export function chosenTiles(tiles: WallTiles, tileIds: readonly string[] | null): WallTiles {
+  if (tileIds === null) return tiles
+  const chosen = new Set(tileIds)
+  return { tiles: tiles.tiles.filter(tile => chosen.has(tile.id)), readings: tiles.readings }
+}
+
 /** The tiles a pane shows now, in order: the ones whose conditions all hold, with what each says. */
 export function shownTiles(tiles: WallTiles, now: Date, timeZone: string): ShownTile[] {
   return tiles.tiles

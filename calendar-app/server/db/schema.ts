@@ -455,6 +455,20 @@ export const starCounts = sqliteTable('star_counts', {
   check('star_counts_count_check', sql`${table.count} >= 0`),
 ])
 
+/**
+ * The Home Assistant tiles (issue 73), as the settings page edits them: one row
+ * per tile, drawn in `position` order (0 first). `body` is every field of the
+ * tile but its id, as JSON in the shape of `TileBody` in shared/tiles.ts. The id
+ * is a slug of the label when the tile was made, and stays when it is renamed.
+ */
+export const tiles = sqliteTable('tiles', {
+  id: text('id').primaryKey(),
+  position: integer('position').notNull(),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()),
+})
+
 export type CalendarRow = typeof calendars.$inferSelect
 export type NewCalendarRow = typeof calendars.$inferInsert
 export type EventRow = typeof events.$inferSelect
@@ -489,3 +503,5 @@ export type StarChartPersonRow = typeof starChartPeople.$inferSelect
 export type NewStarChartPersonRow = typeof starChartPeople.$inferInsert
 export type StarCountRow = typeof starCounts.$inferSelect
 export type NewStarCountRow = typeof starCounts.$inferInsert
+export type TileRow = typeof tiles.$inferSelect
+export type NewTileRow = typeof tiles.$inferInsert

@@ -119,43 +119,9 @@ weather:
 #   done_seconds: 60 # default 60; 0 to 600. How long a timer that ran out stays up saying Done
 
 # Tiles: small cards that show Home Assistant values on the wall, such as the
-# outside temperature, the next bin day or the washing machine finishing. Put a
-# Tiles pane in a custom layout (Settings > Layouts) to show them. Each reads an
-# entity through the homeassistant block above, its state or one attribute.
-# A tile shows only while every one of its conditions holds:
-#   { type: state, is: [...], not: [...] }   the state is (or is not) one of these
-#   { type: numeric, above: N, below: N }     the state is a number above or below these
-#   { type: time, after: "HH:MM", before: "HH:MM", weekdays: [mon, ...] }  the wall's clock
-# A state or numeric condition can read another entity with entity_id, or an
-# attribute with attribute. Values update at once with an administrator's token
-# (as for timers) and every poll_seconds either way. A value Home Assistant
-# can't refresh for stale_seconds stays on, faded, as the last known one.
-# Leave this out and no tiles are read.
-# tiles:
-#   items:
-#     - id: outside # lowercase letters, digits and hyphens
-#       label: Outside
-#       entity_id: sensor.outside_temperature
-#       icon: thermometer # an emoji, or one of the named icons in docs/home-assistant.md
-#       colour: "#6F9CCB" # optional; tints the icon and the value
-#       size: m # xxs, xs, s, m (default), l, xl or xxl
-#       decimals: 1 # optional; round a number to this many places
-#     - id: washing
-#       label: Washing
-#       icon: washing-machine
-#       entity_id: sensor.washing_machine_state
-#       states: { running: Running, finished: Done } # optional; friendly words for raw states
-#       conditions:
-#         - { type: state, not: ["off", idle] }
-#     - id: bins
-#       label: Bins out
-#       icon: "🗑️"
-#       entity_id: sensor.next_bin_collection
-#       displays: [kitchen] # optional; left out, every display shows it
-#       conditions:
-#         - { type: time, after: "18:00", before: "22:00", weekdays: [tue] }
-#   poll_seconds: 60 # default 60; at least 5
-#   stale_seconds: 900 # default 900; at least 60
+# outside temperature or the washing machine finishing, are set up on the
+# settings page (Settings > Tiles) and read through the homeassistant block
+# above. See docs/home-assistant.md. There is nothing to put here.
 
 # Camera feeds the wall can show over its view, such as the front door when the
 # doorbell rings (see triggers below). The wall's browser loads the address

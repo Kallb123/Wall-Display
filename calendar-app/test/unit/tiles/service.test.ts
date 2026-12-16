@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { tileSchema } from '../../../shared/tiles'
+import { tileBodySchema } from '../../../shared/tiles'
 import type { WallTiles } from '../../../shared/tiles'
-import type { TileConfig } from '../../../server/config/schema'
 import { TilesError } from '../../../server/tiles/errors'
 import { createTilesService } from '../../../server/tiles/service'
-import type { TilesServiceOptions } from '../../../server/tiles/service'
+import type { ServiceTile, TilesServiceOptions } from '../../../server/tiles/service'
 
 // The tiles service (issue 73) under fake timers, with a stub for the fetch and for the log: no network.
 
@@ -18,9 +17,9 @@ const OUTSIDE = 'sensor.outside'
 const DOOR = 'binary_sensor.door'
 const KITCHEN = 'media_player.kitchen'
 
-const tile = (input: Record<string, unknown>, displays?: string[]): TileConfig => ({ ...tileSchema.parse(input), ...(displays && { displays }) })
+const tile = ({ id, ...input }: Record<string, unknown> & { id: string }, displays?: string[]): ServiceTile => ({ id, ...tileBodySchema.parse({ ...input, displays: displays ?? null }) })
 
-const TILES: TileConfig[] = [
+const TILES: ServiceTile[] = [
   tile({ id: 'outside', label: 'Outside', entity_id: OUTSIDE, conditions: [{ type: 'state', entity_id: DOOR, is: ['on'] }] }),
   tile({ id: 'playing', label: 'Kitchen', entity_id: KITCHEN, attribute: 'media_title' }, ['kitchen']),
 ]
@@ -228,5 +227,74 @@ describe('the rest of the service', () => {
 
     expect(log.error).toHaveBeenCalledWith('[tiles] telling the app about the change failed: hub down')
     expect(service.get('hallway').readings[DOOR]?.state).toBe('on')
+  })
+})
+
+describe('when the tiles change', () => {
+  const OVEN = 'sensor.oven'
+
+  it('keeps the readings of entities still read, reads new ones at once, and forgets the rest', async () => {
+    const { service, load, sentTo, answer } = setup({ [OUTSIDE]: state(OUTSIDE, '4') })
+    service.start()
+    await vi.advanceTimersByTimeAsync(0)
+    load.mockClear()
+
+    answer(OVEN, state(OVEN, '180'))
+    service.update([TILES[0]!, tile({ id: 'oven', label: 'Oven', entity_id: OVEN })])
+    // Sent at once, with the tiles, before the new entity has answered.
+    expect(sentTo('hallway').at(-1)!.tiles.map(t => t.id)).toEqual(['outside', 'oven'])
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(load.mock.calls.map(([id]) => id)).toEqual([OVEN])
+    expect(service.entities()).toEqual([OUTSIDE, DOOR, OVEN])
+    expect(service.get('hallway').readings[OUTSIDE]?.state).toBe('4')
+    expect(service.get('hallway').readings[OVEN]?.state).toBe('180')
+    expect(service.get('kitchen').readings).not.toHaveProperty(KITCHEN)
+
+    // The entity no tile reads any more is not polled again.
+    load.mockClear()
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(load.mock.calls.map(([id]) => id).sort()).toEqual([DOOR, OUTSIDE, OVEN].sort())
+  })
+
+  it('reads an entity again when a tile starts reading one more of its attributes', async () => {
+    const { service, load, answer } = setup()
+    answer(KITCHEN, state(KITCHEN, 'playing', { media_title: 'Song', media_artist: 'Band' }))
+    service.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.get('kitchen').readings[KITCHEN]?.attributes).toEqual({ media_title: 'Song' })
+    load.mockClear()
+
+    service.update([TILES[0]!, tile({ id: 'playing', label: 'Kitchen', entity_id: KITCHEN, attribute: 'media_artist' }, ['kitchen'])])
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(load.mock.calls.map(([id]) => id)).toEqual([KITCHEN])
+    expect(service.get('kitchen').readings[KITCHEN]?.attributes).toEqual({ media_artist: 'Band' })
+  })
+
+  it('moves a tile between displays, and an answer for a dropped entity changes nothing', async () => {
+    let finish: (value: unknown) => void = () => {}
+    const { service, sentTo } = setup({}, { load: (entityId: string) => entityId === KITCHEN ? new Promise((resolve) => { finish = resolve }) : Promise.resolve(state(entityId, 'on')) })
+    service.start()
+    await vi.advanceTimersByTimeAsync(0)
+
+    service.update([tile({ id: 'outside', label: 'Outside', entity_id: OUTSIDE }, ['kitchen'])])
+    finish(state(KITCHEN, 'playing'))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(service.get('hallway')).toEqual({ tiles: [], readings: {} })
+    expect(sentTo('hallway').at(-1)).toEqual({ tiles: [], readings: {} })
+    expect(service.get('kitchen').tiles.map(t => t.id)).toEqual(['outside'])
+    expect(service.status().entities.map(entity => entity.entity_id)).toEqual([OUTSIDE])
+  })
+
+  it('takes no tiles at all', async () => {
+    const { service, load } = setup({}, { tiles: [] })
+    service.start()
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+
+    expect(load).not.toHaveBeenCalled()
+    expect(service.entities()).toEqual([])
+    expect(service.get('kitchen')).toEqual({ tiles: [], readings: {} })
   })
 })

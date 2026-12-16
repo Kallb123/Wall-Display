@@ -8,7 +8,7 @@ import { getSocketHub } from '../ws/hub'
 // gets the display's whole state, the weather, the special days, the next
 // alarm (each null when there is none yet), the display's kitchen timers (an
 // empty list when there is no `timers` block or nothing has been read yet), its
-// tiles and their readings (none when there is no `tiles` block), the
+// tiles and their readings (none when Home Assistant is not set up), the
 // custom layouts, the schedule library, the star chart and the display's settings, then
 // every `state.updated`, `events.updated`, `weather.updated`,
 // `special_days.updated`, `alarm.updated`, `timers.updated`, `tiles.updated`, `layouts.updated`, `schedules.updated`, `stars.updated` and `settings.updated` (the control,

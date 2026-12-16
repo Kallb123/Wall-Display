@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { CalendarClock, CalendarDays, Images, LayoutGrid, Monitor, PartyPopper, SlidersHorizontal, Smartphone, Star } from 'lucide-vue-next'
+import { CalendarClock, CalendarDays, Gauge, Images, LayoutGrid, Monitor, PartyPopper, SlidersHorizontal, Smartphone, Star } from 'lucide-vue-next'
 import type { ConnectionsStatus } from '../../shared/settings'
 import { homeAssistantChip, mqttChip } from '~/utils/settings'
 import type { ChipStatus } from '~/utils/settings'
@@ -31,6 +31,7 @@ const TABS: { to: string, label: string, icon: Component }[] = [
   { to: '/settings/photos', label: 'Photos', icon: Images },
   { to: '/settings/special-days', label: 'Special days', icon: PartyPopper },
   { to: '/settings/layouts', label: 'Layouts', icon: LayoutGrid },
+  { to: '/settings/tiles', label: 'Tiles', icon: Gauge },
   { to: '/settings/schedules', label: 'Schedules', icon: CalendarClock },
   { to: '/settings/stars', label: 'Stars', icon: Star },
   { to: '/settings/displays', label: 'Displays', icon: Monitor },

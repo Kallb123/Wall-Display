@@ -65,7 +65,7 @@ export interface ShownTile {
   value: TileValue
 }
 
-/** The tiles a pane shows now, in config order: the ones whose conditions all hold, with what each says. */
+/** The tiles a pane shows now, in order: the ones whose conditions all hold, with what each says. */
 export function shownTiles(tiles: WallTiles, now: Date, timeZone: string): ShownTile[] {
   return tiles.tiles
     .filter(tile => tileVisible(tile, tiles.readings, now, timeZone))

@@ -56,7 +56,7 @@ describe('tileSchema', () => {
   })
 
   it('checks the colour, the size, the decimals and the label', () => {
-    expect(problem({ colour: 'blue' })).toBe('colour: must be a colour like "#C67139" (quote it, as # starts a YAML comment)')
+    expect(problem({ colour: 'blue' })).toBe('colour: must be a colour like "#C67139"')
     expect(problem({ size: 'huge' })).toBe('size: must be xxs, xs, s, m, l, xl or xxl')
     expect(problem({ decimals: 5 })).toMatch(/^decimals:/)
     expect(problem({ label: '   ' })).toBe('label: must not be empty')
@@ -73,7 +73,7 @@ describe('tileSchema', () => {
     expect(problem({ conditions: [{ type: 'time' }] })).toBe('conditions.0: must have "after", "before" or "weekdays"')
     expect(problem({ conditions: [{ type: 'numeric', above: 5, below: 1 }] })).toBe('conditions.0.above: "above" must be less than "below"')
     expect(problem({ conditions: [{ type: 'time', after: '10:00', before: '10:00' }] })).toBe('conditions.0.before: "after" and "before" must differ')
-    expect(problem({ conditions: [{ type: 'time', after: '25:00' }] })).toBe('conditions.0.after: must be a 24-hour time like "22:30" (quote it)')
+    expect(problem({ conditions: [{ type: 'time', after: '25:00' }] })).toBe('conditions.0.after: must be a 24-hour time like "22:30"')
     expect(problem({ conditions: [{ type: 'time', weekdays: ['monday'] }] })).toMatch(/^conditions\.0\.weekdays\.0: must be one of mon, tue/)
     expect(problem({ conditions: [{ type: 'sun' }] })).toBe('conditions.0.type: type must be "state", "numeric" or "time"')
   })

@@ -2,6 +2,7 @@ import type { DayParts, Motion, NightText, Orientation, TakeoverArtPlace, Theme,
 import type { NightAction, PreferencesUpdate, QuietHours } from '../../shared/settings'
 import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS } from '../../shared/styles'
 import type { Style, StyleOverrides, StyledComponent, ViewStyles } from '../../shared/styles'
+import { sameJson } from '../../shared/same-json'
 import { requestFailure } from './remote'
 
 // The Displays tab's editable preferences (PR 5.6): the helpers the two forms
@@ -83,14 +84,9 @@ export function preferenceText(key: string, value: unknown): string {
   }
 }
 
-/** Whether two preference values are the same, looking inside week hours and quiet hours. */
+/** Whether two preference values are the same, looking inside week hours and quiet hours, whatever order their keys are in. */
 export function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-  const x = a as Record<string, unknown>
-  const y = b as Record<string, unknown>
-  const keys = Object.keys(x)
-  return keys.length === Object.keys(y).length && keys.every(key => sameValue(x[key], y[key]))
+  return sameJson(a, b)
 }
 
 /** A copy of a set of values to edit, which may be a reactive object (so not `structuredClone`). */

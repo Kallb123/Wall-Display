@@ -325,6 +325,22 @@ describe('the other helpers', () => {
     expect(sameInput(resizeRow(input, 'landscape', 0, -1), input)).toBe(false)
   })
 
+  it('finds nothing to save once a layout has been saved, though the server sends its keys in another order and the name trimmed', () => {
+    // Options set in the reverse of the schema's order, as clicking through the editor can.
+    let draft = toggleComponent(newLayoutInput('Kitchen  '), 'photo', true)
+    draft = setPaneCorner(draft, 'photo', 'photo_date_corner', 'top-left')
+    draft = setPaneCorner(draft, 'photo', 'time_corner', 'bottom-right')
+    draft = setPaneOption(draft, 'photo', 'show_photo_date', true)
+    draft = setPaneOption(draft, 'photo', 'show_date', true)
+    // What the server stores and answers with: the body as its schema parses it.
+    const stored = customLayoutInputSchema.parse(JSON.parse(JSON.stringify({ ...draft, name: draft.name.trim() })))
+    const saved = { ...stored, photo_feed: stored.photo_feed ?? null, id: 'kitchen', created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-01T10:00:00.000Z' }
+
+    expect(JSON.stringify(inputOf(saved).options)).not.toBe(JSON.stringify(draft.options))
+    expect(sameInput(draft, inputOf(saved))).toBe(true)
+    expect(sameInput(setPaneOption(draft, 'photo', 'show_date', false), inputOf(saved))).toBe(false)
+  })
+
   it('lists what is wrong with an input, with dotted paths', () => {
     const bad = { ...grid(), name: '  ', portrait: arrangement([1, ['photo', 1]]) }
 

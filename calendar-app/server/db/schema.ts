@@ -340,8 +340,58 @@ export const specialDays = sqliteTable('special_days', {
 ])
 
 /**
- * Preferences saved on the settings page (PR 5.6), on top of config.yaml. One
- * row per scope: `display:<id>` for a display's own, `shared` for the ones every
+ * The config itself (issue 207): what config.yaml used to be, kept in the
+ * database since its one-time copy, and edited from the settings page. One row
+ * per top-level key of the config (`timezone`, `people`, `calendars`,
+ * `displays`…), holding its value as it would be written in the YAML, before
+ * defaults are filled in, as JSON. A key with no row is left out, as if it
+ * were not in the file. A secret is never stored here: in its place the value
+ * holds `{ "$secret": "<name>" }`, and the secret itself is a row of
+ * `config_secrets`. See server/config/stored.ts.
+ */
+export const configSections = sqliteTable('config_sections', {
+  key: text('key').primaryKey(),
+  value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
+  updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()).$onUpdateFn(() => new Date()),
+})
+
+/**
+ * The config's secrets, by name: what `{ "$secret": "<name>" }` in a section
+ * stands for, as secrets.yaml had it. Plain text. Never sent to a browser. An
+ * environment variable `WALLCAL_SECRET_<NAME>` overrides the row.
+ */
+export const configSecrets = sqliteTable('config_secrets', {
+  name: text('name').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()).$onUpdateFn(() => new Date()),
+})
+
+/**
+ * Where the stored config was copied from, one row (id 1) once the copy is
+ * made. Its presence is what says the database holds the config. `base_dir`
+ * is the folder the YAML was in, which relative paths in the config (a local
+ * photo folder, a `file:` calendar) are read from. `section_hashes` is a hash
+ * of each section as the YAML had it when it was copied, and `secrets_hash`
+ * one of secrets.yaml, so a later change to the files can be named in the log.
+ */
+export const configCopy = sqliteTable('config_copy', {
+  id: integer('id').primaryKey(),
+  sourceFile: text('source_file').notNull(),
+  baseDir: text('base_dir').notNull(),
+  sectionHashes: text('section_hashes', { mode: 'json' }).$type<Record<string, string>>().notNull(),
+  secretsHash: text('secrets_hash'),
+  copiedAt: timestamp('copied_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()).$onUpdateFn(() => new Date()),
+}, table => [
+  check('config_copy_one_row', sql`${table.id} = 1`),
+])
+
+/**
+ * Preferences saved on the settings page (PR 5.6), on top of config.yaml,
+ * before the config moved into the database (issue 207). The one-time copy of
+ * the config folds them in, and nothing reads or writes them after that. The
+ * rows are left in place, so an older version of the app still finds them.
+ * One row per scope: `display:<id>` for a display's own, `shared` for the ones every
  * display shares. `values` holds only the overridden keys, as JSON. A row for a
  * display no longer in the config is left alone and ignored.
  */

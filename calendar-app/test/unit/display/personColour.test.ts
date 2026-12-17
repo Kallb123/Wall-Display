@@ -58,7 +58,7 @@ describe('lookalikeOf', () => {
 })
 
 describe('personUpdate', () => {
-  const entry = { values: { colour: '#C67139', initial: 'M' }, config: { colour: '#C67139', initial: 'M' }, changed: [] as ('colour' | 'initial')[] }
+  const entry = { values: { colour: '#C67139', initial: 'M' } }
 
   it('sets only what differs from what is in force', () => {
     expect(personUpdate(entry, { colour: '#5F94C4', initial: 'M' })).toEqual({ set: { colour: '#5F94C4' } })
@@ -66,11 +66,6 @@ describe('personUpdate', () => {
 
   it('is null when nothing changed', () => {
     expect(personUpdate(entry, { colour: '#C67139', initial: 'M' })).toBeNull()
-  })
-
-  it('resets a saved change that is put back to the config\'s value', () => {
-    const saved = { values: { colour: '#5F94C4', initial: 'S' }, config: { colour: '#C67139', initial: 'M' }, changed: ['colour', 'initial'] as ('colour' | 'initial')[] }
-    expect(personUpdate(saved, { colour: '#C67139', initial: 'T' })).toEqual({ set: { initial: 'T' }, reset: ['colour'] })
   })
 })
 

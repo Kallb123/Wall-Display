@@ -1,8 +1,8 @@
 import type { PreferencesStatus } from '../../../../../shared/settings'
 import { PreferencesRefusedError } from '../../../../settings/store'
 
-// Saves (`set`) or goes back to the config's value for (`reset`) some of one
-// display's preferences, and answers with all of them. The change is live: the
+// Saves (`set`) some of one display's preferences into the config, and answers
+// with all of them. The change is live: the
 // display's sockets are sent its new settings and the services read them again.
 // 404 for a display that is not in the config, and a refused value is a 400 with
 // a message per key as `data.fields`, with nothing saved. A `schedule` must name

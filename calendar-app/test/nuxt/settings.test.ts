@@ -154,16 +154,11 @@ interface Options { method?: string, headers?: Record<string, string>, body?: un
 function savePerson(id: string, body: PreferencesUpdate<PersonPreferences>): PeopleStatus {
   const entry = people.people.find(person => person.id === id)
   if (!entry) throw refusal(404, `Unknown person "${id}"`)
-  if (body.set?.colour !== undefined && !/^#[0-9a-fA-F]{6}$/.test(body.set.colour)) {
+  if (body.set.colour !== undefined && !/^#[0-9a-fA-F]{6}$/.test(body.set.colour)) {
     throw Object.assign(refusal(400, 'Preferences not saved: colour must be a colour like "#C67139"'), { data: { statusCode: 400, message: 'Preferences not saved', data: { fields: { colour: 'must be a colour like "#C67139"' } } } })
   }
-  for (const key of body.reset ?? []) {
-    entry.values[key] = entry.config[key]
-    entry.changed = entry.changed.filter(changed => changed !== key)
-  }
-  for (const [key, value] of Object.entries(body.set ?? {}) as [keyof PersonPreferences, string][]) {
+  for (const [key, value] of Object.entries(body.set) as [keyof PersonPreferences, string][]) {
     entry.values[key] = value
-    if (!entry.changed.includes(key)) entry.changed = (['colour', 'initial'] as const).filter(name => name === key || entry.changed.includes(name))
   }
   return structuredClone(people)
 }
@@ -236,8 +231,8 @@ beforeEach(() => {
   setup = setupStatus()
   schedules = [{ id: 'kitchen-week', name: 'Kitchen week', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } }] }]
   people = { people: [
-    { id: 'mum', name: 'Mum', values: { colour: '#C67139', initial: 'M' }, config: { colour: '#C67139', initial: 'M' }, changed: [] },
-    { id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' }, config: { colour: '#5F94C4', initial: 'T' }, changed: [] },
+    { id: 'mum', name: 'Mum', values: { colour: '#C67139', initial: 'M' } },
+    { id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' } },
   ] }
   pin = null
   lockedOut = false
@@ -1337,7 +1332,7 @@ describe('the Setup tab', () => {
     await flushPromises()
     expect(requests.filter(request => request.method === 'PUT')).toEqual([{ method: 'PUT', url: '/api/settings/people/mum', pin: null }])
     expect(people.people[0]!.values.colour).toBe('#4F9D96')
-    expect(row().find('[data-testid="person-changed"]').exists()).toBe(true)
+    expect(row().find('.badge').attributes('style')).toMatch(/#4F9D96|rgb\(79, 157, 150\)/i)
     expect(editor().find('[data-testid="person-outcome"]').text()).toContain('Saved')
   })
 
@@ -1357,8 +1352,8 @@ describe('the Setup tab', () => {
     expect(editor().find('[data-testid="warn-lookalike"]').text()).toContain('Theo')
   })
 
-  it('changes the letter, and goes back to the config\'s colour', async () => {
-    people.people[0] = { ...people.people[0]!, values: { colour: '#4F9D96', initial: 'M' }, changed: ['colour'] }
+  it('changes the letter, and has no way back to a config file now the config is in the database', async () => {
+    people.people[0] = { ...people.people[0]!, values: { colour: '#4F9D96', initial: 'M' } }
     const wrapper = await mountAt(SetupPage, '/settings/setup')
     await wrapper.find('[data-person="mum"] [data-testid="person-edit"]').trigger('click')
     const editor = () => wrapper.find('[data-testid="person-editor"]')
@@ -1368,10 +1363,10 @@ describe('the Setup tab', () => {
     await editor().find('[data-testid="initial-input"]').setValue('S')
     expect(editor().find('[data-testid="preview-bar"]').text()).toContain('S')
 
-    await editor().find('[data-testid="person-reset"]').trigger('click')
+    expect(editor().find('[data-testid="person-reset"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="save"]').trigger('click')
     await flushPromises()
-    expect(people.people[0]!.values).toEqual({ colour: '#C67139', initial: 'M' })
-    expect(wrapper.find('[data-person="mum"] [data-testid="person-changed"]').exists()).toBe(false)
+    expect(people.people[0]!.values).toEqual({ colour: '#4F9D96', initial: 'S' })
   })
 
   it('asks for the PIN before saving a colour, then saves it', async () => {

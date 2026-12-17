@@ -10,8 +10,8 @@ import '~/assets/special-days-form.css'
 // The people on the Setup tab, with their colour and initial editable: a
 // palette to pick from (or any colour), and a live preview of how their events
 // and circle look on the wall in the light and dark themes, beside everyone
-// else's. The change is saved on top of config.yaml (which is never written)
-// and the walls pick it up straight away. Name and aliases stay in the config,
+// else's. The change is saved into the config (kept in the database) and the
+// walls pick it up straight away. Name and aliases can't be changed here yet,
 // as they decide who events are for.
 
 const props = defineProps<{
@@ -135,14 +135,6 @@ function discard() {
   fieldErrors.value = {}
 }
 
-/** Goes back to what config.yaml says, for both. */
-function backToConfig() {
-  const person = open.value
-  if (!person || person.changed.length === 0) return
-  void save({ reset: [...person.changed] })
-}
-
-const configText = (person: PersonPreferencesEntry) => `${person.config.colour}, ${person.config.initial}`
 const aliasesOf = (id: string) => props.aliases[id] ?? []
 </script>
 
@@ -156,9 +148,7 @@ const aliasesOf = (id: string) => props.aliases[id] ?? []
         <div class="item">
           <SettingsPersonBadge :person="shown(person)" :size="36" />
           <div class="item-text">
-            <span class="item-title">{{ person.name }} <code class="id">{{ person.id }}</code>
-              <span v-if="person.changed.length" class="mark" data-testid="person-changed">Changed</span>
-            </span>
+            <span class="item-title">{{ person.name }} <code class="id">{{ person.id }}</code></span>
             <span v-if="aliasesOf(person.id).length" class="sub">Also {{ aliasesOf(person.id).join(', ') }}</span>
           </div>
           <button
@@ -288,17 +278,6 @@ const aliasesOf = (id: string) => props.aliases[id] ?? []
           </SettingsNotice>
 
           <div class="foot">
-            <button
-              v-if="person.changed.length"
-              type="button"
-              class="reset"
-              :disabled="saving"
-              :aria-label="`Reset ${person.name} to the config's ${configText(person)}`"
-              data-testid="person-reset"
-              @click="backToConfig"
-            >
-              Back to the config's colour
-            </button>
             <SettingsPreferenceActions :dirty="dirty" :saving="saving" class="actions" @save="save()" @discard="discard" />
           </div>
         </section>
@@ -360,19 +339,6 @@ const aliasesOf = (id: string) => props.aliases[id] ?? []
   font-weight: 700;
 }
 
-.mark {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  margin-left: 4px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--accent) 22%, var(--surface));
-  font-size: 13px;
-  font-weight: 700;
-  vertical-align: middle;
-}
-
 .sub {
   display: block;
   color: var(--muted);
@@ -411,7 +377,6 @@ const aliasesOf = (id: string) => props.aliases[id] ?? []
 
 .edit:focus-visible,
 .swatch:focus-visible,
-.reset:focus-visible,
 .picker:focus-within {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -623,25 +588,6 @@ const aliasesOf = (id: string) => props.aliases[id] ?? []
 
 .actions {
   flex: 1;
-}
-
-.reset {
-  min-height: 44px;
-  padding: 0 8px;
-  border: 0;
-  background: none;
-  color: var(--accent-ink);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.reset:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 @media (max-width: 900px) {

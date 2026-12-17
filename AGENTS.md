@@ -80,6 +80,14 @@ doesn't match CI's. Fix that rather than regenerating them.
 
 ## Other things that have caught people out
 
+- **The config lives in the database.** `config.yaml` (and `config.dev.yaml`
+  under `pnpm dev`) is copied into SQLite on the first start and not read
+  after that. An edit to the YAML only logs a warning. Start with
+  `WALLCAL_CONFIG_RECOPY=all` (or the top-level keys you changed), or delete
+  the data folder, to use it. Code reads the config with `useConfig()`, which
+  is the database's config as it is now, and writes it with
+  `useConfigStore().write()`.
+
 - **Auto-imports share one namespace.** Nuxt auto-imports every export from
   `app/utils/*` and `app/composables/*`. If two files export the same name,
   one silently shadows the other everywhere. `pnpm typecheck` and

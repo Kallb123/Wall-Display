@@ -7,9 +7,7 @@ import {
   hourLabel,
   numberOrNull,
   preferenceFailure,
-  preferenceText,
   refreshedDraft,
-  resetUpdate,
   sameValue,
   saveUpdate,
   styleSummary,
@@ -81,12 +79,6 @@ describe('saveUpdate', () => {
   })
 })
 
-describe('resetUpdate', () => {
-  it('names the key to reset and sets nothing', () => {
-    expect(resetUpdate<DisplayPreferences>('theme')).toEqual({ reset: ['theme'] })
-  })
-})
-
 describe('refreshedDraft', () => {
   const after = { ...values, theme: 'dark' as const }
 
@@ -95,7 +87,7 @@ describe('refreshedDraft', () => {
     expect(refreshedDraft(draft, values, after, DISPLAY_PREFERENCE_KEYS, ['theme']).theme).toBe('dark')
   })
 
-  it('keeps an edit that was not sent, as when Reset is pressed beside another key', () => {
+  it('keeps an edit that was not sent, as when the answer came from another save', () => {
     const draft = { ...draftOf(values), burn_in: false }
     const next = refreshedDraft(draft, values, { ...values, theme: 'light' }, DISPLAY_PREFERENCE_KEYS, ['theme'])
     expect(next.burn_in).toBe(false)
@@ -111,37 +103,6 @@ describe('labels', () => {
   it('writes hours as times', () => {
     expect(hourLabel(7)).toBe('07:00')
     expect(hourLabel(24)).toBe('24:00')
-  })
-
-  it.each([
-    ['theme', 'dark', 'Dark'],
-    ['style', 'classic', 'Classic'],
-    ['styles', {}, 'Same as display'],
-    ['styles', { week: 'classic', stars: 'soft' }, 'Week classic, Star chart soft'],
-    ['orientation', 'portrait', 'Portrait'],
-    ['burn_in', true, 'on'],
-    ['show_locations', true, 'on'],
-    ['show_locations', false, 'off'],
-    ['motion', 'off', 'Off'],
-    ['motion', 'subtle', 'Subtle'],
-    ['takeover_art', 'behind', 'Behind'],
-    ['takeover_art', 'over_in_portrait', 'Over in portrait'],
-    ['takeover_art', 'over', 'Over'],
-    ['month_return_minutes', 5, '5 min'],
-    ['week_hours', { from: 7, to: 21 }, '07:00 to 21:00'],
-    ['day_parts', { afternoon: 12, evening: 17 }, 'afternoon from 12:00, evening from 17:00'],
-    ['weather_on_dates', { month: true, week: true, week_parts: true, agenda: true }, 'All views'],
-    ['weather_on_dates', { month: true, week: true, week_parts: false, agenda: true }, 'Month, week and agenda'],
-    ['weather_on_dates', { month: false, week: false, week_parts: true, agenda: false }, 'Day parts'],
-    ['weather_on_dates', { month: false, week: false, week_parts: false, agenda: false }, 'None'],
-    ['quiet_hours', { from: '22:00', to: '07:00' }, '22:00 to 07:00'],
-    ['quiet_hours', null, 'none'],
-    ['night_above_lux', null, 'twice the dark level'],
-    ['night_below_lux', 3, '3 lux'],
-    ['night_action', 'screen_off', 'Screen off'],
-    ['photo_interval_seconds', 60, '60 s'],
-  ])('describes %s %j as %s', (key, value, text) => {
-    expect(preferenceText(key, value)).toBe(text)
   })
 })
 

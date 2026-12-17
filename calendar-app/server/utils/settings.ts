@@ -2,10 +2,10 @@ import { getSettings } from '../settings/state'
 import type { SettingsStore } from '../settings/store'
 
 /**
- * The saved preferences on top of the config (PR 5.6). `config()` is the config
- * in force, with the changes made on the settings page merged in; read it
- * where a preference matters, and again after `settings.updated`, rather than
- * holding on to it. Created at boot by `server/plugins/01.settings.ts`.
+ * The preferences the settings page saves (PR 5.6), which are parts of the
+ * config kept in the database (issue 207). `config()` is the config in force,
+ * the same as `useConfig()`; read it where a preference matters, and again
+ * after `settings.updated`, rather than holding on to it. Created at boot by `server/plugins/01.settings.ts`.
  * Server code only. Call it inside a handler or a later plugin, not at import time.
  */
 export function useSettings(): SettingsStore {

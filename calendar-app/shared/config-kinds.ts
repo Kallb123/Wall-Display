@@ -103,11 +103,11 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
   },
   display_preferences: {
     title: 'display\'s preferences',
-    description: 'The preferences of one display that can be changed from the settings page (its theme, style, week hours, burn-in shifting, schedule…), over what config.yaml says.',
+    description: 'The preferences of one display that can be changed from the settings page (its theme, style, week hours, burn-in shifting, schedule…).',
     read: 'GET /api/settings/preferences',
     create: null,
     update: 'PUT /api/settings/preferences/displays/{id}',
-    notes: ['The update body is { "set": { key: value, … } } to change keys and { "reset": [key, …] } to go back to the config\'s value.'],
+    notes: ['The update body is { "set": { key: value, … } }: only the keys it names change, and they are saved into the config.'],
   },
   shared_preferences: {
     title: 'shared preferences',
@@ -115,7 +115,7 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
     read: 'GET /api/settings/preferences',
     create: null,
     update: 'PUT /api/settings/preferences/shared',
-    notes: ['The update body is { "set": { key: value, … } } to change keys and { "reset": [key, …] } to go back to the config\'s value.'],
+    notes: ['The update body is { "set": { key: value, … } }: only the keys it names change, and they are saved into the config.'],
   },
 }
 

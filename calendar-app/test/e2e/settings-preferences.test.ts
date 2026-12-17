@@ -53,7 +53,7 @@ describe('the preferences API', async () => {
     },
   })
 
-  it('GET /api/settings/preferences gives what is in force, the config\'s values and nothing changed, without a PIN', async () => {
+  it('GET /api/settings/preferences gives what is in force, without a PIN', async () => {
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences')
 
     expect(status.displays).toEqual([
@@ -61,8 +61,6 @@ describe('the preferences API', async () => {
         id: 'hallway',
         name: 'Hallway',
         values: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', schedule: null, resume_after_minutes: 30 },
-        config: { theme: 'light', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', schedule: null, resume_after_minutes: 30 },
-        changed: [],
       },
     ])
     expect(status.shared.values).toEqual({
@@ -75,8 +73,6 @@ describe('the preferences API', async () => {
       min_step: 5,
       smoothing_seconds: 30,
     })
-    expect(status.shared.config).toEqual(status.shared.values)
-    expect(status.shared.changed).toEqual([])
     expect(status).toMatchObject({ photos_configured: true, alarm_configured: false, mqtt_configured: false })
   })
 
@@ -87,7 +83,7 @@ describe('the preferences API', async () => {
     await expect($fetch('/api/settings/preferences/displays/hallway', { ...options, headers: wrong })).rejects.toMatchObject(reason(401, 'Wrong PIN'))
     await expect($fetch('/api/settings/preferences/shared', { method: 'PUT', body: { set: { min_step: 9 } } })).rejects.toMatchObject(reason(401, 'PIN required'))
 
-    expect((await $fetch<PreferencesStatus>('/api/settings/preferences')).displays[0]!.changed).toEqual([])
+    expect((await $fetch<PreferencesStatus>('/api/settings/preferences')).displays[0]!.values.theme).toBe('light')
   })
 
   it('PUT .../displays/:id saves a theme, and GET /api/displays and /api/settings/displays show it at once', async () => {
@@ -99,8 +95,6 @@ describe('the preferences API', async () => {
 
     expect(status.displays[0]).toMatchObject({
       values: { theme: 'dark', week_hours: { from: 6, to: 22 }, month_return_minutes: 5, week_start: 'monday' },
-      config: { theme: 'light', week_hours: { from: 7, to: 21 }, month_return_minutes: 15 },
-      changed: ['theme', 'month_return_minutes', 'week_hours'],
     })
     expect(await $fetch<PreferencesStatus>('/api/settings/preferences')).toEqual(status)
 
@@ -113,27 +107,28 @@ describe('the preferences API', async () => {
   it('PUT .../displays/:id saves an orientation, and GET /api/displays shows it', async () => {
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { orientation: 'portrait' } } })
 
-    expect(status.displays[0]).toMatchObject({ values: { orientation: 'portrait' }, config: { orientation: 'auto' } })
+    expect(status.displays[0]).toMatchObject({ values: { orientation: 'portrait' } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ orientation: 'portrait' })
 
-    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['orientation'] } })
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { orientation: 'auto' } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ orientation: 'auto' })
   })
 
-  it('PUT .../displays/:id with reset goes back to the config\'s value', async () => {
-    const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['theme', 'week_hours'] } })
+  it('PUT .../displays/:id refuses reset, as there is no config file to go back to', async () => {
+    await expect($fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: {}, reset: ['theme'] } })).rejects.toMatchObject({ statusCode: 400, data: { data: { fields: { reset: expect.stringContaining('use "set"') } } } })
 
-    expect(status.displays[0]).toMatchObject({ values: { theme: 'light', week_hours: { from: 7, to: 21 }, month_return_minutes: 5 }, changed: ['month_return_minutes'] })
+    const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { theme: 'light', week_hours: { from: 7, to: 21 } } } })
+    expect(status.displays[0]).toMatchObject({ values: { theme: 'light', week_hours: { from: 7, to: 21 }, month_return_minutes: 5 } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.theme).toBe('light')
   })
 
   it('PUT .../displays/:id saves day_parts, and GET /api/displays shows them', async () => {
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { day_parts: { afternoon: 11, evening: 18 } } } })
 
-    expect(status.displays[0]).toMatchObject({ values: { day_parts: { afternoon: 11, evening: 18 } }, config: { day_parts: { afternoon: 12, evening: 17 } }, changed: expect.arrayContaining(['day_parts']) })
+    expect(status.displays[0]).toMatchObject({ values: { day_parts: { afternoon: 11, evening: 18 } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ day_parts: { afternoon: 11, evening: 18 } })
 
-    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['day_parts'] } })
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { day_parts: { afternoon: 12, evening: 17 } } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ day_parts: { afternoon: 12, evening: 17 } })
   })
 
@@ -141,34 +136,34 @@ describe('the preferences API', async () => {
     const off = { month: true, week: false, week_parts: true, agenda: true }
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { weather_on_dates: off } } })
 
-    expect(status.displays[0]).toMatchObject({ values: { weather_on_dates: off }, config: { weather_on_dates: { month: true, week: true, week_parts: true, agenda: true } }, changed: expect.arrayContaining(['weather_on_dates']) })
+    expect(status.displays[0]).toMatchObject({ values: { weather_on_dates: off } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ weather_on_dates: off })
 
-    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['weather_on_dates'] } })
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { weather_on_dates: { month: true, week: true, week_parts: true, agenda: true } } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ weather_on_dates: { month: true, week: true, week_parts: true, agenda: true } })
   })
 
   it('PUT .../displays/:id saves show_locations, and GET /api/displays shows it', async () => {
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { show_locations: false } } })
 
-    expect(status.displays[0]).toMatchObject({ values: { show_locations: false }, config: { show_locations: true }, changed: expect.arrayContaining(['show_locations']) })
+    expect(status.displays[0]).toMatchObject({ values: { show_locations: false } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ show_locations: false })
 
-    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['show_locations'] } })
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { show_locations: true } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ show_locations: true })
   })
 
   it('PUT .../displays/:id saves a style and per-view styles, and GET /api/displays shows them resolved', async () => {
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { style: 'classic', styles: { week: 'soft' } } } })
 
-    expect(status.displays[0]).toMatchObject({ values: { style: 'classic', styles: { week: 'soft' } }, config: { style: 'soft', styles: {} }, changed: expect.arrayContaining(['style', 'styles']) })
+    expect(status.displays[0]).toMatchObject({ values: { style: 'classic', styles: { week: 'soft' } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' } })
     expect((await $fetch<{ style: string, styles: object }[]>('/api/settings/displays'))[0]).toMatchObject({ style: 'classic', styles: { week: 'soft', month: 'classic' } })
 
     await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { styles: {} } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.styles.week).toBe('classic')
 
-    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['style', 'styles'] } })
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { style: 'soft' } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' } })
   })
 
@@ -187,7 +182,7 @@ describe('the preferences API', async () => {
       [{ set: { month_style: 'classic' } }, { month_style: expect.stringContaining('not a preference') }],
       [{ set: { styles: { photo: 'classic' } } }, { styles: expect.stringContaining('photo') }],
       [{ set: { style: 'chunky' } }, { style: expect.stringContaining('soft, classic') }],
-      [{ set: { theme: 'dark' }, reset: ['theme'] }, { theme: expect.stringContaining('both') }],
+      [{ set: { theme: 'dark' }, reset: ['theme'] }, { reset: expect.stringContaining('use "set"') }],
       [{ set: { night_text: 'next_alarm' } }, { night_text: expect.stringContaining('alarm') }],
       [[1], { _: expect.any(String) }],
     ]
@@ -196,8 +191,7 @@ describe('the preferences API', async () => {
     }
 
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences')
-    expect(status.displays[0]!.changed).toEqual(['month_return_minutes'])
-    expect(status.displays[0]!.values.theme).toBe('light')
+    expect(status.displays[0]!.values).toMatchObject({ theme: 'light', month_return_minutes: 5 })
   })
 
   it('PUT .../shared saves the policies and the photo interval, and /api/settings/photos shows the interval', async () => {
@@ -208,8 +202,6 @@ describe('the preferences API', async () => {
     })
 
     expect(status.shared.values).toMatchObject({ photo_interval_seconds: 25, off_after_minutes: 4, quiet_hours: { from: '22:00', to: '06:30' }, night_action: 'night_view', night_below_lux: 3, night_above_lux: null })
-    expect(status.shared.config.photo_interval_seconds).toBe(15)
-    expect(status.shared.changed).toEqual(['photo_interval_seconds', 'off_after_minutes', 'quiet_hours', 'night_action', 'night_below_lux', 'night_above_lux'])
 
     const photos = await $fetch<PhotosSettingsStatus>('/api/settings/photos')
     expect(photos.interval_seconds).toBe(25)
@@ -222,7 +214,7 @@ describe('the preferences API', async () => {
       [{ set: { night_above_lux: 2 } }, { night_above_lux: expect.stringContaining('more than night_below_lux') }],
       [{ set: { night_below_lux: null } }, { night_below_lux: expect.stringContaining('night_action is night_view') }],
       [{ set: { curve: [] } }, { curve: expect.any(String) }],
-      [{ set: { min_step: 9 }, reset: ['min_step'] }, { min_step: expect.stringContaining('both') }],
+      [{ set: { min_step: 9 }, reset: ['min_step'] }, { reset: expect.stringContaining('use "set"') }],
     ]
     for (const [body, fields] of cases) {
       const error = await $fetch('/api/settings/preferences/shared', { method: 'PUT', headers: right, body: body as object }).catch((caught: unknown) => caught)
@@ -272,15 +264,15 @@ describe('the preferences API', async () => {
     await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { theme: 'dark' } } })
     expect(await $fetch('/display.webmanifest?id=hallway')).toMatchObject({ background_color: '#2e2b25', theme_color: '#2e2b25' })
 
-    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { reset: ['theme'] } })
+    await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { theme: 'light' } } })
     expect(await $fetch('/display.webmanifest?id=hallway')).toMatchObject({ background_color: '#f5ead8', theme_color: '#f5ead8' })
   })
 
-  it('GET /api/settings/people gives each person\'s colour and initial, and nothing changed, without a PIN', async () => {
+  it('GET /api/settings/people gives each person\'s colour and initial, without a PIN', async () => {
     const status = await $fetch<PeopleStatus>('/api/settings/people')
 
     expect(status.people.map(person => person.id)).toEqual(['mum', 'dad', 'isla', 'theo', 'poppy', 'home'])
-    expect(status.people[3]).toEqual({ id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' }, config: { colour: '#5F94C4', initial: 'T' }, changed: [] })
+    expect(status.people[3]).toEqual({ id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' } })
     // Only the name and the two keys: no aliases.
     expect(JSON.stringify(status)).not.toContain('Mummy')
   })
@@ -291,7 +283,7 @@ describe('the preferences API', async () => {
     const error = await $fetch('/api/settings/people/theo', { method: 'PUT', headers: right, body: { set: { colour: 'teal' } } }).catch((caught: unknown) => caught)
     expect(error).toMatchObject({ statusCode: 400, data: { data: { fields: { colour: expect.stringContaining('#C67139') } } } })
 
-    expect((await $fetch<PeopleStatus>('/api/settings/people')).people[3]!.changed).toEqual([])
+    expect((await $fetch<PeopleStatus>('/api/settings/people')).people[3]!.values.colour).toBe('#5F94C4')
   })
 
   it('PUT /api/settings/people/:id saves a colour, the events carry it at once and every wall is told to reload them', async () => {
@@ -313,7 +305,7 @@ describe('the preferences API', async () => {
     await new Promise(resolve => setTimeout(resolve, 300))
 
     const status = await $fetch<PeopleStatus>('/api/settings/people/theo', { method: 'PUT', headers: right, body: { set: { colour: '#4F9D96', initial: 'Θ' } } })
-    expect(status.people[3]).toMatchObject({ values: { colour: '#4F9D96', initial: 'Θ' }, config: { colour: '#5F94C4', initial: 'T' }, changed: ['colour', 'initial'] })
+    expect(status.people[3]).toMatchObject({ values: { colour: '#4F9D96', initial: 'Θ' } })
 
     const deadline = Date.now() + 10_000
     while (!messages.some(message => message.type === 'events.updated') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
@@ -325,7 +317,7 @@ describe('the preferences API', async () => {
     for (const person of theos) expect(person).toMatchObject({ colour: '#4F9D96', initial: 'Θ' })
     expect((await $fetch<{ people: { id: string, colour: string }[] }>('/api/settings/setup')).people.find(person => person.id === 'theo')!.colour).toBe('#4F9D96')
 
-    await $fetch('/api/settings/people/theo', { method: 'PUT', headers: right, body: { reset: ['colour', 'initial'] } })
+    await $fetch('/api/settings/people/theo', { method: 'PUT', headers: right, body: { set: { colour: '#5F94C4', initial: 'T' } } })
     expect((await theosEvents())[0]).toMatchObject({ colour: '#5F94C4', initial: 'T' })
   })
 })

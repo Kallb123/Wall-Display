@@ -176,6 +176,7 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/connections') return structuredClone(status)
     if (url === '/api/settings/photos') return structuredClone(photos)
     if (url === '/api/settings/setup') return structuredClone(setup)
+    if (url === '/api/settings/connection-settings') return { homeassistant: { url: 'http://homeassistant.local:8123', token: 'saved' }, mqtt: { url: 'mqtt://mosquitto:1883', username: 'saved', password: 'saved', client_id: 'wallcal', discovery: true, discovery_prefix: 'homeassistant' }, pin: 'saved' }
     if (url === '/api/settings/people') return structuredClone(people)
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
     if (url === '/api/special-days' || url === '/api/special-day-scenes' || url === '/api/layouts') return []
@@ -1294,11 +1295,11 @@ describe('the Setup tab', () => {
 
     expect(wrapper.find('[data-testid="setup-timezone"]').text()).toBe('Europe/London')
     expect(wrapper.find('[data-testid="setup-sync"]').text()).toBe('12 months back, 12 ahead')
-    expect(wrapper.find('[data-testid="setup-pin"]').text()).toBe('Set')
-    expect(wrapper.find('[data-testid="setup-homeassistant"]').text()).toBe('homeassistant.local:8123')
-    expect(wrapper.find('[data-testid="setup-mqtt"]').text()).toContain('mqtt://mosquitto:1883')
-    expect(wrapper.find('[data-testid="setup-mqtt"]').text()).toContain('Discovery under homeassistant')
-    expect(wrapper.text()).toContain('Read only')
+    // The connections are on their own card, and editable (connections.test.ts).
+    expect(wrapper.find('[data-testid="setup-pin"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-connections"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="connection-homeassistant"]').text()).toContain('Set')
+    expect(wrapper.text()).toContain('Read only, except connections and colours')
   })
 
   it('lists the people and groups', async () => {
@@ -1319,7 +1320,7 @@ describe('the Setup tab', () => {
     // Mum's own colour is the one ticked, and Theo's swatch says it is his.
     expect(editor().find('[data-colour="#C67139"]').attributes('aria-checked')).toBe('true')
     expect(editor().find('[data-colour="#5F94C4"]').attributes('aria-label')).toBe('Sky (Theo\'s)')
-    expect(wrapper.find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="person-editor"] [data-testid="save"]').attributes('disabled')).toBeDefined()
 
     await editor().find('[data-colour="#4F9D96"]').trigger('click')
     // The preview and the circle in the list follow the pick before anything is saved.
@@ -1328,7 +1329,7 @@ describe('the Setup tab', () => {
     expect(editor().find('[data-testid="hex-input"]').element).toHaveProperty('value', '#4F9D96')
     expect(wrapper.find('[data-testid="unsaved"]').exists()).toBe(true)
 
-    await wrapper.find('[data-testid="save"]').trigger('click')
+    await wrapper.find('[data-testid="person-editor"] [data-testid="save"]').trigger('click')
     await flushPromises()
     expect(requests.filter(request => request.method === 'PUT')).toEqual([{ method: 'PUT', url: '/api/settings/people/mum', pin: null }])
     expect(people.people[0]!.values.colour).toBe('#4F9D96')
@@ -1364,7 +1365,7 @@ describe('the Setup tab', () => {
     expect(editor().find('[data-testid="preview-bar"]').text()).toContain('S')
 
     expect(editor().find('[data-testid="person-reset"]').exists()).toBe(false)
-    await wrapper.find('[data-testid="save"]').trigger('click')
+    await wrapper.find('[data-testid="person-editor"] [data-testid="save"]').trigger('click')
     await flushPromises()
     expect(people.people[0]!.values).toEqual({ colour: '#4F9D96', initial: 'S' })
   })
@@ -1374,7 +1375,7 @@ describe('the Setup tab', () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
     await wrapper.find('[data-person="theo"] [data-testid="person-edit"]').trigger('click')
     await wrapper.find('[data-testid="person-editor"] [data-colour="#9A7BC4"]').trigger('click')
-    await wrapper.find('[data-testid="save"]').trigger('click')
+    await wrapper.find('[data-testid="person-editor"] [data-testid="save"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-testid="pin-dialog"]').exists()).toBe(true)

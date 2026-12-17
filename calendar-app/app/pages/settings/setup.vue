@@ -16,9 +16,10 @@ import {
 
 // The Setup tab: everything else config.yaml sets up that the other tabs don't
 // show (schedules, the button, kitchen timers, cameras, triggers, the
-// connections and the rest), so the settings page lists every option. Only the
-// people's colours and letters can be changed here (SettingsPeopleEditor); the
-// rest is read once from the config, and each card names the block to edit.
+// connections and the rest), so the settings page lists every option. The
+// connections (SettingsConnectionsEditor) and the people's colours and letters
+// (SettingsPeopleEditor) can be changed here; the rest is the config's, and each
+// card names the block to edit.
 
 useHead({ title: 'Setup · Settings' })
 
@@ -51,11 +52,11 @@ const GESTURES = [
   <div class="setup">
     <div class="toolbar">
       <p class="intro">
-        The rest of what <code>config.yaml</code> sets up. Each person's colour and letter can be changed here; the rest only in the config, and each card names the block to edit.
+        The rest of what <code>config.yaml</code> sets up. Home Assistant, MQTT and the PIN can be changed here, and each person's colour and letter; the rest only in the config, and each card names the block to edit.
       </p>
       <p class="readonly">
         <AppIcon :icon="Lock" :size="18" />
-        Read only, except colours
+        Read only, except connections and colours
       </p>
     </div>
 
@@ -68,13 +69,25 @@ const GESTURES = [
     </p>
 
     <template v-if="setup">
+      <SettingsCard data-testid="setup-connections">
+        <header class="head">
+          <h2 class="name">
+            Connections
+          </h2>
+          <p class="where">
+            <code>homeassistant</code>, <code>mqtt</code> and <code>remote</code>. A save applies at once, with no restart. Secrets are never shown.
+          </p>
+        </header>
+        <SettingsConnectionsEditor />
+      </SettingsCard>
+
       <SettingsCard data-testid="setup-general">
         <header class="head">
           <h2 class="name">
             General
           </h2>
           <p class="where">
-            <code>timezone</code>, <code>sync</code>, <code>remote</code>, <code>homeassistant</code> and <code>mqtt</code>
+            <code>timezone</code> and <code>sync</code>, in the config
           </p>
         </header>
         <dl class="rows">
@@ -88,33 +101,6 @@ const GESTURES = [
             <dt>Events kept</dt>
             <dd data-testid="setup-sync">
               {{ setup.sync.months_back }} months back, {{ setup.sync.months_ahead }} ahead
-            </dd>
-          </div>
-          <div class="row">
-            <dt>PIN for changes</dt>
-            <dd data-testid="setup-pin">
-              {{ setup.remote_pin ? 'Set' : 'Not set' }}
-            </dd>
-          </div>
-          <div class="row">
-            <dt>Home Assistant</dt>
-            <dd data-testid="setup-homeassistant">
-              {{ setup.homeassistant ? setup.homeassistant.host ?? 'Set up' : 'Not set up' }}
-            </dd>
-          </div>
-          <div class="row">
-            <dt>MQTT broker</dt>
-            <dd data-testid="setup-mqtt">
-              <template v-if="setup.mqtt">
-                {{ setup.mqtt.broker }}
-                <span class="sub">
-                  Client {{ setup.mqtt.client_id }} · {{ setup.mqtt.signs_in ? 'Signs in' : 'No sign-in' }} ·
-                  {{ setup.mqtt.discovery ? `Discovery under ${setup.mqtt.discovery_prefix}` : 'Discovery off' }}
-                </span>
-              </template>
-              <template v-else>
-                Not set up
-              </template>
             </dd>
           </div>
         </dl>

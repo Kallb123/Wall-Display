@@ -84,7 +84,7 @@ None of the settings routes ever returns a secret: no feed URL, Home Assistant U
 
 `pnpm dev` reads `calendar-app/config.dev.yaml`, so it needs no setup. A production build reads `/config/config.yaml`, and `secrets.yaml` from the same folder. [`config.example.yaml`](config.example.yaml) and [`secrets.example.yaml`](secrets.example.yaml) show every option. A bad config stops the server at start-up with a message listing each problem.
 
-The YAML is read once: on the first start the app checks it and copies it, with the secrets it uses, into its database, and from then on the config is the database's and the settings page changes it there. Editing `config.yaml` after that only logs a warning naming the parts that changed. To copy them again, replacing what the database has, start with `WALLCAL_CONFIG_RECOPY` (see below). Secrets are stored as plain text in the database, as they are in `secrets.yaml`.
+The YAML is read once: on the first start the app checks it and copies it, with the secrets it uses, into its database, and from then on the config is the database's and the settings page changes it there. Home Assistant, MQTT and the PIN are set on the settings page's Setup tab, and a save there takes effect at once: the services that use them connect again, with no restart. Editing `config.yaml` after that only logs a warning naming the parts that changed. To copy them again, replacing what the database has, start with `WALLCAL_CONFIG_RECOPY` (see below). Secrets are stored as plain text in the database, as they are in `secrets.yaml`.
 
 In the config, `key: !secret some_name` takes its value from `some_name` in `secrets.yaml`. The environment variable `WALLCAL_SECRET_SOME_NAME` overrides it.
 

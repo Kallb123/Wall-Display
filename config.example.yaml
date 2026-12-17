@@ -92,6 +92,8 @@ calendars:
     source: { type: homeassistant, entity_id: calendar.bin_collection } # poll_seconds default 300
 
 # Needed if a calendar uses a homeassistant source, or you set up weather, alarm, timers, tiles or triggers below.
+# After the first start it is changed on the settings page (Setup > Connections),
+# and everything that reads Home Assistant reconnects at once.
 homeassistant:
   url: http://homeassistant.local:8123
   token: !secret ha_token # a long-lived access token
@@ -281,7 +283,8 @@ button:
 # write. Reading state, the settings pages' status, and the wall display itself,
 # stay open. Ten wrong PINs in five
 # minutes from one address lock that address out for the rest of the window.
-# Leave out to turn it off. For the local network only.
+# Leave out to turn it off. For the local network only. After the first start
+# it is set, changed and turned off on the settings page (Setup > Connections).
 remote:
   pin: !secret remote_pin
 
@@ -345,7 +348,8 @@ sync:
 # Each display connects as <client_id>-<display id> and publishes under
 # wallcal/<display id>/, for example wallcal/hallway/view/state.
 # With discovery on, Home Assistant creates a "Wall Calendar" device for each
-# display by itself, with no YAML.
+# display by itself, with no YAML. After the first start the broker is changed
+# on the settings page (Setup > Connections), and the displays reconnect at once.
 mqtt:
   url: mqtt://mosquitto:1883 # mqtt:// or mqtts://, port optional; no username or password in it
   username: wallcal # optional

@@ -61,6 +61,11 @@
   .cx-grid {
     grid-template-columns: 1fr;
   }
+
+  /* Save and Discard start at the left edge, under "Unsaved changes", not pushed to the right. */
+  .cx-foot .actions .end {
+    margin-left: 0;
+  }
 }
 
 .cx-section:first-child {

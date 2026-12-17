@@ -1,3 +1,5 @@
+import { followConfig } from '../config/follow'
+import { triggersInputs } from '../config/inputs'
 import { createTriggerRunner, subscriptionsFor } from '../triggers/service'
 import { createHaTriggerSocket } from '../triggers/socket'
 import { getTriggerSocket, setTriggerSocket } from '../triggers/state'
@@ -8,29 +10,36 @@ import { getTriggerSocket, setTriggerSocket } from '../triggers/state'
 // applies that trigger's actions, such as showing a camera, to its displays.
 // It never waits for Home Assistant, so one that is down doesn't delay the boot,
 // and without triggers it does nothing.
+// It follows the config (issue 207): a new Home Assistant address or token, a
+// changed trigger, or a display added or removed opens the connection again,
+// and taking the last trigger out closes it.
 export default defineNitroPlugin((nitroApp) => {
   // A hot reload runs this again in the same process, so close the old connection first.
   getTriggerSocket()?.stop()
   setTriggerSocket(undefined)
 
-  const { triggers, homeassistant, displays } = useConfig()
-  // The config check makes sure there is a homeassistant block whenever there are triggers.
-  if (triggers.length === 0 || !homeassistant) {
-    console.info('[triggers] off: no triggers in the config')
-    return
-  }
-
-  const runner = createTriggerRunner({ triggers, displays: displays.map(display => display.id), control: useDisplayControl() })
-  const socket = createHaTriggerSocket({
-    homeassistant,
-    subscriptions: subscriptionsFor(triggers),
-    onTrigger: id => runner.fire(id),
+  const follower = followConfig({
+    name: 'triggers',
+    bus: useEventBus(),
+    config: () => useConfig(),
+    inputs: triggersInputs,
+    off: 'no triggers in the config',
+    start: ({ homeassistant, triggers, displays }) => {
+      const runner = createTriggerRunner({ triggers, displays, control: useDisplayControl() })
+      const socket = createHaTriggerSocket({
+        homeassistant,
+        subscriptions: subscriptionsFor(triggers),
+        onTrigger: id => runner.fire(id),
+      })
+      setTriggerSocket(socket)
+      socket.start()
+      return socket
+    },
+    stop: (socket) => {
+      socket.stop()
+      if (getTriggerSocket() === socket) setTriggerSocket(undefined)
+    },
   })
-  setTriggerSocket(socket)
-  socket.start()
 
-  nitroApp.hooks.hook('close', () => {
-    socket.stop()
-    if (getTriggerSocket() === socket) setTriggerSocket(undefined)
-  })
+  nitroApp.hooks.hook('close', () => follower.stop())
 })

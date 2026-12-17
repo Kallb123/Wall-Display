@@ -568,3 +568,37 @@ describe('stop', () => {
     expect(sync).not.toHaveBeenCalled()
   })
 })
+
+describe('refreshWhere', () => {
+  it('polls only the calendars it picks, now, and resolves when they have finished', async () => {
+    const { scheduler, calls } = setup([ics('a'), ics('b')], undefined, () => 0.99)
+    scheduler.start()
+
+    const results = await scheduler.refreshWhere(calendar => calendar.id === 'b')
+
+    expect(results).toEqual([{ calendarId: 'b', status: 'not-modified' }])
+    expect(calls('a')).toBe(0)
+    expect(calls('b')).toBe(1)
+  })
+
+  it('waits for a sync in flight, then syncs once more: never two at a time', async () => {
+    const first = deferred<SyncOutcome>()
+    let running = 0
+    let most = 0
+    const { scheduler, calls } = setup([ics('a')], () => {
+      running++
+      most = Math.max(most, running)
+      return (calls('a') === 1 ? first.promise : Promise.resolve(NOTHING_NEW)).finally(() => { running-- })
+    }, () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls('a')).toBe(1)
+
+    const refreshed = scheduler.refreshWhere(() => true)
+    first.resolve(NOTHING_NEW)
+    await refreshed
+
+    expect(calls('a')).toBe(2)
+    expect(most).toBe(1)
+  })
+})

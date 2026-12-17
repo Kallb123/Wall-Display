@@ -1,12 +1,12 @@
-import type { AppConfig } from './schema'
+import type { ConfigStore } from './store'
 
-// Holds the config between the boot plugin and useConfig(). Not auto-imported.
-let current: AppConfig | undefined
+// Holds the config store between the boot plugin and useConfig(). Not auto-imported.
+let current: ConfigStore | undefined
 
-export function setLoadedConfig(config: AppConfig | undefined): void {
-  current = config
+export function setConfigStore(store: ConfigStore | undefined): void {
+  current = store
 }
 
-export function getLoadedConfig(): AppConfig | undefined {
+export function getConfigStore(): ConfigStore | undefined {
   return current
 }

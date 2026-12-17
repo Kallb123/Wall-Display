@@ -32,7 +32,7 @@ export default defineNitroPlugin((nitroApp) => {
   // A display's `schedules:` from config.yaml are copied into the library once, before the service first reads it.
   importConfigSchedules({
     db: useDb(),
-    displays: useSettings().yamlConfig().displays,
+    displays: useConfig().displays,
     choose: (displayId, scheduleId) => useSettings().updateDisplay(displayId, { set: { schedule: scheduleId } }),
     now: new Date(),
   })

@@ -238,10 +238,10 @@ export type PhotosSettingsStatus =
       google_ignored: boolean
     }
 
-// Preferences (PR 5.6): the settings the Displays tab edits. Each is a value
-// from config.yaml that can be changed while the app runs, and the change is
-// stored in SQLite on top of the config (the YAML is never written). Sources,
-// secrets, ids, the older YAML schedules and the rest stay in YAML only.
+// Preferences (PR 5.6): the settings the Displays tab edits. Each is a part of
+// the config, which is kept in the database (issue 207), and a change is saved
+// into it and in force at once. The rest of the config can't be changed from
+// the settings page yet.
 
 /** One display's preferences, as they are in force. */
 export interface DisplayPreferences {
@@ -310,14 +310,9 @@ export interface SharedPreferences {
 export const SHARED_PREFERENCE_KEYS = ['photo_interval_seconds', 'off_after_minutes', 'quiet_hours', 'night_action', 'night_below_lux', 'night_above_lux', 'min_step', 'smoothing_seconds'] as const satisfies readonly (keyof SharedPreferences)[]
 export type SharedPreferenceKey = (typeof SHARED_PREFERENCE_KEYS)[number]
 
-/** A set of preferences: what is in force, what config.yaml says, and which have a saved change. */
+/** A set of preferences: what is in force. They are part of the config, kept in the database (issue 207). */
 export interface PreferencesEntry<T> {
-  /** In force: the config with the saved changes on top. */
   values: T
-  /** What config.yaml says (with its defaults filled in), which Reset goes back to. */
-  config: T
-  /** The keys with a saved change, in key order. A saved change may happen to equal the config's value. */
-  changed: (keyof T & string)[]
 }
 
 export interface DisplayPreferencesEntry extends PreferencesEntry<DisplayPreferences> {
@@ -341,7 +336,7 @@ export interface PreferencesStatus {
 /**
  * What the settings page can change about a person: the colour their events
  * and circle are tinted with, and the letter in the circle. Their name and
- * aliases stay in config.yaml, as changing them changes who events are for.
+ * aliases can't be changed here yet, as changing them changes who events are for.
  */
 export interface PersonPreferences {
   /** `#RRGGBB`. */
@@ -367,13 +362,11 @@ export interface PeopleStatus {
  * The body of `PUT /api/settings/preferences/displays/:id` (with
  * `DisplayPreferences`) and `PUT /api/settings/preferences/shared` (with
  * `SharedPreferences`), and of `PUT /api/settings/people/:id` (with
- * `PersonPreferences`). `set` saves values; `reset` drops the saved change for
- * each key, so it goes back to the config's. A key may not be in both. Keys
- * left out of both keep what they have.
+ * `PersonPreferences`). `set` saves values into the config. Keys left out
+ * keep what they have.
  */
 export interface PreferencesUpdate<T> {
-  set?: Partial<T>
-  reset?: (keyof T & string)[]
+  set: Partial<T>
 }
 
 /**
@@ -385,8 +378,8 @@ export interface PreferencesRefusal {
   fields: Partial<Record<string, string>>
 }
 
-// The Setup tab: everything else config.yaml sets up, shown so the page lists
-// every option even where it can't be changed here. Read only, and like the
+// The Setup tab: everything else the config sets up, shown so the page lists
+// every option even where it can't be changed here yet. Read only, and like the
 // rest of this file it carries no secret: the Home Assistant token, the MQTT
 // password, the PIN and the Unsplash and Immich keys stay in the config, and a
 // camera's address is shown by host and path only.

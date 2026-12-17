@@ -6,6 +6,7 @@
 // `useEventBus()` in server/utils/.
 
 import type { DisplayState, NextAlarm } from '../../shared/display'
+import type { ConfigSection } from '../config/stored'
 import type { CustomLayout } from '../../shared/layouts'
 import type { PhotoPool } from '../../shared/photoPools'
 import type { Schedule } from '../../shared/schedules'
@@ -50,6 +51,12 @@ export interface BusEvents {
   'photo_pools.updated': { pools: PhotoPool[] }
   /** The star chart changed (PR 5.20): a star was added or taken away, or someone's chart was switched or set up. `stars` is the whole new chart. */
   'stars.updated': { stars: StarChart }
+  /**
+   * The config kept in the database changed (issue 207): `sections` are its
+   * top-level keys whose values changed (or whose secrets did), in config
+   * order. Read the new config from `useConfig()`.
+   */
+  'config.updated': { sections: ConfigSection[] }
   /**
    * Preferences saved on the settings page changed what is in force (PR 5.6).
    * `displayIds` are the displays whose own preferences changed; `shared` is

@@ -1,16 +1,29 @@
 # Wall Calendar config. Copy to config/config.yaml (mounted at /config) and edit.
 #
+# The app reads this file once. On its first start it copies the config, and
+# the secrets it uses, into its database (in /data), and from then on the
+# database holds the config and the settings page changes it there; this file
+# is never written. If you edit the file later, the app says so in its log and
+# goes on using the database's copy. To copy parts of the file again, replacing
+# what the database has, start the app with
+#   WALLCAL_CONFIG_RECOPY=timezone,displays   (the top-level keys to copy, or
+#                                              "secrets" for secrets.yaml, or "all")
+# Only parts that changed in the file since they were last copied are copied,
+# so the variable can be left set.
+#
 # Secrets (URLs with tokens, API keys, the PIN) are not written here. Use
 #   key: !secret some_name
 # and put "some_name: value" in secrets.yaml next to this file (see
 # secrets.example.yaml). An environment variable WALLCAL_SECRET_SOME_NAME
 # (upper case, anything that isn't a letter or digit becomes _) overrides the
-# file. Secrets are plain text, so they suit URLs, keys and the PIN.
+# file and the database's copy. Secrets are plain text, in the file and in the
+# database, so they suit URLs, keys and the PIN.
 #
 # Other environment variables:
 #   WALLCAL_CONFIG_FILE   full path to this file
 #   WALLCAL_CONFIG_DIR    folder holding config.yaml and secrets.yaml (default /config)
 #   WALLCAL_TIMEZONE      overrides "timezone" below
+#   WALLCAL_CONFIG_RECOPY copies parts of this file again (see above)
 #
 # Unknown keys are errors, so typos are caught when the app starts.
 
@@ -19,9 +32,7 @@ timezone: Europe/London
 
 # Who events are shown for. Each person has a name, a colour and a one-letter
 # initial (default: the first letter of the name). The colour and initial can
-# also be changed on the settings page (Setup tab), with a preview; a change
-# made there is saved on top of this file, and "Back to the config's colour"
-# returns to what is here.
+# also be changed on the settings page (Setup tab), with a preview.
 # "aliases" are other names an event may use for the person.
 # Names and aliases must be unique across people, ignoring case.
 people:
@@ -164,8 +175,7 @@ triggers:
 # One entry per screen. Open /display?id=hallway on it.
 # theme, style, styles, month_return_minutes, week_start, week_hours, day_parts,
 # weather_on_dates, show_locations, burn_in, motion, takeover_art, night_text and orientation can also be changed on the /settings Displays tab
-# while the app runs. A change made there is stored in the database on top of
-# this file and wins over it until you press Reset there; this file is never written.
+# while the app runs. A change made there is saved in the database's config.
 displays:
   - id: hallway
     name: Hallway

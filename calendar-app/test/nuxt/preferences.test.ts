@@ -42,17 +42,15 @@ const sharedValues: SharedPreferences = {
   smoothing_seconds: 30,
 }
 
-const entry = (id: string, changes: Partial<DisplayPreferences> = {}, changed: DisplayPreferencesEntry['changed'] = []): DisplayPreferencesEntry => ({
+const entry = (id: string, changes: Partial<DisplayPreferences> = {}): DisplayPreferencesEntry => ({
   id,
   name: id === 'hallway' ? 'Hallway' : 'Kitchen',
   values: { ...structuredClone(displayValues), ...changes },
-  config: structuredClone(displayValues),
-  changed,
 })
 
 const status = (changes: Partial<PreferencesStatus> = {}): PreferencesStatus => ({
   displays: [entry('hallway'), entry('kitchen')],
-  shared: { values: structuredClone(sharedValues), config: structuredClone(sharedValues), changed: [] },
+  shared: { values: structuredClone(sharedValues) },
   photos_configured: true,
   alarm_configured: true,
   mqtt_configured: true,
@@ -71,16 +69,11 @@ function refusal(code: number, message: string, data?: unknown) {
   return Object.assign(new Error(`${code}`), { statusCode: code, data: { statusCode: code, message, data } })
 }
 
-/** Applies an update to a set of values and the keys that have a saved change, as the server would. */
-function apply<T extends object>(set: { values: T, config: T, changed: string[] }, update: PreferencesUpdate<T>) {
-  for (const [key, value] of Object.entries(update.set ?? {})) {
+/** Applies an update to a set of values, as the server would. */
+function apply<T extends object>(set: { values: T }, update: PreferencesUpdate<T>) {
+  for (const [key, value] of Object.entries(update.set)) {
     // As if it had crossed the wire: the form's draft is reactive, and a proxy can't be cloned.
     ;(set.values as Record<string, unknown>)[key] = JSON.parse(JSON.stringify(value))
-    if (!set.changed.includes(key)) set.changed.push(key)
-  }
-  for (const key of update.reset ?? []) {
-    ;(set.values as Record<string, unknown>)[key] = (set.config as Record<string, unknown>)[key]
-    set.changed = set.changed.filter(item => item !== key)
   }
   return set
 }
@@ -168,7 +161,7 @@ describe('the display preferences', () => {
     expect(card.find('[data-testid="burn_in"]').attributes('aria-checked')).toBe('true')
     expect((card.find('[data-testid="motion-off"]').element as HTMLInputElement).checked).toBe(true)
     expect((card.find('[data-testid="motion-subtle"]').element as HTMLInputElement).checked).toBe(false)
-    expect(card.find('[data-testid="mark-changed"]').exists()).toBe(false)
+    expect(card.find('[data-testid="reset"]').exists()).toBe(false)
     expect(card.find('[data-testid="save"]').attributes('disabled')).toBeDefined()
     expect(card.find('[data-testid="unsaved"]').exists()).toBe(false)
   })
@@ -236,14 +229,12 @@ describe('the display preferences', () => {
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { styles: { week: 'classic', stars: 'soft' } } }, pin: null }])
     expect((card.find('[data-testid="styles-week"]').element as HTMLSelectElement).value).toBe('classic')
-    expect(card.find('[data-pref="styles"] [data-testid="mark-changed"]').text()).toBe('Changed')
   })
 
-  it('takes a view back to the display\'s style, and Reset clears every per-view choice at once', async () => {
-    current = status({ displays: [entry('hallway', { styles: { week: 'classic', agenda: 'classic' } }, ['styles']), entry('kitchen')] })
+  it('takes a view back to the display\'s style', async () => {
+    current = status({ displays: [entry('hallway', { styles: { week: 'classic', agenda: 'classic' } }), entry('kitchen')] })
     const wrapper = await open()
     const card = hallway(wrapper)
-    expect(card.find('[data-pref="styles"] [data-testid="reset"]').attributes('aria-label')).toBe('Reset Per view to Same as display')
 
     await card.find('[data-testid="styles-week"]').setValue('')
     expect(card.find('[data-testid="unsaved"]').exists()).toBe(true)
@@ -251,12 +242,8 @@ describe('the display preferences', () => {
     await flushPromises()
 
     expect(puts().at(-1)!.body).toEqual({ set: { styles: { agenda: 'classic' } } })
-
-    await card.find('[data-pref="styles"] [data-testid="reset"]').trigger('click')
-    await flushPromises()
-
-    expect(puts().at(-1)!.body).toEqual({ reset: ['styles'] })
-    for (const view of ['week', 'agenda']) expect((card.find(`[data-testid="styles-${view}"]`).element as HTMLSelectElement).value).toBe('')
+    expect((card.find('[data-testid="styles-week"]').element as HTMLSelectElement).value).toBe('')
+    expect((card.find('[data-testid="styles-agenda"]').element as HTMLSelectElement).value).toBe('classic')
   })
 
   it('shows the server\'s message under the per-view styles when it refuses them', async () => {
@@ -271,18 +258,16 @@ describe('the display preferences', () => {
     expect(card.find('[data-pref="styles"] [data-testid="field-error"]').text()).toBe('has no "photo" setting')
   })
 
-  it('marks a key with a saved change, Changed with a Reset, on that card only', async () => {
-    current = status({ displays: [entry('hallway', { theme: 'dark' }, ['theme']), entry('kitchen')] })
+  it('shows each display\'s values on its own card, with no Changed or Reset now the config is in the database', async () => {
+    current = status({ displays: [entry('hallway', { theme: 'dark' }), entry('kitchen')] })
     const wrapper = await open()
 
-    const marks = hallway(wrapper).findAll('[data-testid="mark-changed"]')
-    expect(marks).toHaveLength(1)
-    expect(hallway(wrapper).find('[data-pref="theme"] [data-testid="mark-changed"]').text()).toBe('Changed')
-    expect(hallway(wrapper).find('[data-testid="reset"]').attributes('aria-label')).toBe('Reset Theme to Light')
     expect((hallway(wrapper).find('[data-testid="theme-dark"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-testid="mark-changed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="reset"]').exists()).toBe(false)
   })
 
-  it('saves only the keys that were edited, and then shows them as changed', async () => {
+  it('saves only the keys that were edited, and then shows what was saved', async () => {
     const wrapper = await open()
     const card = hallway(wrapper)
 
@@ -293,7 +278,7 @@ describe('the display preferences', () => {
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { theme: 'dark', burn_in: false } }, pin: null }])
-    expect(card.findAll('[data-testid="mark-changed"]')).toHaveLength(2)
+    expect((card.find('[data-testid="theme-dark"]').element as HTMLInputElement).checked).toBe(true)
     expect(card.find('[data-testid="unsaved"]').exists()).toBe(false)
     expect(card.find('[data-testid="preferences-outcome"]').text()).toContain('Saved')
   })
@@ -359,32 +344,6 @@ describe('the display preferences', () => {
     expect(card.find('[data-pref="day_parts"] [data-testid="field-error"]').text()).toBe('afternoon must be before evening')
   })
 
-  it('Reset sends reset for that key and goes back to the config\'s value', async () => {
-    current = status({ displays: [entry('hallway', { theme: 'dark' }, ['theme']), entry('kitchen')] })
-    const wrapper = await open()
-    const card = hallway(wrapper)
-
-    await card.find('[data-testid="reset"]').trigger('click')
-    await flushPromises()
-
-    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { reset: ['theme'] }, pin: null }])
-    expect(card.find('[data-testid="mark-changed"]').exists()).toBe(false)
-    expect((card.find('[data-testid="theme-light"]').element as HTMLInputElement).checked).toBe(true)
-  })
-
-  it('keeps an unsaved edit of another key when one is reset', async () => {
-    current = status({ displays: [entry('hallway', { theme: 'dark' }, ['theme']), entry('kitchen')] })
-    const wrapper = await open()
-    const card = hallway(wrapper)
-
-    await card.find('[data-testid="burn_in"]').trigger('click')
-    await card.find('[data-testid="reset"]').trigger('click')
-    await flushPromises()
-
-    expect(card.find('[data-testid="burn_in"]').attributes('aria-checked')).toBe('false')
-    expect(card.find('[data-testid="unsaved"]').exists()).toBe(true)
-  })
-
   it('discards edits back to what is in force', async () => {
     const wrapper = await open()
     const card = hallway(wrapper)
@@ -409,7 +368,7 @@ describe('the display preferences', () => {
 
     expect(card.find('[data-pref="week_hours"] [data-testid="field-error"]').text()).toBe('from must be before to')
     expect(card.find('[data-testid="unsaved"]').exists()).toBe(true)
-    expect(card.find('[data-testid="mark-changed"]').exists()).toBe(false)
+    expect(current.displays[0]!.values.week_hours).toEqual({ from: 7, to: 21 })
   })
 
   it('says so when the server can\'t be reached', async () => {
@@ -456,7 +415,7 @@ describe('the display preferences', () => {
 
     expect(wrapper.find('[data-testid="pin-dialog"]').exists()).toBe(false)
     expect(puts().map(request => [request.pin, request.body])).toEqual([[null, { set: { theme: 'dark' } }], ['4821', { set: { theme: 'dark' } }]])
-    expect(card.find('[data-testid="mark-changed"]').exists()).toBe(true)
+    expect(card.find('[data-testid="unsaved"]').exists()).toBe(false)
   })
 })
 
@@ -490,7 +449,7 @@ describe('the schedule preferences', () => {
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { schedule: 'holiday' } }, pin: null }])
     expect((select(wrapper).element as HTMLSelectElement).value).toBe('holiday')
-    expect(hallway(wrapper).find('[data-pref="schedule"] [data-testid="mark-changed"]').text()).toBe('Changed')
+    expect(current.displays[0]!.values.schedule).toBe('holiday')
   })
 
   it('saves None as null', async () => {
@@ -543,17 +502,6 @@ describe('the schedule preferences', () => {
     expect(hallway(wrapper).find('[data-pref="schedule"] [data-testid="field-error"]').text()).toBe('is not a schedule in the library')
   })
 
-  it('resets the schedule to the config\'s, which is none', async () => {
-    current = status({ displays: [entry('hallway', { schedule: 'holiday' }, ['schedule']), entry('kitchen')] })
-    const wrapper = await open()
-
-    expect(hallway(wrapper).find('[data-pref="schedule"] [data-testid="reset"]').attributes('aria-label')).toBe('Reset Schedule to none')
-    await hallway(wrapper).find('[data-pref="schedule"] [data-testid="reset"]').trigger('click')
-    await flushPromises()
-
-    expect(puts().at(-1)!.body).toEqual({ reset: ['schedule'] })
-  })
-
   describe('Schedule resumes after', () => {
     const box = (wrapper: Wrapper) => hallway(wrapper).find('[data-testid="resume_after_minutes"]')
 
@@ -600,13 +548,6 @@ describe('the schedule preferences', () => {
       expect(puts()[0]!.body).toEqual({ set: { resume_after_minutes: null } })
       expect(hallway(wrapper).find('[data-pref="resume_after_minutes"] [data-testid="field-error"]').text()).toBe('must be a whole number of minutes from 1 to 1440')
     })
-
-    it('words a changed value for its reset button in minutes', async () => {
-      current = status({ displays: [entry('hallway', { resume_after_minutes: 45 }, ['resume_after_minutes']), entry('kitchen')] })
-      const wrapper = await open()
-
-      expect(hallway(wrapper).find('[data-pref="resume_after_minutes"] [data-testid="reset"]').attributes('aria-label')).toBe('Reset Schedule resumes after to 30 min')
-    })
   })
 })
 
@@ -623,7 +564,7 @@ describe('the shared preferences', () => {
   })
 
   it('saves only the edited keys, with a blank lux box as null', async () => {
-    current = status({ shared: { values: { ...sharedValues, night_action: 'night_view', night_below_lux: 5 }, config: structuredClone(sharedValues), changed: ['night_action', 'night_below_lux'] } })
+    current = status({ shared: { values: { ...sharedValues, night_action: 'night_view', night_below_lux: 5 } } })
     const wrapper = await open()
     const card = shared(wrapper)
 
@@ -647,17 +588,6 @@ describe('the shared preferences', () => {
     await flushPromises()
 
     expect(puts()[0]!.body).toEqual({ set: { quiet_hours: { from: '22:00', to: '06:30' } } })
-  })
-
-  it('Reset on a shared key sends reset', async () => {
-    current = status({ shared: { values: { ...sharedValues, min_step: 10 }, config: structuredClone(sharedValues), changed: ['min_step'] } })
-    const wrapper = await open()
-
-    await shared(wrapper).find('[data-pref="min_step"] [data-testid="reset"]').trigger('click')
-    await flushPromises()
-
-    expect(puts()[0]!.body).toEqual({ reset: ['min_step'] })
-    expect((shared(wrapper).find('[data-testid="min_step"]').element as HTMLInputElement).value).toBe('5')
   })
 
   it('shows the 400\'s message under the field', async () => {

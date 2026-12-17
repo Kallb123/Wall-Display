@@ -7,22 +7,14 @@ import type { AppConfig, DisplayConfig, Person } from '../config/schema'
 
 // The preferences the settings page can change (PR 5.6), kept apart from the
 // store so every rule is testable on its own. Pure: nothing here reads a file
-// or the database. A preference is a value that config.yaml already has, so
-// reading one pulls it out of the config, checking one uses the config's own
-// field schemas, and merging one builds a new config with the saved values on
-// top. The YAML config itself is never touched.
+// or the database. A preference is a part of the config, so reading one pulls
+// it out of the config, checking one uses the config's own field schemas, and
+// saving one writes it into the config as the database keeps it (issue 207).
 
-/** What a save changed, key by key. Every key is optional: a display or the shared set only holds the ones it has overridden. */
+/** What a save changes, key by key. Every key is optional. */
 export type DisplayOverrides = Partial<DisplayPreferences>
 export type SharedOverrides = Partial<SharedPreferences>
 export type PersonOverrides = Partial<PersonPreferences>
-
-/** Every saved change: per display id, the shared ones, and per person id. */
-export interface Overrides {
-  displays: Readonly<Record<string, DisplayOverrides>>
-  shared: SharedOverrides
-  people?: Readonly<Record<string, PersonOverrides>>
-}
 
 /** A message per key that is refused. `_` stands for a problem with the body as a whole. */
 export type Fields = Record<string, string>
@@ -140,54 +132,35 @@ function checkValue(schemas: Record<string, z.ZodType>, key: string, value: unkn
 
 // Reading a request body -----------------------------------------------------
 
-export type ParsedUpdate<T> = { ok: true, set: Partial<T>, reset: (keyof T & string)[] } | { ok: false, fields: Fields }
+export type ParsedUpdate<T> = { ok: true, set: Partial<T> } | { ok: false, fields: Fields }
 
 function parseUpdate<T>(update: unknown, keys: readonly string[], schemas: Record<string, z.ZodType>): ParsedUpdate<T> {
   const fields: Fields = {}
   if (typeof update !== 'object' || update === null || Array.isArray(update)) {
-    return { ok: false, fields: { _: 'the body must be an object with "set" and/or "reset"' } }
+    return { ok: false, fields: { _: 'the body must be an object with "set"' } }
   }
   const body = update as Record<string, unknown>
   for (const key of Object.keys(body)) {
-    if (key !== 'set' && key !== 'reset') fields[key] = 'is not part of the body (use "set" and "reset")'
+    if (key !== 'set') fields[key] = 'is not part of the body (use "set")'
   }
 
   const set: Record<string, unknown> = {}
-  if (body.set !== undefined) {
-    if (typeof body.set !== 'object' || body.set === null || Array.isArray(body.set)) {
-      fields._ = '"set" must be an object of preferences to save'
-    } else {
-      for (const [key, value] of Object.entries(body.set)) {
-        if (!keys.includes(key)) {
-          fields[key] = 'is not a preference that can be changed here'
-          continue
-        }
-        const checked = checkValue(schemas, key, value)
-        if (checked.ok) set[key] = checked.value
-        else fields[key] = checked.message
+  if (typeof body.set !== 'object' || body.set === null || Array.isArray(body.set)) {
+    fields._ = '"set" must be an object of preferences to save'
+  } else {
+    for (const [key, value] of Object.entries(body.set)) {
+      if (!keys.includes(key)) {
+        fields[key] = 'is not a preference that can be changed here'
+        continue
       }
-    }
-  }
-
-  const reset: string[] = []
-  if (body.reset !== undefined) {
-    if (!Array.isArray(body.reset)) {
-      fields._ = '"reset" must be a list of preference names'
-    } else {
-      for (const key of body.reset) {
-        if (typeof key !== 'string' || !keys.includes(key)) {
-          fields[typeof key === 'string' ? key : '_'] = 'is not a preference that can be changed here'
-        } else if (key in set || (body.set && typeof body.set === 'object' && key in body.set)) {
-          fields[key] = 'is in both "set" and "reset"'
-        } else if (!reset.includes(key)) {
-          reset.push(key)
-        }
-      }
+      const checked = checkValue(schemas, key, value)
+      if (checked.ok) set[key] = checked.value
+      else fields[key] = checked.message
     }
   }
 
   if (Object.keys(fields).length > 0) return { ok: false, fields }
-  return { ok: true, set: set as Partial<T>, reset: reset as (keyof T & string)[] }
+  return { ok: true, set: set as Partial<T> }
 }
 
 export function parseDisplayUpdate(update: unknown): ParsedUpdate<DisplayPreferences> {
@@ -349,72 +322,96 @@ export function keepPersonOverridesThatFit(stored: Record<string, unknown>) {
   return keepWhatFits<PersonPreferences>(stored, PERSON_PREFERENCE_KEYS, personSchemas, () => ({}))
 }
 
-// Merging ---------------------------------------------------------------------
+// Writing into the stored config ---------------------------------------------
 
-/**
- * The effective config: `config` with the saved preferences on top, as a new
- * frozen object. What is not touched is shared with `config` (which is frozen
- * already), and `config` itself is left alone.
- */
-export function mergeOverrides(config: AppConfig, overrides: Overrides): AppConfig {
-  const merged = mergeDisplayAndShared(config, overrides)
-  const people = overrides.people ?? {}
-  if (!Object.values(people).some(own => Object.keys(own).length > 0)) return merged
-  return Object.freeze({
-    ...merged,
-    people: Object.freeze(merged.people.map((person) => {
-      const own = people[person.id]
-      return own && Object.keys(own).length > 0 ? Object.freeze({ ...person, ...own }) : person
-    })) as Person[],
-  })
+// The preferences are parts of the config, so a save writes them into the
+// config as it is stored (issue 207): the config as written, before defaults,
+// which `ConfigStore.write` then checks as a whole. These change `raw` in place:
+// pass a copy (`ConfigStore.raw()` gives one).
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** `parent[key]` as an object to write into, made (or replaced, if it is not an object) when it is not there. */
+function child(parent: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = parent[key]
+  if (isRecord(value)) return value
+  const made: Record<string, unknown> = {}
+  parent[key] = made
+  return made
 }
 
-function mergeDisplayAndShared(config: AppConfig, overrides: Overrides): AppConfig {
-  const displays = config.displays.map((display) => {
-    const own = overrides.displays[display.id]
-    if (!own || Object.keys(own).length === 0) return display
-    return Object.freeze({ ...display, ...own, ...(own.week_hours ? { week_hours: Object.freeze({ ...own.week_hours }) } : {}), ...(own.day_parts ? { day_parts: Object.freeze({ ...own.day_parts }) } : {}), ...(own.weather_on_dates ? { weather_on_dates: Object.freeze({ ...own.weather_on_dates }) } : {}), ...(own.styles ? { styles: Object.freeze({ ...own.styles }) } : {}) })
-  })
+/** Sets `key`, or removes it for null, which is how the config leaves out a setting that has no value. */
+function setOrRemove(holder: Record<string, unknown>, key: string, value: unknown): void {
+  if (value === null) Reflect.deleteProperty(holder, key)
+  else holder[key] = structuredClone(value)
+}
 
-  const shared = overrides.shared
-  const hasShared = Object.keys(shared).length > 0
-  if (!hasShared) return Object.freeze({ ...config, displays: Object.freeze(displays) as DisplayConfig[] })
+function findById(list: unknown, id: string): Record<string, unknown> | undefined {
+  return Array.isArray(list) ? list.find((item): item is Record<string, unknown> => isRecord(item) && item.id === id) : undefined
+}
 
-  const presence = { ...config.policies.auto_presence }
-  if (shared.off_after_minutes !== undefined) presence.off_after_minutes = shared.off_after_minutes
-  if (shared.quiet_hours !== undefined) {
-    if (shared.quiet_hours === null) delete presence.quiet_hours
-    else presence.quiet_hours = Object.freeze({ ...shared.quiet_hours })
+/** Writes a display's preferences into `raw`. Throws `Error` when `raw` has no such display. */
+export function writeDisplayPreferences(raw: Record<string, unknown>, displayId: string, values: Partial<DisplayPreferences>): void {
+  const display = findById(raw.displays, displayId)
+  if (!display) throw new Error(`The config has no display "${displayId}"`)
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) continue
+    // `schedule` is the one display preference that is null when it is set to nothing, and the config writes it so.
+    display[key] = structuredClone(value)
+    // `month_style` is the older name for `styles.month`, and the config refuses both at once.
+    if (key === 'styles') delete display.month_style
   }
+}
 
-  const brightness = { ...config.policies.auto_brightness }
-  if (shared.night_action !== undefined) brightness.night_action = shared.night_action
-  if (shared.min_step !== undefined) brightness.min_step = shared.min_step
-  if (shared.smoothing_seconds !== undefined) brightness.smoothing_seconds = shared.smoothing_seconds
-  // Null is "not set": the key goes, as it would be left out of the YAML.
-  if (shared.night_below_lux !== undefined) {
-    if (shared.night_below_lux === null) delete brightness.night_below_lux
-    else brightness.night_below_lux = shared.night_below_lux
+/** Writes the preferences every display shares into `raw`: the photo interval, and the presence and brightness policies. */
+export function writeSharedPreferences(raw: Record<string, unknown>, values: Partial<SharedPreferences>): void {
+  for (const [key, value] of Object.entries(values) as [SharedPreferenceKey, unknown][]) {
+    if (value === undefined) continue
+    switch (key) {
+      case 'photo_interval_seconds':
+        // Without a photos block there is no photo interval to set; checkSharedValues refuses it first.
+        if (isRecord(raw.photos)) raw.photos.interval_seconds = value
+        break
+      case 'off_after_minutes':
+      case 'quiet_hours':
+        setOrRemove(child(child(raw, 'policies'), 'auto_presence'), key, value)
+        break
+      case 'night_action':
+      case 'night_below_lux':
+      case 'night_above_lux':
+      case 'min_step':
+      case 'smoothing_seconds':
+        setOrRemove(child(child(raw, 'policies'), 'auto_brightness'), key, value)
+        break
+    }
   }
-  if (shared.night_above_lux !== undefined) {
-    if (shared.night_above_lux === null) delete brightness.night_above_lux
-    else brightness.night_above_lux = shared.night_above_lux
+}
+
+/** Writes a person's colour and initial into `raw`. Throws `Error` when `raw` has no such person. */
+export function writePersonPreferences(raw: Record<string, unknown>, personId: string, values: Partial<PersonPreferences>): void {
+  const person = findById(raw.people, personId)
+  if (!person) throw new Error(`The config has no person "${personId}"`)
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined) person[key] = value
   }
+}
 
-  const photos = config.photos && shared.photo_interval_seconds !== undefined
-    ? Object.freeze({ ...config.photos, interval_seconds: shared.photo_interval_seconds })
-    : config.photos
+/** Saved preferences, as kept before issue 207 on top of config.yaml: per display id, the shared ones, and per person id. */
+export interface Overrides {
+  displays: Readonly<Record<string, DisplayOverrides>>
+  shared: SharedOverrides
+  people: Readonly<Record<string, PersonOverrides>>
+}
 
-  return Object.freeze({
-    ...config,
-    displays: Object.freeze(displays) as DisplayConfig[],
-    policies: Object.freeze({
-      ...config.policies,
-      auto_presence: Object.freeze(presence),
-      auto_brightness: Object.freeze(brightness),
-    }),
-    ...(photos ? { photos } : {}),
-  })
+/** Writes saved preferences into `raw`, as the one-time copy of the config does with the ones saved before it. */
+export function writeOverrides(raw: Record<string, unknown>, overrides: Overrides): void {
+  for (const [displayId, values] of Object.entries(overrides.displays)) {
+    if (findById(raw.displays, displayId)) writeDisplayPreferences(raw, displayId, values)
+  }
+  writeSharedPreferences(raw, overrides.shared)
+  for (const [personId, values] of Object.entries(overrides.people)) {
+    if (findById(raw.people, personId)) writePersonPreferences(raw, personId, values)
+  }
 }
 
 /** For the bus event: whether two sets of values are the same. The values are plain JSON. */

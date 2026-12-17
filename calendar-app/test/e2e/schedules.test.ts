@@ -222,13 +222,13 @@ describe('schedules', async () => {
   it('saves a schedule that exists, puts it in force, and takes it off again with null', async () => {
     const status = await prefer({ schedule: 'weekdays', resume_after_minutes: 45 })
 
-    expect(status.displays[0]).toMatchObject({ values: { schedule: 'weekdays', resume_after_minutes: 45 }, config: { schedule: null, resume_after_minutes: 30 }, changed: expect.arrayContaining(['schedule', 'resume_after_minutes']) })
+    expect(status.displays[0]).toMatchObject({ values: { schedule: 'weekdays', resume_after_minutes: 45 } })
     expect(await savedSchedule()).toBe('weekdays')
 
     const cleared = await prefer({ schedule: null })
     expect(cleared.displays[0]!.values.schedule).toBeNull()
     expect(await savedSchedule()).toBeNull()
-    await send('PUT', '/api/settings/preferences/displays/hallway', { reset: ['resume_after_minutes'] })
+    await prefer({ resume_after_minutes: 30 })
   })
 
   it('DELETE /api/schedules/:id sets the saved schedule of every display running it to null', async () => {

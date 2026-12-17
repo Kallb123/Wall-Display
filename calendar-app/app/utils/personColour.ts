@@ -104,18 +104,11 @@ export function isOneCharacter(text: string): boolean {
   return [...text].length === 1 && text.trim() !== ''
 }
 
-/**
- * The body that saves `draft` for a person, or null when it changes nothing. A
- * key put back to the config's value is reset rather than saved, so the config
- * stays in charge of it; any other key that differs from what is in force is set.
- */
-export function personUpdate(entry: Pick<PersonPreferencesEntry, 'values' | 'config' | 'changed'>, draft: PersonPreferences): PreferencesUpdate<PersonPreferences> | null {
+/** The body that saves `draft` for a person: the keys that differ from what is in force, or null when it changes nothing. */
+export function personUpdate(entry: Pick<PersonPreferencesEntry, 'values'>, draft: PersonPreferences): PreferencesUpdate<PersonPreferences> | null {
   const set: Partial<PersonPreferences> = {}
-  const reset: (keyof PersonPreferences)[] = []
   for (const key of PERSON_PREFERENCE_KEYS) {
-    if (draft[key] === entry.config[key] && entry.changed.includes(key)) reset.push(key)
-    else if (draft[key] !== entry.values[key]) set[key] = draft[key]
+    if (draft[key] !== entry.values[key]) set[key] = draft[key]
   }
-  if (Object.keys(set).length === 0 && reset.length === 0) return null
-  return { ...(Object.keys(set).length > 0 ? { set } : {}), ...(reset.length > 0 ? { reset } : {}) }
+  return Object.keys(set).length > 0 ? { set } : null
 }

@@ -167,22 +167,18 @@ const sharedPreferences: SharedPreferences = {
   smoothing_seconds: 30,
 }
 
-// The kitchen has a few saved changes, so the Changed marks and Reset are in the shot.
+// The kitchen's values differ from the hallway's, so the shot shows both kinds of field.
 const preferences: PreferencesStatus = {
   displays: [
-    { id: 'hallway', name: 'Hallway', values: hallwayPreferences, config: hallwayPreferences, changed: [] },
+    { id: 'hallway', name: 'Hallway', values: hallwayPreferences },
     {
       id: 'kitchen',
       name: 'Kitchen',
       values: { ...hallwayPreferences, theme: 'dark', style: 'classic', styles: {}, week_start: 'sunday', night_text: 'first_event', orientation: 'portrait', schedule: 'kitchen-week', resume_after_minutes: 15 },
-      config: { ...hallwayPreferences, style: 'classic', styles: {} },
-      changed: ['theme', 'week_start', 'night_text', 'orientation', 'schedule', 'resume_after_minutes'],
     },
   ],
   shared: {
     values: { ...sharedPreferences, night_action: 'night_view', night_below_lux: 5, quiet_hours: { from: '22:00', to: '07:00' } },
-    config: sharedPreferences,
-    changed: ['quiet_hours', 'night_action', 'night_below_lux'],
   },
   photos_configured: true,
   alarm_configured: true,

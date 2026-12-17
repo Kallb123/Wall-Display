@@ -5,15 +5,26 @@ import {
   checkSharedValues,
   keepDisplayOverridesThatFit,
   keepSharedOverridesThatFit,
-  mergeOverrides,
   parseDisplayUpdate,
   parseSharedUpdate,
   readDisplayPreferences,
   readSharedPreferences,
+  writeDisplayPreferences,
+  writeOverrides,
+  writePersonPreferences,
+  writeSharedPreferences,
   validateDisplayOverrides,
   validateSharedOverrides,
 } from '../../../server/settings/preferences'
-import { ALARM, parsedConfig, PHOTOS } from './helpers'
+import { createConfigSchema } from '../../../server/config/schema'
+import { ALARM, parsedConfig, PHOTOS, rawConfig } from './helpers'
+
+/** `raw` after `write`, parsed as the config would be. */
+function afterWriting(raw: Record<string, unknown>, write: (raw: Record<string, unknown>) => void) {
+  const copy = structuredClone(raw)
+  write(copy)
+  return { raw: copy, config: createConfigSchema('/etc/wallcal').parse(copy) }
+}
 
 describe('reading preferences from the config', () => {
   it('gives a display\'s values, with the schema defaults filled in', () => {
@@ -75,35 +86,31 @@ describe('reading preferences from the config', () => {
 })
 
 describe('reading an update', () => {
-  it('takes set and reset, and keeps the values the schema gives back', () => {
-    expect(parseDisplayUpdate({ set: { theme: 'dark', week_hours: { from: 6, to: 22 } }, reset: ['burn_in'] })).toEqual({
+  it('takes set, and keeps the values the schema gives back', () => {
+    expect(parseDisplayUpdate({ set: { theme: 'dark', week_hours: { from: 6, to: 22 } } })).toEqual({
       ok: true,
       set: { theme: 'dark', week_hours: { from: 6, to: 22 } },
-      reset: ['burn_in'],
     })
-    expect(parseDisplayUpdate({})).toEqual({ ok: true, set: {}, reset: [] })
+    expect(parseDisplayUpdate({ set: {} })).toEqual({ ok: true, set: {} })
   })
 
   it('saves a weather_on_dates as all four keys, the ones left out being on', () => {
     expect(parseDisplayUpdate({ set: { weather_on_dates: { agenda: false } } })).toEqual({
       ok: true,
       set: { weather_on_dates: { month: true, week: true, week_parts: true, agenda: false } },
-      reset: [],
     })
   })
 
   it('saves show_locations as a boolean, and refuses anything else', () => {
-    expect(parseDisplayUpdate({ set: { show_locations: false } })).toEqual({ ok: true, set: { show_locations: false }, reset: [] })
-    expect(parseDisplayUpdate({ reset: ['show_locations'] })).toEqual({ ok: true, set: {}, reset: ['show_locations'] })
+    expect(parseDisplayUpdate({ set: { show_locations: false } })).toEqual({ ok: true, set: { show_locations: false } })
     expect(parseDisplayUpdate({ set: { show_locations: 'no' } })).toEqual({ ok: false, fields: { show_locations: 'must be a boolean' } })
   })
 
   it('saves a schedule id, or null for none, and a resume_after_minutes from 1 to 1440', () => {
-    expect(parseDisplayUpdate({ set: { schedule: 'weekdays', resume_after_minutes: 90 } })).toEqual({ ok: true, set: { schedule: 'weekdays', resume_after_minutes: 90 }, reset: [] })
-    expect(parseDisplayUpdate({ set: { schedule: null } })).toEqual({ ok: true, set: { schedule: null }, reset: [] })
+    expect(parseDisplayUpdate({ set: { schedule: 'weekdays', resume_after_minutes: 90 } })).toEqual({ ok: true, set: { schedule: 'weekdays', resume_after_minutes: 90 } })
+    expect(parseDisplayUpdate({ set: { schedule: null } })).toEqual({ ok: true, set: { schedule: null } })
     expect(parseDisplayUpdate({ set: { resume_after_minutes: 1 } })).toMatchObject({ ok: true })
     expect(parseDisplayUpdate({ set: { resume_after_minutes: 1440 } })).toMatchObject({ ok: true })
-    expect(parseDisplayUpdate({ reset: ['schedule', 'resume_after_minutes'] })).toEqual({ ok: true, set: {}, reset: ['schedule', 'resume_after_minutes'] })
   })
 
   it.each([
@@ -130,9 +137,9 @@ describe('reading an update', () => {
     ['null', null, { _: expect.stringContaining('object') }],
     ['an unknown top-level key', { set: {}, extra: 1 }, { extra: expect.any(String) }],
     ['set that is not an object', { set: 'x' }, { _: expect.stringContaining('"set"') }],
-    ['reset that is not a list', { reset: 'theme' }, { _: expect.stringContaining('"reset"') }],
+    ['no set', {}, { _: expect.stringContaining('"set"') }],
+    ['reset, which is gone now the config is in the database', { set: {}, reset: ['theme'] }, { reset: expect.stringContaining('use "set"') }],
     ['an unknown key in set', { set: { colour: 'red' } }, { colour: expect.stringContaining('not a preference') }],
-    ['an unknown key in reset', { reset: ['colour'] }, { colour: expect.stringContaining('not a preference') }],
     ['a key that is not editable here (default_view)', { set: { default_view: 'week' } }, { default_view: expect.any(String) }],
     ['a wrong type', { set: { burn_in: 'yes' } }, { burn_in: 'must be a boolean' }],
     ['a motion that is not off or subtle', { set: { motion: 'lots' } }, { motion: 'must be one of off, subtle' }],
@@ -149,7 +156,6 @@ describe('reading an update', () => {
     ['a weather_on_dates that is not an object', { set: { weather_on_dates: true } }, { weather_on_dates: expect.any(String) }],
     ['a weather_on_dates with a value that is not true or false', { set: { weather_on_dates: { month: 'yes' } } }, { weather_on_dates: 'month must be a boolean' }],
     ['a weather_on_dates with an extra key', { set: { weather_on_dates: { month: true, day: true } } }, { weather_on_dates: expect.stringContaining('"day"') }],
-    ['a key in both set and reset', { set: { theme: 'dark' }, reset: ['theme'] }, { theme: expect.stringContaining('both') }],
   ])('refuses %s', (_name, body, fields) => {
     expect(parseDisplayUpdate(body)).toEqual({ ok: false, fields })
   })
@@ -204,7 +210,7 @@ describe('the rules across keys', () => {
     expect(checkDisplayValues({ ...values, night_text: 'first_event' }, { alarm: false })).toEqual({})
   })
 
-  it('checks the merged result, so a reset can break a rule too', () => {
+  it('checks the result with the config\'s other values, so a change to one can break a rule', () => {
     const config = parsedConfig({ policies: { auto_brightness: { night_action: 'night_view', night_below_lux: 5 } } })
 
     // The saved night_below_lux null would leave the config's night_action with nothing to go on.
@@ -254,9 +260,8 @@ describe('keeping the stored keys that still fit', () => {
 
 describe('style preferences', () => {
   it('saves styles as the partial map, and an empty one to clear every per-view choice', () => {
-    expect(parseDisplayUpdate({ set: { style: 'classic', styles: { week: 'classic' } } })).toEqual({ ok: true, set: { style: 'classic', styles: { week: 'classic' } }, reset: [] })
-    expect(parseDisplayUpdate({ set: { styles: {} } })).toEqual({ ok: true, set: { styles: {} }, reset: [] })
-    expect(parseDisplayUpdate({ reset: ['styles', 'style'] })).toEqual({ ok: true, set: {}, reset: ['styles', 'style'] })
+    expect(parseDisplayUpdate({ set: { style: 'classic', styles: { week: 'classic' } } })).toEqual({ ok: true, set: { style: 'classic', styles: { week: 'classic' } } })
+    expect(parseDisplayUpdate({ set: { styles: {} } })).toEqual({ ok: true, set: { styles: {} } })
   })
 
   it('refuses a style that does not exist, a view that has none, and month_style as a key', () => {
@@ -294,25 +299,25 @@ describe('style preferences', () => {
     expect(ignored).toEqual([])
   })
 
-  it('puts saved styles in force over the config\'s, replacing its per-view choices', () => {
-    const config = parsedConfig({ displays: [{ id: 'hallway', name: 'Hallway', styles: { month: 'classic' } }] })
+  it('writes styles over the config\'s, replacing its per-view choices and its older month_style', () => {
+    const raw = rawConfig({}, { styles: { week: 'classic' }, month_style: 'classic' })
 
-    const merged = mergeOverrides(config, { displays: { hallway: { style: 'classic', styles: { week: 'soft' } } }, shared: {} })
+    const { raw: after, config } = afterWriting(raw, next => writeDisplayPreferences(next, 'hallway', { style: 'classic', styles: { week: 'soft' } }))
 
-    expect(merged.displays[0]).toMatchObject({ style: 'classic', styles: { week: 'soft' } })
-    expect(merged.displays[0]!.styles).not.toHaveProperty('month')
-    expect(config.displays[0]!.styles).toEqual({ month: 'classic' })
+    expect(config.displays[0]).toMatchObject({ style: 'classic', styles: { week: 'soft' } })
+    expect(config.displays[0]!.styles).not.toHaveProperty('month')
+    expect((after.displays as Record<string, unknown>[])[0]).not.toHaveProperty('month_style')
+    expect((raw.displays as Record<string, unknown>[])[0]).toHaveProperty('month_style', 'classic')
   })
 })
 
 describe('the schedule preferences in the config', () => {
-  it('reads a display\'s schedule and resume_after_minutes, and merges overrides over them', () => {
+  it('reads a display\'s schedule and resume_after_minutes, and writes null for no schedule', () => {
     const config = parsedConfig({}, { schedule: 'weekdays', resume_after_minutes: 10 })
 
     expect(readDisplayPreferences(config.displays[0]!)).toMatchObject({ schedule: 'weekdays', resume_after_minutes: 10 })
-    const merged = mergeOverrides(config, { displays: { hallway: { schedule: null, resume_after_minutes: 120 } }, shared: {} })
-    expect(merged.displays[0]).toMatchObject({ schedule: null, resume_after_minutes: 120 })
-    expect(config.displays[0]).toMatchObject({ schedule: 'weekdays', resume_after_minutes: 10 })
+    const { config: after } = afterWriting(rawConfig({}, { schedule: 'weekdays' }), raw => writeDisplayPreferences(raw, 'hallway', { schedule: null, resume_after_minutes: 120 }))
+    expect(after.displays[0]).toMatchObject({ schedule: null, resume_after_minutes: 120 })
   })
 
   it('refuses a config with a bad schedule id or resume_after_minutes', () => {
@@ -322,55 +327,68 @@ describe('the schedule preferences in the config', () => {
   })
 })
 
-describe('merging overrides into the config', () => {
-  it('gives a new frozen config and leaves the YAML one as it was', () => {
-    const config = parsedConfig(PHOTOS)
-    const before = JSON.stringify(config)
+describe('writing preferences into the config as written', () => {
+  it('writes a display\'s values into that display only, leaving the rest as written', () => {
+    const raw = rawConfig(PHOTOS)
 
-    const merged = mergeOverrides(config, {
-      displays: { hallway: { theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, burn_in: false } },
-      shared: { photo_interval_seconds: 20, off_after_minutes: 3 },
-    })
+    const { raw: after, config } = afterWriting(raw, next => writeDisplayPreferences(next, 'hallway', { theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, burn_in: false }))
 
-    expect(merged).not.toBe(config)
-    expect(JSON.stringify(config)).toBe(before)
-    expect(Object.isFrozen(merged)).toBe(true)
-    expect(Object.isFrozen(merged.displays)).toBe(true)
-    expect(Object.isFrozen(merged.displays[0])).toBe(true)
-    expect(Object.isFrozen(merged.policies.auto_presence)).toBe(true)
-    expect(merged.displays[0]).toMatchObject({ id: 'hallway', theme: 'dark', burn_in: false, week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, week_start: 'monday' })
-    expect(Object.isFrozen((merged.displays[0] as { day_parts: object }).day_parts)).toBe(true)
-    expect(merged.displays[0]).toMatchObject({ weather_on_dates: { month: false, week: true, week_parts: true, agenda: false } })
-    expect(Object.isFrozen((merged.displays[0] as { weather_on_dates: object }).weather_on_dates)).toBe(true)
-    expect(merged.displays[1]).toBe(config.displays[1])
-    expect(merged.photos).toMatchObject({ interval_seconds: 20 })
-    expect(merged.policies.auto_presence.off_after_minutes).toBe(3)
+    expect(config.displays[0]).toMatchObject({ id: 'hallway', theme: 'dark', burn_in: false, week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, week_start: 'monday', weather_on_dates: { month: false, week: true, week_parts: true, agenda: false } })
+    // Only what was written: the defaults stay out of the stored config.
+    expect((after.displays as unknown[])[0]).toEqual({ id: 'hallway', name: 'Hallway', theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, burn_in: false })
+    expect((after.displays as unknown[])[1]).toEqual((raw.displays as unknown[])[1])
+    expect(raw).toEqual(rawConfig(PHOTOS))
+  })
+
+  it('throws for a display or person the config does not have', () => {
+    expect(() => writeDisplayPreferences(rawConfig(), 'attic', { theme: 'dark' })).toThrow(/no display "attic"/)
+    expect(() => writePersonPreferences(rawConfig(), 'nobody', { colour: '#000000' })).toThrow(/no person "nobody"/)
+  })
+
+  it('writes the shared values into the photos and policies blocks, making the policy blocks it needs', () => {
+    const { raw, config } = afterWriting(rawConfig(PHOTOS), next => writeSharedPreferences(next, { photo_interval_seconds: 20, off_after_minutes: 3, min_step: 9 }))
+
+    expect(config.photos).toMatchObject({ interval_seconds: 20 })
+    expect(config.policies.auto_presence.off_after_minutes).toBe(3)
+    expect(raw.policies).toEqual({ auto_presence: { off_after_minutes: 3 }, auto_brightness: { min_step: 9 } })
   })
 
   it('sets and clears the optional policy values, null meaning not set', () => {
-    const config = parsedConfig({ policies: { auto_presence: { quiet_hours: { from: '22:00', to: '06:00' } }, auto_brightness: { night_action: 'night_view', night_below_lux: 5, night_above_lux: 12 } } })
+    const policies = { auto_presence: { quiet_hours: { from: '22:00', to: '06:00' } }, auto_brightness: { night_action: 'night_view', night_below_lux: 5, night_above_lux: 12 } }
 
-    const cleared = mergeOverrides(config, { displays: {}, shared: { quiet_hours: null, night_action: 'none', night_below_lux: null, night_above_lux: null } })
+    const { config: cleared } = afterWriting(rawConfig({ policies }), raw => writeSharedPreferences(raw, { quiet_hours: null, night_action: 'none', night_below_lux: null, night_above_lux: null }))
     expect(cleared.policies.auto_presence.quiet_hours).toBeUndefined()
     expect(cleared.policies.auto_brightness.night_below_lux).toBeUndefined()
     expect(cleared.policies.auto_brightness.night_above_lux).toBeUndefined()
     expect(cleared.policies.auto_brightness.night_action).toBe('none')
 
-    const set = mergeOverrides(parsedConfig(), { displays: {}, shared: { quiet_hours: { from: '23:00', to: '05:00' }, night_below_lux: 2, min_step: 9, smoothing_seconds: 12, night_action: 'screen_off' } })
+    const { config: set } = afterWriting(rawConfig(), raw => writeSharedPreferences(raw, { quiet_hours: { from: '23:00', to: '05:00' }, night_below_lux: 2, min_step: 9, smoothing_seconds: 12, night_action: 'screen_off' }))
     expect(set.policies.auto_presence.quiet_hours).toEqual({ from: '23:00', to: '05:00' })
     expect(set.policies.auto_brightness).toMatchObject({ night_below_lux: 2, min_step: 9, smoothing_seconds: 12, night_action: 'screen_off' })
     expect(set.policies.auto_brightness.curve).toHaveLength(3)
   })
 
   it('does not invent a photos block for a photo interval', () => {
-    const merged = mergeOverrides(parsedConfig(), { displays: {}, shared: { photo_interval_seconds: 20 } })
+    const { config } = afterWriting(rawConfig(), raw => writeSharedPreferences(raw, { photo_interval_seconds: 20 }))
 
-    expect(merged.photos).toBeUndefined()
+    expect(config.photos).toBeUndefined()
   })
 
-  it('with nothing to merge, still gives a config with the same values', () => {
-    const config = parsedConfig(PHOTOS)
+  it('writes a person\'s colour and initial', () => {
+    const { config } = afterWriting(rawConfig(), raw => writePersonPreferences(raw, 'mum', { colour: '#5F94C4', initial: 'S' }))
 
-    expect(mergeOverrides(config, { displays: {}, shared: {} })).toEqual(config)
+    expect(config.people[0]).toMatchObject({ colour: '#5F94C4', initial: 'S' })
+  })
+
+  it('writes saved overrides for the displays and people the config has, and skips the rest', () => {
+    const { config } = afterWriting(rawConfig(), raw => writeOverrides(raw, {
+      displays: { kitchen: { theme: 'light' }, attic: { theme: 'dark' } },
+      shared: { off_after_minutes: 4 },
+      people: { mum: { initial: 'S' }, nobody: { initial: 'N' } },
+    }))
+
+    expect(config.displays.map(display => display.theme)).toEqual(['light', 'light'])
+    expect(config.policies.auto_presence.off_after_minutes).toBe(4)
+    expect(config.people[0]!.initial).toBe('S')
   })
 })

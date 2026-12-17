@@ -30,8 +30,8 @@ export class ConfigError extends Error {
   }
 }
 
-/** What `!secret name` becomes while the YAML is parsed, until the second pass swaps in the value. */
-class SecretRef {
+/** What `!secret name` becomes while the YAML is parsed, before `toRefs` makes it a plain `SecretRef`. */
+class SecretTag {
   constructor(readonly name: string) {}
 }
 
@@ -39,7 +39,7 @@ const secretTag: ScalarTag = {
   tag: '!secret',
   resolve(name, onError) {
     if (name.trim() === '') onError('!secret needs a secret name, for example: !secret family_ics_url')
-    return new SecretRef(name.trim())
+    return new SecretTag(name.trim())
   },
 }
 
@@ -47,56 +47,160 @@ export function secretEnvName(name: string): string {
   return `WALLCAL_SECRET_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 }
 
-/** Loads, validates and freezes the config. Throws `ConfigError` if anything is wrong. */
-export function loadConfig(options: LoadConfigOptions): AppConfig {
-  const configFile = resolve(options.configFile)
-  const secretsFile = resolve(options.secretsFile ?? resolve(dirname(configFile), 'secrets.yaml'))
-  const env = options.env ?? process.env
-  const header = `Invalid config in ${configFile}`
+/**
+ * In a config read from the YAML or kept in the database, where a secret goes:
+ * `{ "$secret": "<name>" }` stands for the secret of that name (`!secret name`
+ * in the YAML). Only an object with this one key is a reference.
+ */
+export const SECRET_KEY = '$secret'
+export interface SecretRef { [SECRET_KEY]: string }
 
-  const problems: string[] = []
-  // Where a value came from, by config path, so errors can name a secret instead of showing it.
-  const origins = new Map<string, string>()
-  const secretValues = new Set<string>()
+export function isSecretRef(value: unknown): value is SecretRef {
+  return isRecord(value) && Object.keys(value).length === 1 && typeof value[SECRET_KEY] === 'string'
+}
 
-  const text = readText(configFile)
+export const secretRef = (name: string): SecretRef => ({ [SECRET_KEY]: name })
+
+/** Where a secret's value comes from, once its environment variable is not set: its value, or why there is none. */
+export type SecretLookup = (name: string) => { value: string } | { missing: string }
+
+/** What `readConfigFile` gives back: the YAML as plain data, with each `!secret` as a `SecretRef`, and the file's text. */
+export interface ConfigFile {
+  file: string
+  raw: Record<string, unknown>
+  text: string
+}
+
+/** Reads and parses config.yaml, without checking it against the schema. Throws `ConfigError` for a file that can't be read or isn't valid YAML. */
+export function readConfigFile(configFile: string): ConfigFile {
+  const file = resolve(configFile)
+  const text = readText(file)
   if (text.error) {
     throw new ConfigError('Cannot load config', [
       text.missing
-        ? `config file not found: ${configFile} (set WALLCAL_CONFIG_FILE to the file, or WALLCAL_CONFIG_DIR to the folder holding config.yaml)`
-        : `cannot read config file ${configFile}: ${text.error}`,
+        ? `config file not found: ${file} (set WALLCAL_CONFIG_FILE to the file, or WALLCAL_CONFIG_DIR to the folder holding config.yaml)`
+        : `cannot read config file ${file}: ${text.error}`,
     ])
   }
 
   const document = parseDocument(text.content, { customTags: [secretTag] })
   const yamlProblems = [...document.errors, ...document.warnings]
   if (yamlProblems.length > 0) {
-    throw new ConfigError(header, yamlProblems.map(problem => describeYamlProblem(configFile, problem)))
+    throw new ConfigError(`Invalid config in ${file}`, yamlProblems.map(problem => describeYamlProblem(file, problem)))
   }
   const raw: unknown = document.toJS()
+  if (raw === null || raw === undefined) throw new ConfigError(`Invalid config in ${file}`, ['config: the file is empty (it needs at least "people:" and "displays:")'])
+  if (!isRecord(raw)) throw new ConfigError(`Invalid config in ${file}`, ['config: must be a mapping of settings, such as "people:" and "displays:"'])
+  return { file, raw: toRefs(raw) as Record<string, unknown>, text: text.content }
+}
 
-  // Second pass: swap each !secret marker for its value.
-  const lookup = new SecretLookup(secretsFile, env, problems)
+/** What `readSecretsFile` gives back. `secrets` is undefined when there is no file. */
+export interface SecretsFile {
+  file: string
+  secrets: Record<string, string> | undefined
+  /** The file's text, or undefined when there is none. */
+  text: string | undefined
+  /** Problems with the file itself: it can't be read, isn't YAML, or holds something other than names and text. */
+  problems: string[]
+}
+
+/** Reads secrets.yaml. A missing file is not a problem here: only a secret that is needed and can't be found is. */
+export function readSecretsFile(secretsFile: string): SecretsFile {
+  const file = resolve(secretsFile)
+  const problems: string[] = []
+  const text = readText(file)
+  if (text.error) {
+    if (!text.missing) problems.push(`${file}: cannot read secrets file (${text.error})`)
+    return { file, secrets: undefined, text: undefined, problems }
+  }
+  // "failsafe" keeps every value as text, so a PIN like 0123 stays 0123.
+  const document = parseDocument(text.content, { schema: 'failsafe' })
+  const yamlProblems = [...document.errors, ...document.warnings]
+  if (yamlProblems.length > 0) {
+    for (const problem of yamlProblems) problems.push(describeYamlProblem(file, problem))
+    return { file, secrets: undefined, text: text.content, problems }
+  }
+  const data: unknown = document.toJS()
+  const secrets: Record<string, string> = {}
+  if (data === null || data === undefined) return { file, secrets, text: text.content, problems }
+  if (!isRecord(data)) {
+    problems.push(`${file}: must be a mapping of secret names to values`)
+    return { file, secrets: undefined, text: text.content, problems }
+  }
+  for (const [key, value] of Object.entries(data)) {
+    if (typeof value === 'string') secrets[key] = value
+    else problems.push(`${file}: "${key}" must be a single text value`)
+  }
+  return { file, secrets, text: text.content, problems }
+}
+
+/** Looks a secret up in secrets.yaml, as read by `readSecretsFile`, saying why when it isn't there. */
+export function secretsFileLookup(secrets: SecretsFile): SecretLookup {
+  return (name) => {
+    const value = secrets.secrets?.[name]
+    if (value !== undefined && value !== '') return { value }
+    const reason = secrets.text === undefined && secrets.problems.length === 0 ? 'file not found' : value === '' ? 'key is empty' : 'no such key'
+    return { missing: `key "${name}" in ${secrets.file} (${reason})` }
+  }
+}
+
+export interface ResolveConfigOptions {
+  /** The folder relative paths in the config (a local photo folder, a `file:` calendar) are read from. */
+  baseDir: string
+  /** Where a secret is found when its environment variable is not set. */
+  lookup: SecretLookup
+  /** Defaults to `process.env`. Pass an object in tests. */
+  env?: Env
+  /** The first line of the error: what was being loaded. */
+  header: string
+  /** Problems found before this point (a broken secrets file), reported with the rest. */
+  problems?: string[]
+}
+
+/**
+ * Turns a config as written (the YAML's data, or the sections kept in the
+ * database) into the config the app runs with: each `SecretRef` swapped for
+ * its secret (`WALLCAL_SECRET_<NAME>` first, then `lookup`),
+ * `WALLCAL_TIMEZONE` applied, checked against the schema with its defaults
+ * filled in, and frozen. `raw` is not changed. Throws `ConfigError`, naming a
+ * secret rather than showing its value.
+ */
+export function resolveConfig(raw: unknown, options: ResolveConfigOptions): AppConfig {
+  const env = options.env ?? process.env
+  const problems = [...options.problems ?? []]
+  // Where a value came from, by config path, so errors can name a secret instead of showing it.
+  const origins = new Map<string, string>()
+  const secretValues = new Set<string>()
   const unresolved = new Set<string>()
-  walk(raw, [], (ref, path) => {
+
+  const data = mapRefs(raw, [], (ref, path) => {
     const where = formatPath(path)
-    const value = lookup.get(ref.name, where)
-    if (value === undefined) {
+    const name = ref[SECRET_KEY].trim()
+    if (name === '') {
+      problems.push(`${where}: !secret needs a secret name, for example: !secret family_ics_url`)
       unresolved.add(where)
       return undefined
     }
-    origins.set(where, `secret "${ref.name}"`)
-    secretValues.add(value)
-    return value
+    const envName = secretEnvName(name)
+    const fromEnv = env[envName]
+    const found = set(fromEnv) ? { value: fromEnv } : options.lookup(name)
+    if ('missing' in found) {
+      problems.push(`${where}: secret "${name}" is not set. Looked for env var ${envName}, then ${found.missing}`)
+      unresolved.add(where)
+      return undefined
+    }
+    origins.set(where, `secret "${name}"`)
+    secretValues.add(found.value)
+    return found.value
   })
 
   // WALLCAL_TIMEZONE overrides `timezone`.
-  if (set(env.WALLCAL_TIMEZONE) && isRecord(raw)) {
-    raw.timezone = env.WALLCAL_TIMEZONE
+  if (set(env.WALLCAL_TIMEZONE) && isRecord(data)) {
+    data.timezone = env.WALLCAL_TIMEZONE
     origins.set('timezone', 'env WALLCAL_TIMEZONE')
   }
 
-  const result = createConfigSchema(dirname(configFile)).safeParse(raw, { error: friendlyMessage })
+  const result = createConfigSchema(options.baseDir).safeParse(data, { error: friendlyMessage })
   if (!result.success) {
     for (const issue of result.error.issues) {
       for (const problem of describeIssue(issue, origins, unresolved)) problems.push(problem)
@@ -104,9 +208,22 @@ export function loadConfig(options: LoadConfigOptions): AppConfig {
   }
 
   if (!result.success || problems.length > 0) {
-    throw new ConfigError(header, problems.map(problem => scrub(problem, secretValues)))
+    throw new ConfigError(options.header, problems.map(problem => scrub(problem, secretValues)))
   }
   return deepFreeze(result.data)
+}
+
+/** Loads config.yaml and its secrets.yaml, validates and freezes the config. Throws `ConfigError` if anything is wrong. */
+export function loadConfig(options: LoadConfigOptions): AppConfig {
+  const config = readConfigFile(options.configFile)
+  const secrets = readSecretsFile(options.secretsFile ?? resolve(dirname(config.file), 'secrets.yaml'))
+  return resolveConfig(config.raw, {
+    baseDir: dirname(config.file),
+    lookup: secretsFileLookup(secrets),
+    env: options.env,
+    header: `Invalid config in ${config.file}`,
+    problems: secrets.problems,
+  })
 }
 
 function set(value: string | undefined): value is string {
@@ -133,74 +250,20 @@ function describeYamlProblem(file: string, problem: { message: string, linePos?:
   return `${file}${position ? `:${position.line}:${position.col}` : ''}: ${summary}`
 }
 
-class SecretLookup {
-  private file: Record<string, string> | undefined
-  private fileState: 'unread' | 'missing' | 'broken' | 'ok' = 'unread'
-
-  constructor(private readonly path: string, private readonly env: Env, private readonly problems: string[]) {}
-
-  get(name: string, configPath: string): string | undefined {
-    const envName = secretEnvName(name)
-    const fromEnv = this.env[envName]
-    if (set(fromEnv)) return fromEnv
-
-    this.read()
-    const value = this.file?.[name]
-    if (value !== undefined && value !== '') return value
-
-    const reason = this.fileState === 'missing' ? 'file not found' : value === '' ? 'key is empty' : 'no such key'
-    this.problems.push(`${configPath}: secret "${name}" is not set. Looked for env var ${envName}, then key "${name}" in ${this.path} (${reason})`)
-    return undefined
-  }
-
-  private read() {
-    if (this.fileState !== 'unread') return
-    const text = readText(this.path)
-    if (text.error) {
-      this.fileState = text.missing ? 'missing' : 'broken'
-      if (!text.missing) this.problems.push(`${this.path}: cannot read secrets file (${text.error})`)
-      return
-    }
-    // "failsafe" keeps every value as text, so a PIN like 0123 stays 0123.
-    const document = parseDocument(text.content, { schema: 'failsafe' })
-    const yamlProblems = [...document.errors, ...document.warnings]
-    const data: unknown = document.toJS()
-    if (yamlProblems.length > 0) {
-      this.fileState = 'broken'
-      for (const problem of yamlProblems) this.problems.push(describeYamlProblem(this.path, problem))
-      return
-    }
-    if (data === null || data === undefined) {
-      this.file = {}
-    } else if (isRecord(data)) {
-      const file: Record<string, string> = {}
-      for (const [key, value] of Object.entries(data)) {
-        if (typeof value === 'string') file[key] = value
-        else this.problems.push(`${this.path}: "${key}" must be a single text value`)
-      }
-      this.file = file
-    } else {
-      this.fileState = 'broken'
-      this.problems.push(`${this.path}: must be a mapping of secret names to values`)
-      return
-    }
-    this.fileState = 'ok'
-  }
+/** A copy of the YAML's data with each `SecretTag` made a plain `SecretRef`, so it can be stored as JSON. */
+function toRefs(node: unknown): unknown {
+  if (node instanceof SecretTag) return secretRef(node.name)
+  if (Array.isArray(node)) return node.map(toRefs)
+  if (isRecord(node)) return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, toRefs(item)]))
+  return node
 }
 
-/** Replaces each SecretRef (in place) with whatever `resolve` returns. */
-function walk(node: unknown, path: (string | number)[], resolve: (ref: SecretRef, path: (string | number)[]) => string | undefined) {
-  if (Array.isArray(node)) {
-    node.forEach((item, index) => {
-      if (item instanceof SecretRef) node[index] = resolve(item, [...path, index])
-      else walk(item, [...path, index], resolve)
-    })
-  } else if (isRecord(node)) {
-    for (const [key, item] of Object.entries(node)) {
-      if (item instanceof SecretRef) node[key] = resolve(item, [...path, key])
-      else walk(item, [...path, key], resolve)
-    }
-  }
+/** A copy of `node` with each `SecretRef` replaced by whatever `resolve` returns (a value left undefined is dropped from an object, as a missing key). */
+function mapRefs(node: unknown, path: (string | number)[], resolve: (ref: SecretRef, path: (string | number)[]) => string | undefined): unknown {
+  if (isSecretRef(node)) return resolve(node, path)
+  if (Array.isArray(node)) return node.map((item, index) => mapRefs(item, [...path, index], resolve))
+  if (isRecord(node)) return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, mapRefs(item, [...path, key], resolve)]))
+  return node
 }
 
 function formatPath(path: PropertyKey[]): string {

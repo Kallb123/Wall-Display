@@ -3,10 +3,10 @@ import { getSettings, setSettings } from '../settings/state'
 import { createSettingsStore } from '../settings/store'
 import { getSocketHub } from '../ws/hub'
 
-// Runs after the database plugin (01.db sorts first) and before everything that
-// reads the config. It reads the preferences saved on the settings page, puts
-// them on top of the config, and from then on `useSettings().config()` is the
-// config in force. When a save changes a display's settings, the new ones go
+// Runs after the config plugin (01.config sorts first) and before everything
+// else that reads the config. The preferences the settings page saves are
+// parts of the config (issue 207), and `useSettings().config()` is the config
+// in force, the same as `useConfig()`. When a save changes a display's settings, the new ones go
 // to that display's sockets, wall and remote alike, so the page re-themes
 // without a reload. A person's colour or initial (also saved here) makes every
 // wall reload its events. The services that care (control, photos, policies) hear
@@ -16,7 +16,7 @@ export default defineNitroPlugin((nitroApp) => {
   setSettings(undefined)
 
   const bus = useEventBus()
-  const store = createSettingsStore({ db: useDb(), config: useConfig(), bus })
+  const store = createSettingsStore({ config: useConfigStore(), bus })
   setSettings(store)
 
   // A person's new colour or initial is drawn on their events, so every wall loads its events again.

@@ -54,6 +54,6 @@ describe('the YAML schedules imported at boot', async () => {
   it('makes it the schedule the display runs', async () => {
     const [hallway] = (await $fetch<PreferencesStatus>('/api/settings/preferences')).displays
 
-    expect(hallway).toMatchObject({ id: 'hallway', values: { schedule: 'hallway-from-config' }, config: { schedule: null }, changed: expect.arrayContaining(['schedule']) })
+    expect(hallway).toMatchObject({ id: 'hallway', values: { schedule: 'hallway-from-config' } })
   })
 })

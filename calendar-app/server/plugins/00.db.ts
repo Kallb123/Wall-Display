@@ -16,8 +16,9 @@ function serverBundleDir(): string {
   }
 }
 
-// Runs after the config plugin (the 01 prefix) and before anything that stores
-// data. It is synchronous so a database that can't be opened or migrated stops
+// Runs first (the 00 prefix): the config is kept in the database (issue 207),
+// so the config plugin and everything that stores data come after it. It reads
+// only the environment. It is synchronous so a database that can't be opened or migrated stops
 // the server before it listens.
 export default defineNitroPlugin((nitroApp) => {
   // A hot reload runs this again in the same process, so drop the old handle first.

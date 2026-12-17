@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { SHARED_PREFERENCE_KEYS } from '../../../shared/settings'
-import type { NightAction, PreferencesEntry, PreferencesUpdate, SharedPreferenceKey, SharedPreferences } from '../../../shared/settings'
+import type { NightAction, PreferencesEntry, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
 import {
   NIGHT_ACTION_LABELS,
   draftOf,
   editedKeys,
   numberOrNull,
-  preferenceText,
   refreshedDraft,
-  resetUpdate,
   saveUpdate,
 } from '~/utils/preferences'
 import '~/assets/special-days-form.css'
@@ -51,13 +49,8 @@ function save() {
   if (mode.value === 'code' && codeInvalid.value) return
   const update = saveUpdate(draft.value, props.entry.values, SHARED_PREFERENCE_KEYS)
   if (!update) return
-  sent = Object.keys(update.set ?? {})
+  sent = Object.keys(update.set)
   emit('submit', update)
-}
-
-function reset(key: SharedPreferenceKey) {
-  sent = [key]
-  emit('submit', resetUpdate<SharedPreferences>(key))
 }
 
 function discard() {
@@ -74,8 +67,8 @@ function setNumber(key: NumberKey, event: Event) {
 const quietOn = computed(() => draft.value.quiet_hours !== null)
 
 function toggleQuiet() {
-  // Switching it on starts from the config's window if it has one, then from a typical night.
-  draft.value.quiet_hours = quietOn.value ? null : { ...(props.entry.config.quiet_hours ?? { from: '22:00', to: '07:00' }) }
+  // Switching it on starts from the saved window if there is one, then from a typical night.
+  draft.value.quiet_hours = quietOn.value ? null : { ...(props.entry.values.quiet_hours ?? { from: '22:00', to: '07:00' }) }
 }
 
 function setQuiet(side: 'from' | 'to', event: Event) {
@@ -84,8 +77,6 @@ function setQuiet(side: 'from' | 'to', event: Event) {
 }
 
 const NIGHT_ACTIONS = Object.keys(NIGHT_ACTION_LABELS) as NightAction[]
-const changed = (key: SharedPreferenceKey) => props.entry.changed.includes(key)
-const configText = (key: SharedPreferenceKey) => preferenceText(key, props.entry.config[key])
 const invalid = (key: string) => Boolean(props.errors[key])
 const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-hint` : null, props.errors[key] ? `pref-shared-${key}-error` : null].filter(Boolean).join(' ') || undefined
 </script>
@@ -125,11 +116,11 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             name="photo_interval_seconds"
             label="Each photo stays for"
             label-for="pref-photo_interval_seconds"
-            :changed="changed('photo_interval_seconds')"
-            :config-text="configText('photo_interval_seconds')"
+           
+           
             :hint="photosConfigured ? 'Seconds, at least 5.' : 'Photos are not set up: add a photos block to the config to change this.'"
             :error="errors.photo_interval_seconds"
-            @reset="reset('photo_interval_seconds')"
+           
           >
             <input
               id="pref-photo_interval_seconds"
@@ -162,11 +153,11 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             name="off_after_minutes"
             label="Screen off after"
             label-for="pref-off_after_minutes"
-            :changed="changed('off_after_minutes')"
-            :config-text="configText('off_after_minutes')"
+           
+           
             hint="Minutes with nobody in the room."
             :error="errors.off_after_minutes"
-            @reset="reset('off_after_minutes')"
+           
           >
             <input
               id="pref-off_after_minutes"
@@ -187,11 +178,11 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             name="quiet_hours"
             label="Quiet hours"
             label-id="quiet-hours-label"
-            :changed="changed('quiet_hours')"
-            :config-text="configText('quiet_hours')"
+           
+           
             hint="The screen is left alone between these times."
             :error="errors.quiet_hours"
-            @reset="reset('quiet_hours')"
+           
           >
             <button type="button" class="sd-switch" role="switch" :aria-checked="quietOn" aria-labelledby="quiet-hours-label" data-testid="quiet_hours" @click="toggleQuiet">
               <span class="track" aria-hidden="true"><span class="knob" /></span>
@@ -215,10 +206,10 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             scope="shared"
             name="night_action"
             label="When the room is dark"
-            :changed="changed('night_action')"
-            :config-text="configText('night_action')"
+           
+           
             :error="errors.night_action"
-            @reset="reset('night_action')"
+           
           >
             <div class="sd-pills" role="radiogroup" aria-label="When the room is dark">
               <label v-for="value in NIGHT_ACTIONS" :key="value" class="sd-pill">
@@ -233,11 +224,11 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             name="night_below_lux"
             label="Dark below"
             label-for="pref-night_below_lux"
-            :changed="changed('night_below_lux')"
-            :config-text="configText('night_below_lux')"
+           
+           
             hint="Lux. Blank for no threshold."
             :error="errors.night_below_lux"
-            @reset="reset('night_below_lux')"
+           
           >
             <input
               id="pref-night_below_lux"
@@ -259,11 +250,11 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             name="night_above_lux"
             label="Light again from"
             label-for="pref-night_above_lux"
-            :changed="changed('night_above_lux')"
-            :config-text="configText('night_above_lux')"
+           
+           
             hint="Lux. Blank for twice the dark level."
             :error="errors.night_above_lux"
-            @reset="reset('night_above_lux')"
+           
           >
             <input
               id="pref-night_above_lux"
@@ -285,11 +276,11 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             name="min_step"
             label="Smallest change"
             label-for="pref-min_step"
-            :changed="changed('min_step')"
-            :config-text="configText('min_step')"
+           
+           
             hint="Brightness moves only when it would change by this many percent, 1 to 50."
             :error="errors.min_step"
-            @reset="reset('min_step')"
+           
           >
             <input
               id="pref-min_step"
@@ -311,11 +302,11 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
             name="smoothing_seconds"
             label="Smoothing"
             label-for="pref-smoothing_seconds"
-            :changed="changed('smoothing_seconds')"
-            :config-text="configText('smoothing_seconds')"
+           
+           
             hint="Seconds of light readings averaged, 0 to 600."
             :error="errors.smoothing_seconds"
-            @reset="reset('smoothing_seconds')"
+           
           >
             <input
               id="pref-smoothing_seconds"

@@ -50,7 +50,7 @@ const emit = defineEmits<{
 }>()
 
 const id = useId()
-const write = useConnectionWrite(props.pin)
+const write = useSettingsWrite<CalendarSettingsStatus>(props.pin)
 const { mode } = useEditorMode()
 
 const settings = ref<CalendarSettingsStatus | null>(null)
@@ -171,7 +171,7 @@ async function save() {
   if (Object.keys(localErrors.value).length > 0 || (mode.value === 'code' && codeInvalid.value)) return
   const body = isNew.value ? calendarCreateBody(saved.value, current) : calendarBody(saved.value, current)
   const label = current.name.trim() || current.id
-  await write.run<CalendarSettingsStatus>(
+  await write.run(
     headers => $fetch<CalendarSettingsStatus>(isNew.value ? '/api/settings/calendars' : `/api/settings/calendars/${encode(props.calendarId!)}`, { method: isNew.value ? 'POST' : 'PUT', body, headers }),
     status => emit('saved', status, isNew.value ? `Added ${label}. It syncs now.` : `Saved ${label}. The calendar syncs again now.`),
     'Saved. The calendar syncs again now.',
@@ -181,7 +181,7 @@ async function save() {
 async function remove() {
   confirmRemove.value = false
   const label = saved.value?.name ?? props.calendarId!
-  await write.run<CalendarSettingsStatus>(
+  await write.run(
     headers => $fetch<CalendarSettingsStatus>(`/api/settings/calendars/${encode(props.calendarId!)}`, { method: 'DELETE', headers }),
     status => emit('removed', status, `Removed ${label}. Its events have left the wall.`),
     'Removed.',

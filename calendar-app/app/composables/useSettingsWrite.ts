@@ -2,8 +2,8 @@ import { connectionFailure } from '~/utils/connections'
 import { SERVER_UNREACHABLE } from '~/utils/settings'
 
 /**
- * One form's save on the Setup tab (issue 207), like `useConnectionWrite` but
- * for any answer: runs a write through the shared PIN request (a missing PIN
+ * One form's save on the settings pages (issue 207), whatever the write
+ * answers: runs a write through the shared PIN request (a missing PIN
  * opens the page's dialog and the write is tried again once one is accepted),
  * and keeps what the form shows about it: that it is saving, the outcome line,
  * the problem with each field (keyed by body path, `aliases[1]`) and the

@@ -104,11 +104,29 @@ export function isOneCharacter(text: string): boolean {
   return [...text].length === 1 && text.trim() !== ''
 }
 
-/** The body that saves `draft` for a person: the keys that differ from what is in force, or null when it changes nothing. */
+/** The first palette colour nobody in `people` has, or the first one when all are taken. */
+export function firstFreeColour(people: readonly { colour: string }[]): string {
+  const taken = new Set(people.map(person => person.colour.toUpperCase()))
+  return (PERSON_PALETTE.find(swatch => !taken.has(swatch.colour)) ?? PERSON_PALETTE[0]!).colour
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index])
+
+/**
+ * The body that saves `draft` for a person: the keys that differ from what is
+ * in force (a name with spaces round it is the name without them), or null
+ * when it changes nothing.
+ */
 export function personUpdate(entry: Pick<PersonPreferencesEntry, 'values'>, draft: PersonPreferences): PreferencesUpdate<PersonPreferences> | null {
   const set: Partial<PersonPreferences> = {}
   for (const key of PERSON_PREFERENCE_KEYS) {
-    if (draft[key] !== entry.values[key]) set[key] = draft[key]
+    if (key === 'aliases') {
+      if (!sameList(draft.aliases, entry.values.aliases)) set.aliases = [...draft.aliases]
+    } else if (key === 'name') {
+      if (draft.name.trim() !== entry.values.name) set.name = draft.name.trim()
+    } else if (draft[key] !== entry.values[key]) {
+      set[key] = draft[key]
+    }
   }
   return Object.keys(set).length > 0 ? { set } : null
 }

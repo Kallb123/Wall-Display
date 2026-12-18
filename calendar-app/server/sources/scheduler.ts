@@ -48,6 +48,8 @@ export interface SyncScheduler {
   start: () => void
   /** Polls every calendar now. Resolves when all of them have finished. */
   refreshAll: () => Promise<RefreshResult[]>
+  /** Polls the calendars `match` picks now, such as those with a Home Assistant source after its address or token changed. Resolves when they have finished. */
+  refreshWhere: (match: (calendar: CalendarConfig) => boolean) => Promise<RefreshResult[]>
   /** Cancels everything that is waiting and ignores whatever is still in flight. */
   stop: () => void
 }
@@ -183,6 +185,10 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
       // Callers that arrive while a refresh is running share it.
       refreshing ??= Promise.all(pollers.map(force)).finally(() => { refreshing = undefined })
       return refreshing
+    },
+
+    refreshWhere(match) {
+      return Promise.all(pollers.filter(poller => match(poller.calendar)).map(force))
     },
 
     stop() {

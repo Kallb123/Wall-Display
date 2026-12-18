@@ -420,6 +420,84 @@ export type SetupButtonAction =
   | 'next_week' | 'prev_week' | 'this_week'
   | 'refresh' | 'show_wall' | 'ha' | 'none'
 
+// Connections (issue 207) ----------------------------------------------------
+//
+// Home Assistant, MQTT and the PIN, edited on the Setup tab. A save writes the
+// config in the database, and each service that uses the connection
+// reconnects straight away, with no restart. A secret is write-only: the page
+// learns only whether one is set, and where it comes from, never its value.
+
+/**
+ * Where a write-only value comes from. `not_set`: there is none. `saved`: it
+ * is saved in the config. `environment`: a `WALLCAL_SECRET_<NAME>` variable
+ * sets it, and overrides whatever the page saves.
+ */
+export type SecretState = 'not_set' | 'saved' | 'environment'
+
+/** `GET /api/settings/connection-settings`, and the answer to each save below: the connections as they are saved now. */
+export interface ConnectionSettings {
+  /** Null when Home Assistant is not set up. */
+  homeassistant: {
+    /** The address without credentials, query or fragment, such as `http://homeassistant.local:8123`. */
+    url: string
+    token: SecretState
+  } | null
+  /** Null when MQTT is off. */
+  mqtt: {
+    /** The broker's scheme, host and port, such as `mqtt://mosquitto:1883`: no credentials. */
+    url: string
+    username: SecretState
+    password: SecretState
+    client_id: string
+    discovery: boolean
+    discovery_prefix: string
+  } | null
+  /** The PIN the remote and the settings pages ask for before a change. */
+  pin: SecretState
+}
+
+/**
+ * `PUT /api/settings/homeassistant`: sets up Home Assistant, or changes it.
+ * `token` left out keeps the saved one; it is needed when none is saved.
+ * `DELETE /api/settings/homeassistant` turns it off, which is refused while
+ * anything still reads Home Assistant (weather, a calendar, triggers...).
+ */
+export interface HomeAssistantUpdate {
+  url: string
+  token?: string
+}
+
+/**
+ * `PUT /api/settings/mqtt`: turns MQTT on, or changes it. For `username` and
+ * `password`, left out keeps what is saved, null clears it and text replaces
+ * it. Left out, `client_id`, `discovery` and `discovery_prefix` keep what is
+ * saved (or take their defaults). `DELETE /api/settings/mqtt` turns MQTT off.
+ */
+export interface MqttUpdate {
+  url: string
+  username?: string | null
+  password?: string | null
+  client_id?: string
+  discovery?: boolean
+  discovery_prefix?: string
+}
+
+/** `PUT /api/settings/pin`: sets or changes the PIN (4 to 12 digits), or turns it off with null. Like every write, it needs the current PIN, if there is one. */
+export interface PinUpdate {
+  pin: string | null
+}
+
+/**
+ * The `data` of a 400 from a connection save. Nothing was saved. `fields`
+ * names the problem with each field of the request body, by its key (`url`,
+ * `token`, `pin`...); `problems` holds the rest, such as a feature that still
+ * needs Home Assistant.
+ */
+export interface ConnectionsRefusal {
+  fields: Record<string, string>
+  problems: string[]
+}
+
 /** `GET /api/settings/setup`: the parts of the config the other tabs don't show. */
 export interface SetupStatus {
   timezone: string

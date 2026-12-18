@@ -5,7 +5,9 @@ The app talks to Home Assistant (HA) over MQTT. It publishes MQTT discovery conf
 You need:
 
 - An MQTT broker that both the app and HA connect to (see Broker setup below).
-- An `mqtt` block in `config/config.yaml`.
+- The broker set in the app: on the settings page under **Settings > Setup > Connections > MQTT**, or with an `mqtt` block in `config/config.yaml` before the app's first start (the YAML is only read then; see the README).
+
+The connections on the Setup tab (Home Assistant, MQTT and the PIN) take effect when you save them, with no restart: the MQTT connections, and everything that reads Home Assistant (weather, the next alarm, kitchen timers, tiles, triggers, the monitor and Home Assistant calendars), connect again with the new settings. Tokens and passwords are write-only there: the page says whether one is set, never what it is. A `WALLCAL_SECRET_<NAME>` variable still overrides what the page saves, and the page says so.
 
 Optional: a `homeassistant` block with a long-lived access token lets the app read calendars from HA (`homeassistant` calendar sources) a weather entity ([Weather](#weather) below) and the next alarm for the night view ([Next alarm](#next-alarm) below), and values for the wall's tiles ([Tiles](#tiles) below). That uses HA's REST API and has nothing to do with MQTT. The same block lets the wall listen for things happening in HA, such as the doorbell ringing, and show a camera when they do ([Doorbell camera](#doorbell-camera) below), over HA's WebSocket API. It is described in the README and in [`config.example.yaml`](../config.example.yaml).
 
@@ -37,7 +39,7 @@ mqtt:
   url: mqtt://mosquitto:1883   # the compose service name
 ```
 
-Then restart the app (`docker compose restart calendar-app`).
+Or, on an app that has already started, set the address on the Setup tab (Settings > Setup > Connections > MQTT). The app connects at once.
 
 In HA, go to Settings → Devices & services → Add integration → MQTT. Set the broker to the server's IP address and the port to 1883. Leave the username and password empty.
 

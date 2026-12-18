@@ -1,3 +1,5 @@
+import { followConfig } from '../config/follow'
+import { mqttInputs } from '../config/inputs'
 import { createBrightnessPolicy } from '../control/brightness'
 import { createPresencePolicy } from '../control/presence'
 import { createMqttBridge } from '../mqtt/client'
@@ -15,6 +17,11 @@ import { lastSyncAt } from '../sources/store'
 // change to the shared preferences at once.
 // It never waits for the broker, so a broker that is down doesn't delay the boot,
 // and without the block it does nothing.
+// It follows the config (issue 207): when the Setup tab changes the broker, the
+// time zone, the button, or the displays' ids, names, schedules or monitor, the
+// bridge and the policies are made again, and the new bridge republishes the
+// discovery configs when it connects. A display's theme or any other
+// preference does not reconnect it. Taking the block out disconnects.
 export default defineNitroPlugin(async (nitroApp) => {
   // A hot reload runs this again in the same process, so close the old connections first.
   getPresencePolicy()?.stop()
@@ -25,67 +32,73 @@ export default defineNitroPlugin(async (nitroApp) => {
   setMqttBridge(undefined)
 
   const settings = useSettings()
-  const config = settings.config()
-  if (!config.mqtt) {
-    console.info('[mqtt] off: no mqtt block in the config')
-    return
-  }
-
-  const presence = createPresencePolicy({
-    config: config.policies.auto_presence,
-    displays: config.displays.map(display => display.id),
-    timeZone: config.timezone,
-    control: useDisplayControl(),
+  const follower = followConfig({
+    name: 'mqtt',
     bus: useEventBus(),
-  })
-  setPresencePolicy(presence)
-  const brightness = createBrightnessPolicy({
-    config: config.policies.auto_brightness,
-    displays: config.displays.map(display => display.id),
-    control: useDisplayControl(),
-    bus: useEventBus(),
-  })
-  setBrightnessPolicy(brightness)
-  const unsubscribe = useEventBus().on('settings.updated', ({ shared }) => {
-    if (!shared) return
-    const { policies } = settings.config()
-    presence.setConfig(policies.auto_presence)
-    brightness.setConfig(policies.auto_brightness)
-  })
-  const bridge = createMqttBridge({
-    config: config.mqtt,
-    displays: config.displays,
-    timeZone: config.timezone,
-    button: config.button,
-    presence,
-    brightness,
-    control: useDisplayControl(),
-    bus: useEventBus(),
-    lastSync: () => lastSyncAt(useDb()),
-    layouts: () => useLayouts().summaries(),
-    scenes: () => listScenes(useDb()).map(({ id, name }) => ({ id, name })),
-    // The library, and the one the display runs (an effective preference, so read from the config each time).
-    schedules: () => useSchedules().get(),
-    // The dates a special-day override covers, for the screen timetable.
-    overrideDays: schedule => useOverrideDays(schedule),
-    schedule: displayId => settings.config().displays.find(display => display.id === displayId)?.schedule ?? null,
-    // Looked up each time: the special days plugin starts after this one.
-    specialDay: () => {
-      const resolution = useSpecialDays()?.get()
-      if (resolution === null || resolution === undefined) return undefined
-      return { name: resolution.current?.name ?? null, person: resolution.current?.person?.name ?? null }
+    config: () => useConfig(),
+    inputs: mqttInputs,
+    off: 'no mqtt block in the config',
+    restarting: 'reconnecting',
+    start: (input, config) => {
+      const presence = createPresencePolicy({
+        config: config.policies.auto_presence,
+        displays: input.displays.map(display => display.id),
+        timeZone: input.timezone,
+        control: useDisplayControl(),
+        bus: useEventBus(),
+      })
+      setPresencePolicy(presence)
+      const brightness = createBrightnessPolicy({
+        config: config.policies.auto_brightness,
+        displays: input.displays.map(display => display.id),
+        control: useDisplayControl(),
+        bus: useEventBus(),
+      })
+      setBrightnessPolicy(brightness)
+      const unsubscribe = useEventBus().on('settings.updated', ({ shared }) => {
+        if (!shared) return
+        const { policies } = settings.config()
+        presence.setConfig(policies.auto_presence)
+        brightness.setConfig(policies.auto_brightness)
+      })
+      const bridge = createMqttBridge({
+        config: input.mqtt,
+        displays: input.displays,
+        timeZone: input.timezone,
+        button: input.button,
+        presence,
+        brightness,
+        control: useDisplayControl(),
+        bus: useEventBus(),
+        lastSync: () => lastSyncAt(useDb()),
+        layouts: () => useLayouts().summaries(),
+        scenes: () => listScenes(useDb()).map(({ id, name }) => ({ id, name })),
+        // The library, and the one the display runs (an effective preference, so read from the config each time).
+        schedules: () => useSchedules().get(),
+        // The dates a special-day override covers, for the screen timetable.
+        overrideDays: schedule => useOverrideDays(schedule),
+        schedule: displayId => settings.config().displays.find(display => display.id === displayId)?.schedule ?? null,
+        // Looked up each time: the special days plugin starts after this one.
+        specialDay: () => {
+          const resolution = useSpecialDays()?.get()
+          if (resolution === null || resolution === undefined) return undefined
+          return { name: resolution.current?.name ?? null, person: resolution.current?.person?.name ?? null }
+        },
+      })
+      setMqttBridge(bridge)
+      return { presence, brightness, bridge, unsubscribe }
+    },
+    // Publishes `offline` first, so Home Assistant sees the display go rather than wait for a timeout.
+    stop: async ({ presence, brightness, bridge, unsubscribe }) => {
+      unsubscribe()
+      presence.stop()
+      if (getPresencePolicy() === presence) setPresencePolicy(undefined)
+      brightness.stop()
+      if (getBrightnessPolicy() === brightness) setBrightnessPolicy(undefined)
+      await bridge.stop()
+      if (getMqttBridge() === bridge) setMqttBridge(undefined)
     },
   })
-  setMqttBridge(bridge)
 
-  // Publishes `offline` first, so Home Assistant sees the display go rather than wait for a timeout.
-  nitroApp.hooks.hook('close', async () => {
-    unsubscribe()
-    presence.stop()
-    if (getPresencePolicy() === presence) setPresencePolicy(undefined)
-    brightness.stop()
-    if (getBrightnessPolicy() === brightness) setBrightnessPolicy(undefined)
-    await bridge.stop()
-    if (getMqttBridge() === bridge) setMqttBridge(undefined)
-  })
+  nitroApp.hooks.hook('close', () => follower.stop())
 })

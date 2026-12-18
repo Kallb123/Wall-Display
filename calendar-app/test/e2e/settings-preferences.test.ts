@@ -268,13 +268,13 @@ describe('the preferences API', async () => {
     expect(await $fetch('/display.webmanifest?id=hallway')).toMatchObject({ background_color: '#f5ead8', theme_color: '#f5ead8' })
   })
 
-  it('GET /api/settings/people gives each person\'s colour and initial, without a PIN', async () => {
+  it('GET /api/settings/people gives each person\'s name, aliases, colour and initial, and the groups, without a PIN', async () => {
     const status = await $fetch<PeopleStatus>('/api/settings/people')
 
     expect(status.people.map(person => person.id)).toEqual(['mum', 'dad', 'isla', 'theo', 'poppy', 'home'])
-    expect(status.people[3]).toEqual({ id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' } })
-    // Only the name and the two keys: no aliases.
-    expect(JSON.stringify(status)).not.toContain('Mummy')
+    expect(status.people[3]).toEqual({ id: 'theo', name: 'Theo', values: { name: 'Theo', aliases: [], colour: '#5F94C4', initial: 'T' } })
+    expect(status.people[0]!.values.aliases).toEqual(['Mummy', 'Sarah'])
+    expect(status.groups).toEqual([{ id: 'kids', name: 'Kids', aliases: ['Children'], people: ['isla', 'theo', 'poppy'] }])
   })
 
   it('PUT /api/settings/people/:id answers 401 without the PIN, 404 for someone unknown and 400 for a bad colour', async () => {

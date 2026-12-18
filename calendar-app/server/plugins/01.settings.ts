@@ -1,4 +1,5 @@
 import { displaySettings, photoSourcesOf } from '../settings/displaySettings'
+import { changedPersonIds } from '../settings/people'
 import { getSettings, setSettings } from '../settings/state'
 import { createSettingsStore } from '../settings/store'
 import { getSocketHub } from '../ws/hub'
@@ -8,9 +9,11 @@ import { getSocketHub } from '../ws/hub'
 // parts of the config (issue 207), and `useSettings().config()` is the config
 // in force, the same as `useConfig()`. When a save changes a display's settings, the new ones go
 // to that display's sockets, wall and remote alike, so the page re-themes
-// without a reload. A person's colour or initial (also saved here) makes every
-// wall reload its events. The services that care (control, photos, policies) hear
-// the same bus event and read the config again themselves.
+// without a reload. When a save changes the people (added, removed, or their
+// name, aliases, colour or initial changed), this is the one place that says so
+// on the bus as `people.updated`, and every wall reloads its events. The services
+// that care (control, photos, policies) hear the same bus events and read the
+// config again themselves.
 export default defineNitroPlugin((nitroApp) => {
   // A hot reload runs this again in the same process, so drop the old store first.
   setSettings(undefined)
@@ -18,6 +21,16 @@ export default defineNitroPlugin((nitroApp) => {
   const bus = useEventBus()
   const store = createSettingsStore({ config: useConfigStore(), bus })
   setSettings(store)
+
+  // Compared with the people as they were at the last save, as the bus only says which sections changed.
+  let people = store.config().people
+  const offConfig = bus.on('config.updated', ({ sections }) => {
+    if (!sections.includes('people')) return
+    const before = people
+    people = store.config().people
+    const personIds = changedPersonIds(before, people)
+    if (personIds.length > 0) bus.emit('people.updated', { personIds })
+  })
 
   // A person's new colour or initial is drawn on their events, so every wall loads its events again.
   const offPeople = bus.on('people.updated', () => {
@@ -35,6 +48,7 @@ export default defineNitroPlugin((nitroApp) => {
   nitroApp.hooks.hook('close', () => {
     unsubscribe()
     offPeople()
+    offConfig()
     if (getSettings() === store) setSettings(undefined)
   })
 })

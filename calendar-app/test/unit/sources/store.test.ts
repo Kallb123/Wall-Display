@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { calendars, events, syncStatus } from '../../../server/db/schema'
 import type { CalendarConfig, Group } from '../../../server/config/schema'
 import type { Db } from '../../../server/db/client'
-import { configHash, ensureCalendarRow, lastSyncAt, replaceCalendarEvents, reresolveStoredEvents, syncCalendarRows } from '../../../server/sources/store'
+import { clearCalendarSource, configHash, ensureCalendarRow, lastSyncAt, replaceCalendarEvents, reresolveStoredEvents, syncCalendarRows } from '../../../server/sources/store'
 import type { NormalisedEvent } from '../../../server/sources/types'
 import { migratedMemoryDb } from '../db/helpers'
 import { calendarConfig, PEOPLE, resolverFor } from './helpers'
@@ -495,5 +495,23 @@ describe('lastSyncAt', () => {
     syncCalendarRows(db, [calendarConfig()], PEOPLE)
 
     expect(lastSyncAt(db)).toEqual(new Date('2026-10-28T10:00:00Z'))
+  })
+})
+
+describe('clearCalendarSource', () => {
+  it('deletes the calendar\'s events and its sync status, validators and all, and keeps its row and every other calendar', () => {
+    const db = setup()
+    replace(db, [event()])
+    replace(db, [event({ uid: 'other' })], { id: 'work', person: 'dad' }, 'work')
+    db.insert(syncStatus).values({ calendarId: 'family', etag: '"v1"', lastModified: 'Wed', expansionKey: 'k', eventCount: 1 }).run()
+    db.insert(syncStatus).values({ calendarId: 'work', etag: '"w1"' }).run()
+
+    clearCalendarSource(db, 'family')
+
+    expect(rowsOf(db)).toEqual([])
+    expect(db.select().from(syncStatus).where(eq(syncStatus.calendarId, 'family')).all()).toEqual([])
+    expect(db.select().from(calendars).where(eq(calendars.id, 'family')).all()).toHaveLength(1)
+    expect(rowsOf(db, 'work')).toHaveLength(1)
+    expect(db.select().from(syncStatus).where(eq(syncStatus.calendarId, 'work')).get()).toMatchObject({ etag: '"w1"' })
   })
 })

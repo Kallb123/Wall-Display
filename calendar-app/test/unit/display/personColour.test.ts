@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PERSON_PALETTE, TOO_CLOSE, badgeContrast, badgeReadable, colourDistance, isOneCharacter, lookalikeOf, normaliseHex, personUpdate } from '../../../app/utils/personColour'
+import { PERSON_PALETTE, TOO_CLOSE, badgeContrast, badgeReadable, colourDistance, firstFreeColour, isOneCharacter, lookalikeOf, normaliseHex, personUpdate } from '../../../app/utils/personColour'
 
 describe('the person colour palette', () => {
   it('has the dark letter readable on every swatch', () => {
@@ -58,14 +58,20 @@ describe('lookalikeOf', () => {
 })
 
 describe('personUpdate', () => {
-  const entry = { values: { colour: '#C67139', initial: 'M' } }
+  const entry = { values: { name: 'Mum', aliases: ['Mummy'], colour: '#C67139', initial: 'M' } }
+  const same = { ...entry.values }
 
   it('sets only what differs from what is in force', () => {
-    expect(personUpdate(entry, { colour: '#5F94C4', initial: 'M' })).toEqual({ set: { colour: '#5F94C4' } })
+    expect(personUpdate(entry, { ...same, colour: '#5F94C4' })).toEqual({ set: { colour: '#5F94C4' } })
   })
 
   it('is null when nothing changed', () => {
-    expect(personUpdate(entry, { colour: '#C67139', initial: 'M' })).toBeNull()
+    expect(personUpdate(entry, same)).toBeNull()
+  })
+
+  it('sets a new name (trimmed) and aliases as a whole list', () => {
+    expect(personUpdate(entry, { ...same, name: ' Mother ', aliases: ['Mummy', 'Mama'] })).toEqual({ set: { name: 'Mother', aliases: ['Mummy', 'Mama'] } })
+    expect(personUpdate(entry, { ...same, name: 'Mum ', aliases: ['Mummy'] })).toBeNull()
   })
 })
 
@@ -76,5 +82,16 @@ describe('isOneCharacter', () => {
     expect(isOneCharacter('MM')).toBe(false)
     expect(isOneCharacter(' ')).toBe(false)
     expect(isOneCharacter('')).toBe(false)
+  })
+})
+
+describe('firstFreeColour', () => {
+  it('is the first palette colour nobody has, whatever the case', () => {
+    expect(firstFreeColour([])).toBe('#C67139')
+    expect(firstFreeColour([{ colour: '#c67139' }, { colour: '#7A8A5E' }])).toBe('#D27FA0')
+  })
+
+  it('starts again when everyone has a palette colour', () => {
+    expect(firstFreeColour(PERSON_PALETTE)).toBe('#C67139')
   })
 })

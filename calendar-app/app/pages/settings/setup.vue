@@ -17,9 +17,9 @@ import {
 // The Setup tab: everything else config.yaml sets up that the other tabs don't
 // show (schedules, the button, kitchen timers, cameras, triggers, the
 // connections and the rest), so the settings page lists every option. The
-// connections (SettingsConnectionsEditor) and the people's colours and letters
-// (SettingsPeopleEditor) can be changed here; the rest is the config's, and each
-// card names the block to edit.
+// connections (SettingsConnectionsEditor) and the people and groups
+// (SettingsPeopleEditor) can be changed here, and the calendars on their own
+// tab; the rest is the config's, and each card names the block to edit.
 
 useHead({ title: 'Setup · Settings' })
 
@@ -36,8 +36,6 @@ onMounted(async () => {
 
 const displayName = (id: string) => setup.value?.displays.find(display => display.id === id)?.name ?? id
 const cameraName = (id: string) => setup.value?.cameras.find(camera => camera.id === id)?.name ?? id
-const personName = (id: string) => setup.value?.people.find(person => person.id === id)?.name ?? id
-const aliasesById = computed(() => Object.fromEntries((setup.value?.people ?? []).map(person => [person.id, person.aliases])))
 
 const schedulesByDisplay = computed(() => (setup.value?.schedules ?? []).filter(entry => entry.schedules.length > 0))
 
@@ -52,11 +50,11 @@ const GESTURES = [
   <div class="setup">
     <div class="toolbar">
       <p class="intro">
-        The rest of what <code>config.yaml</code> sets up. Home Assistant, MQTT and the PIN can be changed here, and each person's colour and letter; the rest only in the config, and each card names the block to edit.
+        The rest of what <code>config.yaml</code> sets up. Home Assistant, MQTT, the PIN, people and groups can be changed here, and calendars on the Calendars tab; the rest only in the config, and each card names the block to edit.
       </p>
       <p class="readonly">
         <AppIcon :icon="Lock" :size="18" />
-        Read only, except connections and colours
+        Read only, except connections, people and groups
       </p>
     </div>
 
@@ -112,18 +110,10 @@ const GESTURES = [
             People and groups
           </h2>
           <p class="where">
-            <code>people</code> and <code>groups</code>. Pick a colour to see it on the wall before you save it; names and aliases stay in the config.
+            <code>people</code> and <code>groups</code>. A save applies at once, with no restart. A person's or group's id is chosen when it is added and never changes.
           </p>
         </header>
-        <SettingsPeopleEditor :aliases="aliasesById" />
-        <ul v-if="setup.groups.length" class="list">
-          <li v-for="group in setup.groups" :key="group.id" class="item" data-testid="setup-group">
-            <div class="item-text">
-              <span class="item-title">{{ group.name }} <code class="id">{{ group.id }}</code></span>
-              <span class="sub">Group of {{ group.people.map(personName).join(', ') }}<template v-if="group.aliases.length"> · also {{ group.aliases.join(', ') }}</template></span>
-            </div>
-          </li>
-        </ul>
+        <SettingsPeopleEditor />
       </SettingsCard>
 
       <SettingsCard data-testid="setup-schedules">

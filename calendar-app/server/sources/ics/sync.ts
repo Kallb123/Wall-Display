@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { createPeopleResolver } from '../../../shared/people'
 import type { CalendarConfig, Group, Person, SyncConfig } from '../../config/schema'
@@ -49,8 +50,10 @@ export async function syncIcsCalendar({ db, calendar, people, groups = [], timeZ
   const window = syncWindow(now, timeZone, sync.months_back, sync.months_ahead)
   // What the stored events were expanded for. A feed that hasn't changed still
   // has to be read again when the window moves (a new month), or the zone or
-  // default person changed.
-  const expansionKey = [window.start.toISOString(), window.end.toISOString(), timeZone, calendar.person].join('|')
+  // default person changed, or the calendar's address did (issue 207: a sync
+  // for the old address may finish after the new one was saved, and its
+  // validators must not be used to ask the new feed whether it changed).
+  const expansionKey = [window.start.toISOString(), window.end.toISOString(), timeZone, calendar.person, createHash('sha256').update(url).digest('hex').slice(0, 16)].join('|')
   const stored = db.select().from(syncStatus).where(eq(syncStatus.calendarId, calendar.id)).get()
   const previous = stored?.expansionKey === expansionKey ? stored : undefined
   const attemptedAt = now

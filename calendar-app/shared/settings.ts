@@ -334,18 +334,22 @@ export interface PreferencesStatus {
 }
 
 /**
- * What the settings page can change about a person: the colour their events
- * and circle are tinted with, and the letter in the circle. Their name and
- * aliases can't be changed here yet, as changing them changes who events are for.
+ * What the settings page can change about a person (issue 207): their name and
+ * aliases, which decide who events are for, the colour their events and circle
+ * are tinted with, and the letter in the circle. Their id can't be changed:
+ * calendars, groups, rules, special days and the star chart refer to it.
  */
 export interface PersonPreferences {
+  name: string
+  /** Other names an event may use for them. Names and aliases are unique across people and groups, ignoring case. */
+  aliases: string[]
   /** `#RRGGBB`. */
   colour: string
   /** One character. */
   initial: string
 }
 
-export const PERSON_PREFERENCE_KEYS = ['colour', 'initial'] as const satisfies readonly (keyof PersonPreferences)[]
+export const PERSON_PREFERENCE_KEYS = ['name', 'aliases', 'colour', 'initial'] as const satisfies readonly (keyof PersonPreferences)[]
 export type PersonPreferenceKey = (typeof PERSON_PREFERENCE_KEYS)[number]
 
 export interface PersonPreferencesEntry extends PreferencesEntry<PersonPreferences> {
@@ -353,10 +357,167 @@ export interface PersonPreferencesEntry extends PreferencesEntry<PersonPreferenc
   name: string
 }
 
-/** `GET /api/settings/people`, and the answer to `PUT /api/settings/people/:id`. One entry per person in the config, in config order. */
+/** A group of people ("the kids"), as the config has it. An event for the group is for each member. */
+export interface GroupSettings {
+  id: string
+  name: string
+  aliases: string[]
+  /** Person ids, at least one. */
+  people: string[]
+}
+
+/**
+ * `GET /api/settings/people`, and the answer to every write of a person or a
+ * group below. Everyone in the config, in config order, and the groups.
+ */
 export interface PeopleStatus {
   people: PersonPreferencesEntry[]
+  groups: GroupSettings[]
 }
+
+/**
+ * `POST /api/settings/people`: adds a person. `id` is lowercase letters,
+ * digits and hyphens, and is never changed after. `initial` left out is the
+ * first letter of the name. `PUT /api/settings/people/:id` changes one
+ * (`PreferencesUpdate<PersonPreferences>`: only the keys in `set` change).
+ * `DELETE /api/settings/people/:id` removes one; it is refused while a
+ * calendar, a group or a rule names them, or when they are the last person.
+ */
+export interface PersonCreate {
+  id: string
+  name: string
+  aliases?: string[]
+  colour: string
+  initial?: string
+}
+
+/**
+ * `POST /api/settings/groups` adds a group (with `id`), and
+ * `PUT /api/settings/groups/:id` replaces one (the body without `id`: the id
+ * is never changed). `aliases` left out is none. `DELETE /api/settings/groups/:id`
+ * removes one; it is refused while a calendar rule names it.
+ */
+export interface GroupBody {
+  name: string
+  aliases?: string[]
+  people: string[]
+}
+
+export interface GroupCreate extends GroupBody {
+  id: string
+}
+
+// Calendars (issue 207) -------------------------------------------------------
+//
+// The calendars as the config has them, for the editor on the Calendars tab. A
+// save writes the config in the database, and the calendar syncs again (a new
+// or changed source at once), with its stored events re-resolved, with no
+// restart. An ICS address is a secret (a Google calendar's secret address is
+// its password): it is write-only, and only its host is shown.
+
+/** A day a calendar rule's event can start on, Monday first. */
+export type CalendarRuleDay = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+/**
+ * One rule, written as in the YAML: keys left out are not set. It gives the
+ * events that match it people, an icon, or both, and matches on the text
+ * (`match`, a case-insensitive regular expression), on the start time (`from`
+ * and `to`, both or neither, `HH:MM`) or on the day (`days`), or a mix.
+ */
+export interface CalendarRule {
+  match?: string
+  /** Person or group ids. */
+  people?: string[]
+  /** One emoji. */
+  icon?: string
+  from?: string
+  to?: string
+  /** Monday first. The YAML's `every_day`, `weekdays` and `weekends` come back as the list of days. */
+  days?: CalendarRuleDay[]
+}
+
+/** An ICS feed's address, as `GET` gives it: never the address itself. */
+export interface IcsSourceSettings {
+  type: 'ics'
+  /** Whether an address is saved (or set in the environment). */
+  url: SecretState
+  /** The address's host, such as `calendar.google.com`, to tell calendars apart; null for a `file:` address or one that is not set. */
+  host: string | null
+  poll_seconds: number
+}
+
+export interface HomeAssistantSourceSettings {
+  type: 'homeassistant'
+  /** `calendar.<name>`. */
+  entity_id: string
+  poll_seconds: number
+}
+
+/** A calendar as the editor shows it: the YAML's keys, with defaults filled in, and no secret. */
+export interface CalendarSettings {
+  id: string
+  /** Left out in the config: the wall shows the id. */
+  name?: string
+  /** The default person's id: whom an event is for when nothing else matches. */
+  person: string
+  /** One emoji shown before every title. */
+  icon?: string
+  /** `true`: names at the start of the title or a description line. `anywhere`: anywhere in them. `false`: every event is the default person's (and the rules'). */
+  detect_people: boolean | 'anywhere'
+  detect_in: ('title' | 'description')[]
+  /** Show "Swimming", not "Theo: Swimming". */
+  strip_names: boolean
+  rules: CalendarRule[]
+  source: IcsSourceSettings | HomeAssistantSourceSettings
+}
+
+/** `GET /api/settings/calendar-settings`, and the answer to every calendar write below. */
+export interface CalendarSettingsStatus {
+  /** In config order. */
+  calendars: CalendarSettings[]
+  /** Whether Home Assistant is set up, so a calendar can read from it. */
+  homeassistant: boolean
+}
+
+/**
+ * A calendar's source in a write. For an ICS feed, `url` left out keeps the
+ * saved address (it is needed when there is none, as for a new calendar or one
+ * that read from Home Assistant). `poll_seconds` left out is the default (120
+ * for ICS, 300 for Home Assistant); the least is 30.
+ */
+export type CalendarSourceBody =
+  | { type: 'ics', url?: string, poll_seconds?: number }
+  | { type: 'homeassistant', entity_id: string, poll_seconds?: number }
+
+/**
+ * `PUT /api/settings/calendars/:id` replaces a calendar: the body is the
+ * calendar as written in the YAML, without `id` (never changed), and with the
+ * ICS address write-only. Keys left out take the YAML's defaults.
+ * `POST /api/settings/calendars` adds one, with `id` as well.
+ * `DELETE /api/settings/calendars/:id` removes one, and its events with it.
+ */
+export interface CalendarBody {
+  name?: string
+  person: string
+  icon?: string
+  detect_people?: boolean | 'anywhere'
+  detect_in?: ('title' | 'description')[]
+  strip_names?: boolean
+  rules?: CalendarRule[]
+  source: CalendarSourceBody
+}
+
+export interface CalendarCreate extends CalendarBody {
+  id: string
+}
+
+/**
+ * The `data` of a 400 from a write of a person, a group or a calendar: nothing
+ * was saved. `fields` names the problem with each field of the body, by its
+ * path in the body (`name`, `aliases[1]`, `source.url`, `rules[0].match`...);
+ * `problems` holds the rest, such as what still uses a person being removed.
+ */
+export type SettingsRefusal = ConnectionsRefusal
 
 /**
  * The body of `PUT /api/settings/preferences/displays/:id` (with

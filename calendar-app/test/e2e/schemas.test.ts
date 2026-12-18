@@ -63,6 +63,27 @@ describe('GET /api/schemas', async () => {
     expect(validate({ wallpaper: 'yes' })).toBe(false)
   })
 
+  it('describes the people, group and calendar bodies, and the routes check the same', async () => {
+    const calendar = ajv.compile(await $fetch<Record<string, unknown>>('/api/schemas/calendar'))
+    expect(calendar({ person: 'mum', rules: [{ match: 'swim', people: ['theo'] }], source: { type: 'ics', url: 'https://example.com/a.ics' } }), JSON.stringify(calendar.errors)).toBe(true)
+    expect(calendar({ person: 'mum', source: { type: 'homeassistant', entity_id: 'calendar.bins' } })).toBe(true)
+    expect(calendar({ person: 'mum', source: { type: 'caldav' } })).toBe(false)
+    expect(calendar({ person: 'mum', colour: 'red', source: { type: 'ics' } })).toBe(false)
+
+    const group = ajv.compile(await $fetch<Record<string, unknown>>('/api/schemas/group'))
+    expect(group({ name: 'Kids', people: ['isla'] })).toBe(true)
+    expect(group({ name: 'Kids', people: [] })).toBe(false)
+
+    const person = ajv.compile(await $fetch<Record<string, unknown>>('/api/schemas/person'))
+    expect(person({ set: { name: 'Mummy', aliases: ['Mum'], colour: '#C67139' } })).toBe(true)
+    expect(person({ set: { colour: 'teal' } })).toBe(false)
+    expect(person({ colour: '#C67139' })).toBe(false)
+
+    const kinds = await $fetch<ConfigKindEntry[]>('/api/schemas')
+    expect(kinds.find(entry => entry.kind === 'calendar')).toMatchObject({ read: 'GET /api/settings/calendar-settings', create: 'POST /api/settings/calendars', update: 'PUT /api/settings/calendars/{id}' })
+    expect(JSON.stringify(kinds)).not.toContain('secret-')
+  })
+
   it('has no schema for a kind it doesn\'t know', async () => {
     const response = await fetch('/api/schemas/secrets')
     expect(response.status).toBe(404)

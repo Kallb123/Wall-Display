@@ -35,8 +35,8 @@ export const CALENDAR_DAY_LABELS: Record<CalendarRuleDay, string> = {
 
 export const CALENDAR_DETECT_LABELS: Record<CalendarDetect, string> = {
   off: 'Off',
-  edges: 'At the start of the title or a description line',
-  anywhere: 'Anywhere in them',
+  edges: 'At the start',
+  anywhere: 'Anywhere',
 }
 
 export const CALENDAR_SOURCE_LABELS: Record<CalendarSourceType, string> = {

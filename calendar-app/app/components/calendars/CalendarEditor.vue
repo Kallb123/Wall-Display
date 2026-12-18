@@ -373,8 +373,16 @@ const detects = Object.keys(CALENDAR_DETECT_LABELS) as CalendarDetect[]
                   <span class="face">{{ CALENDAR_DETECT_LABELS[detect] }}</span>
                 </label>
               </div>
-              <p v-if="draft.detect === 'off'" class="sd-hint">
-                Every event goes to the default person, and to whoever the rules name.
+              <p class="sd-hint" data-testid="cal-detect-note">
+                <template v-if="draft.detect === 'off'">
+                  Every event goes to the default person, and to whoever the rules name.
+                </template>
+                <template v-else-if="draft.detect === 'edges'">
+                  A name at the start of the title or of a description line, such as "Theo: Swimming".
+                </template>
+                <template v-else>
+                  A name anywhere in the title or description.
+                </template>
               </p>
             </div>
             <template v-if="draft.detect !== 'off'">

@@ -261,6 +261,12 @@ function set<K extends keyof CalendarRuleDraft>(key: K, value: CalendarRuleDraft
   max-width: 220px;
 }
 
+@media (max-width: 640px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .group-icon {
   margin-right: 6px;
 }

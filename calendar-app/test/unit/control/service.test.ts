@@ -1202,3 +1202,63 @@ describe('shared photos', () => {
     expect(loadDisplayState(handle.db, 'hallway')).toMatchObject({ view: 'week', shared: null })
   })
 })
+
+describe('setDisplays', () => {
+  it('adds a display with its initial_state, and arms its timer', () => {
+    const { control, stateUpdates } = setup()
+
+    const added = control.setDisplays([...DISPLAYS, { id: 'den', month_return_minutes: 10, week_start: 'monday', initial_state: { view: 'agenda' } }])
+
+    expect(added).toEqual(['den'])
+    expect(control.hasDisplay('den')).toBe(true)
+    expect(control.getState('den')).toMatchObject({ view: 'agenda' })
+    // The new display's month return works: a pinned month reverts after its 10 minutes.
+    control.applyCommand('den', setMonth('2026-12'))
+    stateUpdates.mockClear()
+    vi.advanceTimersByTime(10 * MINUTE)
+    expect(control.getState('den').month).toBeNull()
+  })
+
+  it('drops a removed display, with its timer', () => {
+    const { control, stateUpdates } = setup()
+    control.applyCommand('kitchen', setMonth('2026-12'))
+
+    control.setDisplays([DISPLAYS[0]])
+
+    expect(control.hasDisplay('kitchen')).toBe(false)
+    expect(() => control.getState('kitchen')).toThrow(UnknownDisplayError)
+    expect(() => control.applyCommand('kitchen', setMonth('2026-11'))).toThrow(UnknownDisplayError)
+    stateUpdates.mockClear()
+    vi.advanceTimersByTime(60 * MINUTE)
+    expect(stateUpdates).not.toHaveBeenCalled()
+    expect(control.hasDisplay('hallway')).toBe(true)
+  })
+
+  it('gives the others their new month return and week start', () => {
+    const { control } = setup()
+    control.applyCommand('hallway', setMonth('2026-12'))
+
+    control.setDisplays([{ ...DISPLAYS[0], month_return_minutes: 60, week_start: 'sunday' }, DISPLAYS[1]])
+
+    expect(control.weekStartOf('hallway')).toBe('sunday')
+    vi.advanceTimersByTime(30 * MINUTE)
+    expect(control.getState('hallway').month).toBe('2026-12')
+    vi.advanceTimersByTime(31 * MINUTE)
+    expect(control.getState('hallway').month).toBeNull()
+  })
+
+  it('starts a display that is added again afresh from its initial_state', () => {
+    const { control } = setup()
+    control.setDisplays([DISPLAYS[0]])
+    control.setDisplays([...DISPLAYS])
+
+    expect(control.getState('kitchen')).toMatchObject({ view: 'month' })
+  })
+
+  it('applies layout changes to the displays there are now', () => {
+    const { control } = setup()
+    control.setDisplays([DISPLAYS[0]])
+
+    expect(() => control.setLayouts([])).not.toThrow()
+  })
+})

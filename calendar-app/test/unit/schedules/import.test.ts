@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MAX_SCHEDULE_NAME } from '../../../shared/schedules'
-import { importConfigSchedules, scheduleFromConfig } from '../../../server/schedules/import'
+import { importConfigSchedules, scheduleFromConfig, withoutDisplaySchedules } from '../../../server/schedules/import'
 import { createSchedule, getSchedule, listSchedules } from '../../../server/schedules/store'
 import { scheduleImports } from '../../../server/db/schema'
 import { migratedMemoryDb } from '../db/helpers'
@@ -137,7 +137,7 @@ describe('importConfigSchedules', () => {
     expect(log.warn).not.toHaveBeenCalled()
   })
 
-  it('imports once per display: a second call warns and makes nothing', () => {
+  it('imports once per display: a second call makes nothing and says nothing', () => {
     const { db } = migratedMemoryDb()
     const displays = [display([schedule('day', rule())])]
     run(displays, db)
@@ -145,8 +145,8 @@ describe('importConfigSchedules', () => {
 
     expect(again.made).toEqual([])
     expect(again.choose).not.toHaveBeenCalled()
-    expect(again.log.warn).toHaveBeenCalledTimes(1)
-    expect(again.log.warn.mock.calls[0]![0]).toContain('hallway')
+    expect(again.log.warn).not.toHaveBeenCalled()
+    expect(again.log.info).not.toHaveBeenCalled()
     expect(listSchedules(db)).toHaveLength(1)
   })
 
@@ -202,7 +202,7 @@ describe('importConfigSchedules', () => {
     expect(listSchedules(db)).toEqual([])
     expect(db.select().from(scheduleImports).all()).toEqual([{ displayId: 'hallway', scheduleId: null, importedAt: NOW }])
     expect(log.info).not.toHaveBeenCalled()
-    expect(run([empty], db).log.warn).toHaveBeenCalledTimes(1)
+    expect(run([empty], db).log.warn).not.toHaveBeenCalled()
   })
 
   it('handles each display on its own', () => {
@@ -214,5 +214,40 @@ describe('importConfigSchedules', () => {
     expect(made.map(m => m.name)).toEqual(['Hallway (from config)', 'Kitchen (from config)'])
     expect(choose.mock.calls).toEqual([['hallway', 'hallway-from-config'], ['kitchen', 'kitchen-from-config']])
     expect(db.select().from(scheduleImports).all().map(row => row.displayId).sort()).toEqual(['hallway', 'kitchen'])
+  })
+})
+
+describe('withoutDisplaySchedules', () => {
+  const yaml = [{ id: 'day', rules: [{ view: 'week', from: '07:00', to: '09:00' }] }]
+
+  it('takes the schedules key off every display and keeps the rest of each entry and of the config', () => {
+    const raw = { people: [{ id: 'mum' }], displays: [{ id: 'hallway', name: 'Hallway', theme: 'dark', schedules: yaml }, { id: 'kitchen', name: 'Kitchen', schedules: [] }, { id: 'bare', name: 'Bare' }] }
+
+    const result = withoutDisplaySchedules(raw)
+
+    expect(result.raw).toEqual({ people: [{ id: 'mum' }], displays: [{ id: 'hallway', name: 'Hallway', theme: 'dark' }, { id: 'kitchen', name: 'Kitchen' }, { id: 'bare', name: 'Bare' }] })
+    expect(result.removed).toEqual([{ display_id: 'hallway', count: 1 }, { display_id: 'kitchen', count: 0 }])
+  })
+
+  it('does not change what it is given', () => {
+    const raw = { displays: [{ id: 'hallway', name: 'Hallway', schedules: yaml }] }
+
+    withoutDisplaySchedules(raw)
+
+    expect(raw.displays[0]).toHaveProperty('schedules', yaml)
+  })
+
+  it('reports nothing, and returns the same config, when no display has the key', () => {
+    const raw = { displays: [{ id: 'hallway', name: 'Hallway' }] }
+
+    const result = withoutDisplaySchedules(raw)
+
+    expect(result.removed).toEqual([])
+    expect(result.raw).toBe(raw)
+  })
+
+  it('copes with a config with no displays, or entries that are not objects', () => {
+    expect(withoutDisplaySchedules({})).toEqual({ raw: {}, removed: [] })
+    expect(withoutDisplaySchedules({ displays: [null, 'x', { schedules: 'oops' }] }).removed).toEqual([{ display_id: null, count: 0 }])
   })
 })

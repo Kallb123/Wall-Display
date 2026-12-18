@@ -210,6 +210,9 @@ displays:
     # view is month, week, week_parts, week_photo, agenda, photo or night (not
     # custom, as a layout may not exist yet). photo and week_photo need the photos
     # block below, and photo_source must be one that is set up there.
+    # After the first start displays are added, renamed and removed on the settings
+    # page (Displays tab), with their initial state and monitor, and a change
+    # applies at once, with no restart. A display's id is never changed.
     # initial_state:
     #   view: agenda
     #   photo_source: local
@@ -223,7 +226,8 @@ displays:
     # on its black back end (cec and power both on would fight). track_input: true (default)
     # reads the entity's source to know when the monitor shows something else; set it to
     # false for the built-in Samsung Smart TV integration, which only shows the last source
-    # Home Assistant chose. Not editable on the settings page.
+    # Home Assistant chose. Edited on the settings page (Displays tab), where it
+    # is offered once the homeassistant block is set up.
     # monitor:
     #   entity_id: media_player.hallway_monitor
     #   wall_source: HDMI
@@ -234,8 +238,9 @@ displays:
     # on the first start with the library they are copied into it once, as
     # "<display name> (from config)" (each rule an entry with one step that
     # lasts the whole window), and the display's schedule is set to that copy.
-    # After that this key is not used, and changing it does nothing; it can be
-    # removed. The format is kept here for that copy.
+    # The key is then removed from the config the database holds, so the
+    # settings page never shows it. Editing it here later does nothing. The
+    # format is kept here only for that copy of an old config.yaml.
     # A schedule has an id (letters, digits, - and _), an optional name
     # (default: the id) and rules. A rule is a view, from and to ("HH:MM", in
     # `timezone`, which must differ) and days. days is every_day (default),

@@ -18,7 +18,7 @@ import { lastSyncAt } from '../sources/store'
 // It never waits for the broker, so a broker that is down doesn't delay the boot,
 // and without the block it does nothing.
 // It follows the config (issue 207): when the Setup tab changes the broker, the
-// time zone, the button, or the displays' ids, names, schedules or monitor, the
+// time zone, the button, or the displays' ids, names or monitor, the
 // bridge and the policies are made again, and the new bridge republishes the
 // discovery configs when it connects. A display's theme or any other
 // preference does not reconnect it. Taking the block out disconnects.

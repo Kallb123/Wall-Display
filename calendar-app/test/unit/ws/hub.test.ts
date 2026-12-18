@@ -144,4 +144,42 @@ describe('the socket hub', () => {
   it('has one shared hub for the server', () => {
     expect(getSocketHub()).toBe(getSocketHub())
   })
+
+  it('closeDisplay tells that display\'s peers, wall and remote, closes them, and drops them', () => {
+    const hub = createSocketHub()
+    const wall = { ...peer(), close: vi.fn() }
+    const remote = { ...peer(), close: vi.fn() }
+    const other = { ...peer(), close: vi.fn() }
+    hub.add(wall, { displayId: 'hallway', role: 'display' })
+    hub.add(remote, { displayId: 'hallway', role: 'remote' })
+    hub.add(other, { displayId: 'kitchen', role: 'display' })
+
+    hub.closeDisplay('hallway')
+
+    const removed = JSON.stringify({ type: 'display.removed', display_id: 'hallway' })
+    expect(wall.send).toHaveBeenCalledWith(removed)
+    expect(remote.send).toHaveBeenCalledWith(removed)
+    expect(wall.close).toHaveBeenCalledTimes(1)
+    expect(remote.close).toHaveBeenCalledTimes(1)
+    expect(other.send).not.toHaveBeenCalled()
+    expect(other.close).not.toHaveBeenCalled()
+    expect(hub.size()).toBe(1)
+    hub.sendToDisplay('hallway', photoNext)
+    expect(wall.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('closeDisplay still closes the others when one peer cannot be closed', () => {
+    const warn = vi.fn()
+    const hub = createSocketHub({ warn })
+    const bad = { ...peer(), close: vi.fn(() => { throw new Error('gone') }) }
+    const good = { ...peer(), close: vi.fn() }
+    hub.add(bad, { displayId: 'hallway', role: 'display' })
+    hub.add(good, { displayId: 'hallway', role: 'remote' })
+
+    hub.closeDisplay('hallway')
+
+    expect(good.close).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(hub.size()).toBe(0)
+  })
 })

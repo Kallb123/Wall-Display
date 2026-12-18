@@ -457,33 +457,3 @@ describe('the schedule entities', () => {
     expect(own[0]!.config.command_topic).toBe('wallcal/kitchen/schedule/set')
   })
 })
-
-describe('the retired schedule switches', () => {
-  const retired = (ids: readonly string[]) => discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS, retiredSchedules: ids })
-
-  it('are cleared with an empty retained config at the topic each used, after the live entities, which are unchanged', () => {
-    const messages = retired(['mornings', 'daytime-photos'])
-
-    expect(messages.slice(0, -2)).toEqual(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS }))
-    expect(messages.slice(-2)).toEqual([
-      { topic: 'homeassistant/switch/wallcal_hallway/schedule_mornings/config', payload: '' },
-      { topic: 'homeassistant/switch/wallcal_hallway/schedule_daytime_photos/config', payload: '' },
-    ])
-  })
-
-  it('go under the discovery prefix and the display\'s node', () => {
-    const [message] = discoveryMessages({ prefix: 'ha', display: { id: 'kitchen', name: 'Kitchen' }, displayCount: 2, retiredSchedules: ['mornings'] }).slice(-1)
-
-    expect(message).toEqual({ topic: 'ha/switch/wallcal_kitchen/schedule_mornings/config', payload: '' })
-  })
-
-  it('add nothing for a display with none', () => {
-    expect(retired([])).toEqual(discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: LAYOUTS }))
-  })
-
-  it('never clear the Schedule paused switch, which a schedule once called "paused" would have shared a topic with', () => {
-    const messages = retired(['paused'])
-
-    expect(messages.filter(message => message.topic === 'homeassistant/switch/wallcal_hallway/schedule_paused/config')).toEqual([expect.objectContaining({ payload: expect.stringContaining('Schedule paused') })])
-  })
-})

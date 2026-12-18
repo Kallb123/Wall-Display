@@ -21,7 +21,6 @@ export function mqttInputs(config: AppConfig) {
     displays: config.displays.map(display => ({
       id: display.id,
       name: display.name,
-      schedules: display.schedules.map(schedule => ({ id: schedule.id })),
       monitor: display.monitor ? { track_input: display.monitor.track_input, power: display.monitor.power } : undefined,
     })),
   }

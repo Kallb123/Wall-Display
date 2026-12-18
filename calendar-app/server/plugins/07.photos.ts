@@ -128,7 +128,8 @@ export default defineNitroPlugin((nitroApp) => {
   setPhotos(service)
 
   // The Shared feed going from empty to non-empty (or back) changes what the walls and remotes may choose from (`photo_sources`), so their settings are sent again.
-  const displayIds = settings.config().displays.map(display => display.id)
+  // The ids follow the config, as displays are added and removed on the settings page.
+  let displayIds = settings.config().displays.map(display => display.id)
   const sharing = share.enabled
     ? createSharingService({
         db: useDb(),
@@ -187,7 +188,7 @@ export default defineNitroPlugin((nitroApp) => {
   const rotation = control
     ? startPhotoRotation({
         bus: useEventBus(),
-        displayIds: settings.config().displays.map(display => display.id),
+        displayIds,
         getState: displayId => control.getState(displayId),
         // The layouts plugin (02) starts before this one.
         layouts: () => useLayouts().summaries(),
@@ -212,7 +213,7 @@ export default defineNitroPlugin((nitroApp) => {
   })
 
   // A photo stops being on display when the screen goes off or the view has no photo pane. The next one is noted when the display asks for it.
-  const knownDisplays = new Set(settings.config().displays.map(display => display.id))
+  const knownDisplays = new Set(displayIds)
   const unsubscribeHistory = useEventBus().on('state.updated', ({ displayId, state }) => {
     if (!knownDisplays.has(displayId)) return
     try {
@@ -221,6 +222,15 @@ export default defineNitroPlugin((nitroApp) => {
     } catch (error) {
       console.warn(`[photos] ${displayId}: could not close the photo history: ${error instanceof Error ? error.name : 'unknown error'}`)
     }
+  })
+
+  // A display added or removed: the sharing service, the rotation and the history all follow the config.
+  const unsubscribeDisplays = useEventBus().on('config.updated', ({ sections }) => {
+    if (!sections.includes('displays')) return
+    displayIds = settings.config().displays.map(display => display.id)
+    knownDisplays.clear()
+    for (const id of displayIds) knownDisplays.add(id)
+    rotation?.setDisplayIds(displayIds)
   })
 
   const unsubscribePools = useEventBus().on('photo_pools.updated', ({ pools }) => {
@@ -232,6 +242,7 @@ export default defineNitroPlugin((nitroApp) => {
   nitroApp.hooks.hook('close', () => {
     unsubscribe()
     unsubscribePools()
+    unsubscribeDisplays()
     unsubscribeHistory()
     clearInterval(pruneTimer)
     if (getSharing() === sharing) setSharing(undefined)

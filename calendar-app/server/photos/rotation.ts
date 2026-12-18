@@ -50,6 +50,8 @@ export interface PhotoRotation {
   hold: (displayId: string, ms: number) => void
   /** Changes the interval: every running timer restarts with a whole new interval from now, and timers started later use it too. */
   setIntervalSeconds: (seconds: number) => void
+  /** Follows the displays in the config: a display added joins (and starts its timer if it is on a photo view), one removed loses its timer. */
+  setDisplayIds: (displayIds: readonly string[]) => void
   /** Stops every timer and listens to the bus no more. */
   stop: () => void
 }
@@ -133,6 +135,19 @@ export function startPhotoRotation(options: PhotoRotationOptions): PhotoRotation
     isRunning: displayId => timers.has(displayId),
     hold(displayId, ms) {
       if (timers.has(displayId)) arm(displayId, Math.max(intervalSeconds * 1000, ms))
+    },
+    setDisplayIds(displayIds) {
+      const wanted = new Set(displayIds)
+      for (const id of [...known]) {
+        if (wanted.has(id)) continue
+        known.delete(id)
+        clear(id)
+      }
+      for (const id of wanted) {
+        if (known.has(id)) continue
+        known.add(id)
+        if (inPhotoView(id)) arm(id)
+      }
     },
     setIntervalSeconds(seconds) {
       intervalSeconds = seconds

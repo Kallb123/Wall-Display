@@ -113,9 +113,8 @@ function emitSpecialDays(bus: EventBus): void {
   bus.emit('special_days.updated', { specialDays: { today: '2026-10-28', from: '2026-08-28', to: '2026-12-31', tiles: [], current: null, takeover: null } })
 }
 
-const SCHEDULES = [{ id: 'mornings', name: 'Morning agenda' }, { id: 'daytime-photos', name: 'Daytime photos' }]
 
-function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, schedules?: Record<string, { id: string, name: string }[]>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[], library?: Schedule[], chosen?: Record<string, string | null>, overrideDays?: (schedule: Schedule) => Record<string, string[]> } = {}) {
+function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[], library?: Schedule[], chosen?: Record<string, string | null>, overrideDays?: (schedule: Schedule) => Record<string, string[]> } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -151,7 +150,7 @@ function setup(options: { displays?: string[], monitors?: Record<string, { track
   const bridge = createMqttBridge({
     config: options.config ?? CONFIG,
     // The name is the id with a capital: hallway is "Hallway".
-    displays: displays.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1), schedules: options.schedules?.[id], monitor: options.monitors?.[id] })),
+    displays: displays.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1), monitor: options.monitors?.[id] })),
     lastSync: options.lastSync,
     specialDay: options.specialDay,
     layouts: () => library,
@@ -2227,7 +2226,7 @@ describe('schedules', () => {
   const timetableIn = (client: FakeClient) => client.published.filter(message => message.topic === TIMETABLE).map(message => JSON.parse(message.payload) as { windows: { start: string, end: string, wake_on_presence: boolean }[], generated_at: string })
 
   it('subscribes to schedule/set, schedule/paused/set and schedule/next/set along with the other command topics, and not to one topic per schedule', () => {
-    const { client } = setup({ schedules: { hallway: [{ id: 'mornings', name: 'Old' }] }, config: { ...CONFIG, discovery: false } })
+    const { client } = setup({ config: { ...CONFIG, discovery: false } })
 
     client().up()
 
@@ -2552,39 +2551,8 @@ describe('schedules', () => {
       expect(client().published).toEqual([])
     })
 
-    it('clears the retained config of each YAML schedule\'s old switch on connect, so Home Assistant drops it, and again with the rest of discovery', () => {
-      const { client } = setup({ schedules: { hallway: SCHEDULES } })
-
-      client().up()
-
-      const old = ['homeassistant/switch/wallcal_hallway/schedule_mornings/config', 'homeassistant/switch/wallcal_hallway/schedule_daytime_photos/config']
-      expect(client().published.filter(message => old.includes(message.topic))).toEqual(old.map(topic => ({ topic, payload: '', qos: 1, retain: true })))
-      // No new switch for them, and nothing subscribed for them.
-      expect(client().published.filter(message => message.topic.startsWith('homeassistant/switch/') && message.payload !== '').map(message => message.topic)).toEqual([
-        'homeassistant/switch/wallcal_hallway/screen/config',
-        'homeassistant/switch/wallcal_hallway/auto_presence/config',
-        'homeassistant/switch/wallcal_hallway/auto_brightness/config',
-        'homeassistant/switch/wallcal_hallway/schedule_paused/config',
-      ])
-      expect(client().published.some(message => /schedule\/(mornings|daytime-photos)\/state/.test(message.topic))).toBe(false)
-
-      client().clear()
-      client().message('homeassistant/status', 'online')
-      expect(client().published.filter(message => old.includes(message.topic)).map(message => message.payload)).toEqual(['', ''])
-    })
-
-    it('clears nothing for a display without YAML schedules, and nothing at all with discovery off', () => {
-      const none = setup()
-      none.client().up()
-      expect(none.client().published.filter(message => message.topic.startsWith('homeassistant/switch/') && message.payload === '')).toEqual([])
-
-      const off = setup({ schedules: { hallway: SCHEDULES }, config: { ...CONFIG, discovery: false } })
-      off.client().up()
-      expect(off.client().published.some(message => message.topic.startsWith('homeassistant/'))).toBe(false)
-    })
-
     it('no longer takes the old per-schedule topics', () => {
-      const { client, control, log } = setup({ schedules: { hallway: SCHEDULES }, library })
+      const { client, control, log } = setup({ library })
       client().up()
 
       client().message('wallcal/hallway/schedule/mornings/set', 'OFF')

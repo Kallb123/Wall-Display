@@ -24,8 +24,6 @@ const full = () => parsedConfig({
     { id: 'doorbell', when: { entity_id: 'binary_sensor.doorbell', to: 'on' }, actions: [{ type: 'set_camera', camera: 'door' }] },
     { id: 'bus', when: { event_type: 'bus_due', event_data: { stop: 12 } }, displays: ['hallway'], actions: [{ type: 'set_view', view: 'agenda' }] },
   ],
-}, {
-  schedules: [{ id: 'nights', rules: [{ view: 'night', from: '22:00', to: '06:00', days: 'every_day' }] }],
 })
 
 describe('setupStatus', () => {
@@ -43,13 +41,6 @@ describe('setupStatus', () => {
     expect(status.brightness_curve).toHaveLength(3)
     expect(status.weather).toEqual({ entity_id: 'weather.home', poll_seconds: 600 })
     expect(status.alarm).toEqual({ entity_id: 'sensor.phone_next_alarm', poll_seconds: 120 })
-  })
-
-  it('lists each display\'s schedules with the days filled in', () => {
-    expect(setupStatus(full()).schedules).toEqual([
-      { display_id: 'hallway', schedules: [{ id: 'nights', name: 'nights', rules: [{ view: 'night', layout: null, photo_feed: null, from: '22:00', to: '06:00', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] }] }] },
-      { display_id: 'kitchen', schedules: [] },
-    ])
   })
 
   it('lists the kitchen timers, with null for an entity on every display', () => {

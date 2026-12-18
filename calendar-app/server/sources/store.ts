@@ -171,6 +171,20 @@ export function recordSyncStatus(db: Db, calendarId: string, fields: SyncStatusF
   db.insert(syncStatus).values({ calendarId, ...fields }).onConflictDoUpdate({ target: syncStatus.calendarId, set: fields }).run()
 }
 
+/**
+ * Forgets what is stored for a calendar's source: its events and its sync
+ * status, with the ETag and Last-Modified of the old feed. For a calendar whose
+ * source changed (issue 207), so the old feed's events don't show until the new
+ * one has been read, and the new one is asked for afresh. The calendar's row
+ * stays.
+ */
+export function clearCalendarSource(db: Db, calendarId: string): void {
+  db.transaction((tx) => {
+    tx.delete(events).where(eq(events.calendarId, calendarId)).run()
+    tx.delete(syncStatus).where(eq(syncStatus.calendarId, calendarId)).run()
+  })
+}
+
 export interface ReresolveResult {
   /** Events the calendar had stored. */
   checked: number

@@ -50,6 +50,16 @@ export interface SyncScheduler {
   refreshAll: () => Promise<RefreshResult[]>
   /** Polls the calendars `match` picks now, such as those with a Home Assistant source after its address or token changed. Resolves when they have finished. */
   refreshWhere: (match: (calendar: CalendarConfig) => boolean) => Promise<RefreshResult[]>
+  /**
+   * Follows a change to the config's calendars (issue 207). A calendar whose
+   * source and poll interval are as they were keeps its poller, and its backoff
+   * with it, and syncs by the new `CalendarConfig` from its next poll on (the
+   * sync reads its rules and detection settings). A calendar that is new, or
+   * whose source or interval changed, gets a new poller that polls at once, once
+   * any sync in flight for the old one has finished. A calendar that is gone is
+   * dropped: a sync in flight for it is ignored when it finishes.
+   */
+  update: (calendars: readonly CalendarConfig[]) => void
   /** Cancels everything that is waiting and ignores whatever is still in flight. */
   stop: () => void
 }
@@ -61,6 +71,8 @@ export const MAX_BACKOFF_MS = 60 * 60 * 1000
 
 interface Poller {
   calendar: CalendarConfig
+  /** What the calendar reads from, as text, to tell when the source changed. Never logged: an address is a secret. */
+  sourceKey: string
   intervalMs: number
   /** Failures in a row. Zero after a success. */
   failures: number
@@ -69,6 +81,26 @@ interface Poller {
   timer: ReturnType<typeof setTimeout> | undefined
   /** The sync in flight, if any. */
   running: Promise<RefreshResult> | undefined
+  /** The sync in flight for the poller this one replaced: this one waits for it, so a calendar is never synced twice at once. */
+  predecessor: Promise<unknown> | undefined
+  /** Dropped by `update`: nothing it still has in flight is acted on. */
+  retired: boolean
+}
+
+const sourceKeyOf = (calendar: CalendarConfig): string => JSON.stringify(calendar.source)
+
+function newPoller(calendar: CalendarConfig): Poller {
+  return {
+    calendar,
+    sourceKey: sourceKeyOf(calendar),
+    intervalMs: calendar.source.poll_seconds * 1000,
+    failures: 0,
+    reported: false,
+    timer: undefined,
+    running: undefined,
+    predecessor: undefined,
+    retired: false,
+  }
 }
 
 /** How long to wait after `failures` failures in a row: the interval doubled for each, up to an hour. */
@@ -78,14 +110,7 @@ export function retryDelayMs(intervalMs: number, failures: number): number {
 
 export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
   const { sync, onChange, onSuccess, random = Math.random, log = console } = options
-  const pollers: Poller[] = options.calendars.filter(options.canSync).map(calendar => ({
-    calendar,
-    intervalMs: calendar.source.poll_seconds * 1000,
-    failures: 0,
-    reported: false,
-    timer: undefined,
-    running: undefined,
-  }))
+  let pollers: Poller[] = options.calendars.filter(options.canSync).map(newPoller)
   let started = false
   let stopped = false
   let refreshing: Promise<RefreshResult[]> | undefined
@@ -95,8 +120,20 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
     if (stopped) return
     poller.timer = setTimeout(() => {
       poller.timer = undefined
-      void run(poller)
+      launch(poller)
     }, delayMs)
+  }
+
+  /** Syncs now, after the sync of the poller this one replaced, if it is still in flight. */
+  function launch(poller: Poller): void {
+    if (stopped || poller.retired) return
+    const earlier = poller.predecessor
+    if (earlier) {
+      poller.predecessor = undefined
+      void earlier.then(() => launch(poller))
+      return
+    }
+    void run(poller)
   }
 
   /** Starts a sync for the calendar. Callers make sure none is in flight. */
@@ -120,8 +157,8 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
     let succeeded = false
     try {
       const outcome = await sync(calendar)
-      // After stop() the database may already be closed. Say nothing, do nothing.
-      if (stopped) return { calendarId: calendar.id, status: outcome.status }
+      // After stop() the database may already be closed. Say nothing, do nothing. The same for a calendar that was removed or changed while it ran.
+      if (stopped || poller.retired) return { calendarId: calendar.id, status: outcome.status }
 
       if (poller.failures > 0) log.info(`[sync] ${calendar.id}: working again after ${poller.failures} failed attempt(s)`)
       poller.failures = 0
@@ -135,7 +172,7 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
       result = { calendarId: calendar.id, status: outcome.status }
     } catch (error) {
       const message = safeErrorMessage(error)
-      if (stopped) return { calendarId: calendar.id, status: 'error', error: message }
+      if (stopped || poller.retired) return { calendarId: calendar.id, status: 'error', error: message }
 
       poller.failures++
       const delay = retryDelayMs(poller.intervalMs, poller.failures)
@@ -164,7 +201,9 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
 
   /** Polls now. If a sync is in flight, waits for it first, then syncs once more: never two at a time. */
   async function force(poller: Poller): Promise<RefreshResult> {
-    if (poller.running) await poller.running
+    const earlier = poller.running ?? poller.predecessor
+    if (earlier) await earlier
+    if (poller.retired) return { calendarId: poller.calendar.id, status: 'error', error: 'the calendar was changed or removed' }
     return stopped ? { calendarId: poller.calendar.id, status: 'error', error: 'the server is shutting down' } : run(poller)
   }
 
@@ -189,6 +228,46 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
 
     refreshWhere(match) {
       return Promise.all(pollers.filter(poller => match(poller.calendar)).map(force))
+    },
+
+    update(calendars) {
+      if (stopped) return
+      const wanted = new Map(calendars.filter(options.canSync).map(calendar => [calendar.id, calendar]))
+      const kept: Poller[] = []
+      const fresh: Poller[] = []
+      const restarted: string[] = []
+      const removed: string[] = []
+      for (const poller of pollers) {
+        const next = wanted.get(poller.calendar.id)
+        if (next && sourceKeyOf(next) === poller.sourceKey && next.source.poll_seconds * 1000 === poller.intervalMs) {
+          poller.calendar = next
+          kept.push(poller)
+          wanted.delete(next.id)
+          continue
+        }
+        poller.retired = true
+        clearTimeout(poller.timer)
+        poller.timer = undefined
+        if (next) {
+          // Its replacement is made below, from `wanted`, and waits for this poller's sync, if one is running.
+          restarted.push(next.id)
+          const replacement = newPoller(next)
+          replacement.predecessor = poller.running ?? poller.predecessor
+          kept.push(replacement)
+          fresh.push(replacement)
+          wanted.delete(next.id)
+        } else {
+          removed.push(poller.calendar.id)
+        }
+      }
+      const added = [...wanted.values()].map(newPoller)
+      pollers = [...kept, ...added]
+      // Before start() the first polls are made by start(), with its jitter.
+      if (started) for (const poller of [...fresh, ...added]) schedule(poller, 0)
+      if (added.length + restarted.length + removed.length > 0) {
+        const parts = [added.length > 0 ? `added ${added.map(poller => poller.calendar.id).join(', ')}` : '', restarted.length > 0 ? `restarted ${restarted.join(', ')}` : '', removed.length > 0 ? `dropped ${removed.join(', ')}` : '']
+        log.info(`[sync] calendars changed: ${parts.filter(Boolean).join('; ')}`)
+      }
     },
 
     stop() {

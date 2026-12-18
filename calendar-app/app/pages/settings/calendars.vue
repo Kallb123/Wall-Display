@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { House, RefreshCw, Rss, WifiOff } from 'lucide-vue-next'
-import type { CalendarStatus } from '../../../shared/settings'
+import { House, Pencil, Plus, RefreshCw, Rss, WifiOff } from 'lucide-vue-next'
+import type { CalendarSettingsStatus, CalendarStatus } from '../../../shared/settings'
+import CalendarEditor from '~/components/calendars/CalendarEditor.vue'
 import { requestFailure } from '~/utils/remote'
 import {
   SERVER_UNREACHABLE,
@@ -18,7 +19,10 @@ import {
 // The Calendars tab (architecture §7.6): how each calendar is doing, and the
 // recent events that fell through to its default person, so a missing name,
 // alias or rule is easy to spot. It reads what the server reports and asks
-// again every 15 seconds while the tab is open. "Refresh now" is the one write.
+// again every 15 seconds while the tab is open. "Refresh now" syncs them all at
+// once. A calendar is added, changed and removed here too (issue 207): an
+// editor opens in place of the card (or first, for a new calendar), and a save
+// applies at once, with no restart.
 
 useHead({ title: 'Calendars · Settings' })
 
@@ -46,6 +50,22 @@ async function refreshNow() {
   }
 }
 
+/** What is open: a calendar's id, `new`, or nothing. */
+const editing = ref<string | 'new' | null>(null)
+const note = ref<string | null>(null)
+
+function openEditor(which: string | 'new') {
+  note.value = null
+  editing.value = which
+}
+
+/** A save or a removal went through: close the editor, say so, and show the calendars as they are now. */
+async function wrote(_status: CalendarSettingsStatus, message: string) {
+  editing.value = null
+  note.value = message
+  await reload()
+}
+
 const SOURCE_ICONS = { ics: Rss, homeassistant: House } as const
 
 function lastSyncTitle(calendar: CalendarStatus): string | undefined {
@@ -63,6 +83,10 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
         <AppIcon :icon="WifiOff" :size="20" />
         {{ SERVER_UNREACHABLE }}
       </p>
+      <SettingsPillButton :disabled="editing === 'new'" data-testid="add-calendar" @click="openEditor('new')">
+        <AppIcon :icon="Plus" :size="20" />
+        Add calendar
+      </SettingsPillButton>
       <SettingsPillButton variant="primary" :disabled="refreshing" data-testid="refresh" @click="refreshNow">
         <AppIcon :icon="RefreshCw" :size="20" :class="{ spinning: refreshing }" />
         {{ refreshing ? 'Refreshing…' : 'Refresh now' }}
@@ -73,14 +97,22 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
       {{ refreshError }}
     </SettingsNotice>
 
+    <SettingsNotice v-if="note" tone="note" data-testid="calendars-note">
+      {{ note }}
+    </SettingsNotice>
+
+    <CalendarEditor v-if="editing === 'new'" :calendar-id="null" :pin="pin" @saved="wrote" @cancel="editing = null" />
+
     <p v-if="!calendars && !failed" class="empty" data-testid="loading">
       Loading&hellip;
     </p>
-    <p v-else-if="calendars?.length === 0" class="empty" data-testid="no-calendars">
+    <p v-else-if="calendars?.length === 0 && editing !== 'new'" class="empty" data-testid="no-calendars">
       No calendars are set up in the config.
     </p>
 
-    <SettingsCard v-for="calendar in calendars ?? []" :key="calendar.id" :data-calendar="calendar.id" data-testid="calendar-card">
+    <template v-for="calendar in calendars ?? []" :key="calendar.id">
+    <CalendarEditor v-if="editing === calendar.id" :calendar-id="calendar.id" :pin="pin" @saved="wrote" @removed="wrote" @cancel="editing = null" />
+    <SettingsCard v-else :data-calendar="calendar.id" data-testid="calendar-card">
       <header class="head">
         <div class="titles">
           <h2 class="name" data-testid="calendar-name">
@@ -92,13 +124,19 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
             {{ sourceLabel(calendar.source_type) }}
           </p>
         </div>
-        <p class="person" data-testid="calendar-person">
-          <SettingsPersonBadge :person="calendar.person" :size="40" />
-          <span class="person-text">
-            <span class="person-name">{{ calendar.person.name }}</span>
-            <span class="person-role">Default person</span>
-          </span>
-        </p>
+        <div class="who">
+          <p class="person" data-testid="calendar-person">
+            <SettingsPersonBadge :person="calendar.person" :size="40" />
+            <span class="person-text">
+              <span class="person-name">{{ calendar.person.name }}</span>
+              <span class="person-role">Default person</span>
+            </span>
+          </p>
+          <SettingsPillButton :aria-label="`Edit ${calendar.name}`" data-testid="calendar-edit" @click="openEditor(calendar.id)">
+            <AppIcon :icon="Pencil" :size="20" />
+            Edit
+          </SettingsPillButton>
+        </div>
       </header>
 
       <dl class="facts">
@@ -160,6 +198,7 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
         </p>
       </section>
     </SettingsCard>
+    </template>
 
     <SettingsPinDialog
       v-if="pin.pinNeeded.value"
@@ -263,6 +302,13 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
   color: var(--muted);
   font-size: 15px;
   font-weight: 700;
+}
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
 }
 
 .person {

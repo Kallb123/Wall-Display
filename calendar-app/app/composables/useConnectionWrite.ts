@@ -22,10 +22,10 @@ export function useConnectionWrite(pin: ReturnType<typeof usePinRequest>) {
     problems.value = []
   }
 
-  /** Runs `request`; on success `done` gets the connections as they are saved now. Answers whether it was saved. */
-  async function run(
-    request: (headers: Record<string, string>) => Promise<ConnectionSettings>,
-    done: (settings: ConnectionSettings) => void,
+  /** Runs `request`; on success `done` gets what the server answered (the connections as they are saved now; the Calendars editor uses it too, for its own answer). Answers whether it was saved. */
+  async function run<T = ConnectionSettings>(
+    request: (headers: Record<string, string>) => Promise<T>,
+    done: (settings: T) => void,
     success: string,
   ): Promise<boolean> {
     if (saving.value) return false

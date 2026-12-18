@@ -40,6 +40,8 @@ export interface DisplaySocketOptions {
   onEventsUpdated?: () => void
   /** Someone asked for this display's page to be loaded again past every cache (`display.reload`, the remote's Hard reload). Only the wall's socket is sent it. */
   onReload?: () => void
+  /** The display was removed on the settings page (`display.removed`). The socket has been closed and will not reconnect, so the page shows that the display is unknown. */
+  onRemoved?: () => void
 }
 
 /**
@@ -70,7 +72,9 @@ export interface DisplaySocketOptions {
  * and their readings (`tiles.updated`, issue 73), `undefined` until heard, and
  * kept the same way when a message does not parse. If
  * the socket closes or errors it is opened again after a growing wait (see
- * `reconnectDelay`), for as long as the scope lives. `displayId` may be null
+ * `reconnectDelay`), for as long as the scope lives, unless the server says the
+ * display was removed (`display.removed`): the socket then stays closed, and
+ * `onRemoved` is called. `displayId` may be null
  * (nothing to connect to yet) and may change.
  */
 export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, options: DisplaySocketOptions = {}) {
@@ -191,6 +195,11 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       photoNext.value++
     } else if (type === 'display.reload' && from === id) {
       options.onReload?.()
+    } else if (type === 'display.removed' && from === id) {
+      // Gone for good: close without a reconnect, as the server is about to close it too.
+      close()
+      status.value = 'closed'
+      options.onRemoved?.()
     }
   }
 

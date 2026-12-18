@@ -12,7 +12,7 @@ import { getSocketHub } from '../ws/hub'
 // runner that plays each display's library schedule, and connects the event bus
 // to the WebSocket hub: a state change goes to that display's sockets, changed
 // calendar events go to every socket. A change to the custom layouts goes to the control. It also follows the settings page: when
-// a display's month return timeout or week start is saved, the control takes it up at once.
+// a display's month return timeout or week start is saved, the control takes it up at once, and a display added or removed is followed live.
 export default defineNitroPlugin((nitroApp) => {
   // A hot reload runs this again in the same process, so stop the old control first.
   getScheduleRunner()?.stop()
@@ -83,7 +83,8 @@ export default defineNitroPlugin((nitroApp) => {
     bus.on('settings.updated', ({ displayIds }) => {
       for (const displayId of displayIds) {
         const display = settings.config().displays.find(candidate => candidate.id === displayId)
-        if (!display) continue
+        // A display just added may be announced before the control has it; `setDisplays` settles it.
+        if (!display || !control.hasDisplay(displayId)) continue
         try {
           control.updateDisplay(displayId, { month_return_minutes: display.month_return_minutes, week_start: display.week_start, resume_after_minutes: display.resume_after_minutes })
           // The display may run another schedule now.
@@ -91,6 +92,15 @@ export default defineNitroPlugin((nitroApp) => {
         } catch (error) {
           console.error(`[control] ${displayId}: could not apply the saved settings: ${error instanceof Error ? error.message : String(error)}`)
         }
+      }
+    }),
+    // A display added, removed or edited on the settings page: the control follows the config, and a new one gets its first tick.
+    bus.on('config.updated', ({ sections }) => {
+      if (!sections.includes('displays')) return
+      try {
+        for (const displayId of control.setDisplays(settings.config().displays)) tickSoon(displayId)
+      } catch (error) {
+        console.error(`[control] could not apply the changed displays: ${error instanceof Error ? error.message : String(error)}`)
       }
     }),
     // A deleted layout takes the wall off it at once, and an edited one changes what a month or week pick keeps.

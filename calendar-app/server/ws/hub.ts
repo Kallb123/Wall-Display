@@ -10,6 +10,8 @@ export interface HubPeer {
   /** Unique for the connection. */
   id: string
   send: (data: string) => void
+  /** Closes the connection. Optional so a test's fake peer needs none. */
+  close?: (code?: number, reason?: string) => void
 }
 
 export interface SocketHub {
@@ -17,6 +19,8 @@ export interface SocketHub {
   remove: (peer: HubPeer) => void
   /** Sends to every peer of one display, or only those with one of `roles`. */
   sendToDisplay: (displayId: string, message: ServerMessage, roles?: readonly SocketRole[]) => void
+  /** Tells every peer of a display that it is gone (`display.removed`), then closes them and drops them, so nothing more is sent to them. */
+  closeDisplay: (displayId: string) => void
   /** Sends to every peer of every display. */
   sendToAll: (message: ServerMessage) => void
   /** How many peers are connected. */
@@ -58,6 +62,19 @@ export function createSocketHub(log: Pick<Console, 'warn'> = console): SocketHub
     },
     sendToDisplay(displayId, message, roles) {
       send(message, entry => entry.displayId === displayId && (roles === undefined || roles.includes(entry.role)))
+    },
+    closeDisplay(displayId) {
+      send({ type: 'display.removed', display_id: displayId }, entry => entry.displayId === displayId)
+      for (const entry of [...entries.values()]) {
+        if (entry.displayId !== displayId) continue
+        entries.delete(entry.peer.id)
+        try {
+          // 1000 is a normal close: the page has been told why, and must not reconnect.
+          entry.peer.close?.(1000, 'display removed')
+        } catch (error) {
+          log.warn(`[ws] could not close a ${entry.role} of ${displayId}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
     },
     sendToAll(message) {
       send(message, () => true)

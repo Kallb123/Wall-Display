@@ -184,6 +184,31 @@ describe('the wall with no special day', () => {
   })
 })
 
+describe('a display removed on the settings page', () => {
+  it('says the display is unknown, and does not connect again', async () => {
+    const wall = await openWall()
+    const socket = FakeSocket.all.at(-1)!
+    const sockets = FakeSocket.all.length
+
+    socket.push({ type: 'display.removed', display_id: 'hallway' })
+    await flushPromises()
+    socket.onclose?.()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+
+    expect(wall.wrapper.text()).toContain('Unknown display')
+    expect(FakeSocket.all).toHaveLength(sockets)
+  })
+
+  it('ignores the removal of another display', async () => {
+    const wall = await openWall()
+
+    FakeSocket.all.at(-1)!.push({ type: 'display.removed', display_id: 'kitchen' })
+    await flushPromises()
+
+    expect(wall.wrapper.text()).not.toContain('Unknown display')
+  })
+})
+
 describe('a takeover today', () => {
   it('swaps in its palette as the theme, whatever the display\'s theme is', async () => {
     const wall = await openWall({ specialDays: resolution() })

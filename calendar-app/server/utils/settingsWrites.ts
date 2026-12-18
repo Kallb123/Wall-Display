@@ -1,6 +1,7 @@
-import type { CalendarSettingsStatus, PeopleStatus } from '../../shared/settings'
+import type { CalendarSettingsStatus, DisplaySetupStatus, PeopleStatus } from '../../shared/settings'
 import type { RawConfig } from '../config/stored'
 import { calendarSettings } from '../settings/calendars'
+import { displaySetupStatus } from '../settings/displays'
 import { peopleStatus } from '../settings/people'
 import { SettingsRefusedError, UnknownItemError } from '../settings/refusal'
 import type { SettingsChange } from '../settings/refusal'
@@ -14,6 +15,11 @@ export function readPeopleStatus(): PeopleStatus {
 /** The calendars as saved now, with no address in them. */
 export function readCalendarSettings(): CalendarSettingsStatus {
   return calendarSettings(useConfig(), useConfigStore().raw(), process.env)
+}
+
+/** Each display's name, where it starts and its monitor, as saved now. */
+export function readDisplaySetupStatus(): DisplaySetupStatus {
+  return displaySetupStatus(useConfig())
 }
 
 /**

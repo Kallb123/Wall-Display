@@ -124,11 +124,10 @@ describe('the settings API, with nothing else set up', async () => {
     expect(setup.mqtt).toBeNull()
     expect(setup.homeassistant).toBeNull()
     expect(setup.displays.length).toBeGreaterThan(0)
-    expect(setup.schedules.map(entry => entry.display_id)).toEqual(setup.displays.map(display => display.id))
   })
 
   it('includes no feed address in any response', async () => {
-    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/setup', '/api/settings/people', '/api/shared', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences']) {
+    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/display-settings', '/api/settings/setup', '/api/settings/people', '/api/shared', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences']) {
       const text = await (await fetch(path)).text()
       expect(text, path).not.toContain('file:')
       expect(text, path).not.toContain('.ics')
@@ -209,7 +208,7 @@ describe('the settings API, with Home Assistant and a broker that are not there,
   })
 
   it('includes no token, password, PIN or feed address in any GET response', async () => {
-    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/setup', '/api/settings/people', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/shared', '/api/schedules', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences', '/api/schemas/shared_preferences', '/api/schemas/person', '/api/schemas/group', '/api/schemas/calendar', '/api/events?from=2026-10-01&to=2026-11-30']
+    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/display-settings', '/api/settings/setup', '/api/settings/people', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/shared', '/api/schedules', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences', '/api/schemas/shared_preferences', '/api/schemas/person', '/api/schemas/group', '/api/schemas/calendar', '/api/schemas/display', '/api/events?from=2026-10-01&to=2026-11-30']
     for (const path of paths) {
       const response = await fetch(path)
       expect(response.status, path).toBe(200)

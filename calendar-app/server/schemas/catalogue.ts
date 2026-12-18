@@ -7,6 +7,7 @@ import { scheduleInputSchema } from '../../shared/schedules'
 import { specialDayInputSchema, specialDaySceneInputSchema } from '../../shared/special-days'
 import { tileBodySchema } from '../../shared/tiles'
 import { calendarBodySchema } from '../settings/calendars'
+import { displayBodySchema } from '../settings/displays'
 import { groupBodySchema, personUpdateSchema } from '../settings/people'
 import { displayPreferencesSchema, sharedPreferencesSchema } from '../settings/preferences'
 
@@ -27,6 +28,7 @@ const SCHEMAS: Record<ConfigKind, z.ZodType> = {
   person: personUpdateSchema,
   group: groupBodySchema,
   calendar: calendarBodySchema,
+  display: displayBodySchema,
 }
 
 /** Where a kind's JSON Schema is served. */

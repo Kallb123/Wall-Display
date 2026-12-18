@@ -511,6 +511,88 @@ export interface CalendarCreate extends CalendarBody {
   id: string
 }
 
+// Displays (issue 207) --------------------------------------------------------
+//
+// Adding, renaming and removing a display, where it starts the first time it
+// runs, and its monitor, for the Displays tab. Its look and behaviour are its
+// preferences (`DisplayPreferences`), which have routes of their own. A save
+// writes the config in the database and applies at once, with no restart: the
+// control, MQTT, the monitor and the photos follow the displays in the config,
+// and a removed display's walls and remotes are told it is gone.
+
+/**
+ * What a display starts with the first time it runs, before it has any stored
+ * state: every key is optional, and what is left out keeps the usual default.
+ * Once the display has state this is not read again. `view` is never `custom`
+ * (a layout lives in the database and may not exist yet).
+ */
+export interface DisplayInitialState {
+  view?: Exclude<View, 'custom'>
+  photo_source?: PhotoSource
+  auto_presence?: boolean
+  auto_brightness?: boolean
+}
+
+/**
+ * The display's monitor as a Home Assistant `media_player`: the app switches
+ * it to the wall (`wall_source`, the source that is the Pi, as the entity
+ * names it), and with `power` turns it on and off with the wall's screen.
+ * `track_input` reads which input it is on, to know when it shows something
+ * else. Needs Home Assistant.
+ */
+export interface DisplayMonitorSettings {
+  /** `media_player.<name>`. */
+  entity_id: string
+  wall_source: string
+  power: boolean
+  track_input: boolean
+}
+
+/** A display's setup as the Displays tab edits it. `null` is not set. */
+export interface DisplaySetup {
+  name: string
+  initial_state: DisplayInitialState | null
+  monitor: DisplayMonitorSettings | null
+}
+
+/** `GET /api/settings/display-settings`, and the answer to every display write below. */
+export interface DisplaySetupStatus {
+  /** In config order. */
+  displays: (DisplaySetup & { id: string })[]
+  /** Whether Home Assistant is set up, so a display can have a monitor. */
+  homeassistant: boolean
+  /** Whether there is a `photos` block, so a display can start on the photo frame or the week and photo view. */
+  photos: boolean
+  /** The photo sources a display can start on (`initial_state.photo_source`): those set up, and `shared` while sharing is on. */
+  photo_sources: PhotoSource[]
+}
+
+/**
+ * `PUT /api/settings/displays/:id` replaces a display's setup: its name, its
+ * `initial_state` and its `monitor` (null or left out removes them). Its id
+ * never changes, and its preferences are kept.
+ */
+export interface DisplayBody {
+  name: string
+  initial_state?: DisplayInitialState | null
+  monitor?: DisplayMonitorSettings | null
+}
+
+/**
+ * `POST /api/settings/displays` adds a display at the end of the list. `id` is
+ * lowercase letters, digits and hyphens (it is in the wall's address and the
+ * MQTT topics), and is never changed after. Its preferences are the defaults,
+ * or a copy of `copy_preferences_from`'s (a display id), whose schedule is
+ * copied too. `DELETE /api/settings/displays/:id` removes one: refused for the
+ * last display, and while a timer, a trigger or a Home Assistant tile names it
+ * (the refusal's `problems` says which). Its stored state goes with it, so one
+ * added again with the same id starts afresh.
+ */
+export interface DisplayCreate extends DisplayBody {
+  id: string
+  copy_preferences_from?: string
+}
+
 /**
  * The `data` of a 400 from a write of a person, a group or a calendar: nothing
  * was saved. `fields` names the problem with each field of the body, by its
@@ -545,29 +627,8 @@ export interface PreferencesRefusal {
 // password, the PIN and the Unsplash and Immich keys stay in the config, and a
 // camera's address is shown by host and path only.
 
-/** A day a schedule rule's window can start on, Monday first. */
+/** A day of the week, Monday first (the days labels in `app/utils/settings.ts`). */
 export type SetupWeekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
-
-/** One window of a display's built-in schedule. */
-export interface SetupScheduleRule {
-  view: View
-  /** The custom layout's id when `view` is custom, else null. */
-  layout: string | null
-  /** The photo feed the window uses, or null for the display's own. */
-  photo_feed: string | null
-  /** `HH:MM` in the config's time zone. `from` after `to` runs past midnight. */
-  from: string
-  to: string
-  /** The days the window starts on, Monday first. */
-  days: SetupWeekday[]
-}
-
-export interface SetupSchedule {
-  id: string
-  /** What Home Assistant calls its switch: the `name`, or the id when it has none. */
-  name: string
-  rules: SetupScheduleRule[]
-}
 
 /** What a trigger listens for: an entity changing state, or an event on Home Assistant's bus. */
 export type SetupTriggerWhen =
@@ -685,8 +746,6 @@ export interface SetupStatus {
   button: { single: SetupButtonAction, double: SetupButtonAction, long: SetupButtonAction }
   /** `policies.auto_brightness.curve`: lux to brightness, lux going up. */
   brightness_curve: { lux: number, brightness: number }[]
-  /** Each display's built-in schedules, in config order. A display with none has an empty list. */
-  schedules: { display_id: string, schedules: SetupSchedule[] }[]
   weather: { entity_id: string, poll_seconds: number } | null
   alarm: { entity_id: string, poll_seconds: number } | null
   /** Kitchen timers. An entity's `displays` is null for every display. */

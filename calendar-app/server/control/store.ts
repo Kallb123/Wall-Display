@@ -32,3 +32,8 @@ export function saveDisplayState(db: Db, displayId: string, state: DisplayState)
     set: { state, updatedAt },
   }).run()
 }
+
+/** Deletes the display's stored state, so a display added again with the same id starts afresh from its `initial_state`. */
+export function deleteDisplayState(db: Db, displayId: string): void {
+  db.delete(displayState).where(eq(displayState.displayId, displayId)).run()
+}

@@ -19,6 +19,7 @@ export const CONFIG_KINDS = [
   'person',
   'group',
   'calendar',
+  'display',
 ] as const
 export type ConfigKind = (typeof CONFIG_KINDS)[number]
 
@@ -153,6 +154,19 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
       'The update body replaces the calendar: this schema, without id. The create body is the same with id (lowercase letters, digits and hyphens, not used by another calendar).',
       'person and a rule\'s people are ids from GET /api/settings/people (people and groups). The first rule with an icon wins, so order matters.',
       'An ICS address (source.url) is a secret: it is write-only, left out on an update keeps the saved one, and no read gives it back. A Home Assistant source needs Home Assistant set up.',
+    ],
+  },
+  display: {
+    title: 'display',
+    description: 'A wall display\'s setup: its name, where it starts the first time it runs (view, photo source, auto presence, auto brightness) and its monitor, a Home Assistant media player the app switches to the wall and can turn on and off with the screen. Its id is chosen when it is added and never changes; its look and behaviour are its preferences, which have their own routes.',
+    read: 'GET /api/settings/display-settings',
+    create: 'POST /api/settings/displays',
+    update: 'PUT /api/settings/displays/{id}',
+    notes: [
+      'The update body replaces name, initial_state and monitor: null or left out removes the last two. The display\'s preferences are kept. This schema is that body.',
+      'The create body is the same with id (lowercase letters, digits and hyphens, not used by another display) and optionally copy_preferences_from, the id of a display whose preferences (theme, style, schedule…) the new one starts with; without it the new display has the defaults.',
+      'initial_state is only read until the display has stored state. An initial view of photo or week_photo needs a photos block, and photo_source must be one of photo_sources from GET /api/settings/display-settings. A monitor needs Home Assistant (homeassistant in the same answer).',
+      'DELETE /api/settings/displays/{id} is refused for the last display and while a timer, trigger or tile names it; the display\'s stored state goes with it.',
     ],
   },
 }

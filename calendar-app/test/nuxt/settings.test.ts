@@ -157,9 +157,8 @@ function savePerson(id: string, body: PreferencesUpdate<PersonPreferences>): Peo
   if (body.set.colour !== undefined && !/^#[0-9a-fA-F]{6}$/.test(body.set.colour)) {
     throw Object.assign(refusal(400, 'Preferences not saved: colour must be a colour like "#C67139"'), { data: { statusCode: 400, message: 'Preferences not saved', data: { fields: { colour: 'must be a colour like "#C67139"' } } } })
   }
-  for (const [key, value] of Object.entries(body.set) as [keyof PersonPreferences, string][]) {
-    entry.values[key] = value
-  }
+  entry.values = { ...entry.values, ...body.set }
+  if (body.set.name !== undefined) entry.name = body.set.name
   return structuredClone(people)
 }
 
@@ -232,9 +231,9 @@ beforeEach(() => {
   setup = setupStatus()
   schedules = [{ id: 'kitchen-week', name: 'Kitchen week', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } }] }]
   people = { people: [
-    { id: 'mum', name: 'Mum', values: { colour: '#C67139', initial: 'M' } },
-    { id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' } },
-  ] }
+    { id: 'mum', name: 'Mum', values: { name: 'Mum', aliases: ['Mummy'], colour: '#C67139', initial: 'M' } },
+    { id: 'theo', name: 'Theo', values: { name: 'Theo', aliases: [], colour: '#5F94C4', initial: 'T' } },
+  ], groups: [{ id: 'grown-ups', name: 'Grown-ups', aliases: [], people: ['mum'] }] }
   pin = null
   lockedOut = false
   unreachable = false
@@ -1299,7 +1298,7 @@ describe('the Setup tab', () => {
     expect(wrapper.find('[data-testid="setup-pin"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="setup-connections"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="connection-homeassistant"]').text()).toContain('Set')
-    expect(wrapper.text()).toContain('Read only, except connections and colours')
+    expect(wrapper.text()).toContain('Read only, except connections, people and groups')
   })
 
   it('lists the people and groups', async () => {
@@ -1354,7 +1353,7 @@ describe('the Setup tab', () => {
   })
 
   it('changes the letter, and has no way back to a config file now the config is in the database', async () => {
-    people.people[0] = { ...people.people[0]!, values: { colour: '#4F9D96', initial: 'M' } }
+    people.people[0] = { ...people.people[0]!, values: { name: 'Mum', aliases: ['Mummy'], colour: '#4F9D96', initial: 'M' } }
     const wrapper = await mountAt(SetupPage, '/settings/setup')
     await wrapper.find('[data-person="mum"] [data-testid="person-edit"]').trigger('click')
     const editor = () => wrapper.find('[data-testid="person-editor"]')
@@ -1367,7 +1366,7 @@ describe('the Setup tab', () => {
     expect(editor().find('[data-testid="person-reset"]').exists()).toBe(false)
     await wrapper.find('[data-testid="person-editor"] [data-testid="save"]').trigger('click')
     await flushPromises()
-    expect(people.people[0]!.values).toEqual({ colour: '#4F9D96', initial: 'S' })
+    expect(people.people[0]!.values).toEqual({ name: 'Mum', aliases: ['Mummy'], colour: '#4F9D96', initial: 'S' })
   })
 
   it('asks for the PIN before saving a colour, then saves it', async () => {

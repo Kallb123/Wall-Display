@@ -1,4 +1,4 @@
-import type { DisplayPreferences, PeopleStatus, PersonPreferences, PreferencesStatus, SharedPreferences } from '../../shared/settings'
+import type { DisplayPreferences, PreferencesStatus, SharedPreferences } from '../../shared/settings'
 import type { AppConfig } from '../config/schema'
 import { ConfigRefusedError } from '../config/store'
 import type { ConfigStore } from '../config/store'
@@ -8,25 +8,22 @@ import {
   checkDisplayValues,
   checkSharedValues,
   parseDisplayUpdate,
-  parsePersonUpdate,
   parseSharedUpdate,
   readDisplayPreferences,
-  readPersonPreferences,
   readSharedPreferences,
   refusalMessage,
   sameValues,
   writeDisplayPreferences,
-  writePersonPreferences,
   writeSharedPreferences,
 } from './preferences'
 import type { Fields } from './preferences'
 
 // The preferences the settings page changes (PR 5.6): a display's look and
-// behaviour, the ones every display shares, and each person's colour and
-// initial. They are parts of the config, which is kept in the database (issue
+// behaviour, and the ones every display shares. (People are edited by
+// `people.ts`.) They are parts of the config, which is kept in the database (issue
 // 207), so a save writes them into the config store, and the config in force
 // changes at once. The services that care read it again when the bus says
-// `settings.updated` (or, for a person's colour or initial, `people.updated`).
+// `settings.updated`.
 
 /** A save the preferences' rules refuse. Nothing was saved. The route answers 400 with `fields` as `data`. */
 export class PreferencesRefusedError extends Error {
@@ -36,17 +33,6 @@ export class PreferencesRefusedError extends Error {
     super(refusalMessage(fields))
     this.name = 'PreferencesRefusedError'
     this.fields = fields
-  }
-}
-
-/** A save for a person who is not in the config. The route answers 404. */
-export class UnknownPersonError extends Error {
-  readonly personId: string
-
-  constructor(personId: string) {
-    super(`Unknown person "${personId}"`)
-    this.name = 'UnknownPersonError'
-    this.personId = personId
   }
 }
 
@@ -70,10 +56,6 @@ export interface SettingsStore {
   updateDisplay: (displayId: string, update: unknown) => PreferencesStatus
   /** The same for the preferences every display shares. */
   updateShared: (update: unknown) => PreferencesStatus
-  /** Each person's colour and initial, as they are in force. */
-  peopleStatus: () => PeopleStatus
-  /** Saves a person's colour or initial. Throws `UnknownPersonError` or `PreferencesRefusedError`. */
-  updatePerson: (personId: string, update: unknown) => PeopleStatus
 }
 
 export interface SettingsStoreOptions {
@@ -92,10 +74,6 @@ export function createSettingsStore({ config: store, bus }: SettingsStoreOptions
       alarm_configured: capabilities.alarm,
       mqtt_configured: config.mqtt !== undefined,
     }
-  }
-
-  function peopleStatus(): PeopleStatus {
-    return { people: store.config().people.map(person => ({ id: person.id, name: person.name, values: readPersonPreferences(person) })) }
   }
 
   /** Writes the change into the config. A problem the config's own rules find (none of the preferences' own checks did) is reported against the body as a whole. */
@@ -125,22 +103,6 @@ export function createSettingsStore({ config: store, bus }: SettingsStoreOptions
   return {
     config: () => store.config(),
     status,
-    peopleStatus,
-
-    updatePerson(personId, update) {
-      const person = store.config().people.find(item => item.id === personId)
-      if (!person) throw new UnknownPersonError(personId)
-
-      const parsed = parsePersonUpdate(update)
-      if (!parsed.ok) throw new PreferencesRefusedError(parsed.fields)
-
-      const before: PersonPreferences = readPersonPreferences(person)
-      save(raw => writePersonPreferences(raw, personId, parsed.set))
-      const after = readPersonPreferences(store.config().people.find(item => item.id === personId)!)
-      if (!sameValues(before, after)) bus.emit('people.updated', { personIds: [personId] })
-      return peopleStatus()
-    },
-
     updateDisplay(displayId, update) {
       const config = store.config()
       const display = config.displays.find(item => item.id === displayId)

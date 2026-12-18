@@ -31,8 +31,9 @@
 timezone: Europe/London
 
 # Who events are shown for. Each person has a name, a colour and a one-letter
-# initial (default: the first letter of the name). The colour and initial can
-# also be changed on the settings page (Setup tab), with a preview.
+# initial (default: the first letter of the name). After the first start people
+# are added, changed and removed on the settings page (Setup tab), and the
+# change applies at once. A person's id is never changed.
 # "aliases" are other names an event may use for the person.
 # Names and aliases must be unique across people, ignoring case.
 people:
@@ -47,10 +48,14 @@ people:
 # for Isla, Theo and Poppy. A group's name and aliases match like a person's,
 # and share the uniqueness rule with them (no clashes with people or other
 # groups, ignoring case). "people" lists person ids; a group id must differ from
-# every person id. A calendar rule's "people" may list a group id too.
+# every person id. A calendar rule's "people" may list a group id too. Groups
+# are edited on the settings page (Setup tab) as well.
 groups:
   - { id: kids, name: Kids, aliases: [Children], people: [isla, theo, poppy] }
 
+# After the first start calendars are added, changed and removed on the settings
+# page (Calendars tab), and a change applies at once, with no restart. An ICS
+# address is a secret there: it is write-only, and kept like a !secret.
 calendars:
   # One shared calendar for the whole family. Who an event is for comes from its
   # title or description ("Who: Theo"), so titles can stay clean in Google Calendar.

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, fetch, setup, url } from '@nuxt/test-utils/e2e'
 import { PIN_HEADER } from '../../shared/remote'
-import type { CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, SetupStatus } from '../../shared/settings'
+import type { CalendarSettingsStatus, CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, SetupStatus } from '../../shared/settings'
 import { builtApp } from '../helpers/builtApp'
 
 const appDir = fileURLToPath(new URL('../..', import.meta.url))
@@ -128,7 +128,7 @@ describe('the settings API, with nothing else set up', async () => {
   })
 
   it('includes no feed address in any response', async () => {
-    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/setup', '/api/settings/people', '/api/shared', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences']) {
+    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/setup', '/api/settings/people', '/api/shared', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences']) {
       const text = await (await fetch(path)).text()
       expect(text, path).not.toContain('file:')
       expect(text, path).not.toContain('.ics')
@@ -209,13 +209,42 @@ describe('the settings API, with Home Assistant and a broker that are not there,
   })
 
   it('includes no token, password, PIN or feed address in any GET response', async () => {
-    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/setup', '/api/settings/people', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/shared', '/api/schedules', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences', '/api/schemas/shared_preferences', '/api/events?from=2026-10-01&to=2026-11-30']
+    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/setup', '/api/settings/people', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/shared', '/api/schedules', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences', '/api/schemas/shared_preferences', '/api/schemas/person', '/api/schemas/group', '/api/schemas/calendar', '/api/events?from=2026-10-01&to=2026-11-30']
     for (const path of paths) {
       const response = await fetch(path)
       expect(response.status, path).toBe(200)
       const text = await response.text()
       for (const secret of [TOKEN, USERNAME, PASSWORD, PIN, 'file:', '.ics', appDir]) expect(text, `${path} holds ${secret}`).not.toContain(secret)
     }
+  })
+
+  it('takes a calendar\'s ICS address write-only: no write\'s answer, refusal or read holds it, only its host', async () => {
+    const ADDRESS = 'http://127.0.0.1:9/secret-ADDRESS-0123456789/basic.ics'
+    const json = { ...right, 'content-type': 'application/json' }
+    const calendar = { id: 'club', person: 'home', source: { type: 'ics', url: ADDRESS } }
+    const reads = ['/api/settings/calendar-settings', '/api/settings/calendars', '/api/settings/setup', '/api/settings/people', '/api/schemas/calendar', '/api/events?from=2026-10-01&to=2026-11-30']
+
+    expect((await fetch('/api/settings/calendars', { method: 'POST', body: JSON.stringify(calendar), headers: { 'content-type': 'application/json' } })).status).toBe(401)
+    const created = await fetch('/api/settings/calendars', { method: 'POST', body: JSON.stringify(calendar), headers: json })
+    expect(created.status).toBe(201)
+    const answers = [await created.text()]
+    answers.push(await (await fetch('/api/settings/calendars/club', { method: 'PUT', body: JSON.stringify({ person: 'home', name: 'Club', source: { type: 'ics' } }), headers: json })).text())
+    // Refused, with the address in the body: the refusal must not repeat it.
+    const refused = await fetch('/api/settings/calendars/club', { method: 'PUT', body: JSON.stringify({ person: 'ghost', source: { type: 'ics', url: ADDRESS } }), headers: json })
+    expect(refused.status).toBe(400)
+    answers.push(await refused.text())
+    const badAddress = await fetch('/api/settings/calendars', { method: 'POST', body: JSON.stringify({ ...calendar, id: 'club2', source: { type: 'ics', url: 'ftp://127.0.0.1:9/secret-ADDRESS-0123456789/x.ics' } }), headers: json })
+    expect(badAddress.status).toBe(400)
+    answers.push(await badAddress.text())
+    for (const path of reads) answers.push(await (await fetch(path)).text())
+
+    for (const text of answers) {
+      expect(text).not.toContain('secret-ADDRESS')
+      for (const secret of [TOKEN, USERNAME, PASSWORD, PIN]) expect(text).not.toContain(secret)
+    }
+    const status = await $fetch<CalendarSettingsStatus>('/api/settings/calendar-settings')
+    expect(status.calendars.find(item => item.id === 'club')!.source).toEqual({ type: 'ics', url: 'saved', host: '127.0.0.1:9', poll_seconds: 120 })
+    expect(status.homeassistant).toBe(true)
   })
 
   it('includes none of them in a refusal either', async () => {

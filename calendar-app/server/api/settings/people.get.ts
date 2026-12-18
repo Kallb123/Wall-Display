@@ -1,5 +1,5 @@
 import type { PeopleStatus } from '../../../shared/settings'
 
-// Each person's colour and initial, as the config has them now. Only those, the
-// id and the name: no aliases or anything else.
-export default defineEventHandler((): PeopleStatus => useSettings().peopleStatus())
+// Everyone and every group, as the config has them now: name, aliases, colour
+// and initial, and each group's members. Nothing secret is in it.
+export default defineEventHandler((): PeopleStatus => readPeopleStatus())

@@ -6,6 +6,8 @@ import { photoPoolInputSchema } from '../../shared/photoPools'
 import { scheduleInputSchema } from '../../shared/schedules'
 import { specialDayInputSchema, specialDaySceneInputSchema } from '../../shared/special-days'
 import { tileBodySchema } from '../../shared/tiles'
+import { calendarBodySchema } from '../settings/calendars'
+import { groupBodySchema, personUpdateSchema } from '../settings/people'
 import { displayPreferencesSchema, sharedPreferencesSchema } from '../settings/preferences'
 
 // The JSON Schema of each thing the settings page can edit as code (issue
@@ -22,6 +24,9 @@ const SCHEMAS: Record<ConfigKind, z.ZodType> = {
   photo_pool: photoPoolInputSchema,
   display_preferences: displayPreferencesSchema,
   shared_preferences: sharedPreferencesSchema,
+  person: personUpdateSchema,
+  group: groupBodySchema,
+  calendar: calendarBodySchema,
 }
 
 /** Where a kind's JSON Schema is served. */

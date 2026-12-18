@@ -602,3 +602,180 @@ describe('refreshWhere', () => {
     expect(most).toBe(1)
   })
 })
+
+describe('update', () => {
+  const withInterval = (calendar: CalendarConfig, seconds: number): CalendarConfig => ({ ...calendar, source: { ...calendar.source, poll_seconds: seconds } as CalendarConfig['source'] })
+  const withUrl = (calendar: CalendarConfig, url: string): CalendarConfig => ({ ...calendar, source: { ...calendar.source, url } as CalendarConfig['source'] })
+
+  it('keeps the poller of a calendar whose source and interval are unchanged, with its timer, and syncs it by the new config', async () => {
+    const { scheduler, sync, calls } = setup([ics('a')], undefined, () => 0.5)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    expect(calls('a')).toBe(1)
+
+    const renamed = { ...ics('a'), name: 'Renamed', rules: [{ match: 'x', people: ['mum'] }] } as CalendarConfig
+    scheduler.update([renamed])
+    expect(calls('a')).toBe(1)
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+
+    expect(calls('a')).toBe(2)
+    expect(sync.mock.calls[1]![0]).toBe(renamed)
+  })
+
+  it('keeps the backoff of a calendar that is kept', async () => {
+    const { scheduler, calls } = setup([ics('a')], () => Promise.reject(FAILURE), () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls('a')).toBe(1)
+
+    scheduler.update([{ ...ics('a'), name: 'Renamed' } as CalendarConfig])
+    // One failure doubles the wait: not at the interval, but at twice it.
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(calls('a')).toBe(1)
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(calls('a')).toBe(2)
+  })
+
+  it('polls a new calendar at once, with no jitter, when the scheduler has started', async () => {
+    const { scheduler, calls } = setup([ics('a')], undefined, () => 0.99)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(10 * SECOND)
+
+    scheduler.update([ics('a'), ics('b')])
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(calls('b')).toBe(1)
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(calls('b')).toBe(2)
+  })
+
+  it('leaves a new calendar to start() when it was added before start', async () => {
+    const { scheduler, calls } = setup([ics('a')], undefined, () => 0.5)
+
+    scheduler.update([ics('a'), ics('b')])
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    expect(calls('b')).toBe(0)
+
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    expect(calls('a')).toBe(1)
+    expect(calls('b')).toBe(1)
+  })
+
+  it('drops a removed calendar: no more polls, and a refresh leaves it out', async () => {
+    const { scheduler, calls } = setup([ics('a'), ics('b')], undefined, () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+
+    scheduler.update([ics('a')])
+    await vi.advanceTimersByTimeAsync(5 * INTERVAL)
+
+    expect(calls('b')).toBe(1)
+    expect(await scheduler.refreshAll()).toEqual([{ calendarId: 'a', status: 'not-modified' }])
+  })
+
+  it('ignores a sync in flight for a removed calendar when it finishes: nothing is announced and nothing is scheduled', async () => {
+    const inFlight = deferred<SyncOutcome>()
+    const { scheduler, calls, onChange, onSuccess, logged } = setup([ics('a')], () => inFlight.promise, () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+
+    scheduler.update([])
+    inFlight.resolve(CHANGED)
+    await vi.advanceTimersByTimeAsync(5 * INTERVAL)
+
+    expect(calls('a')).toBe(1)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(logged()).not.toContain('1 added')
+  })
+
+  it('ignores a failure in flight for a removed calendar without logging it', async () => {
+    const inFlight = deferred<SyncOutcome>()
+    const { scheduler, calls, log } = setup([ics('a')], () => inFlight.promise, () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+
+    scheduler.update([])
+    inFlight.reject(FAILURE)
+    await vi.advanceTimersByTimeAsync(5 * INTERVAL)
+
+    expect(calls('a')).toBe(1)
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it('restarts a calendar whose address changed, at once and with a fresh backoff', async () => {
+    const { scheduler, sync, calls } = setup([ics('a')], () => Promise.reject(FAILURE), () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls('a')).toBe(1)
+
+    const moved = withUrl(ics('a'), 'https://example.com/new/basic.ics')
+    scheduler.update([moved])
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(calls('a')).toBe(2)
+    expect(sync.mock.calls[1]![0]).toBe(moved)
+    // It failed once more, from a fresh count: the wait is one doubling, not two.
+    await vi.advanceTimersByTimeAsync(2 * INTERVAL)
+    expect(calls('a')).toBe(3)
+  })
+
+  it('restarts a calendar whose interval changed, polling it at the new interval', async () => {
+    const { scheduler, calls } = setup([ics('a', 600)], undefined, () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+
+    scheduler.update([withInterval(ics('a', 600), 60)])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls('a')).toBe(2)
+    await vi.advanceTimersByTimeAsync(60 * SECOND)
+    expect(calls('a')).toBe(3)
+  })
+
+  it('never syncs a calendar twice at once: a restart waits for the old poller\'s sync, whose result is ignored', async () => {
+    const old = deferred<SyncOutcome>()
+    let running = 0
+    let most = 0
+    const { scheduler, calls, onChange } = setup([ics('a')], () => {
+      running++
+      most = Math.max(most, running)
+      return (calls('a') === 1 ? old.promise : Promise.resolve(NOTHING_NEW)).finally(() => { running-- })
+    }, () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+
+    scheduler.update([withUrl(ics('a'), 'https://example.com/new/basic.ics')])
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    expect(calls('a')).toBe(1)
+
+    old.resolve(CHANGED)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(calls('a')).toBe(2)
+    expect(most).toBe(1)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('does nothing after stop()', async () => {
+    const { scheduler, calls } = setup([ics('a')], undefined, () => 0)
+    scheduler.start()
+    scheduler.stop()
+
+    scheduler.update([ics('a'), ics('b')])
+    await vi.advanceTimersByTimeAsync(5 * INTERVAL)
+
+    expect(calls('a') + calls('b')).toBe(0)
+  })
+
+  it('leaves out a calendar whose source cannot be synced, and picks one up that now can', async () => {
+    const { scheduler, calls } = setup([ics('a')], undefined, () => 0)
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(0)
+
+    scheduler.update([ics('a'), homeAssistant('bins')])
+    await vi.advanceTimersByTimeAsync(5 * INTERVAL)
+
+    expect(calls('bins')).toBe(0)
+  })
+})

@@ -85,27 +85,39 @@ export function isHttpUrl(value: string): boolean {
 // tint and the letter in their circle), without `optional`. The page checks a
 // saved change with these same schemas, so the rules and messages are the config's.
 export const personFields = {
+  name: text,
+  aliases: z.array(text),
   colour,
   initial: z.string().refine(value => [...value].length === 1, 'must be a single character'),
 }
 
+/** An id: what people, groups and calendars are known by, chosen when one is added and never changed. */
+export const idField = slug
+
 const person = z.strictObject({
   id: slug,
-  name: text,
+  name: personFields.name,
   colour: personFields.colour,
   initial: personFields.initial.optional(),
-  aliases: z.array(text).default([]),
+  aliases: personFields.aliases.default([]),
 }).transform(value => ({
   ...value,
   initial: value.initial ?? [...value.name][0]!.toUpperCase(),
 }))
 
 // A named set of people ("the kids"). An event for the group is for each member.
+// The fields are shared with the settings page's group body.
+export const groupFields = {
+  name: text,
+  aliases: z.array(text),
+  people: z.array(text).min(1, 'must list at least one person id'),
+}
+
 const group = z.strictObject({
   id: slug,
-  name: text,
-  aliases: z.array(text).default([]),
-  people: z.array(text).min(1, 'must list at least one person id'),
+  name: groupFields.name,
+  aliases: groupFields.aliases.default([]),
+  people: groupFields.people,
 })
 
 /** The days a schedule rule's window, or a calendar rule's event, can start on, Monday first. A rule's `days` is normalised to these. */
@@ -139,7 +151,7 @@ const emoji = z.string().check((ctx) => {
 // (`from` after `to` runs past midnight). All-day events have no start time,
 // so a rule with `from` and `to` never matches them. `days` is the day the
 // event starts, and left out means any day.
-const rule = z.strictObject({
+export const calendarRule = z.strictObject({
   match: rulePattern.optional(),
   people: z.array(text).min(1, 'must list at least one person or group id (or leave people out of a rule that only sets an icon)').default([]),
   icon: emoji.optional(),
@@ -157,27 +169,43 @@ const rule = z.strictObject({
   }
 })
 
+/** The fields of a calendar's source that the settings page's calendar body shares with the config. */
+export const calendarSourceFields = {
+  pollSeconds: z.number().int().min(30),
+  entityId: z.string().regex(/^calendar\.\w+$/, 'must be a calendar entity id like "calendar.bin_collection"'),
+}
+
 const icsSource = (baseDir: string) => z.strictObject({
   type: z.literal('ics'),
   url: icsUrl(baseDir),
-  poll_seconds: z.number().int().min(30).default(120),
+  poll_seconds: calendarSourceFields.pollSeconds.default(120),
 })
 
 const homeassistantSource = z.strictObject({
   type: z.literal('homeassistant'),
-  entity_id: z.string().regex(/^calendar\.\w+$/, 'must be a calendar entity id like "calendar.bin_collection"'),
-  poll_seconds: z.number().int().min(30).default(300),
+  entity_id: calendarSourceFields.entityId,
+  poll_seconds: calendarSourceFields.pollSeconds.default(300),
 })
+
+/** The fields of a calendar that are not its id, its rules or its source, shared with the settings page's calendar body. */
+export const calendarFields = {
+  name: text,
+  person: text,
+  icon: emoji,
+  detect_people: z.union([z.boolean(), z.literal('anywhere')], { error: 'must be true, false or "anywhere"' }),
+  detect_in: z.array(z.enum(['title', 'description'])).min(1, 'must list "title", "description" or both'),
+  strip_names: z.boolean(),
+}
 
 const calendar = (baseDir: string) => z.strictObject({
   id: slug,
-  name: text.optional(),
-  person: text,
-  icon: emoji.optional(),
-  detect_people: z.union([z.boolean(), z.literal('anywhere')], { error: 'must be true, false or "anywhere"' }).default(true),
-  detect_in: z.array(z.enum(['title', 'description'])).min(1, 'must list "title", "description" or both').default(['title', 'description']),
-  strip_names: z.boolean().default(false),
-  rules: z.array(rule).default([]),
+  name: calendarFields.name.optional(),
+  person: calendarFields.person,
+  icon: calendarFields.icon.optional(),
+  detect_people: calendarFields.detect_people.default(true),
+  detect_in: calendarFields.detect_in.default(['title', 'description']),
+  strip_names: calendarFields.strip_names.default(false),
+  rules: z.array(calendarRule).default([]),
   source: z.discriminatedUnion('type', [icsSource(baseDir), homeassistantSource], { error: 'type must be "ics" or "homeassistant"' }),
 })
 

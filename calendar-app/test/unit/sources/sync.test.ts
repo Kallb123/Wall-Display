@@ -78,7 +78,7 @@ describe('syncIcsCalendar', () => {
       lastError: null,
       etag: '"v1"',
       lastModified: null,
-      expansionKey: '2026-09-30T23:00:00.000Z|2026-11-01T00:00:00.000Z|Europe/London|home',
+      expansionKey: expect.stringMatching(/^2026-09-30T23:00:00\.000Z\|2026-11-01T00:00:00\.000Z\|Europe\/London\|home\|[0-9a-f]{16}$/),
       eventCount: 1,
     })
     expect(feed.requests[0]!['if-none-match']).toBeUndefined()
@@ -97,6 +97,21 @@ describe('syncIcsCalendar', () => {
     expect(feed.requests[1]!['if-none-match']).toBe('"v1"')
     expect(stored()).toEqual(before)
     expect(status()).toMatchObject({ lastAttemptAt: later, lastSuccessAt: later, lastError: null, etag: '"v1"', eventCount: 1 })
+  })
+
+  it('does not ask a feed at a new address whether it changed since the old address was read (issue 207)', async () => {
+    const feed = await serveFeed(calendar([october]))
+    const { db, run, stored } = setup(feed)
+    await run()
+    const moved = await serveFeed(calendar([november]), '"v1"')
+    const config = calendarConfig({ source: { type: 'ics', url: moved.url, poll_seconds: 120 } })
+
+    // The ETag is the same text, as two servers often are: the new address must be read in full.
+    const result = await syncIcsCalendar({ db, calendar: config, people: PEOPLE, timeZone: 'Europe/London', sync: { months_back: 1, months_ahead: 1 }, now: OCTOBER })
+
+    expect(moved.requests[0]!['if-none-match']).toBeUndefined()
+    expect(result).toMatchObject({ status: 'updated' })
+    expect(stored().map(e => e.uid)).toEqual(['dentist'])
   })
 
   it('takes a changed feed as an update', async () => {
@@ -135,7 +150,7 @@ describe('syncIcsCalendar', () => {
     expect(feed.requests[1]!['if-none-match']).toBeUndefined()
     expect(result).toMatchObject({ status: 'updated', inserted: 1, deleted: 1, total: 1 })
     expect(stored().map(e => e.uid)).toEqual(['dentist'])
-    expect(status()).toMatchObject({ expansionKey: '2026-11-01T00:00:00.000Z|2026-12-01T00:00:00.000Z|Europe/London|home', etag: '"v1"' })
+    expect(status()).toMatchObject({ expansionKey: expect.stringMatching(/^2026-11-01T00:00:00\.000Z\|2026-12-01T00:00:00\.000Z\|Europe\/London\|home\|[0-9a-f]{16}$/), etag: '"v1"' })
 
     // And within the new month it is conditional again.
     expect(await run({ now: NOVEMBER })).toEqual({ status: 'not-modified' })

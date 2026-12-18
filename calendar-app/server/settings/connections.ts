@@ -34,10 +34,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 // Reading ---------------------------------------------------------------------
 
-type Environment = Record<string, string | undefined>
+export type Environment = Record<string, string | undefined>
 
 /** Where a stored secret comes from. Its value is never looked at, except to see whether the environment sets one. */
-function secretState(value: unknown, env: Environment): SecretState {
+export function secretState(value: unknown, env: Environment): SecretState {
   if (value === undefined || value === null) return 'not_set'
   if (isSecretRef(value)) {
     const name = value.$secret.trim()
@@ -159,7 +159,7 @@ export const PIN_FIELDS = ['pin'] as const
 // Writing ---------------------------------------------------------------------
 
 /** The name a secret keeps if its place already refers to one (a YAML `!secret ha_token`), else `fallback`, made unique among the names the config uses elsewhere. */
-function secretName(current: unknown, fallback: string, raw: RawConfig): string {
+export function secretName(current: unknown, fallback: string, raw: RawConfig): string {
   if (isSecretRef(current) && current.$secret.trim() !== '') return current.$secret.trim()
   const taken = secretNamesIn(raw)
   let name = fallback

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BusEvents } from '../../../server/events/bus'
 import { configSections } from '../../../server/db/schema'
-import { createSettingsStore, PreferencesRefusedError, UnknownDisplayError, UnknownPersonError } from '../../../server/settings/store'
+import { createSettingsStore, PreferencesRefusedError, UnknownDisplayError } from '../../../server/settings/store'
 import { storeWith } from '../config/storeHelpers'
 import { ALARM, PHOTOS, rawConfig } from './helpers'
 
@@ -183,70 +183,5 @@ describe('the settings store', () => {
     store.updateDisplay('hallway', { set: { styles: {} } })
 
     expect(store.status().displays[0]!.values.styles).toEqual({})
-  })
-})
-
-describe('a person\'s colour and initial in the settings store', () => {
-  const twoPeople = () => rawConfig({ ...PHOTOS, people: [{ id: 'mum', name: 'Mum', colour: '#C67139' }, { id: 'theo', name: 'Theo', colour: '#5F94C4', initial: 'T', aliases: ['Teddy'] }] })
-
-  function people() {
-    const context = setup(twoPeople())
-    const peopleEvents: BusEvents['people.updated'][] = []
-    context.bus.on('people.updated', payload => peopleEvents.push(payload))
-    return { ...context, peopleEvents }
-  }
-
-  it('gives each person as the config has them', () => {
-    const { store } = people()
-
-    expect(store.peopleStatus()).toEqual({ people: [
-      { id: 'mum', name: 'Mum', values: { colour: '#C67139', initial: 'M' } },
-      { id: 'theo', name: 'Theo', values: { colour: '#5F94C4', initial: 'T' } },
-    ] })
-  })
-
-  it('saves a colour into the config, changing nothing else about them, and says so on the bus', () => {
-    const { store, peopleEvents, events, configEvents } = people()
-    const before = store.config()
-
-    const status = store.updatePerson('theo', { set: { colour: '#4F9D96' } })
-
-    expect(status.people[1]).toEqual({ id: 'theo', name: 'Theo', values: { colour: '#4F9D96', initial: 'T' } })
-    expect(store.config().people[1]).toEqual({ ...before.people[1], colour: '#4F9D96' })
-    expect(store.config().people[0]).toEqual(before.people[0])
-    expect(store.config().displays).toEqual(before.displays)
-    expect(peopleEvents).toEqual([{ personIds: ['theo'] }])
-    expect(configEvents).toEqual([{ sections: ['people'] }])
-    expect(events).toEqual([])
-  })
-
-  it('keeps it when the stores are opened again on the same database', () => {
-    const { store, open, bus } = people()
-    store.updatePerson('mum', { set: { colour: '#9A7BC4', initial: 'S' } })
-
-    expect(createSettingsStore({ config: open(), bus }).config().people[0]).toMatchObject({ colour: '#9A7BC4', initial: 'S' })
-  })
-
-  it('refuses a colour or initial the config would refuse, and saves nothing', () => {
-    const { store, peopleEvents, configEvents } = people()
-
-    expect(refused(() => store.updatePerson('mum', { set: { colour: 'teal', initial: 'MM' } }))).toEqual({ colour: expect.stringContaining('#C67139'), initial: 'must be a single character' })
-    expect(refused(() => store.updatePerson('mum', { set: { name: 'Sarah' } }))).toEqual({ name: 'is not a preference that can be changed here' })
-    expect(peopleEvents).toEqual([])
-    expect(configEvents).toEqual([])
-  })
-
-  it('does not emit when the colour saved is the one in force', () => {
-    const { store, peopleEvents } = people()
-
-    store.updatePerson('mum', { set: { colour: '#C67139' } })
-
-    expect(peopleEvents).toEqual([])
-  })
-
-  it('throws UnknownPersonError for someone who is not in the config', () => {
-    const { store } = people()
-
-    expect(() => store.updatePerson('nan', { set: { colour: '#C67139' } })).toThrow(UnknownPersonError)
   })
 })

@@ -65,9 +65,13 @@ export interface BusEvents {
    */
   'settings.updated': { displayIds: string[], shared: boolean }
   /**
-   * A person's colour or initial was changed on the settings page. Whatever
-   * draws people (events, the star chart, special days) reads them again from
-   * `useSettings().config()`. Who an event is for doesn't change.
+   * People were added, removed or changed on the settings page (issue 207):
+   * their name, aliases, colour or initial. `personIds` are the ones that
+   * differ. Whatever draws people (events, the star chart, special days) reads
+   * them again from `useSettings().config()`. Emitted from one place
+   * (`01.settings.ts`), on `config.updated` with `people` in its sections, so a
+   * save is announced once. Who an event is for may have changed too: the sync
+   * plugin re-resolves the stored events on the same `config.updated`.
    */
   'people.updated': { personIds: string[] }
 }

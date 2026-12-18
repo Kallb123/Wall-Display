@@ -1,4 +1,4 @@
-import { PreferencesRefusedError, UnknownDisplayError, UnknownPersonError } from '../settings/store'
+import { PreferencesRefusedError, UnknownDisplayError } from '../settings/store'
 
 /**
  * Runs a preferences save and answers the errors the store throws as the HTTP
@@ -12,7 +12,7 @@ export function answeringPreferenceErrors<T>(run: () => T): T {
     if (error instanceof PreferencesRefusedError) {
       throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: error.message, data: { fields: error.fields } })
     }
-    if (error instanceof UnknownDisplayError || error instanceof UnknownPersonError) {
+    if (error instanceof UnknownDisplayError) {
       throw createError({ statusCode: 404, statusMessage: 'Not Found', message: error.message })
     }
     throw error

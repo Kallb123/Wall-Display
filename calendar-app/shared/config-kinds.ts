@@ -16,6 +16,9 @@ export const CONFIG_KINDS = [
   'photo_pool',
   'display_preferences',
   'shared_preferences',
+  'person',
+  'group',
+  'calendar',
 ] as const
 export type ConfigKind = (typeof CONFIG_KINDS)[number]
 
@@ -116,6 +119,41 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
     create: null,
     update: 'PUT /api/settings/preferences/shared',
     notes: ['The update body is { "set": { key: value, … } }: only the keys it names change, and they are saved into the config.'],
+  },
+  person: {
+    title: 'person',
+    description: 'Someone the wall shows events for: their name and aliases, which decide whose an event is, the colour their events and circle are tinted with, and the letter in the circle. Their id is chosen when they are added and never changes.',
+    read: 'GET /api/settings/people',
+    create: 'POST /api/settings/people',
+    update: 'PUT /api/settings/people/{id}',
+    notes: [
+      'The update body is { "set": { name, aliases, colour, initial } }: only the keys it names change. This schema is that body.',
+      'The create body is { id, name, aliases?, colour, initial? } with id lowercase letters, digits and hyphens, not used by another person or group; initial left out is the first letter of the name.',
+      'Names and aliases are unique across people and groups, ignoring case. DELETE /api/settings/people/{id} is refused while a calendar, group or rule names them, and for the last person.',
+    ],
+  },
+  group: {
+    title: 'group',
+    description: 'A named set of people (the kids): an event for the group is for each member. Its name and aliases are found in event titles like a person\'s.',
+    read: 'GET /api/settings/people',
+    create: 'POST /api/settings/groups',
+    update: 'PUT /api/settings/groups/{id}',
+    notes: [
+      'The update body replaces the group: this schema, without id. The create body is the same with id (lowercase letters, digits and hyphens, not used by a person or group).',
+      'people are person ids from GET /api/settings/people. DELETE /api/settings/groups/{id} is refused while a calendar rule names the group.',
+    ],
+  },
+  calendar: {
+    title: 'calendar',
+    description: 'A calendar the wall reads events from, an ICS feed or a Home Assistant calendar: its default person, icon, how names in titles pick the people an event is for, and rules that give matching events people or an icon.',
+    read: 'GET /api/settings/calendar-settings',
+    create: 'POST /api/settings/calendars',
+    update: 'PUT /api/settings/calendars/{id}',
+    notes: [
+      'The update body replaces the calendar: this schema, without id. The create body is the same with id (lowercase letters, digits and hyphens, not used by another calendar).',
+      'person and a rule\'s people are ids from GET /api/settings/people (people and groups). The first rule with an icon wins, so order matters.',
+      'An ICS address (source.url) is a secret: it is write-only, left out on an update keeps the saved one, and no read gives it back. A Home Assistant source needs Home Assistant set up.',
+    ],
   },
 }
 

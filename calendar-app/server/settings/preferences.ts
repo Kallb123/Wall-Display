@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { DISPLAY_PREFERENCE_KEYS, PERSON_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
+import { DISPLAY_PREFERENCE_KEYS, SHARED_PREFERENCE_KEYS } from '../../shared/settings'
 import { STYLES } from '../../shared/styles'
-import type { DisplayPreferenceKey, DisplayPreferences, PersonPreferenceKey, PersonPreferences, SharedPreferenceKey, SharedPreferences } from '../../shared/settings'
+import type { DisplayPreferenceKey, DisplayPreferences, PersonPreferences, SharedPreferenceKey, SharedPreferences } from '../../shared/settings'
 import { displayFields, personFields, sharedFields } from '../config/schema'
-import type { AppConfig, DisplayConfig, Person } from '../config/schema'
+import type { AppConfig, DisplayConfig } from '../config/schema'
 
 // The preferences the settings page can change (PR 5.6), kept apart from the
 // store so every rule is testable on its own. Pure: nothing here reads a file
@@ -14,7 +14,9 @@ import type { AppConfig, DisplayConfig, Person } from '../config/schema'
 /** What a save changes, key by key. Every key is optional. */
 export type DisplayOverrides = Partial<DisplayPreferences>
 export type SharedOverrides = Partial<SharedPreferences>
-export type PersonOverrides = Partial<PersonPreferences>
+/** A person's colour and initial: all the settings page could save about a person before issue 207, and so all a saved row can hold. Their name and aliases are edited as part of the config (`server/settings/people.ts`). */
+export type PersonOverrides = Partial<Pick<PersonPreferences, 'colour' | 'initial'>>
+const LEGACY_PERSON_KEYS = ['colour', 'initial'] as const
 
 /** A message per key that is refused. `_` stands for a problem with the body as a whole. */
 export type Fields = Record<string, string>
@@ -59,10 +61,6 @@ export function readSharedPreferences(config: AppConfig): SharedPreferences {
   }
 }
 
-export function readPersonPreferences(person: Pick<Person, 'colour' | 'initial'>): PersonPreferences {
-  return { colour: person.colour, initial: person.initial }
-}
-
 // Checking one key ------------------------------------------------------------
 
 // A key can also be set to null where the config can leave it out: no quiet hours, no threshold.
@@ -96,7 +94,7 @@ const sharedSchemas: Record<SharedPreferenceKey, z.ZodType> = {
   smoothing_seconds: sharedFields.smoothing_seconds,
 }
 
-const personSchemas: Record<PersonPreferenceKey, z.ZodType> = {
+const personSchemas: Record<(typeof LEGACY_PERSON_KEYS)[number], z.ZodType> = {
   colour: personFields.colour,
   initial: personFields.initial,
 }
@@ -169,10 +167,6 @@ export function parseDisplayUpdate(update: unknown): ParsedUpdate<DisplayPrefere
 
 export function parseSharedUpdate(update: unknown): ParsedUpdate<SharedPreferences> {
   return parseUpdate<SharedPreferences>(update, SHARED_PREFERENCE_KEYS, sharedSchemas)
-}
-
-export function parsePersonUpdate(update: unknown): ParsedUpdate<PersonPreferences> {
-  return parseUpdate<PersonPreferences>(update, PERSON_PREFERENCE_KEYS, personSchemas)
 }
 
 // Rules across keys -----------------------------------------------------------
@@ -317,9 +311,9 @@ export function keepSharedOverridesThatFit(stored: Record<string, unknown>, conf
   return keepWhatFits<SharedPreferences>(stored, SHARED_PREFERENCE_KEYS, sharedSchemas, accepted => validateSharedOverrides(config, accepted))
 }
 
-/** A person's two keys don't depend on each other or on the rest of the config, so only each value is checked. */
+/** For the copy of the preferences saved before issue 207. A person's two keys don't depend on each other or on the rest of the config, so only each value is checked. */
 export function keepPersonOverridesThatFit(stored: Record<string, unknown>) {
-  return keepWhatFits<PersonPreferences>(stored, PERSON_PREFERENCE_KEYS, personSchemas, () => ({}))
+  return keepWhatFits<PersonOverrides>(stored, LEGACY_PERSON_KEYS, personSchemas, () => ({}))
 }
 
 // Writing into the stored config ---------------------------------------------
@@ -388,7 +382,7 @@ export function writeSharedPreferences(raw: Record<string, unknown>, values: Par
 }
 
 /** Writes a person's colour and initial into `raw`. Throws `Error` when `raw` has no such person. */
-export function writePersonPreferences(raw: Record<string, unknown>, personId: string, values: Partial<PersonPreferences>): void {
+export function writePersonPreferences(raw: Record<string, unknown>, personId: string, values: PersonOverrides): void {
   const person = findById(raw.people, personId)
   if (!person) throw new Error(`The config has no person "${personId}"`)
   for (const [key, value] of Object.entries(values)) {

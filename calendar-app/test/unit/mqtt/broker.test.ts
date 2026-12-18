@@ -106,7 +106,7 @@ async function until(what: string, check: () => boolean, deadlineMs = DEADLINE_M
   }
 }
 
-function setup(url: string, options: { displays?: string[], schedules?: { id: string }[], library?: Schedule[], config?: Partial<MqttConfig> } = {}) {
+function setup(url: string, options: { displays?: string[], library?: Schedule[], config?: Partial<MqttConfig> } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -130,7 +130,7 @@ function setup(url: string, options: { displays?: string[], schedules?: { id: st
   }
   const bridge = createMqttBridge({
     config: { url, client_id: 'wallcal', discovery: true, discovery_prefix: 'homeassistant', ...options.config },
-    displays: displays.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1), schedules: options.schedules })),
+    displays: displays.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1) })),
     timeZone: 'Europe/London',
     schedules: () => options.library ?? [],
     schedule: displayId => chosen[displayId] ?? null,

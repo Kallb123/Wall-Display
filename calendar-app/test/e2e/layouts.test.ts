@@ -17,9 +17,7 @@ describe('custom layouts', async () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
   const configFile = join(dir, 'config.yaml')
-  // The hallway has a schedule that shows the kitchen layout, which is what makes a delete of it a 409.
-  const schedule = '    theme: light\n    schedules:\n      - id: evenings\n        rules:\n          - { view: custom, layout: kitchen, from: "17:00", to: "21:00" }\n'
-  const dev = readFileSync(join(appDir, 'config.dev.yaml'), 'utf8').replaceAll('file:./', `file:${appDir}/`).replace('    theme: light\n', schedule)
+  const dev = readFileSync(join(appDir, 'config.dev.yaml'), 'utf8').replaceAll('file:./', `file:${appDir}/`)
   writeFileSync(configFile, `${dev}\nremote:\n  pin: "2468"\n`)
 
   await setup({
@@ -236,12 +234,19 @@ describe('custom layouts', async () => {
     remote.socket.close()
   })
 
-  it('answers 409 when deleting a layout a schedule rule names, naming the display and the schedule', async () => {
+  it('answers 409 when deleting a layout a library schedule\'s step shows, naming the schedule', async () => {
+    const schedule = await send<{ id: string }>('POST', '/api/schedules', {
+      name: 'Evenings',
+      entries: [{ days: ['mon'], from: '17:00', to: '21:00', action: { type: 'playlist', steps: [{ view: 'custom', layout: 'kitchen', seconds: 60 }] } }],
+      overrides: [],
+    })
     const response = await raw('DELETE', '/api/layouts/kitchen')
 
     expect(response.status).toBe(409)
-    expect(((await response.json()) as { message: string }).message).toContain('schedule "evenings" on display "hallway"')
+    expect(((await response.json()) as { message: string }).message).toContain('schedule "Evenings"')
     expect((await $fetch<CustomLayout[]>('/api/layouts')).map(layout => layout.id)).toContain('kitchen')
+    // Leave the library as the tests after this one expect it.
+    await send('DELETE', `/api/schedules/${schedule.id}`)
   })
 
   it('DELETE /api/layouts/:id answers 204 and the layout is gone', async () => {

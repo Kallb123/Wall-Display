@@ -101,10 +101,6 @@ const setupStatus = (changes: Partial<SetupStatus> = {}): SetupStatus => ({
   mqtt: { broker: 'mqtt://mosquitto:1883', client_id: 'wallcal', signs_in: true, discovery: true, discovery_prefix: 'homeassistant' },
   button: { single: 'next_view', double: 'toggle_photo', long: 'ha' },
   brightness_curve: [{ lux: 0, brightness: 30 }, { lux: 20, brightness: 60 }, { lux: 200, brightness: 100 }],
-  schedules: [
-    { display_id: 'hallway', schedules: [{ id: 'evenings', name: 'Evenings', rules: [{ view: 'night', layout: null, photo_feed: null, from: '22:00', to: '06:30', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] }] }] },
-    { display_id: 'kitchen', schedules: [] },
-  ],
   weather: { entity_id: 'weather.home', poll_seconds: 600 },
   alarm: null,
   timers: { poll_seconds: 30, done_seconds: 60, entities: [{ entity_id: 'sensor.kitchen_speaker_timers', displays: ['kitchen'] }, { entity_id: 'timer.pasta', displays: null }] },
@@ -1384,19 +1380,6 @@ describe('the Setup tab', () => {
 
     expect(requests.filter(request => request.method === 'PUT').map(request => request.pin)).toEqual([null, '4821'])
     expect(people.people[1]!.values.colour).toBe('#9A7BC4')
-  })
-
-  it('shows each display\'s schedules, and says so when none has one', async () => {
-    let wrapper = await mountAt(SetupPage, '/settings/setup')
-    const rule = wrapper.find('[data-testid="setup-schedule-rule"]')
-    expect(rule.text()).toContain('22:00–06:30 · Every day')
-    expect(rule.text()).toContain('Night')
-    expect(wrapper.find('[data-display="kitchen"]').exists()).toBe(false)
-
-    wrapper.unmount()
-    setup = setupStatus({ schedules: [] })
-    wrapper = await mountAt(SetupPage, '/settings/setup')
-    expect(wrapper.find('[data-testid="setup-no-schedules"]').exists()).toBe(true)
   })
 
   it('shows the button, the brightness curve, the weather and that there is no alarm', async () => {

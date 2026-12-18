@@ -16,6 +16,7 @@ export const CONFIG_KINDS = [
   'photo_pool',
   'display_preferences',
   'shared_preferences',
+  'calendar',
 ] as const
 export type ConfigKind = (typeof CONFIG_KINDS)[number]
 
@@ -116,6 +117,18 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
     create: null,
     update: 'PUT /api/settings/preferences/shared',
     notes: ['The update body is { "set": { key: value, … } }: only the keys it names change, and they are saved into the config.'],
+  },
+  calendar: {
+    title: 'calendar',
+    description: 'A calendar the wall shows events from: an ICS feed or a Home Assistant calendar entity, whom its events are for by default, how names in event titles are found, and rules that give matching events people or an icon.',
+    read: 'GET /api/settings/calendar-settings',
+    create: 'POST /api/settings/calendars',
+    update: 'PUT /api/settings/calendars/{id}',
+    notes: [
+      'person, and the people in a rule, are ids from GET /api/settings/people (a rule may name a group too).',
+      'The ICS address is a secret: leave source.url out to keep the saved one, and it is never returned.',
+      'Rules are tried in order and the first with an icon wins. A rule needs people, an icon or both, and something to match on (match, from and to, or days).',
+    ],
   },
 }
 

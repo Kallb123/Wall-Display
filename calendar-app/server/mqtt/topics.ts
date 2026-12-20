@@ -111,6 +111,18 @@ export const PI_CAMERA_SET_TOPIC = 'pi/camera/set'
 /** Switches the Pi's own screen between a command-line login (`console`) and the kiosk (`kiosk`). For the agent, which hands it to the kiosk's control on the Pi, so under `pi/`. Not retained, because a request replayed after a restart of the agent or the broker would take the wall away from whoever is using it. */
 export const PI_KIOSK_SET_TOPIC = 'pi/kiosk/set'
 
+/** The Pi agent's settings that the app can change (issue 219): every allowed setting's value, where it came from, and the overrides the app set, as JSON. Retained, so the app sees them as soon as it connects. */
+export const PI_SETTINGS_STATE_TOPIC = 'pi/settings/state'
+
+/** Asks the Pi agent to change or reset some of its settings, as JSON with a `request_id`, the `base_revision` it was shown and the `changes`. Not retained: a replayed change would undo a later one. The agent answers on `PI_SETTINGS_RESULT_TOPIC`. */
+export const PI_SETTINGS_SET_TOPIC = 'pi/settings/set'
+
+/** The Pi agent's answer to a settings request, matched by `request_id`. Not retained: it is only for whoever asked. */
+export const PI_SETTINGS_RESULT_TOPIC = 'pi/settings/result'
+
+/** Asks the Pi agent to restart itself, as JSON with a `request_id`. Not retained, so a broker restart doesn't restart the agent again. */
+export const PI_AGENT_RESTART_TOPIC = 'pi/agent/restart'
+
 /** How bright the room is, in lux, from the Pi agent's light sensor: a non-negative number as text, such as `12.5`. Under `pi/` like the button and presence, and not a command topic: the `policies.auto_brightness` rules decide what it does. A reading is a measurement, so it is not retained: one replayed to a late subscriber is stale, and worse than none. The agent sends one when the light changes and at least every 30 seconds. */
 export const PI_ILLUMINANCE_TOPIC = 'pi/illuminance'
 

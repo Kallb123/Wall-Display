@@ -1,4 +1,4 @@
-"""What the agent remembers between runs: the camera switch, and the screen-off timetable.
+"""What the agent remembers between runs: the camera switch, the screen-off timetable and the settings from the app.
 
 One small JSON file, `/var/lib/wallcal-agent/state.json` (systemd makes the directory with `StateDirectory=`, and it
 stays writable under `ProtectSystem=strict`). It is an object, and the camera switch is its `"camera"` key: `"ON"` or
@@ -15,6 +15,9 @@ decides what to say: the switch still applies for this run.
 The `"screen_schedule"` key holds the last pi/screen/schedule the app sent (schedules P.8), as its payload text, so a
 Pi that restarts while the app is away still has the screen-off times to follow. It is read just as forgivingly: a
 missing or bad one is no timetable.
+
+The `"settings"` key holds what the app has set from its settings page (issue 219, remote_settings.py): the overrides
+laid over the config file, and their revision. Unreadable, it is nothing: the config file's values are used.
 
 Stdlib only, and no state of its own, so tests need nothing but a temporary directory.
 """
@@ -113,3 +116,40 @@ def _save_key(path: str, key: str, value: Any) -> None:
         with contextlib.suppress(OSError):
             os.unlink(temp_path)
         raise
+
+
+_SETTINGS_KEY = "settings"
+
+
+def load_settings(path: str) -> tuple[dict[str, Any], int]:
+    """The settings the app has set on this Pi (remote_settings.py), as (overrides, revision). Nothing saved is ({}, 0),
+    and so is anything that isn't the shape `save_settings` writes, with one warning: the file's own values are used."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return {}, 0
+    except (OSError, ValueError):
+        # The camera switch's loader warns about a file that can't be read.
+        return {}, 0
+    if not isinstance(data, dict) or _SETTINGS_KEY not in data:
+        return {}, 0
+    saved = data[_SETTINGS_KEY]
+    overrides = saved.get("overrides") if isinstance(saved, dict) else None
+    revision = saved.get("revision") if isinstance(saved, dict) else None
+    if (
+        not isinstance(overrides, dict)
+        or isinstance(revision, bool)
+        or not isinstance(revision, int)
+        or revision < 0
+        or not all(isinstance(key, str) for key in overrides)
+    ):
+        logger.warning("The settings saved from the app in %s are not readable; using the config file's", path)
+        return {}, 0
+    return overrides, revision
+
+
+def save_settings(path: str, overrides: dict[str, Any], revision: int) -> None:
+    """Saves the app's settings and their revision, keeping any other keys. Atomic. Raises `OSError` if it cannot
+    write."""
+    _save_key(path, _SETTINGS_KEY, {"revision": revision, "overrides": overrides})

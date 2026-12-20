@@ -1654,6 +1654,12 @@ def load_config(path: Path | str, environ: Mapping[str, str] | None = None) -> C
     rule the file does, and a missing file is fine when the environment gives something to go on. With the server
     profile in WALLCAL_COMPOSE_PROFILES the broker defaults to Mosquitto, unless the environment or the file names one.
     Without `environ` nothing from the environment is read."""
+    return config_from_data(read_config_data(path, environ), environ)
+
+
+def read_config_data(path: Path | str, environ: Mapping[str, str] | None = None) -> Any:
+    """The config file's data, as YAML read it, not yet checked. None for an empty file, or a missing one when the
+    environment gives something to go on (see `load_config`). Raises ConfigError if it can't be read."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -1673,7 +1679,12 @@ def load_config(path: Path | str, environ: Mapping[str, str] | None = None) -> C
         where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark is not None else ""
         problem = getattr(error, "problem", None) or "invalid YAML"
         raise ConfigError(f"is not valid YAML{where}: {problem}") from None
+    return data
 
+
+def config_from_data(data: Any, environ: Mapping[str, str] | None = None) -> Config:
+    """Checks the config file's data (from `read_config_data`, perhaps with the app's settings laid over it), with
+    the environment's settings on top as `load_config` puts them. Raises ConfigError."""
     if environ is None:
         return parse_config(data)
     try:

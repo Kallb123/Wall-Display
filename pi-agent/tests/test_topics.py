@@ -37,6 +37,8 @@ def test_published_retains_the_states_and_the_connection_only() -> None:
         "pi/presence/distance": False,
         "pi/presence/people": False,
         "pi/presence/{input_id}": True,
+        "pi/settings/state": True,
+        "pi/settings/result": False,
     }
     assert topics.PRESENCE_PEOPLE == "pi/presence/people"
 
@@ -51,6 +53,8 @@ def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
         "pi/camera/set",
         "pi/kiosk/set",
         "pi/screen/schedule",
+        "pi/settings/set",
+        "pi/agent/restart",
     )
 
 
@@ -109,6 +113,8 @@ def test_the_agent_listens_for_screen_requests() -> None:
         "pi/camera/set",
         "pi/kiosk/set",
         "pi/screen/schedule",
+        "pi/settings/set",
+        "pi/agent/restart",
     )
     assert topics.topic_for("hallway", topics.SCREEN_SET) == "wallcal/hallway/pi/screen/set"
     assert topics.topic_for("hallway", topics.SCREEN_STATE) == "wallcal/hallway/pi/screen/state"

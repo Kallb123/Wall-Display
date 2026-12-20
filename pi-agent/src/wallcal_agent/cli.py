@@ -10,12 +10,14 @@ import time
 from collections.abc import Sequence
 from types import FrameType
 
-from . import __version__, calibrate, devices, doctor, health, presence_replay
+from . import __version__, calibrate, devices, doctor, health, presence_replay, settings_command
 from .agent import Agent, default_client_factory
-from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, env_keys, load_config
+from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, env_keys
 from .hardware import build_hardware
 from .health import HEARTBEAT_SECONDS, Heartbeat
 from .presence_record import PresenceRecorder
+from .settings_service import RELOAD_EXIT_CODE, FileSettingsSource, load_with_settings
+from .state import STATE_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +36,8 @@ def _parser() -> argparse.ArgumentParser:
         "empty room, and `wallcal-agent replay --help` plays a recording made with --record-presence through "
         "another config. `wallcal-agent health` says whether a running agent is well (for a Docker healthcheck), "
         "`wallcal-agent devices` lists the device nodes the config uses, and `wallcal-agent doctor` checks that this "
-        "machine can do what the config asks and says what to change. Settings can also come from "
+        "machine can do what the config asks and says what to change. `wallcal-agent settings` shows or clears the "
+        "settings changed from the app's settings page. Settings can also come from "
         "WALLCAL_* environment variables: see the README.",
     )
     parser.add_argument(
@@ -78,7 +81,7 @@ def _wait_for_config(path: str, stop: threading.Event, heartbeat: Heartbeat) -> 
     last: str | None = None
     while True:
         try:
-            config = load_config(path, os.environ)
+            config = load_with_settings(FileSettingsSource(path, os.environ), STATE_PATH)
         except ConfigError as error:
             message = str(error)
             if message != last:
@@ -103,7 +106,8 @@ def _wait_for_config(path: str, stop: threading.Event, heartbeat: Heartbeat) -> 
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Runs the agent. Returns 0 after a clean stop, and 2 if the config can't be used.
+    """Runs the agent. Returns 0 after a clean stop, 2 if the config can't be used, and RELOAD_EXIT_CODE (75) when it
+    stops to restart with settings changed from the app.
     `calibrate ...`, `replay ...`, `health ...`, `devices ...` and `doctor ...` run those commands instead, and return
     their codes."""
     arguments = sys.argv[1:] if argv is None else list(argv)
@@ -117,6 +121,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return devices.main(arguments[1:])
     if arguments[:1] == ["doctor"]:
         return doctor.main(arguments[1:])
+    if arguments[:1] == ["settings"]:
+        return settings_command.main(arguments[1:])
     args = _parser().parse_args(arguments)
     # No timestamp: systemd's journal adds its own.
     logging.basicConfig(level=args.log_level, format="%(levelname)s %(name)s: %(message)s")
@@ -144,7 +150,7 @@ def _run(args: argparse.Namespace, stop: threading.Event) -> int:
             return 0
     else:
         try:
-            config = load_config(args.config, os.environ)
+            config = load_with_settings(FileSettingsSource(args.config, os.environ), STATE_PATH)
         except ConfigError as error:
             print(f"wallcal-agent: config {args.config}: {error}", file=sys.stderr)
             return 2
@@ -166,12 +172,22 @@ def _run(args: argparse.Namespace, stop: threading.Event) -> int:
             return 2
         logger.info("Recording presence to %s", args.record_presence)
 
+    # A change saved from the app's settings page restarts the agent: it stops as for a signal, and exits with
+    # RELOAD_EXIT_CODE for Docker or systemd to start it again with the new config.
+    reload = threading.Event()
+
+    def request_reload() -> None:
+        reload.set()
+        stop.set()
+
     try:
         agent = Agent(
             config,
             build_hardware(args.fake_hardware, config),
             client_factory=default_client_factory,
             presence_recorder=recorder,
+            settings_source=FileSettingsSource(args.config, os.environ),
+            on_reload=request_reload,
         )
     except BaseException:
         if recorder is not None:
@@ -189,4 +205,7 @@ def _run(args: argparse.Namespace, stop: threading.Event) -> int:
         # After the agent has stopped, so that its last record (the end of the segment) is in the file first.
         if recorder is not None:
             recorder.close()
+    if reload.is_set():
+        logger.info("Exiting to restart with the new settings (Docker or systemd starts the agent again)")
+        return RELOAD_EXIT_CODE
     return 0

@@ -55,6 +55,10 @@ SSID = "wallcal/hallway/pi/wifi_ssid"
 SCREEN_SET = "wallcal/hallway/pi/screen/set"
 SCREEN_ROUTE = "wallcal/hallway/pi/screen/route"
 KIOSK_SET = "wallcal/hallway/pi/kiosk/set"
+SETTINGS_SET = "wallcal/hallway/pi/settings/set"
+SETTINGS_STATE = "wallcal/hallway/pi/settings/state"
+SETTINGS_RESULT = "wallcal/hallway/pi/settings/result"
+AGENT_RESTART = "wallcal/hallway/pi/agent/restart"
 SCREEN_SCHEDULE = "wallcal/hallway/pi/screen/schedule"
 SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
 SCREEN_STATE = "wallcal/hallway/pi/screen/state"
@@ -120,6 +124,8 @@ def test_connecting_says_online_and_publishes_discovery_and_diagnostics(rig: Age
         (SCREEN_SET, 1),
         (SCREEN_ROUTE, 1),
         (KIOSK_SET, 1),
+        (SETTINGS_SET, 1),
+        (AGENT_RESTART, 1),
     ]
 
 
@@ -137,7 +143,7 @@ def test_discovery_off_publishes_no_configs_and_does_not_subscribe(
     quiet.client.broker_accepts()
 
     assert sorted(p.topic for p in quiet.client.publishes) == sorted(
-        [AVAILABILITY, CONNECTED_AT, RECONNECTS, CPU, UPTIME, SCREEN_BACKEND]
+        [AVAILABILITY, CONNECTED_AT, RECONNECTS, CPU, UPTIME, SCREEN_BACKEND, SETTINGS_STATE]
     )
     assert quiet.client.subscriptions == [
         (APP_AVAILABILITY, 1),
@@ -145,6 +151,8 @@ def test_discovery_off_publishes_no_configs_and_does_not_subscribe(
         (SCREEN_SET, 1),
         (SCREEN_ROUTE, 1),
         (KIOSK_SET, 1),
+        (SETTINGS_SET, 1),
+        (AGENT_RESTART, 1),
     ]
 
 
@@ -161,6 +169,8 @@ def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentR
         (SCREEN_SET, 1),
         (SCREEN_ROUTE, 1),
         (KIOSK_SET, 1),
+        (SETTINGS_SET, 1),
+        (AGENT_RESTART, 1),
     ]
 
 
@@ -584,6 +594,9 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     camera = CameraRig(config, rig.system, rig.screen)
     camera.camera.push_people(2)
     camera.wait(1.0)
+
+    # A settings result is only published in answer to a request (this agent can't change its settings, so it refuses).
+    rig.client.message_arrives(AGENT_RESTART, '{"request_id":"r1"}')
 
     names = {
         topic_name(p.topic)
@@ -5048,7 +5061,15 @@ def test_no_new_subscription_without_an_mqtt_input(
     rig.client.broker_accepts()
     expected = {
         (topics.topic_for("hallway", name), 1)
-        for name in (topics.SCREEN_SET, topics.SCREEN_ROUTE, topics.KIOSK_SET, topics.SCREEN_SCHEDULE, *topics.WATCHED)
+        for name in (
+            topics.SCREEN_SET,
+            topics.SCREEN_ROUTE,
+            topics.KIOSK_SET,
+            topics.SCREEN_SCHEDULE,
+            topics.SETTINGS_SET,
+            topics.AGENT_RESTART,
+            *topics.WATCHED,
+        )
     }
     expected.add(("homeassistant/status", 1))
 

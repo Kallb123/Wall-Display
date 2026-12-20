@@ -125,6 +125,7 @@ from .mqtt_input import MqttPresenceInput
 from .presence_record import PresenceRecorder
 from .presence_report import DISTANCE_TYPES, PresenceReporter
 from .presence_report import MIN_INTERVAL as PRESENCE_REPORT_INTERVAL
+from .settings_service import SettingsService, SettingsSource
 from .state import STATE_PATH, load_camera_switch, load_screen_schedule, save_camera_switch, save_screen_schedule
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,8 @@ class Agent:
         presence_recorder: PresenceRecorder | None = None,
         wall_clock: Callable[[], datetime] | None = None,
         kiosk_control_path: Path | None = None,
+        settings_source: SettingsSource | None = None,
+        on_reload: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._hardware = hardware
@@ -211,6 +214,11 @@ class Agent:
         # camera input starts). `_camera_lock` guards it and the save. `state_path` None means the default path, looked
         # up here and not in the signature, so that tests can point the default somewhere safe.
         self._state_path = STATE_PATH if state_path is None else state_path
+        # The settings the app can change (issue 219, settings_service.py). `on_reload` is how a saved change restarts
+        # the agent: the command line stops it and exits for Docker or systemd to start it again.
+        self._settings = SettingsService(
+            config, settings_source, self._state_path, __version__, self._publish_settings, on_reload
+        )
         self._camera_configured = config.sensors.presence and any(
             item.type == "camera" for item in config.presence.inputs
         )
@@ -558,6 +566,9 @@ class Agent:
         # Not retained, so nothing arrives at once. Subscribed to on every Pi: one without the kiosk's control logs why
         # a request did nothing, which says more than silence would.
         client.subscribe(self._topic(topics.KIOSK_SET), qos=1)
+        # Not retained either: a request is answered once, by the agent that is there when it is sent.
+        client.subscribe(self._topic(topics.SETTINGS_SET), qos=1)
+        client.subscribe(self._topic(topics.AGENT_RESTART), qos=1)
         # Each topic once, even when two inputs read different fields of it. The inputs are failed until a message
         # arrives, and a retained one arrives at once.
         for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
@@ -565,6 +576,7 @@ class Agent:
         self._publish_connection()
         self.publish_diagnostics()
         self._publish_screen_backend()
+        self._publish_settings_state()
         self._announce_on_connect()
         self._restart_light_reports()
         self._restart_presence_reports()
@@ -573,6 +585,21 @@ class Agent:
         self._publish_presence_reports(self._clock())
         self._publish_presence()
         self._publish_camera_state()
+
+    def _publish_settings(self, name: str, payload: str, retain: bool) -> None:
+        client = self._client
+        if client is None:
+            return
+        try:
+            client.publish(self._topic(name), payload, qos=1, retain=retain)
+        except (RuntimeError, ValueError) as error:
+            logger.debug("Could not publish %s: %s", name, error)
+
+    def _publish_settings_state(self) -> None:
+        try:
+            self._settings.publish_state()
+        except Exception:
+            logger.exception("Could not publish the settings' state")
 
     def _publish_connection(self) -> None:
         """Says when this connection was made and how many times the agent has connected again since it started."""
@@ -620,6 +647,10 @@ class Agent:
             self._on_camera_request(message.topic, text, message.retain)
         elif message.topic == self._topic(topics.KIOSK_SET):
             self._on_kiosk_request(message.topic, text, message.retain)
+        elif message.topic == self._topic(topics.SETTINGS_SET):
+            self._on_settings_message(self._settings.handle_set, message)
+        elif message.topic == self._topic(topics.AGENT_RESTART):
+            self._on_settings_message(self._settings.handle_restart, message)
         elif self._fallback is not None and message.topic == self._topic(topics.SCREEN_SCHEDULE):
             self._on_screen_schedule(message.topic, text)
         elif message.topic in {self._topic(name) for name in topics.WATCHED}:
@@ -634,6 +665,18 @@ class Agent:
             for source in self._mqtt_inputs.values():
                 if source.topic == message.topic:
                     source.handle(message.payload)
+
+    def _on_settings_message(self, handler: Callable[[bytes], None], message: MQTTMessage) -> None:
+        if message.retain:
+            # Someone published a request retained, which would act again at every connect: it is old news.
+            logger.warning(
+                "Ignored a retained message on %s: a request is acted on only when it is sent", message.topic
+            )
+            return
+        try:
+            handler(bytes(message.payload))
+        except Exception:
+            logger.exception("Could not handle the message on %s", message.topic)
 
     def _forget_mqtt_inputs(self) -> None:
         """The broker is lost, so the mqtt inputs can't be heard: they fail now, and come back with a good message.

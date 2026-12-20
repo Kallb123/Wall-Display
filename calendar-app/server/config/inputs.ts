@@ -57,3 +57,16 @@ export function tilesInputs(config: AppConfig) {
   if (!config.homeassistant) return null
   return { homeassistant: config.homeassistant, displays: displayIds(config) }
 }
+
+/**
+ * The photo service, sharing and the rotation: the `photos` block but its
+ * interval (which the rotation applies live, `settings.updated`), and whether
+ * sharing is on. Sharing's own limits are read as they are used, so they are
+ * not inputs. Off with no block and sharing off.
+ */
+export function photosInputs(config: AppConfig) {
+  if (!config.photos && !config.share.enabled) return null
+  if (!config.photos) return { photos: null, share: true }
+  const { interval_seconds: _interval, ...photos } = config.photos
+  return { photos, share: config.share.enabled }
+}

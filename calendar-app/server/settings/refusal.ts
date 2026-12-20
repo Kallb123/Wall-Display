@@ -20,7 +20,7 @@ export class SettingsRefusedError extends Error {
 
 /** The person, group or calendar the route names is not in the config. The routes answer it as a 404. */
 export class UnknownItemError extends Error {
-  constructor(kind: 'person' | 'group' | 'calendar' | 'display' | 'camera' | 'trigger', id: string) {
+  constructor(kind: 'person' | 'group' | 'calendar' | 'display' | 'camera' | 'trigger' | 'photo feed', id: string) {
     super(`Unknown ${kind} "${id}"`)
     this.name = 'UnknownItemError'
   }

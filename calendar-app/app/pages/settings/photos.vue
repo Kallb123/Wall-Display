@@ -19,8 +19,8 @@ import {
 
 // The Photos tab (architecture §7.6): where the photo frame's pictures come
 // from and how each source is doing, how full the cache is against its cap,
-// and how the rotation is set. The sources and the rotation are set in the
-// config, and no secret is sent here. It reads what the server reports and asks
+// and how the rotation is set. The sources are set up on the Setup tab and the
+// interval on the Preferences tab, and no secret is sent here. It reads what the server reports and asks
 // again every 15 seconds while the tab is open. "Refresh now" lists every
 // source again. Under the cache, "Your pools" is where a person mixes sources
 // into pools of their own (PhotoPoolsSection), which a layout's photo pane can
@@ -106,7 +106,7 @@ function lastListingTitle(success: string | null): string | undefined {
     </p>
 
     <SettingsPlaceholder v-else-if="photos && !photos.configured" :icon="Images" title="Photo frame is off" data-testid="photos-off">
-      The config has no photos block, so the photo frame has nothing to show. Add one to config.yaml with a folder of pictures, an Immich server or Unsplash, and restart the app. The sources and the cache will be listed here.
+      The photo frame isn't set up, so it has nothing to show. Set up a folder of pictures, an Immich server or Unsplash on the Setup tab. The sources and the cache will be listed here.
     </SettingsPlaceholder>
 
     <template v-if="configured">
@@ -212,7 +212,7 @@ function lastListingTitle(success: string | null): string | undefined {
       <PhotoPoolsSection />
 
       <p v-if="configured.providers.length === 0" class="empty small" data-testid="no-providers">
-        No photo source is available: set up an Immich server, a local folder or Unsplash in the config.
+        No photo source is available: set up an Immich server, a local folder or Unsplash on the Setup tab.
       </p>
 
       <SettingsCard v-for="provider in configured.providers" :key="provider.id" :data-provider="provider.id" data-testid="provider-card">

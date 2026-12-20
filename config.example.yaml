@@ -379,7 +379,9 @@ mqtt:
 # the server to one WebP each, the shape of the display (2560x1440, or 1440x2560
 # on a portrait display). A photo that is not that shape is fitted over a blurred
 # copy of itself. They are kept in photos/ in the data folder, so the wall only
-# decodes one image and keeps rotating if a source is down.
+# decodes one image and keeps rotating if a source is down. After the first
+# start the block (all but google, which is not built) is changed on the
+# settings page (Setup tab), and applies at once.
 photos:
   interval_seconds: 60 # at least 5; how long each photo stays while a display is on the photo view (also on the /settings Displays tab)
   match_orientation: false # true shows each display only photos of its own shape: no portrait photos on a landscape display, no landscape ones on a portrait display
@@ -474,6 +476,7 @@ photos:
 # defaults below; it needs no photos block. Shared photos are kept on the server
 # as a photo feed of their own, "shared", which a display, layout, schedule or
 # pool can use, and which the settings page's Photos tab lists with a delete button.
+# After the first start it is changed on the settings page (Setup tab).
 # share:
 #   enabled: true # false turns the share route and the Shared feed off
 #   hold_minutes: 5 # 1 to 1440; how long a share holds the wall when the upload doesn't say

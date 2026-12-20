@@ -10,7 +10,7 @@ import SetupPage from '~/pages/settings/setup.vue'
 import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
-import type { BehaviourSettings, CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, HomeAssistantFeatureSettings, PeopleStatus, PersonPreferences, PhotoProviderSettings, PhotosSettingsStatus, PreferencesUpdate, SetupStatus } from '../../shared/settings'
+import type { BehaviourSettings, CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, HomeAssistantFeatureSettings, PeopleStatus, PersonPreferences, PhotoProviderSettings, PhotoSourceSettings, PhotosSettingsStatus, PreferencesUpdate, SetupStatus } from '../../shared/settings'
 
 // The settings pages against a pretend server: `$fetch` is replaced by one
 // that answers as the real routes do (architecture §7.6, shared/settings.ts),
@@ -130,6 +130,29 @@ const featureSettings = (changes: Partial<HomeAssistantFeatureSettings> = {}): H
   ...changes,
 })
 
+const photoSourceSettings = (changes: Partial<NonNullable<PhotoSourceSettings['photos']>> = {}, share: Partial<PhotoSourceSettings['share']> = {}): PhotoSourceSettings => ({
+  photos: {
+    match_orientation: false,
+    cache_max_mb: 2048,
+    video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 },
+    immich: {
+      where: 'immich.local:2283',
+      api_key: 'saved',
+      mode: null,
+      album_ids: ['b1f2'],
+      random: { count: 200, person_ids: [], taken_after: null, taken_before: null },
+      videos: false,
+      live_photos: 'still',
+      animations: true,
+    },
+    unsplash: null,
+    local: { path: '/srv/photos', videos: false, animations: true },
+    feeds: [{ id: 'family', name: 'Family', source: 'immich', immich: { album_ids: ['c3'], random: { count: 50 } } }],
+    ...changes,
+  },
+  share: { enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000, max_video_seconds: 120, ...share },
+})
+
 const behaviourSettings = (changes: Partial<BehaviourSettings> = {}): BehaviourSettings => ({
   timezone: 'Europe/London',
   timezone_override: null,
@@ -153,6 +176,7 @@ let photos: PhotosSettingsStatus
 let setup: SetupStatus
 let features: HomeAssistantFeatureSettings
 let behaviour: BehaviourSettings
+let photoSources: PhotoSourceSettings
 /** The bodies of the Setup tab's feature and behaviour writes, by method and address. */
 let sent: { method: string, url: string, body: unknown }[]
 /** What the pretend server answers a feature or behaviour write with; by default the settings as they are, as if saved. */
@@ -204,6 +228,7 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/setup') return structuredClone(setup)
     if (url === '/api/settings/home-assistant-settings') return structuredClone(features)
     if (url === '/api/settings/behaviour-settings') return structuredClone(behaviour)
+    if (url === '/api/settings/photo-settings') return structuredClone(photoSources)
     if (url === '/api/settings/connection-settings') return { homeassistant: { url: 'http://homeassistant.local:8123', token: 'saved' }, mqtt: { url: 'mqtt://mosquitto:1883', username: 'saved', password: 'saved', client_id: 'wallcal', discovery: true, discovery_prefix: 'homeassistant' }, pin: 'saved' }
     if (url === '/api/settings/people') return structuredClone(people)
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
@@ -227,7 +252,7 @@ async function server(url: string, options: Options = {}) {
   }
   if (url === '/api/settings/discovery') return discovery()
   if (method === 'PUT' && url.startsWith('/api/settings/people/')) return savePerson(decodeURIComponent(url.slice('/api/settings/people/'.length)), options.body as PreferencesUpdate<PersonPreferences>)
-  if (/^\/api\/settings\/(general|button|brightness-curve|weather|alarm|timers|cameras|triggers)(\/|$)/.test(url)) {
+  if (/^\/api\/settings\/(general|button|brightness-curve|weather|alarm|timers|cameras|triggers|share)(\/|$)/.test(url) || /^\/api\/settings\/photos(\/(immich|unsplash|local|feeds)(\/|$)|$)/.test(url)) {
     // As JSON, as it would go over the wire (a form's draft may be reactive).
     sent.push({ method, url, body: options.body === undefined ? undefined : JSON.parse(JSON.stringify(options.body)) })
     return featureWrite(method, url, options.body)
@@ -265,8 +290,11 @@ beforeEach(() => {
   setup = setupStatus()
   features = featureSettings()
   behaviour = behaviourSettings()
+  photoSources = photoSourceSettings()
   sent = []
-  featureWrite = (_method, url) => structuredClone(['/api/settings/general', '/api/settings/button', '/api/settings/brightness-curve'].includes(url) ? behaviour : features)
+  featureWrite = (_method, url) => structuredClone(['/api/settings/general', '/api/settings/button', '/api/settings/brightness-curve'].includes(url)
+    ? behaviour
+    : url === '/api/settings/share' || url.startsWith('/api/settings/photos') ? photoSources : features)
   schedules = [{ id: 'kitchen-week', name: 'Kitchen week', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } }] }]
   people = { people: [
     { id: 'mum', name: 'Mum', values: { name: 'Mum', aliases: ['Mummy'], colour: '#C67139', initial: 'M' } },
@@ -921,7 +949,7 @@ describe('the Photos tab', () => {
     photos = { configured: false }
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
-    expect(find(wrapper, 'photos-off').text()).toContain('The config has no photos block')
+    expect(find(wrapper, 'photos-off').text()).toContain('Set up a folder of pictures, an Immich server or Unsplash on the Setup tab')
     expect(find(wrapper, 'cache-card').exists()).toBe(false)
     expect(find(wrapper, 'provider-card').exists()).toBe(false)
     expect(find(wrapper, 'refresh').attributes('disabled')).toBeDefined()
@@ -1303,30 +1331,6 @@ describe('polling', () => {
 })
 
 describe('the Setup tab', () => {
-  it('shows the photo video settings, and no card without a photos block', async () => {
-    let wrapper = await mountAt(SetupPage, '/settings/setup')
-    const card = wrapper.find('[data-testid="setup-photo-video"]')
-    expect(card.exists()).toBe(true)
-    expect(card.findAll('.row').map(row => [row.find('dt').text(), row.find('dd').text()])).toEqual([
-      ['Longest clip', '30 s'],
-      ['Longer clips', 'Trimmed'],
-      ['Short clips', 'Hold the last frame'],
-      ['Clip size', '1080p'],
-    ])
-
-    wrapper.unmount()
-    setup = setupStatus({ photo_video: { max_seconds: 60, long: 'skip', loop_short: true, max_height: 720 } })
-    wrapper = await mountAt(SetupPage, '/settings/setup')
-    expect(wrapper.find('[data-testid="setup-video-long"]').text()).toBe('Left out')
-    expect(wrapper.find('[data-testid="setup-video-short"]').text()).toBe('Loop until the interval is up')
-    expect(wrapper.find('[data-testid="setup-video-height"]').text()).toBe('720p')
-
-    wrapper.unmount()
-    setup = setupStatus({ photo_video: null })
-    wrapper = await mountAt(SetupPage, '/settings/setup')
-    expect(wrapper.find('[data-testid="setup-photo-video"]').exists()).toBe(false)
-  })
-
   it('shows the general settings, without any secret', async () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
 
@@ -1337,7 +1341,6 @@ describe('the Setup tab', () => {
     expect(wrapper.find('[data-testid="setup-pin"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="setup-connections"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="connection-homeassistant"]').text()).toContain('Set')
-    expect(wrapper.text()).toContain('Photo videos are read only, for now')
   })
 
   it('lists the people and groups', async () => {
@@ -1687,5 +1690,153 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
     await flushPromises()
 
     expect(sent.map(request => request.url)).toEqual(['/api/settings/button'])
+  })
+})
+
+describe('the Setup tab\'s photo editors', () => {
+  const form = (wrapper: Awaited<ReturnType<typeof mountAt>>, id: string) => wrapper.find(`[data-testid="${id}"]`)
+  const fieldRefusal = (fields: Record<string, string>, problems: string[] = []) =>
+    Object.assign(refusal(400, 'Not saved'), { data: { statusCode: 400, message: 'Not saved', data: { fields, problems } } })
+
+  it('shows the frame and the sources, with the Immich host and no key', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+
+    expect(wrapper.find<HTMLInputElement>('[data-testid="photo-cache-mb"]').element.value).toBe('2048')
+    expect(wrapper.find<HTMLInputElement>('[data-testid="photo-video-height"]').element.value).toBe('1080')
+    const immich = form(wrapper, 'immich-form')
+    expect(immich.find<HTMLInputElement>('[data-testid="immich-url"]').element.value).toBe('')
+    expect(immich.text()).toContain('Saved: immich.local:2283.')
+    expect(immich.find('[data-testid="secret-immich-key"]').attributes('data-state')).toBe('saved')
+    expect(immich.find<HTMLInputElement>('[data-testid="immich-albums"]').element.value).toBe('b1f2')
+    // Albums are listed and no mode is chosen, so it shows albums: no random filters.
+    expect(immich.find('[data-testid="immich-random"]').exists()).toBe(false)
+    expect(form(wrapper, 'unsplash-form').find('[data-testid="secret-unsplash-key"]').attributes('data-state')).toBe('not_set')
+    expect(wrapper.find<HTMLInputElement>('[data-testid="local-path"]').element.value).toBe('/srv/photos')
+    expect(wrapper.find('[data-testid="setup-feed"]').text()).toContain('Family')
+    expect(wrapper.find('[data-testid="setup-feed"]').text()).toContain('Immich · 1 album')
+  })
+
+  it('saves the frame', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const frame = form(wrapper, 'photo-frame-form')
+    await frame.find('[data-testid="photo-match-orientation"]').setValue(true)
+    await frame.find('[data-testid="photo-cache-mb"]').setValue('512')
+    await frame.find('[data-testid="photo-video-long"]').setValue('skip')
+    await frame.trigger('submit')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/photos', body: { match_orientation: true, cache_max_mb: 512, video: { max_seconds: 60, long: 'skip', loop_short: false, max_height: 1080 } } }])
+    expect(frame.find('[data-testid="photo-frame-outcome"]').text()).toContain('Saved')
+  })
+
+  it('offers to turn the photo frame on when there is no photos block', async () => {
+    photoSources = { photos: null, share: photoSourceSettings().share }
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+
+    expect(wrapper.find('[data-testid="photo-frame-off"]').exists()).toBe(true)
+    expect(form(wrapper, 'photo-frame-form').find('[data-testid="save"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="immich-off"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-no-feeds"]').exists()).toBe(true)
+  })
+
+  it('changes Immich to random photos, keeping the address and key', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const immich = form(wrapper, 'immich-form')
+    await immich.find('[data-testid="immich-mode"]').setValue('random')
+    await immich.find('[data-testid="immich-people"]').setValue('p1, p2')
+    await immich.find('[data-testid="immich-after"]').setValue('2020-01-01')
+    await immich.trigger('submit')
+    await flushPromises()
+
+    expect(sent).toEqual([{
+      method: 'PUT',
+      url: '/api/settings/photos/immich',
+      body: { mode: 'random', album_ids: ['b1f2'], random: { count: 200, person_ids: ['p1', 'p2'], taken_after: '2020-01-01' }, videos: false, live_photos: 'still', animations: true },
+    }])
+  })
+
+  it('sets up Unsplash with a key and topics, and shows a field the server refused', async () => {
+    featureWrite = () => {
+      throw fieldRefusal({ refresh_minutes: 'must be at least 10' })
+    }
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const unsplash = form(wrapper, 'unsplash-form')
+    await unsplash.find('[data-testid="secret-unsplash-key"] input').setValue('typed-key')
+    await unsplash.find('[data-testid="unsplash-what"]').setValue('topics')
+    await unsplash.find('[data-testid="unsplash-value"]').setValue('nature, travel')
+    await unsplash.find('[data-testid="unsplash-refresh"]').setValue('5')
+    await unsplash.trigger('submit')
+    await flushPromises()
+
+    expect(sent[0]!.body).toEqual({ access_key: 'typed-key', topics: ['nature', 'travel'], content_filter: 'high', count: 60, pick: 'random', refresh_minutes: 5 })
+    expect(unsplash.find('[data-testid="field-error"]').text()).toBe('List again every must be at least 10')
+  })
+
+  it('turns the folder off, and shows why a source can\'t be', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await form(wrapper, 'local-form').find('[data-testid="local-off"]').trigger('click')
+    await flushPromises()
+    featureWrite = () => {
+      throw fieldRefusal({}, ['Immich is still the source of the feed family'])
+    }
+    await form(wrapper, 'immich-form').find('[data-testid="immich-off"]').trigger('click')
+    await flushPromises()
+
+    expect(sent.map(({ method, url }) => `${method} ${url}`)).toEqual(['DELETE /api/settings/photos/local', 'DELETE /api/settings/photos/immich'])
+    expect(wrapper.find('[data-testid="immich-problem"]').text()).toBe('Immich is still the source of the feed family')
+  })
+
+  it('adds a feed from a folder, with an id made from its name', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-testid="feed-add-open"]').trigger('click')
+    const feed = wrapper.find('[data-testid="feed-form"]')
+    // Immich is set up, so a new feed starts from it.
+    expect(feed.find<HTMLSelectElement>('[data-testid="feed-source"]').element.value).toBe('immich')
+    await feed.find('[data-testid="feed-name"]').setValue('Holidays 2024')
+    expect(feed.find<HTMLInputElement>('[data-testid="feed-id"]').element.value).toBe('holidays-2024')
+    await feed.find('[data-testid="feed-source"]').setValue('local')
+    await feed.find('[data-testid="feed-path"]').setValue('/srv/photos/holidays')
+    await feed.find('[data-testid="feed-videos"]').setValue('on')
+    await feed.trigger('submit')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'POST', url: '/api/settings/photos/feeds', body: { id: 'holidays-2024', name: 'Holidays 2024', local: { path: '/srv/photos/holidays', videos: true } } }])
+    expect(wrapper.find('[data-testid="feeds-note"]').text()).toBe('Added the feed Holidays 2024.')
+  })
+
+  it('edits a feed, keeping what the form doesn\'t show', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-testid="feed-edit"]').trigger('click')
+    const feed = wrapper.find('[data-testid="feed-form"]')
+    await feed.find('[data-testid="feed-albums"]').setValue('c3, d4')
+    await feed.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/photos/feeds/family', body: { name: 'Family', immich: { album_ids: ['c3', 'd4'], random: { count: 50 } } } }])
+  })
+
+  it('removes a feed after asking, and shows what still uses it', async () => {
+    featureWrite = () => {
+      throw fieldRefusal({}, ['The feed family is still shown by the layout Kitchen'])
+    }
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-testid="feed-edit"]').trigger('click')
+    await wrapper.find('[data-testid="feed-remove"]').trigger('click')
+    await wrapper.find('[data-testid="confirm-ok"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'DELETE', url: '/api/settings/photos/feeds/family', body: undefined }])
+    expect(wrapper.find('[data-testid="feed-problem"]').text()).toBe('The feed family is still shown by the layout Kitchen')
+  })
+
+  it('turns sharing off', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const share = form(wrapper, 'share-form')
+    await share.find('[data-testid="share-enabled"]').setValue(false)
+    await share.find('[data-testid="share-keep"]').setValue('0')
+    await share.trigger('submit')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/share', body: { enabled: false, hold_minutes: 5, keep_days: 0, max_mb: 2000, max_video_seconds: 120 } }])
   })
 })

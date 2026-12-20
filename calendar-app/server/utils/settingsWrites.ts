@@ -1,10 +1,13 @@
-import type { BehaviourSettings, CalendarSettingsStatus, DisplaySetupStatus, HomeAssistantFeatureSettings, PeopleStatus } from '../../shared/settings'
+import { layoutPhotoFeed } from '../../shared/layouts'
+import type { BehaviourSettings, CalendarSettingsStatus, DisplaySetupStatus, HomeAssistantFeatureSettings, PeopleStatus, PhotoSourceSettings } from '../../shared/settings'
 import type { RawConfig } from '../config/stored'
 import { behaviourSettings } from '../settings/behaviour'
 import { calendarSettings } from '../settings/calendars'
 import { displaySetupStatus } from '../settings/displays'
 import { homeAssistantFeatureSettings } from '../settings/features'
 import { peopleStatus } from '../settings/people'
+import { photoSourceSettings } from '../settings/photos'
+import type { PhotoUses } from '../settings/photos'
 import { SettingsRefusedError, UnknownItemError } from '../settings/refusal'
 import type { SettingsChange } from '../settings/refusal'
 import { saveChange } from '../settings/save'
@@ -32,6 +35,29 @@ export function readHomeAssistantFeatureSettings(): HomeAssistantFeatureSettings
 /** The time zone, the events kept, the button and the brightness curve as saved now. */
 export function readBehaviourSettings(): BehaviourSettings {
   return behaviourSettings(useConfig(), useConfigStore().raw(), process.env)
+}
+
+/** The photo sources and sharing as saved now, with no Immich address or key in them. */
+export function readPhotoSourceSettings(): PhotoSourceSettings {
+  return photoSourceSettings(useConfig(), useConfigStore().raw(), process.env)
+}
+
+/** What the layouts, schedules and pools in the database show from the photo feeds and sources, for the checks before one is taken away. */
+export function readPhotoUses(): PhotoUses {
+  const steps = (actions: readonly { action: { type: string, steps?: readonly { photo_feed?: string | undefined }[] } }[]) =>
+    actions.flatMap(({ action }) => action.type === 'playlist' ? (action.steps ?? []).map(step => step.photo_feed).filter((feed): feed is string => feed !== undefined) : [])
+  return {
+    layouts: useLayouts().get().map(layout => ({ name: layout.name, feed: layoutPhotoFeed(layout) })),
+    schedules: useSchedules().get().map(schedule => ({
+      name: schedule.name,
+      feeds: [...steps(schedule.entries), ...schedule.overrides.flatMap(override => steps(override.entries))],
+    })),
+    pools: usePhotoPools().get().map(pool => ({
+      name: pool.name,
+      feeds: pool.sources.flatMap(source => source.kind === 'feed' ? [source.feed] : []),
+      sources: pool.sources.flatMap(source => source.kind === 'feed' ? [] : [source.kind === 'immich_album' ? 'immich' as const : 'unsplash' as const]),
+    })),
+  }
 }
 
 /**

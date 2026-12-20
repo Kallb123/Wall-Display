@@ -1,4 +1,7 @@
 import { viewShowsPhotos } from '../../shared/layouts'
+import { followConfig } from '../config/follow'
+import { photosInputs } from '../config/inputs'
+import type { AppConfig } from '../config/schema'
 import { defaultPhotosConfig } from '../config/schema'
 import { getDisplayControl } from '../control/state'
 import { closeAllOpenAtBoot, closeOpen } from '../photos/history'
@@ -40,6 +43,10 @@ import { getShared } from '../sharing/store'
 // names a photo that is no longer stored forgets it. The videos people share (PR W.3) are transcoded at upload on the photo service's
 // queue, and the work folder they are made in is emptied at boot. The rotation's timer moves a share on, but a share that rests on a
 // video does not ask the wall for another `photo.next`, so the video plays once.
+// It follows the config (issue 207): a saved change to the `photos` block (its interval aside, which the running rotation takes
+// up) or turning sharing on or off stops the photo service, sharing and the rotation and starts them again on the new config,
+// and every wall and remote is sent its settings again, as the feeds it may choose from may have changed. What is done once per
+// boot (closing the history left open, emptying the upload work folder) is done at the first start only.
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** What an Unsplash feed asks for, for the log: never the key. */
@@ -55,15 +62,81 @@ export default defineNitroPlugin((nitroApp) => {
   setSharing(undefined)
 
   const settings = useSettings()
-  const { photos: photosBlock, share } = settings.config()
-  if (!photosBlock && !share.enabled) {
-    console.info('[photos] off: no photos block in the config, and sharing is turned off')
-    return
-  }
+  const bus = useEventBus()
+
+  // The ids follow the config, as displays are added and removed on the settings page.
+  let displayIds = settings.config().displays.map(display => display.id)
+  const knownDisplays = new Set(displayIds)
+  /** Every wall and remote is sent its settings again: the feeds it may choose from (`photo_sources`) may have changed. */
+  const resendSettings = () => bus.emit('settings.updated', { displayIds: [...displayIds], shared: false })
+
+  let booting = true
+  const follower = followConfig({
+    name: 'photos',
+    bus,
+    config: () => settings.config(),
+    inputs: photosInputs,
+    off: 'no photos block in the config, and sharing is turned off',
+    start: (_input, config) => {
+      const running = startPhotos(config, { boot: booting, displayIds: () => displayIds, resendSettings })
+      if (!booting) resendSettings()
+      return running
+    },
+    stop: running => running.stop(),
+    turnedOff: () => resendSettings(),
+  })
+  booting = false
+
+  // The interval is a shared preference: a saved change restarts the running timers with the new one.
+  const unsubscribe = bus.on('settings.updated', ({ shared }) => {
+    const interval = settings.config().photos?.interval_seconds
+    if (shared && interval !== undefined) getPhotoRotation()?.setIntervalSeconds(interval)
+  })
+
+  // A photo stops being on display when the screen goes off or the view has no photo pane. The next one is noted when the display asks for it.
+  const unsubscribeHistory = bus.on('state.updated', ({ displayId, state }) => {
+    if (!getPhotos() || !knownDisplays.has(displayId)) return
+    try {
+      const layout = state.layout === null ? null : useLayouts().summaries().find(candidate => candidate.id === state.layout)
+      if (state.screen === 'off' || !viewShowsPhotos(state.view, layout)) closeOpen(useDb(), displayId, new Date())
+    } catch (error) {
+      console.warn(`[photos] ${displayId}: could not close the photo history: ${error instanceof Error ? error.name : 'unknown error'}`)
+    }
+  })
+
+  // A display added or removed: the sharing service, the rotation and the history all follow the config.
+  // New limits for shared photos are applied now rather than at the next daily tidy.
+  const unsubscribeConfig = bus.on('config.updated', ({ sections }) => {
+    if (sections.includes('share')) void getSharing()?.prune().catch(error => console.warn(`[share] could not delete old shared photos: ${error instanceof Error ? error.message : String(error)}`))
+    if (!sections.includes('displays')) return
+    displayIds = settings.config().displays.map(display => display.id)
+    knownDisplays.clear()
+    for (const id of displayIds) knownDisplays.add(id)
+    getPhotoRotation()?.setDisplayIds(displayIds)
+  })
+
+  nitroApp.hooks.hook('close', async () => {
+    unsubscribe()
+    unsubscribeConfig()
+    unsubscribeHistory()
+    await follower.stop()
+  })
+})
+
+interface StartOptions {
+  /** The first start since the server started: the history left open and the upload work folder are tidied only then. */
+  boot: boolean
+  displayIds: () => string[]
+  resendSettings: () => void
+}
+
+/** Starts the photo service, sharing and the rotation on `config`. Returns how to stop them all. */
+function startPhotos(config: AppConfig, { boot, displayIds, resendSettings }: StartOptions): { stop: () => void } {
+  const settings = useSettings()
+  const { photos: photosBlock, share } = config
   // With no block the service runs on the block's defaults, and has only the Shared feed.
   const photos = photosBlock ?? defaultPhotosConfig()
   if (!photosBlock) console.info('[photos] no photos block in the config: only photos shared to the wall are shown')
-
   // One provider for each feed: the sources set up at the top level, and then
   // each of `photos.feeds`, which share their source's key or address.
   const providers: PhotoProvider[] = []
@@ -128,8 +201,6 @@ export default defineNitroPlugin((nitroApp) => {
   setPhotos(service)
 
   // The Shared feed going from empty to non-empty (or back) changes what the walls and remotes may choose from (`photo_sources`), so their settings are sent again.
-  // The ids follow the config, as displays are added and removed on the settings page.
-  let displayIds = settings.config().displays.map(display => display.id)
   const sharing = share.enabled
     ? createSharingService({
         db: useDb(),
@@ -137,7 +208,7 @@ export default defineNitroPlugin((nitroApp) => {
         config: () => settings.config().share,
         // The control plugin (03) has started by now.
         control: useDisplayControl(),
-        displayIds: () => displayIds,
+        displayIds,
         // Shared videos are transcoded when they are uploaded, on the photo service's one queue.
         transcoder: () => transcoder,
         runTranscode: job => service.runTranscode(job),
@@ -146,14 +217,14 @@ export default defineNitroPlugin((nitroApp) => {
         refreshFeed: async () => {
           const before = service.configured().includes('shared')
           await service.refreshFeed(SHARED_FEED_ID)
-          if (service.configured().includes('shared') !== before) useEventBus().emit('settings.updated', { displayIds: [...displayIds], shared: false })
+          if (service.configured().includes('shared') !== before) resendSettings()
         },
       })
     : undefined
   setSharing(sharing)
   // Whatever an upload left in the work folder when the server last stopped is dropped now, before anything is uploaded.
   try {
-    sharing?.emptyWork()
+    if (boot) sharing?.emptyWork()
   } catch (error) {
     console.warn(`[share] could not empty the work folder: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -163,7 +234,7 @@ export default defineNitroPlugin((nitroApp) => {
   if (initial.groups.length > 0) console.info(`[photos] ${initial.groups.length} photo ${initial.groups.length === 1 ? 'pool' : 'pools'}, ${initial.providers.length} ${initial.providers.length === 1 ? 'source' : 'sources'} of their own`)
   // Whatever was on show when the server last stopped came off then; when it did is not known, so at most one interval after it went up.
   try {
-    closeAllOpenAtBoot(useDb(), new Date(), photos.interval_seconds)
+    if (boot) closeAllOpenAtBoot(useDb(), new Date(), photos.interval_seconds)
   } catch (error) {
     console.warn(`[photos] could not close the photo history: ${error instanceof Error ? error.name : 'unknown error'}`)
   }
@@ -188,11 +259,11 @@ export default defineNitroPlugin((nitroApp) => {
   const rotation = control
     ? startPhotoRotation({
         bus: useEventBus(),
-        displayIds,
+        displayIds: displayIds(),
         getState: displayId => control.getState(displayId),
         // The layouts plugin (02) starts before this one.
         layouts: () => useLayouts().summaries(),
-        intervalSeconds: photos.interval_seconds,
+        intervalSeconds: settings.config().photos?.interval_seconds ?? photos.interval_seconds,
         // While a display has a share the tick moves it on to its next item before the wall asks for one. A share resting on its last
         // item, a video, is left alone: that video plays once, and the wall asking again would start it over.
         beforeTick: (displayId) => {
@@ -206,49 +277,21 @@ export default defineNitroPlugin((nitroApp) => {
       })
     : undefined
   setPhotoRotation(rotation)
-  // `photos` is not editable as a block, so it is still there; only the interval can change.
-  const unsubscribe = useEventBus().on('settings.updated', ({ shared }) => {
-    const interval = settings.config().photos?.interval_seconds
-    if (shared && interval !== undefined) rotation?.setIntervalSeconds(interval)
-  })
-
-  // A photo stops being on display when the screen goes off or the view has no photo pane. The next one is noted when the display asks for it.
-  const knownDisplays = new Set(displayIds)
-  const unsubscribeHistory = useEventBus().on('state.updated', ({ displayId, state }) => {
-    if (!knownDisplays.has(displayId)) return
-    try {
-      const layout = state.layout === null ? null : useLayouts().summaries().find(candidate => candidate.id === state.layout)
-      if (state.screen === 'off' || !viewShowsPhotos(state.view, layout)) closeOpen(useDb(), displayId, new Date())
-    } catch (error) {
-      console.warn(`[photos] ${displayId}: could not close the photo history: ${error instanceof Error ? error.name : 'unknown error'}`)
-    }
-  })
-
-  // A display added or removed: the sharing service, the rotation and the history all follow the config.
-  const unsubscribeDisplays = useEventBus().on('config.updated', ({ sections }) => {
-    if (!sections.includes('displays')) return
-    displayIds = settings.config().displays.map(display => display.id)
-    knownDisplays.clear()
-    for (const id of displayIds) knownDisplays.add(id)
-    rotation?.setDisplayIds(displayIds)
-  })
-
   const unsubscribePools = useEventBus().on('photo_pools.updated', ({ pools }) => {
     const next = buildPoolProviders(pools)
     console.info(`[photos] pools changed: ${next.groups.length} ${next.groups.length === 1 ? 'pool' : 'pools'}, ${next.providers.length} ${next.providers.length === 1 ? 'source' : 'sources'} of their own`)
     void service.setPools(next)
   })
 
-  nitroApp.hooks.hook('close', () => {
-    unsubscribe()
-    unsubscribePools()
-    unsubscribeDisplays()
-    unsubscribeHistory()
-    clearInterval(pruneTimer)
-    if (getSharing() === sharing) setSharing(undefined)
-    service.stop()
-    if (getPhotos() === service) setPhotos(undefined)
-    rotation?.stop()
-    if (getPhotoRotation() === rotation) setPhotoRotation(undefined)
-  })
-})
+  return {
+    stop() {
+      unsubscribePools()
+      clearInterval(pruneTimer)
+      if (getSharing() === sharing) setSharing(undefined)
+      service.stop()
+      if (getPhotos() === service) setPhotos(undefined)
+      rotation?.stop()
+      if (getPhotoRotation() === rotation) setPhotoRotation(undefined)
+    },
+  }
+}

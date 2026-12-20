@@ -876,3 +876,161 @@ export type ButtonUpdate = BehaviourSettings['button']
 export interface BrightnessCurveUpdate {
   curve: { lux: number, brightness: number }[]
 }
+
+// Photo sources and sharing (issue 207) -----------------------------------------
+//
+// The `photos` block (the frame, Immich, Unsplash, the local folder and the
+// feeds) and `share`, edited on the Setup tab and applied at once: a save
+// starts the photo service again on the new settings. The Immich address and
+// both keys are write-only: only the Immich host, and whether each key is set,
+// are sent.
+
+export type UnsplashOrientation = 'landscape' | 'portrait' | 'squarish'
+
+/** The Immich random filters. Dates are `YYYY-MM-DD`. */
+export interface ImmichRandomSettings {
+  count: number
+  person_ids: string[]
+  taken_after: string | null
+  taken_before: string | null
+}
+
+export interface ImmichSourceSettings {
+  /** The server's host (and port). The address itself is never sent back. */
+  where: string | null
+  api_key: SecretState
+  /** As written; null is chosen from the albums (`albums` with album ids, else `random`). */
+  mode: ImmichMode | null
+  album_ids: string[]
+  random: ImmichRandomSettings
+  videos: boolean
+  live_photos: 'still' | 'motion'
+  animations: boolean
+}
+
+export interface UnsplashSourceSettings {
+  access_key: SecretState
+  /** At most one of these three is set; none is a search for "landscape". */
+  query: string | null
+  collections: string[] | null
+  topics: string[] | null
+  orientation: UnsplashOrientation | null
+  content_filter: 'low' | 'high'
+  count: number
+  pick: 'random' | 'fixed'
+  refresh_minutes: number
+}
+
+export interface LocalSourceSettings {
+  /** The folder, absolute. */
+  path: string
+  videos: boolean
+  animations: boolean
+}
+
+/** What a feed lays over its source's block, as written: what it leaves out follows the block. */
+export interface ImmichFeedOverrides {
+  mode?: ImmichMode
+  album_ids?: string[]
+  random?: Partial<{ count: number, person_ids: string[], taken_after: string, taken_before: string }>
+  videos?: boolean
+  live_photos?: 'still' | 'motion'
+  animations?: boolean
+}
+
+export interface UnsplashFeedOverrides {
+  query?: string
+  collections?: string[]
+  topics?: string[]
+  orientation?: UnsplashOrientation
+  content_filter?: 'low' | 'high'
+  count?: number
+  pick?: 'random' | 'fixed'
+  refresh_minutes?: number
+}
+
+export interface LocalFeedOverrides {
+  path: string
+  videos?: boolean
+  animations?: boolean
+}
+
+/** `PUT /api/settings/photos/feeds/:id`: a feed without its id, with exactly one source. */
+export interface PhotoFeedBody {
+  name?: string
+  immich?: ImmichFeedOverrides
+  unsplash?: UnsplashFeedOverrides
+  local?: LocalFeedOverrides
+}
+
+/** `POST /api/settings/photos/feeds`. */
+export interface PhotoFeedCreate extends PhotoFeedBody {
+  id: string
+}
+
+/** A feed of `photos.feeds`, as written. */
+export interface PhotoFeedSettings extends PhotoFeedBody {
+  id: string
+  source: 'immich' | 'unsplash' | 'local'
+}
+
+export interface ShareSettings {
+  enabled: boolean
+  hold_minutes: number
+  keep_days: number
+  max_mb: number
+  max_video_seconds: number
+}
+
+/** `GET /api/settings/photo-settings`, and the answer to every write below. */
+export interface PhotoSourceSettings {
+  /** Null when the config has no `photos` block: the first save of any part makes one. */
+  photos: {
+    match_orientation: boolean
+    cache_max_mb: number
+    video: PhotoVideoSettings
+    immich: ImmichSourceSettings | null
+    unsplash: UnsplashSourceSettings | null
+    local: LocalSourceSettings | null
+    feeds: PhotoFeedSettings[]
+  } | null
+  share: ShareSettings
+}
+
+/** `PUT /api/settings/photos`: the frame. What is left out of `video` is the default. */
+export interface PhotoFrameUpdate {
+  match_orientation: boolean
+  cache_max_mb: number
+  video?: Partial<PhotoVideoSettings>
+}
+
+/** `PUT /api/settings/photos/immich`. `url` and `api_key` left out keep what is saved; `mode` null or left out is chosen from the albums. */
+export interface ImmichUpdate {
+  url?: string
+  api_key?: string
+  mode?: ImmichMode | null
+  album_ids?: string[]
+  random?: { count?: number, person_ids?: string[], taken_after?: string, taken_before?: string }
+  videos?: boolean
+  live_photos?: 'still' | 'motion'
+  animations?: boolean
+}
+
+/** `PUT /api/settings/photos/unsplash`. `access_key` left out keeps what is saved. At most one of query, collections and topics. */
+export interface UnsplashUpdate {
+  access_key?: string
+  query?: string
+  collections?: string[]
+  topics?: string[]
+  orientation?: UnsplashOrientation
+  content_filter?: 'low' | 'high'
+  count?: number
+  pick?: 'random' | 'fixed'
+  refresh_minutes?: number
+}
+
+/** `PUT /api/settings/photos/local`. */
+export type LocalUpdate = { path: string, videos?: boolean, animations?: boolean }
+
+/** `PUT /api/settings/share`. */
+export type ShareUpdate = ShareSettings

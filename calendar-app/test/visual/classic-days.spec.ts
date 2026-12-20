@@ -154,3 +154,16 @@ test('a pane can keep the day grid in Soft', async ({ page }) => {
 
   await expect(page.getByTestId('day-grid-view')).toHaveAttribute('data-style', 'soft')
 })
+
+test('counts from the day the remote pinned, keeping its start, with no today', async ({ page }) => {
+  const grid = alone('days-week', 2, 7, 'week')
+  await page.route('**/api/photos/next**', route => route.fulfill({ json: { photo: null } }))
+  await playServer(page, { view: 'custom', layout: grid.id, days: '2026-11-12', days_set_at: '2026-10-28T09:41:00.000Z' }, events, weather, { layouts: [grid], styles: { days: 'classic' } })
+  await page.goto('/display?id=hallway')
+  await expect(page.getByTestId('custom-layout-view')).toBeVisible()
+
+  // Thu 12 Nov is in the week of Mon 9 Nov.
+  await expect(page.getByTestId('day-tile').first()).toHaveAttribute('data-date', '2026-11-09')
+  await expect(page.getByTestId('day-tile').last()).toHaveAttribute('data-date', '2026-11-22')
+  await expect(page.locator('[data-testid="day-tile"][data-today="true"]')).toHaveCount(0)
+})

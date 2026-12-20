@@ -63,6 +63,10 @@ class FakeSocket {
     this.onmessage?.({ data: JSON.stringify({ type: 'schedules.updated', schedules }) })
   }
 
+  pushLayouts(layouts: unknown) {
+    this.onmessage?.({ data: JSON.stringify({ type: 'layouts.updated', layouts }) })
+  }
+
   pushStars(stars: StarChart) {
     this.onmessage?.({ data: JSON.stringify({ type: 'stars.updated', stars }) })
   }
@@ -882,6 +886,67 @@ describe('the remote page', () => {
 
       expect(sent()).toEqual([{ type: 'set_week', week: 'current' }])
       expect(wrapper.find('[data-testid="week-current"]').exists()).toBe(false)
+    })
+  })
+
+  describe('the days picker', () => {
+    const at = '2026-10-28T09:00:00.000Z'
+    const dayGridLayout = {
+      id: 'grid', name: 'Grid', photo_feed: null, created_at: at, updated_at: at,
+      landscape: { rows: [{ size: 1, panes: [{ component: 'days', size: 1, grid: { rows: 2, columns: 4, start: 'today' } }] }] },
+      portrait: { rows: [{ size: 1, panes: [{ component: 'days', size: 1, grid: { rows: 4, columns: 2, start: 'today' } }] }] },
+    }
+
+    async function mountGrid(changes: Partial<DisplayState> = {}) {
+      const mounted = await mountRemote({ view: 'custom', layout: 'grid', ...changes })
+      mounted.socket!.pushLayouts([dayGridLayout])
+      await flushPromises()
+      return mounted
+    }
+
+    it('shows only for a layout with a day grid', async () => {
+      const { wrapper } = await mountRemote({ view: 'week' })
+      expect(wrapper.find('[data-testid="days-picker"]').exists()).toBe(false)
+
+      const grid = await mountGrid()
+      expect(grid.wrapper.find('[data-testid="days-picker"]').exists()).toBe(true)
+      expect(grid.wrapper.find('[data-testid="days-label"]').text()).toBe('From today')
+      expect(grid.wrapper.find('[data-testid="week-picker"]').exists()).toBe(false)
+    })
+
+    it('steps by a day, or by the week or month chosen', async () => {
+      const { wrapper } = await mountGrid()
+
+      await wrapper.find('[data-testid="days-next"]').trigger('click')
+      await wrapper.find('[data-testid="days-by-week"]').trigger('click')
+      await wrapper.find('[data-testid="days-prev"]').trigger('click')
+      await wrapper.find('[data-testid="days-by-month"]').trigger('click')
+      await wrapper.find('[data-testid="days-next"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="days-by-month"]').attributes('aria-pressed')).toBe('true')
+      expect(sent()).toEqual([
+        { type: 'set_days', days: 'next', by: 'day' },
+        { type: 'set_days', days: 'prev', by: 'week' },
+        { type: 'set_days', days: 'next', by: 'month' },
+      ])
+    })
+
+    it('sends a picked date, today as current, and offers the way back when a day is pinned', async () => {
+      const { wrapper, socket } = await mountGrid()
+      expect(wrapper.find('[data-testid="days-current"]').exists()).toBe(false)
+
+      await wrapper.find('[data-testid="days-date"]').setValue('2026-11-16')
+      await wrapper.find('[data-testid="days-date"]').setValue('2026-10-28')
+      await flushPromises()
+      expect(sent()).toEqual([{ type: 'set_days', days: '2026-11-16' }, { type: 'set_days', days: 'current' }])
+
+      socket!.push(stateWith({ view: 'custom', layout: 'grid', days: '2026-11-16', days_set_at: '2026-10-28T09:41:00.000Z' }))
+      await flushPromises()
+      expect(wrapper.find('[data-testid="days-label"]').text()).toBe('From Mon 16 Nov')
+      await wrapper.find('[data-testid="days-current"]').trigger('click')
+      await flushPromises()
+      expect(sent().at(-1)).toEqual({ type: 'set_days', days: 'current' })
     })
   })
 

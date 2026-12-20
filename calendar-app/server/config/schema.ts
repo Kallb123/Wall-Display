@@ -1,10 +1,12 @@
 import { z } from 'zod'
 import { isSingleEmoji } from '../../shared/emoji'
-import { CAMERA_KINDS, commandSchema, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO_SOURCES, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
+import { CAMERA_KINDS, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO_SOURCES, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
 import type { CameraKind } from '../../shared/display'
 import { photoFeedIdSchema } from '../../shared/photos'
 import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { STYLES } from '../../shared/styles'
+import { triggerSchema } from '../../shared/triggers'
+import type { TriggerWhenInput } from '../../shared/triggers'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import type { Weekday } from '../../shared/schedule-windows'
 import { isSourceName, photoFeedIdsOf, resolveImmich } from '../photos/feeds'
@@ -30,7 +32,7 @@ const httpUrl = z.string().check((ctx) => {
   }
 })
 
-const timezone = z.string().check((ctx) => {
+export const timezoneSchema = z.string().check((ctx) => {
   try {
     new Intl.DateTimeFormat('en-GB', { timeZone: ctx.value })
   } catch {
@@ -238,12 +240,14 @@ const schedule = z.strictObject({
 // how to show it; left as `auto` it is read from the address (see
 // `cameraKindFor`). The address goes to the displays, so it must be one the
 // wall can reach, and should hold no password.
-const camera = z.strictObject({
+export const cameraFields = {
   id: slug,
   name: text.optional(),
   url: httpUrl,
-  kind: z.enum(['auto', ...CAMERA_KINDS], { error: `must be auto, ${CAMERA_KINDS.join(', ')}` }).default('auto'),
-}).transform(value => ({
+  kind: z.enum(['auto', ...CAMERA_KINDS], { error: `must be auto, ${CAMERA_KINDS.join(', ')}` }),
+}
+
+const camera = z.strictObject({ ...cameraFields, kind: cameraFields.kind.default('auto') }).transform(value => ({
   id: value.id,
   name: value.name ?? value.id,
   url: value.url,
@@ -268,51 +272,22 @@ export function cameraKindFor(url: string): CameraKind {
   return 'page'
 }
 
-// A Home Assistant state as a trigger names it. States are text, so a number is
-// taken as its text; true and false are refused, as `on` and `off` are meant.
-const haState = z.union([
-  z.string().min(1, 'must not be empty'),
-  z.number().transform(String),
-], { error: 'must be a state such as "on" (quote it)' })
-const haStates = z.union([haState.transform(value => [value]), z.array(haState).min(1, 'must list at least one state')], { error: 'must be a state such as "on", or a list of states (quote them)' })
-const entityId = z.string().regex(/^[a-z0-9_]+\.[a-z0-9_]+$/, 'must be an entity id like "binary_sensor.front_doorbell"')
-
-/**
- * What a trigger listens for: an entity changing state (`entity_id`, with
- * optional `from` and `to`), or an event on Home Assistant's bus (`event_type`,
- * with optional `event_data` that the event's data must contain).
- */
-const triggerWhen = z.strictObject({
-  entity_id: z.union([entityId.transform(value => [value]), z.array(entityId).min(1, 'must list at least one entity id')]).optional(),
-  from: haStates.optional(),
-  to: haStates.optional(),
-  event_type: z.string().regex(/^[A-Za-z0-9_.-]+$/, 'must be an event type like "doorbell_pressed"').optional(),
-  event_data: z.record(z.string(), z.unknown()).optional(),
-}).superRefine((value, ctx) => {
-  const issue = (message: string, path: string[] = []) => ctx.addIssue({ code: 'custom', message, path })
-  if ((value.entity_id === undefined) === (value.event_type === undefined)) issue('must set either entity_id (a state change) or event_type (an event), not both')
-  if (value.event_type !== undefined) {
-    if (value.from !== undefined) issue('is only for a state change (entity_id)', ['from'])
-    if (value.to !== undefined) issue('is only for a state change (entity_id)', ['to'])
-  }
-  if (value.entity_id !== undefined && value.event_data !== undefined) issue('is only for an event (event_type)', ['event_data'])
-}).transform((value): TriggerWhen => value.entity_id !== undefined
-  ? { kind: 'state', entity_ids: value.entity_id, from: value.from ?? null, to: value.to ?? null }
-  : { kind: 'event', event_type: value.event_type!, event_data: value.event_data ?? null })
-
 export type TriggerWhen =
   | { kind: 'state', entity_ids: string[], from: string[] | null, to: string[] | null }
   | { kind: 'event', event_type: string, event_data: Record<string, unknown> | null }
 
+/** `when` as the triggers service reads it: a state change or an event. */
+function triggerWhenOf(value: TriggerWhenInput): TriggerWhen {
+  return value.entity_id !== undefined
+    ? { kind: 'state', entity_ids: value.entity_id, from: value.from ?? null, to: value.to ?? null }
+    : { kind: 'event', event_type: value.event_type!, event_data: value.event_data ?? null }
+}
+
 // Something in Home Assistant that the wall acts on (a doorbell ringing): when
 // it happens, each of `actions`, which are the commands `POST /api/displays/:id/commands`
 // takes, is applied to each display in `displays` (every display if left out).
-const trigger = z.strictObject({
-  id: slug,
-  when: triggerWhen,
-  displays: z.array(slug).min(1, 'must list at least one display id (or leave displays out for every display)').optional(),
-  actions: z.array(commandSchema).min(1, 'must have at least one action'),
-})
+// Its shape as written is shared (shared/triggers.ts), as the Setup tab checks it too.
+const trigger = triggerSchema.transform(value => ({ ...value, when: triggerWhenOf(value.when) }))
 
 // The fields of a display that can also be changed on the settings page (PR 5.6),
 // without their defaults. The page checks a saved change with these same
@@ -482,16 +457,23 @@ export const BUTTON_ACTIONS = [
 
 const buttonAction = z.enum(BUTTON_ACTIONS)
 
-const button = z.strictObject({
+export const buttonSchema = z.strictObject({
   single: buttonAction.default('next_view'),
   double: buttonAction.default('toggle_photo'),
   long: buttonAction.default('ha'),
 })
 
 /** What the button does when the config has no `button` block, or leaves a gesture out. */
-export const DEFAULT_BUTTON = button.parse({})
+export const DEFAULT_BUTTON = buttonSchema.parse({})
 
 const curveBrightness = z.number().int('must be a whole number').min(0, 'must be from 0 to 100').max(100, 'must be from 0 to 100')
+
+// Lux to brightness. It is read on a log scale between the points and flat beyond the ends, so two points are the least that make a curve.
+export const brightnessCurveSchema = z.array(z.strictObject({ lux: z.number().min(0, 'must be 0 or more'), brightness: curveBrightness }))
+  .min(2, 'must have at least two points (a lux and a brightness each)')
+  .refine(points => points.every((point, index) => index === 0 || point.lux > points[index - 1]!.lux), {
+    message: 'lux must go up from each point to the next',
+  })
 
 // The policy and photo fields that can also be changed on the settings page (PR 5.6), without their defaults.
 export const sharedFields = {
@@ -518,13 +500,7 @@ const policies = z.strictObject({
     quiet_hours: sharedFields.quiet_hours.optional(),
   }).prefault({}),
   auto_brightness: z.strictObject({
-    // Lux to brightness. It is read on a log scale between the points and flat beyond the ends, so two points are the least that make a curve.
-    curve: z.array(z.strictObject({ lux: z.number().min(0), brightness: curveBrightness }))
-      .min(2, 'must have at least two points (a lux and a brightness each)')
-      .refine(points => points.every((point, index) => index === 0 || point.lux > points[index - 1]!.lux), {
-        message: 'lux must go up from each point to the next',
-      })
-      .default([{ lux: 0, brightness: 30 }, { lux: 20, brightness: 60 }, { lux: 200, brightness: 100 }]),
+    curve: brightnessCurveSchema.default([{ lux: 0, brightness: 30 }, { lux: 20, brightness: 60 }, { lux: 200, brightness: 100 }]),
     min_step: sharedFields.min_step.default(5),
     smoothing_seconds: sharedFields.smoothing_seconds.default(30),
     night_below_lux: sharedFields.night_below_lux.optional(),
@@ -565,7 +541,7 @@ const mqtt = z.strictObject({
 
 // The rolling window of events kept in the database, in whole months around
 // the current month. The remote's month picker reaches 12 months either side.
-const sync = z.strictObject({
+export const syncSchema = z.strictObject({
   months_back: z.number().int().min(0).max(60).default(12),
   months_ahead: z.number().int().min(0).max(60).default(12),
 })
@@ -573,7 +549,7 @@ const sync = z.strictObject({
 // The Home Assistant `weather` entity to show on the wall (PR 2.7). Left out,
 // the wall shows no weather. It is read through the `homeassistant` block, and
 // the entity must be able to give a daily forecast.
-const weather = z.strictObject({
+export const weatherSchema = z.strictObject({
   entity_id: z.string().regex(/^weather\.\w+$/, 'must be a weather entity id like "weather.home"'),
   poll_seconds: z.number().int().min(60).default(600),
 })
@@ -582,7 +558,7 @@ const weather = z.strictObject({
 // whose night view has `night_text: next_alarm`: a timestamp sensor (such as
 // the companion app's `sensor.<phone>_next_alarm`) or an `input_datetime` with
 // a date. Read through the `homeassistant` block, like the weather.
-const alarm = z.strictObject({
+export const alarmSchema = z.strictObject({
   entity_id: z.string().regex(/^(sensor|input_datetime)\.\w+$/, 'must be a sensor or input_datetime entity id like "sensor.phone_next_alarm"'),
   poll_seconds: z.number().int().min(30).default(300),
 })
@@ -598,7 +574,7 @@ const timerEntity = z.strictObject({
   entity_id: z.string().regex(/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/, 'must be an entity id like "sensor.kitchen_speaker_timers" or "timer.pasta"'),
   displays: z.array(slug).min(1, 'must list at least one display id (or leave displays out for every display)').optional(),
 })
-const timers = z.strictObject({
+export const timersSchema = z.strictObject({
   entities: z.array(timerEntity).min(1, 'must list at least one entity'),
   poll_seconds: z.number().int().min(5).default(30),
   done_seconds: z.number().int().min(0).max(600).default(60),
@@ -891,22 +867,22 @@ export function defaultPhotosConfig(): z.output<ReturnType<typeof photos>> {
 
 export function createConfigSchema(baseDir: string) {
   return z.strictObject({
-    timezone: timezone.default('Europe/London'),
+    timezone: timezoneSchema.default('Europe/London'),
     people: z.array(person).min(1, 'at least one person is required'),
     groups: z.array(group).default([]),
     calendars: z.array(calendar(baseDir)).default([]),
     homeassistant: z.strictObject({ url: httpUrl, token: text }).optional(),
     displays: z.array(display).min(1, 'at least one display is required'),
-    button: button.prefault({}),
+    button: buttonSchema.prefault({}),
     remote: z.strictObject({
       pin: z.string('must be 4 to 12 digits, in quotes (for example "0123")').regex(/^\d{4,12}$/, 'must be 4 to 12 digits (quote it)').optional(),
     }).optional(),
     policies: policies.prefault({}),
-    sync: sync.prefault({}),
+    sync: syncSchema.prefault({}),
     mqtt: mqtt.optional(),
-    weather: weather.optional(),
-    alarm: alarm.optional(),
-    timers: timers.optional(),
+    weather: weatherSchema.optional(),
+    alarm: alarmSchema.optional(),
+    timers: timersSchema.optional(),
     photos: photos(baseDir).optional(),
     share: share.prefault({}),
     cameras: z.array(camera).default([]),

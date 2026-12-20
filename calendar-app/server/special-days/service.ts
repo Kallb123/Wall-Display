@@ -20,8 +20,8 @@ export interface SpecialDaysData {
 export interface SpecialDaysServiceOptions {
   /** Reads every stored special day and scene. May throw: the last good resolution is kept. */
   load: () => SpecialDaysData
-  /** The display time zone, which decides when midnight is. */
-  timeZone: string
+  /** The display time zone, which decides when midnight is. A function is asked at each resolve, so a new one applies from the next `refresh()`. */
+  timeZone: string | (() => string)
   /** Called with the new resolution whenever it differs from the last one given. */
   onChange: (resolution: SpecialDaysResolution) => void
   /** Called when the days or scenes read differ from the last time, an edit that may move a date outside what `onChange` carries (the resolution is for the months around today). Not called for the first read. */
@@ -49,7 +49,8 @@ export const MAX_WAIT_MS = 60 * 60 * 1000
 export const MIN_WAIT_MS = 1000
 
 export function createSpecialDaysService(options: SpecialDaysServiceOptions): SpecialDaysService {
-  const { load, timeZone, onChange, onDataChange, now = () => new Date(), log = console } = options
+  const { load, onChange, onDataChange, now = () => new Date(), log = console } = options
+  const zone = typeof options.timeZone === 'function' ? options.timeZone : () => options.timeZone as string
   let started = false
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -70,7 +71,7 @@ export function createSpecialDaysService(options: SpecialDaysServiceOptions): Sp
     if (stopped || !started) return
     const [year, month, day] = addDays(today, 1).split('-').map(Number)
     // Asked of the zone, not worked out as 24 hours on: a DST day is 23 or 25 hours long.
-    const midnight = zonedWallTimeToUtc({ year: year!, month: month!, day: day! }, timeZone)
+    const midnight = zonedWallTimeToUtc({ year: year!, month: month!, day: day! }, zone())
     const delay = Math.min(Math.max(midnight.getTime() - now().getTime(), MIN_WAIT_MS), MAX_WAIT_MS)
     timer = setTimeout(() => {
       timer = undefined
@@ -81,7 +82,7 @@ export function createSpecialDaysService(options: SpecialDaysServiceOptions): Sp
   /** Resolves for today and schedules the next look. Never throws: a broken read must not take the server down. */
   function resolve(): void {
     if (stopped) return
-    const today = todayIn(now(), timeZone)
+    const today = todayIn(now(), zone())
     try {
       const { days, scenes, people } = load()
       const resolution = resolveSpecialDays(days, scenes, { ...resolutionRange(today), today, people })

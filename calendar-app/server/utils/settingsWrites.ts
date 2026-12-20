@@ -1,7 +1,9 @@
-import type { CalendarSettingsStatus, DisplaySetupStatus, PeopleStatus } from '../../shared/settings'
+import type { BehaviourSettings, CalendarSettingsStatus, DisplaySetupStatus, HomeAssistantFeatureSettings, PeopleStatus } from '../../shared/settings'
 import type { RawConfig } from '../config/stored'
+import { behaviourSettings } from '../settings/behaviour'
 import { calendarSettings } from '../settings/calendars'
 import { displaySetupStatus } from '../settings/displays'
+import { homeAssistantFeatureSettings } from '../settings/features'
 import { peopleStatus } from '../settings/people'
 import { SettingsRefusedError, UnknownItemError } from '../settings/refusal'
 import type { SettingsChange } from '../settings/refusal'
@@ -20,6 +22,16 @@ export function readCalendarSettings(): CalendarSettingsStatus {
 /** Each display's name, where it starts and its monitor, as saved now. */
 export function readDisplaySetupStatus(): DisplaySetupStatus {
   return displaySetupStatus(useConfig())
+}
+
+/** The weather, the next alarm, timers, cameras and triggers as saved now, with no camera address in them. */
+export function readHomeAssistantFeatureSettings(): HomeAssistantFeatureSettings {
+  return homeAssistantFeatureSettings(useConfig(), useConfigStore().raw())
+}
+
+/** The time zone, the events kept, the button and the brightness curve as saved now. */
+export function readBehaviourSettings(): BehaviourSettings {
+  return behaviourSettings(useConfig(), useConfigStore().raw(), process.env)
 }
 
 /**

@@ -27,7 +27,8 @@
 #
 # Unknown keys are errors, so typos are caught when the app starts.
 
-# IANA time zone used to show times (default Europe/London).
+# IANA time zone used to show times (default Europe/London). After the first
+# start it is changed on the settings page (Setup tab), and applies at once.
 timezone: Europe/London
 
 # Who events are shown for. Each person has a name, a colour and a one-letter
@@ -105,7 +106,9 @@ homeassistant:
 
 # The weather on the wall: the current conditions under today's date in the
 # month view, and a forecast for each of the days beside it, and in the agenda.
-# Leave this out and no weather is shown. It reads one Home Assistant weather
+# Leave this out and no weather is shown. After the first start it is set up,
+# changed and turned off on the settings page (Setup tab), as are the alarm,
+# the timers, cameras and triggers below. It reads one Home Assistant weather
 # entity through the homeassistant block above, so that is needed too. The
 # entity's hourly forecast is asked for as well, and is optional: it feeds the
 # photo frame's "Today's forecast" (morning, noon, afternoon, evening), which is
@@ -145,14 +148,16 @@ weather:
 # doorbell rings (see triggers below). The wall's browser loads the address
 # itself, so it must be one the Pi can reach. go2rtc gives one for each stream:
 # stream.html (WebRTC or MSE, the smoothest), api/stream.mp4 or api/stream.mjpeg.
-# Leave this out if you have no cameras.
+# Leave this out if you have no cameras. On the Setup tab a camera's address
+# is write-only, as it may carry a token: only its host and path are shown.
 cameras:
   - id: front-door # lowercase letters, digits and hyphens
     name: Front door # shown above the feed; default the id
     url: http://go2rtc.local:1984/stream.html?src=front_door&mode=webrtc,mse
     kind: auto # auto (default: worked out from the address), page, image or video
 
-# Things in Home Assistant the wall acts on. The app keeps a WebSocket open to
+# Things in Home Assistant the wall acts on (also edited on the Setup tab,
+# with a form for the common actions and a Code view for any). The app keeps a WebSocket open to
 # Home Assistant (through the homeassistant block above) and subscribes to each
 # one. When it happens, each action is applied to each display in displays
 # (every display if left out). An action is any command that
@@ -281,6 +286,7 @@ displays:
 #   show_wall      switch the monitor back to the Pi's input, after a cast or one of its own apps
 #   ha             the app does nothing; a Home Assistant automation decides
 #   none           nothing at all
+# Changed on the settings page (Setup tab) after the first start.
 button:
   single: next_view
   double: toggle_photo
@@ -299,8 +305,8 @@ remote:
   pin: !secret remote_pin
 
 # Built-in policies. Each can also be switched off from Home Assistant. Their
-# thresholds (everything here but the brightness curve) can also be changed on
-# the /settings Displays tab, like the display settings above.
+# thresholds can also be changed on the /settings Displays tab, like the display
+# settings above, and the brightness curve on the Setup tab.
 policies:
   # Needs the Pi agent's presence sensor (sensors.presence in the agent's
   # config), which publishes pi/presence. Presence turns the screen on; nobody
@@ -346,6 +352,7 @@ policies:
 # and this many after it (0-60 each, default 12 and 12). The remote's month
 # picker reaches 12 months either side, so smaller values leave the months
 # beyond them empty on the picker. Smaller windows also make each sync cheaper.
+# Changed on the Setup tab after the first start; a change syncs every calendar.
 sync:
   months_back: 12
   months_ahead: 12

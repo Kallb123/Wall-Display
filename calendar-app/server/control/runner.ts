@@ -27,7 +27,8 @@ export interface ScheduleRunnerOptions {
   sceneIds?: () => readonly string[]
   /** The dates each special-day override of a schedule covers from now (`useOverrideDays`). Asked at every tick. Default: none. */
   overrideDays?: (schedule: Schedule) => OverrideDays
-  timeZone: string
+  /** A function is asked at every tick, so a time zone saved on the settings page applies at once. */
+  timeZone: string | (() => string)
   control: Pick<DisplayControl, 'getState' | 'applyCommand'>
   /** For tests. Default: the real time. */
   now?: () => Date
@@ -59,6 +60,7 @@ function describe(error: unknown): string {
 
 export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRunner {
   const { displays, schedules, layoutIds, sceneIds, overrideDays = () => ({}), timeZone, control, now = () => new Date(), log = console } = options
+  const zone = typeof timeZone === 'function' ? timeZone : () => timeZone
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   // What was last warned about, per display, so a missing schedule or layout is said once and not at every tick.
   const warned = new Map<string, string>()
@@ -85,7 +87,7 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
       if (chosen !== null) warnOnce(displayId, `runs schedule "${chosen}", which is not in the library, so it runs none`)
       return { tick: NO_SCHEDULE_TICK, nextAt: null }
     }
-    const evaluated = evaluateSchedule(schedule, timeZone, at, state.schedule, layoutIds(), overrideDays(schedule), sceneIds?.())
+    const evaluated = evaluateSchedule(schedule, zone(), at, state.schedule, layoutIds(), overrideDays(schedule), sceneIds?.())
     if (evaluated.missingLayout !== null) warnOnce(displayId, `${schedule.name} shows layout "${evaluated.missingLayout}", which does not exist, so that step is skipped`)
     if (evaluated.missingScene !== null) warnOnce(displayId, `${schedule.name} shows scene "${evaluated.missingScene}", which does not exist, so that step shows nothing`)
     // The remote's "until" ends then, and the display goes back to its own schedule.
@@ -156,7 +158,7 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
       const state = control.getState(displayId)
       const { schedule } = scheduleOf(displayId, state)
       if (schedule === undefined) return null
-      const anchor = nextStepAnchor(schedule, timeZone, now(), evaluatorRun(state.schedule?.id === schedule.id ? state.schedule : null), overrideDays(schedule))
+      const anchor = nextStepAnchor(schedule, zone(), now(), evaluatorRun(state.schedule?.id === schedule.id ? state.schedule : null), overrideDays(schedule))
       return anchor === null ? null : { window_start: anchor.window_start.toISOString(), at: anchor.at.toISOString() }
     },
     stop() {

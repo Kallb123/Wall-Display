@@ -29,7 +29,8 @@ export default defineNitroPlugin((nitroApp) => {
   const control = createDisplayControl({
     db: useDb(),
     displays: config.displays,
-    timeZone: config.timezone,
+    // Read at every command, so a time zone saved on the Setup tab applies at once.
+    timeZone: () => settings.config().timezone,
     bus,
     // The layouts plugin (02) has started already.
     layouts: useLayouts().summaries(),
@@ -64,7 +65,7 @@ export default defineNitroPlugin((nitroApp) => {
     sceneIds: () => listScenes(useDb()).map(scene => scene.id),
     // The dates a special-day override covers are read from the special days at each tick.
     overrideDays: schedule => useOverrideDays(schedule),
-    timeZone: config.timezone,
+    timeZone: () => settings.config().timezone,
     control,
   })
   setScheduleRunner(runner)
@@ -96,6 +97,10 @@ export default defineNitroPlugin((nitroApp) => {
     }),
     // A display added, removed or edited on the settings page: the control follows the config, and a new one gets its first tick.
     bus.on('config.updated', ({ sections }) => {
+      // A camera added, removed or renamed on the Setup tab: `set_camera` takes the new list.
+      if (sections.includes('cameras')) control.setCameras(settings.config().cameras)
+      // A new time zone can start or end a schedule's entry.
+      if (sections.includes('timezone')) runner.tickAll()
       if (!sections.includes('displays')) return
       try {
         for (const displayId of control.setDisplays(settings.config().displays)) tickSoon(displayId)

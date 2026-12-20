@@ -17,6 +17,7 @@ from datetime import datetime
 import pytest
 
 from wallcal_agent.camera_input import QUIET_S, CameraEvidence, CameraInput
+from wallcal_agent.camera_light import CameraLight, estimate_lux
 from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import PresenceError
 from wallcal_agent.off_hours import OffHours
@@ -1182,3 +1183,85 @@ def test_a_camera_that_never_had_a_person_error_says_nothing_about_person_detect
         evidences.wait_for(2)
 
     assert [r.getMessage() for r in caplog.records] == []
+
+
+# --- The room's light ---
+
+
+class Luxes:
+    """The estimates the input handed to its lux listener, with a way to wait for them."""
+
+    def __init__(self) -> None:
+        self.items: list[float] = []
+        self._cond = threading.Condition()
+
+    def __call__(self, lux: float, at: float) -> None:
+        with self._cond:
+            self.items.append(lux)
+            self._cond.notify_all()
+
+    def wait_for(self, count: int, timeout: float = 5.0) -> list[float]:
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while len(self.items) < count:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AssertionError(f"wanted {count} estimates, got {self.items}")
+                self._cond.wait(remaining)
+            return list(self.items)
+
+
+def test_a_camera_with_light_on_estimates_the_room_from_each_report(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input(light=CameraLight())
+    luxes = Luxes()
+    camera.set_lux_listener(luxes)
+    assert camera.estimates_light
+    service = Service(camera.socket_path)
+    service.settings()
+
+    service.send(replace(report(), scene_luma=117.0, exposure=333.0, gain=0.0))
+    # A blind camera still says how dark it is: that is what the light is for.
+    service.send(replace(report(blind=True), scene_luma=20.0, exposure=1250.0))
+
+    first, second = luxes.wait_for(2)
+    assert first == estimate_lux(117.0, 333.0, 0.0, CameraLight())
+    assert second == estimate_lux(20.0, 1250.0, None, CameraLight())
+    assert second < first / 50
+
+
+def test_no_estimate_while_switched_off_unhealthy_or_without_an_exposure(
+    make_input: Callable[..., tuple[CameraInput, Evidences]], caplog: pytest.LogCaptureFixture
+) -> None:
+    camera, _ = make_input(light=CameraLight())
+    luxes = Luxes()
+    camera.set_lux_listener(luxes)
+    service = Service(camera.socket_path)
+    service.settings()
+
+    with caplog.at_level(logging.WARNING, logger="wallcal_agent.camera_input"):
+        service.send(off_report())
+        service.send(replace(report(healthy=False), scene_luma=200.0, exposure=50.0))
+        service.send(replace(report(), scene_luma=100.0, exposure=None))
+        service.send(replace(report(), scene_luma=100.0, exposure=None))
+        service.send(replace(report(), scene_luma=100.0, exposure=200.0))
+        assert luxes.wait_for(1) == [estimate_lux(100.0, 200.0, None, CameraLight())]
+    warnings = [r.getMessage() for r in caplog.records if "exposure" in r.getMessage()]
+    assert warnings == [
+        "Camera input camera: the camera doesn't say what exposure it uses, so it can't estimate the room's light"
+    ]
+
+
+def test_a_camera_without_light_estimates_nothing(make_input: Callable[..., tuple[CameraInput, Evidences]]) -> None:
+    camera, evidences = make_input()
+    luxes = Luxes()
+    camera.set_lux_listener(luxes)
+    assert not camera.estimates_light
+    service = Service(camera.socket_path)
+    service.settings()
+
+    service.send(replace(report(), scene_luma=117.0, exposure=333.0))
+    evidences.wait_for(1)
+    time.sleep(0.1)
+    assert luxes.items == []

@@ -55,6 +55,7 @@ class MotionResult:
     blind: bool
     luma: float  # mean luma of the unmasked area, 0-255
     threshold: int  # the pixel difference threshold used
+    scene_luma: float  # mean luma of the whole frame, mask or no mask, 0-255: for the room's light (issue 214)
 
 
 def to_gray(frame: np.ndarray) -> np.ndarray:
@@ -110,13 +111,14 @@ class MotionDetector:
         s = self.settings
         small = cv2.resize(to_gray(gray), (s.width, s.height), interpolation=cv2.INTER_AREA)
         small = cv2.blur(small, (3, 3))
-        luma = float(cv2.mean(small, self._mask)[0]) if self._watched else float(small.mean())
+        scene_luma = float(small.mean())
+        luma = float(cv2.mean(small, self._mask)[0]) if self._watched else scene_luma
         blind = self._update_blindness(luma, at)
 
         if self._background is None:
             self._background = small.astype(np.float32)
             self._prev_luma = luma
-            return MotionResult(at, 0.0, False, False, blind, luma, s.noise_floor)
+            return MotionResult(at, 0.0, False, False, blind, luma, s.noise_floor, scene_luma)
 
         diff = cv2.absdiff(small, cv2.convertScaleAbs(self._background))
         threshold = max(s.noise_floor, int(s.noise_factor * float(np.median(diff))))
@@ -131,14 +133,14 @@ class MotionDetector:
             self._background = small.astype(np.float32)
             self._light_until = at + s.settle_seconds
             self._streak = 0
-            return MotionResult(at, motion, False, True, blind, luma, threshold)
+            return MotionResult(at, motion, False, True, blind, luma, threshold, scene_luma)
 
         cv2.accumulateWeighted(small, self._background, s.learn_rate)
         if at < self._light_until:
             self._streak = 0
-            return MotionResult(at, motion, False, True, blind, luma, threshold)
+            return MotionResult(at, motion, False, True, blind, luma, threshold, scene_luma)
         self._streak = self._streak + 1 if motion > s.min_area else 0
-        return MotionResult(at, motion, self._streak >= s.min_frames, False, blind, luma, threshold)
+        return MotionResult(at, motion, self._streak >= s.min_frames, False, blind, luma, threshold, scene_luma)
 
     def _update_blindness(self, luma: float, at: float) -> bool:
         if luma >= self.settings.dark_luma:

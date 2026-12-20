@@ -49,6 +49,9 @@ class FakeCapture:
         self.size = (640, 480)
         self.convert = 1.0
         self.grabs = 0
+        # What the camera says of its exposure and gain: 0 for a control it doesn't have, as OpenCV gives it.
+        self.exposure = 0.0
+        self.gain = 0.0
 
     def set(self, prop: int, value: float) -> bool:
         self.sets.append((prop, value))
@@ -71,6 +74,10 @@ class FakeCapture:
             return float(self.size[0])
         if prop == cv2.CAP_PROP_FRAME_HEIGHT:
             return float(self.size[1])
+        if prop == cv2.CAP_PROP_EXPOSURE:
+            return self.exposure
+        if prop == cv2.CAP_PROP_GAIN:
+            return self.gain
         return 0.0
 
     def grab(self) -> bool:
@@ -133,6 +140,27 @@ def test_grab_and_read_luma_keep_working_and_close_releases_once():
     assert capture.released == 1
     assert not camera.grab()
     assert camera.read_luma() is None
+
+
+def test_exposure_reads_the_cameras_exposure_and_gain():
+    capture = FakeCapture()
+    camera = open_camera("/dev/video0", opener(capture))
+    capture.exposure, capture.gain = 333.0, 64.0
+    assert camera.exposure() == (333.0, 64.0)
+    capture.gain = 0.0  # no gain is a gain of 0, which is a value
+    assert camera.exposure() == (333.0, 0.0)
+
+
+def test_exposure_is_none_when_the_camera_wont_say_or_is_closed():
+    capture = FakeCapture()
+    camera = open_camera("/dev/video0", opener(capture))
+    capture.exposure, capture.gain = 0.0, -1.0
+    assert camera.exposure() == (None, None)
+    capture.exposure = float("nan")
+    assert camera.exposure() == (None, None)
+    capture.exposure = 100.0
+    camera.close()
+    assert camera.exposure() == (None, None)
 
 
 def test_a_camera_that_cannot_go_small_is_asked_for_640x480():

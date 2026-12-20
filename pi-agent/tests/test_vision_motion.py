@@ -103,6 +103,17 @@ def test_block_inside_mask_is_ignored():
     assert result.moving
 
 
+def test_scene_luma_is_the_whole_frame_mask_or_no_mask():
+    # A bright window in the masked left half: not watched for motion, but still light in the room.
+    frame = np.full((H, W), 40, dtype=np.uint8)
+    frame[:, : W // 2] = 200
+    result = MotionDetector(MotionSettings(mask=(LEFT_HALF,))).process(frame, 0.0)
+    assert result.luma == pytest.approx(40, abs=3)
+    assert result.scene_luma == pytest.approx(120, abs=3)
+    unmasked = MotionDetector(MotionSettings()).process(frame, 0.0)
+    assert unmasked.scene_luma == pytest.approx(unmasked.luma)
+
+
 def test_brightness_step_is_a_light_change_not_motion():
     rng = np.random.default_rng(5)
     detector = MotionDetector()

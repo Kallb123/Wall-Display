@@ -17,6 +17,7 @@ import yaml
 
 # One list of modes, kept with the code that runs them. fusion.py needs no PyYAML, so this import is cheap.
 from . import discovery, topics
+from .camera_light import GAIN_UNITY_RANGE, SCALE_RANGE, CameraLight
 from .fusion import (
     DEFAULT_DECAY_S,
     DEFAULT_ROLES,
@@ -283,6 +284,9 @@ class PresenceInputConfig:
     camera: CameraSettings = field(default_factory=CameraSettings)
     # Used by the camera type: the hours in which the camera is off whatever its switch says. None: no such hours.
     off_hours: OffHours | None = None
+    # Used by the camera type: estimate the room's light from the camera, for a Pi with no light sensor (see
+    # camera_light.py). None: it doesn't.
+    camera_light: CameraLight | None = None
     # What this input does in `confirm` mode, from ROLES. None: the type's usual roles (DEFAULT_ROLES).
     roles: tuple[str, ...] | None = None
     # For `score` mode. None: the type's usual weight (fusion.DEFAULT_WEIGHTS). 0 to 10.
@@ -705,7 +709,7 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         "ld2410_uart": ("device", "baud"),
         "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
         "mqtt": ("topic", "json_path", "on", "off", "stale_after_s"),
-        "camera": ("device", "dark_luma", "dark_lux", "motion", "person", "off_hours"),
+        "camera": ("device", "dark_luma", "dark_lux", "motion", "person", "off_hours", "light"),
     }[kind]
     fusion_keys = ("roles", "weight", "decay_s")
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
@@ -742,6 +746,7 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
             hold_ms=hold,
             camera=_parse_camera(section, path),
             off_hours=_parse_off_hours(section.get("off_hours"), f"{path}.off_hours"),
+            camera_light=_parse_camera_light(section.get("light"), f"{path}.light"),
             **fusion,
         )
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))
@@ -782,6 +787,29 @@ def _parse_camera(section: dict[Any, Any], path: str) -> CameraSettings:
     except ProtocolError as error:
         raise ConfigError(f"{path}: {error}") from None
     return camera
+
+
+def _parse_camera_light(data: Any, path: str) -> CameraLight | None:
+    """`light: true`, or `light: {scale: 1.2, gain_unity: 32}`: estimate the room's light from this camera. Left out,
+    `false` or null: it doesn't."""
+    if data is None or data is False:
+        return None
+    if data is True:
+        return CameraLight()
+    section = _mapping(data, path)
+    _check_keys(section, path, ("scale", "gain_unity"))
+    low, high = SCALE_RANGE
+    scale = _number_between(section, "scale", f"{path}.scale", 1.0, low, high, f"must be a number, {low:g} to {high:g}")
+    low, high = GAIN_UNITY_RANGE
+    gain_unity = _optional_number(
+        section,
+        "gain_unity",
+        f"{path}.gain_unity",
+        low,
+        high,
+        f"must be the camera's raw gain at 1x, {low:g} to {high:g}",
+    )
+    return CameraLight(scale=scale, gain_unity=gain_unity)
 
 
 def _parse_off_hours(data: Any, path: str) -> OffHours | None:
@@ -1412,6 +1440,17 @@ def _parse_fallback(data: Any) -> FallbackConfig:
     )
 
 
+def _check_light_source(sensors: SensorsConfig, presence: PresenceConfig) -> None:
+    """The room's light has one source: the light sensor or the camera. Both would publish to the same topic. (There
+    is at most one camera input, which `_parse_presence` checks.)"""
+    cameras = [index for index, item in enumerate(presence.inputs) if item.camera_light is not None]
+    if cameras and sensors.light:
+        raise ConfigError(
+            f"presence.inputs[{cameras[0]}].light: the light sensor is on (sensors.light), and the room's light comes "
+            "from one place: switch one of them off"
+        )
+
+
 def parse_config(data: Any) -> Config:
     """Checks a config that has already been read from YAML. Raises ConfigError naming the first problem."""
     top = _mapping(data, "config") if data is not None else {}
@@ -1461,6 +1500,7 @@ def parse_config(data: Any) -> Config:
     # One wire can't be two inputs. Only when both sensors are on: with either off nothing opens the pin.
     if sensors.button and sensors.presence and presence.source == "gpio" and presence.pin == button.pin:
         raise ConfigError(f"presence.pin: GPIO{presence.pin} is already the button's pin (button.pin)")
+    _check_light_source(sensors, presence)
     if sensors.button and sensors.presence:
         for index, item in enumerate(presence.inputs):
             if item.type == "gpio" and item.pin == button.pin:

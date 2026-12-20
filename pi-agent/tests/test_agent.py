@@ -17,6 +17,7 @@ from paho.mqtt.enums import CallbackAPIVersion
 from wallcal_agent import __version__, topics
 from wallcal_agent import agent as agent_module
 from wallcal_agent.agent import Agent, default_client_factory
+from wallcal_agent.camera_light import CameraLight
 from wallcal_agent.config import (
     ButtonConfig,
     Config,
@@ -5080,6 +5081,14 @@ class FakeCameraInput(FakeEvidenceInput):
         # Every `note_presence` call, in order, and whether the input had been started at the time of each.
         self.presence_calls: list[bool | None] = []
         self.presence_before_start: list[bool] = []
+        # The room's light: whether this camera estimates it, and where the agent asked for the estimates to go.
+        self.estimates_light = False
+        self.lux_listener: Callable[[float, float], None] | None = None
+        self.lux_listener_before_start: bool | None = None
+
+    def set_lux_listener(self, listener: Callable[[float, float], None] | None) -> None:
+        self.lux_listener = listener
+        self.lux_listener_before_start = self._on_evidence is None
 
     def note_presence(self, present: bool | None) -> None:
         self.presence_calls.append(present)
@@ -5133,11 +5142,13 @@ class CameraRig:
         state_path: str | None = None,
         connect: bool = True,
         person: CameraPerson | None = None,
+        camera_light: CameraLight | None = None,
     ) -> None:
         self.client = FakeMqttClient()
         self.clock = FakeClock()
         self.door = FakePresence()
         self.camera = FakeCameraInput(self.clock)
+        self.camera.estimates_light = camera_light is not None
         self.light = FakeLight(lux=100.0) if with_light else None
         self.config = replace(
             config,
@@ -5148,6 +5159,7 @@ class CameraRig:
                         id="camera",
                         type="camera",
                         camera=CameraSettings() if person is None else CameraSettings(person=person),
+                        camera_light=camera_light,
                     ),
                     PresenceInputConfig(id="door", type="gpio", pin=22),
                 )
@@ -5230,6 +5242,65 @@ def test_an_input_that_cannot_take_the_light_does_not_stop_the_light_worker(
 
     assert len(light_publishes(camera_rig.client)) == 1
     assert "failed to take the light reading" in caplog.text
+
+
+@pytest.fixture
+def camera_light_rig(config: Config, system: FakeSystemInfo, screen: FakeScreen, state_file: str) -> CameraRig:
+    """A camera that estimates the room's light, on a Pi with no light sensor."""
+    return CameraRig(config, system, screen, with_light=False, state_path=state_file, camera_light=CameraLight())
+
+
+def test_a_camera_that_estimates_the_light_is_given_somewhere_to_send_it_before_it_starts(
+    camera_light_rig: CameraRig,
+) -> None:
+    assert camera_light_rig.camera.lux_listener is not None
+    assert camera_light_rig.camera.lux_listener_before_start is True
+
+
+def test_a_camera_that_does_not_estimate_the_light_is_given_nowhere_to_send_it(camera_rig: CameraRig) -> None:
+    assert camera_rig.camera.lux_listener is None
+
+
+def test_the_cameras_estimate_is_published_as_the_rooms_light(camera_light_rig: CameraRig) -> None:
+    listener = camera_light_rig.camera.lux_listener
+    assert listener is not None
+
+    listener(250.0, 1.0)
+    listener(255.0, 2.0)  # not a meaningful change
+    listener(120.0, 3.0)
+    listener(121.0, 40.0)  # the heartbeat: 30 s since the last one published
+
+    assert payloads(camera_light_rig.client, ILLUMINANCE) == ["250", "120", "121"]
+    assert all(not p.retain for p in light_publishes(camera_light_rig.client))
+
+
+def test_the_cameras_estimate_is_not_published_or_counted_while_the_broker_is_away(camera_light_rig: CameraRig) -> None:
+    listener = camera_light_rig.camera.lux_listener
+    assert listener is not None
+    camera_light_rig.client.connection_drops()
+
+    listener(250.0, 1.0)
+    assert payloads(camera_light_rig.client, ILLUMINANCE) == []
+
+    camera_light_rig.client.broker_accepts()
+    listener(250.0, 2.0)
+    assert payloads(camera_light_rig.client, ILLUMINANCE) == ["250"]
+
+
+def test_the_cameras_estimate_never_goes_back_to_the_camera_as_the_light(camera_light_rig: CameraRig) -> None:
+    listener = camera_light_rig.camera.lux_listener
+    assert listener is not None
+
+    listener(0.5, 1.0)
+
+    assert camera_light_rig.camera.lux == []
+
+
+def test_discovery_has_the_illuminance_entity_when_the_camera_estimates_the_light(camera_light_rig: CameraRig) -> None:
+    payload = by_topic(camera_light_rig.client)[ILLUMINANCE_DISCOVERY].payload
+
+    assert payload
+    assert json.loads(payload)["state_topic"] == ILLUMINANCE
 
 
 def test_an_input_without_note_lux_is_not_given_the_light(radar_rig: RadarRig) -> None:

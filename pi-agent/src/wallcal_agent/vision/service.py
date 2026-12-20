@@ -206,6 +206,9 @@ class VisionService:
         self._next_process = 0.0
         self._last_active = 0.0
         self._result: MotionResult | None = None
+        # The exposure and gain the camera said it used for the frame of `_result`, for the room's light. Read only
+        # with `_result`, so they go with it.
+        self._exposure: tuple[float | None, float | None] = (None, None)
 
         self._presence: bool | None = None  # the agent's fused presence, as last told on this connection
         self._person: PersonDetector | None = None  # None: off, failed to load, or failed to run
@@ -476,6 +479,7 @@ class VisionService:
         self._failures = 0
         result = self._detector.process(frame.luma, now)
         self._result = result
+        self._exposure = camera.exposure()
         self._look_for_people(frame, result, now)
         motion = self._settings.motion
         if result.moving or result.motion > motion.min_area:
@@ -558,6 +562,9 @@ class VisionService:
             else min(max(person.largest_box, 0.0), 1.0),
             # Switched off, there is nothing to say: the report carries no numbers and no complaints.
             person_error=self._person_error if enabled else None,
+            scene_luma=min(max(result.scene_luma, 0.0), 255.0) if result is not None else None,
+            exposure=self._exposure[0] if result is not None else None,
+            gain=self._exposure[1] if result is not None else None,
         )
         if self._send(encode_report(report)):
             self._last_sent = state

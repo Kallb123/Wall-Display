@@ -63,6 +63,12 @@ retained and nothing is saved while the broker is away. Most readings are the sa
 only when the light has changed meaningfully, or every `light.report_seconds` at the least (see light.py). A connect
 starts that afresh, so the new connection hears the light at once.
 
+A Pi with no light sensor can estimate the room's light from its camera instead (the camera input's `light`, issue 214,
+camera_light.py). The camera input works the lux out from each of the vision service's reports, on its own thread, and
+hands it to `_on_camera_lux`, which goes through the same kind of reporter and publishes to the same `pi/illuminance`.
+There is no worker for it: the reports come about once a second. The estimate never goes to `note_lux`, because the
+camera would then be judging its own blindness by its own eyes.
+
 The offline fallback (fallback.py) is the fifth worker thread. The agent listens to the app's own availability, and
 when the app has been away for `fallback.timeout_minutes` it looks after the panel itself: off when nobody has been
 there for `fallback.off_after_minutes`, on again when someone comes. The policy only decides; the worker thread sleeps
@@ -220,6 +226,12 @@ class Agent:
         # A camera input with person detection on: only then is there a people count to publish and a sensor for it.
         self._people_configured = config.sensors.presence and any(
             item.type == "camera" and item.camera.person.enabled for item in config.presence.inputs
+        )
+        # A camera that estimates the room's light, for a Pi with no light sensor (the config allows only one source).
+        self._camera_light_configured = (
+            config.sensors.presence
+            and not config.sensors.light
+            and any(item.type == "camera" and item.camera_light is not None for item in config.presence.inputs)
         )
 
         # The panel. `_screen_cond` guards everything in this block, and wakes the worker thread when there is
@@ -498,7 +510,7 @@ class Agent:
             self._config.diagnostics_interval_seconds,
             button=self._config.sensors.button,
             presence=self._config.sensors.presence,
-            light=self._config.sensors.light,
+            light=self._config.sensors.light or self._camera_light_configured,
             light_report_seconds=self._config.light.report_seconds,
             presence_inputs=[item.id for item in inputs] if sensors.presence and len(inputs) > 1 else (),
             presence_distance=sensors.presence and any(item.type in DISTANCE_TYPES for item in inputs),
@@ -1120,6 +1132,10 @@ class Agent:
                 if isinstance(hardware_input, EvidenceInput)
                 else SwitchInput(hardware_input, self._clock)
             )
+            # Before it starts, like the switch below, so that its first estimate has somewhere to go.
+            lux_listener = getattr(source, "set_lux_listener", None)
+            if callable(lux_listener) and getattr(source, "estimates_light", False) and self._camera_light_configured:
+                lux_listener(self._on_camera_lux)
             # Before it starts, so a camera that is switched off never opens even for a moment.
             switch = getattr(source, "set_switch", None)
             if callable(switch):
@@ -1424,9 +1440,18 @@ class Agent:
         trying, so a sensor that is plugged in later is found.
         """
         sensor = self._hardware.light
-        if sensor is None:
-            return
         settings = self._config.light
+        if sensor is None:
+            if self._camera_light_configured:
+                # No worker: the camera input hands its estimates in as they come (`_on_camera_lux`).
+                with self._light_cond:
+                    self._light_reporter = LightReporter(
+                        change_percent=settings.change_percent,
+                        change_lux=settings.change_lux,
+                        report_interval=settings.report_seconds,
+                    )
+                logger.info("Estimating the room's light from the camera")
+            return
         self._light_reporter = LightReporter(
             change_percent=settings.change_percent,
             change_lux=settings.change_lux,
@@ -1475,6 +1500,18 @@ class Agent:
             if self._light_stop or not self._connected.is_set():
                 return
             due = reporter.offer(lux, self._clock() if now is None else now)
+        if due:
+            self._publish_illuminance(lux)
+
+    def _on_camera_lux(self, lux: float, at: float) -> None:
+        """The room's light as the camera estimates it, on the camera input's thread. Published as the sensor's would
+        be: when it has changed meaningfully, or at least every `light.report_seconds`."""
+        with self._light_cond:
+            reporter = self._light_reporter
+            # As for the sensor: nothing is marked as published while there is nobody to publish to.
+            if reporter is None or self._light_stop or not self._connected.is_set():
+                return
+            due = reporter.offer(lux, at)
         if due:
             self._publish_illuminance(lux)
 

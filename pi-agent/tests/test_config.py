@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 import yaml
 
+from wallcal_agent.camera_light import CameraLight
 from wallcal_agent.config import (
     ButtonConfig,
     CecConfig,
@@ -2297,6 +2298,31 @@ def test_a_camera_input_may_sit_beside_a_radar_and_a_pir() -> None:
     )
 
     assert [item.type for item in parse_config(data).presence.inputs] == ["ld2420_uart", "camera", "mqtt"]
+
+
+def test_a_camera_does_not_estimate_the_light_unless_it_says_so() -> None:
+    assert _camera_item().camera_light is None
+    assert _camera_item(light=False).camera_light is None
+    assert _camera_item(light=None).camera_light is None
+
+
+def test_a_camera_reads_its_light_settings() -> None:
+    assert _camera_item(light=True).camera_light == CameraLight()
+    assert _camera_item(light={}).camera_light == CameraLight()
+    assert _camera_item(light={"scale": 1.5, "gain_unity": 32}).camera_light == CameraLight(scale=1.5, gain_unity=32.0)
+
+
+def test_bad_camera_light_settings_are_refused() -> None:
+    assert _refused(_camera(light={"scale": 0})) == "presence.inputs[0].light.scale: must be a number, 0.001 to 1000"
+    assert _refused(_camera(light={"gain_unity": -1})).startswith("presence.inputs[0].light.gain_unity: must be")
+    assert "unknown" in _refused(_camera(light={"offset": 3}))
+    assert _refused(_camera(light="yes")).startswith("presence.inputs[0].light")
+
+
+def test_the_room_light_comes_from_the_camera_or_the_sensor_not_both() -> None:
+    data = _camera(light=True)
+    data["sensors"] = {**data.get("sensors", {}), "light": True}
+    assert "the light sensor is on (sensors.light)" in _refused(data)
 
 
 def test_a_camera_has_no_off_hours_unless_it_says_so() -> None:

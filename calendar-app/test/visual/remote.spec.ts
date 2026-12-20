@@ -748,6 +748,25 @@ test('shows this week in the picker, with no way back, when none is pinned', asy
   await expect(page.getByTestId('week-current')).toHaveCount(0)
 })
 
+test('shows the days picker for a layout with a day grid, pinned to a day', async ({ page }) => {
+  const at = '2026-10-01T09:00:00.000Z'
+  const grid = { rows: [{ size: 1, panes: [{ component: 'days' as const, size: 1, grid: { rows: 2, columns: 4, start: 'today' as const } }] }] }
+  await playServer(page, { view: 'custom', layout: 'grid', days: '2026-11-16', days_set_at: '2026-10-28T09:41:00.000Z' }, undefined, null, {
+    layouts: [{ id: 'grid', name: 'Grid', landscape: grid, portrait: grid, options: {}, created_at: at, updated_at: at }],
+  })
+  await pinRequired(page, false)
+  await photoHistory(page, [])
+  await page.goto('/remote?id=hallway')
+  await expect(page.getByTestId('connection-pill')).toHaveText('Connected')
+  await fontsReady(page)
+
+  await expect(page.getByTestId('days-label')).toHaveText('From Mon 16 Nov')
+  await page.getByTestId('days-by-week').click()
+  await expect(page.getByTestId('days-next')).toHaveAccessibleName('Forward a week')
+  await expect(page.getByTestId('days-current')).toHaveText('Back to today')
+  await expect(page.getByTestId('days-picker')).toHaveScreenshot('days-pinned.png')
+})
+
 // The Presence section (presence-sensing-plan §7): Auto presence, and the camera switch when the Pi has a camera.
 const presenceWithCamera = {
   present: true,

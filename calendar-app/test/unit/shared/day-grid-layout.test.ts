@@ -61,6 +61,14 @@ describe('dayGridLayout', () => {
     expect(sunday[6]).toMatchObject({ date: '2026-11-07', weekday: 'Sat', today: true })
   })
 
+  it('counts from a pinned day in place of today, with the start applied to it, and keeps today and the past by now', () => {
+    expect(lay({ grid: grid(1, 3), from: '2026-11-20' }).cells.map(cell => cell.date)).toEqual(['2026-11-20', '2026-11-21', '2026-11-22'])
+    expect(lay({ grid: grid(1, 7, 'week'), from: '2026-11-20' }).cells[0]!.date).toBe('2026-11-16')
+
+    const back = lay({ grid: grid(1, 3), from: '2026-11-06' }).cells
+    expect(back.map(cell => [cell.date, cell.today, cell.past])).toEqual([['2026-11-06', false, true], ['2026-11-07', true, false], ['2026-11-08', false, false]])
+  })
+
   it('marks today and the days before it', () => {
     const { cells } = lay({ grid: grid(2, 4, 'week') })
 

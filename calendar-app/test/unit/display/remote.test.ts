@@ -6,6 +6,7 @@ import {
   PHOTO_SOURCE_CHOICES,
   clearPin,
   connectionState,
+  daysShownLabel,
   effectivePhotoSource,
   loadPin,
   monthCommandFor,
@@ -231,5 +232,15 @@ describe('PHOTO_SOURCE_CHOICES', () => {
       { source: 'unsplash', label: 'Unsplash' },
       { source: 'shared', label: 'Shared' },
     ])
+  })
+})
+
+describe('daysShownLabel', () => {
+  it('says today, tomorrow and yesterday, else the date, with the year when it is not this one', () => {
+    expect(daysShownLabel('2026-12-20', '2026-12-20')).toBe('today')
+    expect(daysShownLabel('2026-12-21', '2026-12-20')).toBe('tomorrow')
+    expect(daysShownLabel('2026-12-19', '2026-12-20')).toBe('yesterday')
+    expect(daysShownLabel('2026-12-28', '2026-12-20')).toBe('Mon 28 Dec')
+    expect(daysShownLabel('2027-01-04', '2026-12-20')).toBe('Mon 4 Jan 2027')
   })
 })

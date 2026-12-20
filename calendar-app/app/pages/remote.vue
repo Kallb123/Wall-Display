@@ -2,7 +2,7 @@
 import { DEFAULT_SHARE_MINUTES } from '../../shared/display'
 import type { DisplaySettings, DisplayState, PhotoSource, View } from '../../shared/display'
 import { todayIn } from '../../shared/dates'
-import { layoutShowsPhotos, layoutSummary, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
+import { layoutShowsPhotos, layoutSummary, viewShowsDays, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { PreferencesStatus } from '../../shared/settings'
@@ -145,6 +145,7 @@ const currentLayout = computed(() => {
 })
 const monthViewOn = computed(() => view.value !== undefined && viewShowsMonth(view.value, currentLayout.value))
 const weekViewOn = computed(() => view.value !== undefined && viewShowsWeek(view.value, currentLayout.value))
+const daysViewOn = computed(() => view.value !== undefined && viewShowsDays(view.value, currentLayout.value))
 
 async function loadLayouts() {
   try {
@@ -403,6 +404,17 @@ function hideCamera() {
           :pinned="pickers.week.pinned.value"
           @step="pickers.week.step"
           @pick="pickers.week.pick"
+        />
+
+        <RemoteDaysPicker
+          v-if="daysViewOn && pickers.days.shown.value"
+          :value="pickers.days.shown.value"
+          :today="pickers.days.today.value!"
+          :min="pickers.days.min.value"
+          :max="pickers.days.max.value"
+          :pinned="pickers.days.pinned.value"
+          @step="pickers.days.step"
+          @pick="pickers.days.pick"
         />
 
         <RemotePhotoSources

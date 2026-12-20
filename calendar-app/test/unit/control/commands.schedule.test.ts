@@ -157,6 +157,7 @@ describe('a pause by hand', () => {
     ['set_layout', { type: 'set_layout', layout: 'board' }],
     ['set_month', { type: 'set_month', month: 'next' }],
     ['set_week', { type: 'set_week', week: 'next' }],
+    ['set_days', { type: 'set_days', days: 'next', by: 'week' }],
   ]
 
   it.each(pausingCommands)('%s pauses the schedule for resume_after_minutes (30 by default), and drops the step\'s feed', (_name, command) => {

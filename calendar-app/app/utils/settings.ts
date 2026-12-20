@@ -395,6 +395,10 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'next_view': return 'Go to the next view'
     case 'set_month': return command.month === 'current' ? 'Show this month' : command.month === 'next' ? 'Show next month' : command.month === 'prev' ? 'Show last month' : `Show ${monthLabel(command.month)}`
     case 'set_week': return command.week === 'current' ? 'Show this week' : command.week === 'next' ? 'Show next week' : command.week === 'prev' ? 'Show last week' : `Show the week of ${command.week}`
+    case 'set_days': {
+      const by = command.by ?? 'day'
+      return command.days === 'current' ? 'Show the day grids from today' : command.days === 'next' ? `Move the day grids a ${by} on` : command.days === 'prev' ? `Move the day grids a ${by} back` : `Show the day grids from ${command.days}`
+    }
     case 'set_screen': return command.screen === 'on' ? 'Turn the screen on' : 'Turn the screen off'
     case 'set_brightness': return `Set the brightness to ${command.brightness}%`
     case 'set_photo_source': return `Take photos from ${photoSourceLabel(command.photo_source)}`

@@ -28,6 +28,8 @@ export interface DayGridLayoutInput {
   timeZone: string
   weekStart: 'monday' | 'sunday'
   grid: DayGrid
+  /** The day the grid counts from in place of today (the remote's back and forward), or today when left out. The grid's `start` applies to it; today's tile and the past still go by `now`. */
+  from?: string
   /** Each event already carries its people. */
   events: CalendarEvent[]
   /** The most lines in a tile, at least 1. `DEFAULT_CELL_ITEMS` when left out. */
@@ -100,12 +102,12 @@ export function dayGridDays(grid: DayGrid, today: string, weekStart: 'monday' | 
  * takes the last line, as in the week by part of day) and `more` counts the
  * rest. A day with no more events than `cellItems` shows them all.
  */
-export function dayGridLayout({ now, timeZone, weekStart, grid, events, cellItems = DEFAULT_CELL_ITEMS, overflowItems }: DayGridLayoutInput): DayGridLayout {
+export function dayGridLayout({ now, timeZone, weekStart, grid, from, events, cellItems = DEFAULT_CELL_ITEMS, overflowItems }: DayGridLayoutInput): DayGridLayout {
   const limit = Math.max(1, Math.floor(cellItems))
   const fullLimit = Math.min(limit, Math.max(0, Math.floor(overflowItems ?? limit - 1)))
   const today = todayIn(now, timeZone)
   const nowInstant = now.getTime()
-  const { first } = dayGridDays(grid, today, weekStart)
+  const { first } = dayGridDays(grid, from ?? today, weekStart)
 
   const cells = Array.from({ length: grid.rows * grid.columns }, (_, index): DayGridCell => {
     const date = addDays(first, index)

@@ -99,6 +99,8 @@ export interface ViewProps {
   month: MonthKey
   /** A date in the week the week view shows, `YYYY-MM-DD`: the week the server pinned in `state.week`, else today; the previewed date while a preview runs. */
   weekOf: string
+  /** The day the day grids count from in place of today: the one the server pinned in `state.days`. Today when left out. */
+  daysFrom?: string
   /** The hours the week view draws in full (the display's `week_hours`); the rest are folded into a thin band at each end. */
   weekHours: WeekHours
   /** Where the week by part of day splits the day (the display's `day_parts`): the whole hours at which the afternoon and the evening begin. */

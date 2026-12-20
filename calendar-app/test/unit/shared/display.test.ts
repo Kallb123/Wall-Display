@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, addWeeks, commandSchema, currentMonth, currentWeek, DEFAULT_DAY_PARTS, DEFAULT_PREVIEW_SECONDS, displayStateSchema, firstDayOfWeek, monthDiff, NEXT_VIEW_ORDER, PHOTO_VIEWS, RETURN_VIEWS, showsPhotos, VIEWS, WEEK_RANGE, WEEK_VIEWS, weekDiff } from '../../../shared/display'
+import { addMonths, addMonthsToDate, addWeeks, commandSchema, dayDiff, currentMonth, currentWeek, DEFAULT_DAY_PARTS, DEFAULT_PREVIEW_SECONDS, displayStateSchema, firstDayOfWeek, monthDiff, NEXT_VIEW_ORDER, PHOTO_VIEWS, RETURN_VIEWS, showsPhotos, VIEWS, WEEK_RANGE, WEEK_VIEWS, weekDiff } from '../../../shared/display'
 
 describe('the display state schema', () => {
   it('fills in every field from nothing', () => {
@@ -9,6 +9,8 @@ describe('the display state schema', () => {
       month_set_at: null,
       week: null,
       week_set_at: null,
+      days: null,
+      days_set_at: null,
       screen: 'on',
       photo_source: 'immich',
       last_calendar_view: 'month',
@@ -327,5 +329,25 @@ describe('weeks', () => {
     expect(addWeeks('2026-10-26', -52)).toBe('2025-10-27')
     expect(weekDiff('2026-10-26', '2026-12-07')).toBe(6)
     expect(weekDiff('2026-10-26', '2026-10-12')).toBe(-2)
+  })
+})
+
+describe('day helpers', () => {
+  it('addMonthsToDate keeps the day of the month, or takes the last day of a shorter month', () => {
+    expect(addMonthsToDate('2026-10-15', 1)).toBe('2026-11-15')
+    expect(addMonthsToDate('2026-01-31', 1)).toBe('2026-02-28')
+    expect(addMonthsToDate('2028-03-31', -1)).toBe('2028-02-29')
+    expect(addMonthsToDate('2026-12-05', 1)).toBe('2027-01-05')
+  })
+
+  it('dayDiff counts days between dates, across the clocks changing', () => {
+    expect(dayDiff('2026-10-20', '2026-10-30')).toBe(10)
+    expect(dayDiff('2026-10-30', '2026-10-20')).toBe(-10)
+  })
+
+  it('accepts set_days with a step, and rejects an unknown step', () => {
+    expect(commandSchema.safeParse({ type: 'set_days', days: 'next', by: 'month' }).success).toBe(true)
+    expect(commandSchema.safeParse({ type: 'set_days', days: '2026-10-26' }).success).toBe(true)
+    expect(commandSchema.safeParse({ type: 'set_days', days: 'next', by: 'year' }).success).toBe(false)
   })
 })

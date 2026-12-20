@@ -60,6 +60,18 @@ export function weekCommandFor(target: WeekKey, current: WeekKey): WeekKey | 'cu
   return target === current ? 'current' : target
 }
 
+const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })
+const DAY_YEAR_FORMAT = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+
+/** The day the day grids count from, in words: `today`, `tomorrow`, `yesterday`, else `Mon 28 Dec` (with the year when it is not this one). */
+export function daysShownLabel(date: string, today: string): string {
+  if (date === today) return 'today'
+  if (date === addDays(today, 1)) return 'tomorrow'
+  if (date === addDays(today, -1)) return 'yesterday'
+  const instant = new Date(`${date}T00:00:00Z`)
+  return (date.slice(0, 4) === today.slice(0, 4) ? DAY_FORMAT : DAY_YEAR_FORMAT).format(instant).replace(',', '')
+}
+
 /** The photo sources in the order the remote offers them, with the words on each segment. The folder is `local` on the wire. */
 export const PHOTO_SOURCE_CHOICES: { source: PhotoSource, label: string }[] = [
   { source: 'immich', label: 'Immich' },

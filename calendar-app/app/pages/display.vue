@@ -226,6 +226,9 @@ const weekOf = computed(() => (showingAnotherDay.value ? activeSpecialDays.value
 // The week's first day, which is what the events are fetched for. A pinned week can be far from the month grid, so it may need a request of its own.
 const shownWeek = computed(() => settings.value && weekOf.value ? firstDayOfWeek(weekOf.value, settings.value.week_start) : null)
 
+// The day the day grids count from: the one the server pinned in `state.days`, else today.
+const daysFrom = computed(() => state.value.days ?? today.value)
+
 /** The takeover in force, which sets the palette, the art and the greeting. */
 const takeover = computed(() => takeoverInForce({
   resolution: activeSpecialDays.value,
@@ -312,6 +315,7 @@ const viewProps = computed<ViewProps | null>(() => {
     showLocations: display.show_locations ?? true,
     styles: viewStyles.value,
     weekOf: weekDate,
+    daysFrom: daysFrom.value ?? undefined,
     weather: weather.value,
     specialDays: activeSpecialDays.value ? { tiles: activeSpecialDays.value.tiles, takeover: takeover.value } : NO_SPECIAL_DAYS,
     displayId: displayId.value,
@@ -332,8 +336,8 @@ let loadCount = 0
 
 // The day grids of the layout in use need their own days, which can run well past the month grid. Only the custom view shows them, so no other view asks.
 const dayGridNeeds = computed(() => {
-  if (state.value.view !== 'custom' || !currentLayout.value || !settings.value || !today.value) return []
-  return dayGridRanges(currentLayout.value, today.value, settings.value.week_start)
+  if (state.value.view !== 'custom' || !currentLayout.value || !settings.value || !daysFrom.value) return []
+  return dayGridRanges(currentLayout.value, daysFrom.value, settings.value.week_start)
 })
 
 /** Fetches what the shown month, the shown week and the next days need, and keeps the last good events if that fails. */

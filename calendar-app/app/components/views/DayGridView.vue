@@ -112,6 +112,7 @@ const layout = computed(() => dayGridLayout({
   timeZone: props.timezone,
   weekStart: props.weekStart,
   grid: grid.value,
+  from: props.daysFrom,
   events: props.events,
   cellItems: cellItems.value,
   overflowItems: overflowItems.value,

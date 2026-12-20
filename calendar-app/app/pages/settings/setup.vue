@@ -9,6 +9,7 @@ import { SERVER_UNREACHABLE } from '~/utils/settings'
 // the Home Assistant features (weather, next alarm, kitchen timers, cameras and
 // triggers) and the photo sources (the frame, Immich, Unsplash, the folder, the
 // feeds and sharing) are edited here, and each save applies at once (issue 207).
+// The Backup card downloads all of it, with the database's settings, as a zip.
 
 useHead({ title: 'Setup · Settings' })
 
@@ -257,6 +258,18 @@ const pin = usePinRequest(SERVER_UNREACHABLE)
           <SettingsPhotoFeedsEditor :settings="photos" :pin="pin" @saved="photos = $event" />
         </SettingsCard>
       </template>
+
+      <SettingsCard data-testid="setup-backup">
+        <header class="head">
+          <h2 class="name">
+            Backup
+          </h2>
+          <p class="where">
+            Everything this wall is set up with, in one zip.
+          </p>
+        </header>
+        <SettingsBackupExport :pin="pin" />
+      </SettingsCard>
     </template>
 
     <SettingsPinDialog

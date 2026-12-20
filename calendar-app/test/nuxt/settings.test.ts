@@ -257,6 +257,10 @@ async function server(url: string, options: Options = {}) {
     sent.push({ method, url, body: options.body === undefined ? undefined : JSON.parse(JSON.stringify(options.body)) })
     return featureWrite(method, url, options.body)
   }
+  if (url === '/api/settings/export') {
+    sent.push({ method, url, body: options.body === undefined ? undefined : JSON.parse(JSON.stringify(options.body)) })
+    return new Blob(['zip'], { type: 'application/zip' })
+  }
   if (url === '/api/settings/photos/refresh') {
     if (!photos.configured) throw refusal(409, 'Photos are not set up: add a photos block to the config')
     await holdPhotosRefresh
@@ -1838,5 +1842,36 @@ describe('the Setup tab\'s photo editors', () => {
     await flushPromises()
 
     expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/share', body: { enabled: false, hold_minutes: 5, keep_days: 0, max_mb: 2000, max_video_seconds: 120 } }])
+  })
+})
+
+describe('the Setup tab\'s backup', () => {
+  it('downloads the backup behind the PIN, warning before it holds the secrets', async () => {
+    pin = '13572468'
+    const created = vi.fn(() => 'blob:backup')
+    const revoked = vi.fn()
+    Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked })
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const backup = wrapper.find('[data-testid="backup-export"]')
+
+    expect(backup.find('[data-testid="backup-secrets-warning"]').exists()).toBe(false)
+    await backup.find('[data-testid="backup-secrets"]').setValue(true)
+    expect(backup.find('[data-testid="backup-secrets-warning"]').text()).toContain('every token, password and key')
+    await backup.find('[data-testid="backup-download"]').trigger('click')
+    await flushPromises()
+
+    // No PIN yet: the dialog asks, and the download runs once it is given.
+    expect(sent).toEqual([])
+    expect(wrapper.find('[data-testid="pin-dialog"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="pin-input"]').setValue('13572468')
+    await wrapper.find('[data-testid="pin-dialog"] form').trigger('submit')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'POST', url: '/api/settings/export', body: { secrets: true, star_counts: false } }])
+    expect(created).toHaveBeenCalledOnce()
+    expect(clicked).toHaveBeenCalledOnce()
+    expect(backup.find('[data-testid="backup-done"]').text()).toMatch(/^Downloaded wallcal-backup-\d{4}-\d{2}-\d{2}\.zip\.$/)
+    clicked.mockRestore()
   })
 })

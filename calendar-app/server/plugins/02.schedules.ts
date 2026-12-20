@@ -1,4 +1,4 @@
-import { importConfigSchedules } from '../schedules/import'
+import { importConfigSchedules, withoutDisplaySchedules } from '../schedules/import'
 import { createSchedulesService } from '../schedules/service'
 import { setSchedules } from '../schedules/state'
 import { listSchedules } from '../schedules/store'
@@ -36,6 +36,17 @@ export default defineNitroPlugin((nitroApp) => {
     choose: (displayId, scheduleId) => useSettings().updateDisplay(displayId, { set: { schedule: scheduleId } }),
     now: new Date(),
   })
+  // Then the key goes from the stored config, so it holds no `schedules` from here on. A failed write leaves it for the next start.
+  try {
+    const store = useConfigStore()
+    const { raw, removed } = withoutDisplaySchedules(store.raw())
+    if (removed.length > 0) {
+      store.write(raw)
+      console.info(`[schedules] removed the "schedules" key from the stored config of ${removed.map(entry => `${entry.display_id ?? 'a display'} (${entry.count})`).join(', ')}: they are in the schedule library now`)
+    }
+  } catch (error) {
+    console.warn(`[schedules] could not remove the old "schedules" from the stored config: ${error instanceof Error ? error.message : String(error)}`)
+  }
   service.start()
   console.info(`[schedules] ${service.get().length} ${service.get().length === 1 ? 'schedule' : 'schedules'}`)
 

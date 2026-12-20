@@ -656,3 +656,47 @@ describe('useDisplaySocket tiles', () => {
     scope.stop()
   })
 })
+
+describe('useDisplaySocket when the display is removed', () => {
+  beforeEach(() => {
+    FakeSocket.all = []
+    vi.useFakeTimers()
+    vi.stubGlobal('WebSocket', FakeSocket)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('closes, calls onRemoved and does not reconnect', () => {
+    const onRemoved = vi.fn()
+    const scope = effectScope()
+    const socket = scope.run(() => useDisplaySocket('hallway', { onRemoved }))!
+    const fake = FakeSocket.all.at(-1)!
+    fake.onopen?.()
+
+    fake.push({ type: 'display.removed', display_id: 'hallway' })
+    fake.onclose?.()
+    vi.advanceTimersByTime(10 * 60_000)
+
+    expect(onRemoved).toHaveBeenCalledTimes(1)
+    expect(socket.status.value).toBe('closed')
+    expect(FakeSocket.all).toHaveLength(1)
+    scope.stop()
+  })
+
+  it('ignores another display\'s removal', () => {
+    const onRemoved = vi.fn()
+    const scope = effectScope()
+    const socket = scope.run(() => useDisplaySocket('hallway', { onRemoved }))!
+    const fake = FakeSocket.all.at(-1)!
+    fake.onopen?.()
+
+    fake.push({ type: 'display.removed', display_id: 'kitchen' })
+
+    expect(onRemoved).not.toHaveBeenCalled()
+    expect(socket.status.value).toBe('open')
+    scope.stop()
+  })
+})

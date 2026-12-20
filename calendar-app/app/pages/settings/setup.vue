@@ -6,16 +6,14 @@ import {
   buttonActionLabel,
   cameraKindLabel,
   commandLabel,
-  daysLabel,
   displayNames,
   lengthLabel,
   pollLabel,
   triggerWhenLabel,
-  viewLabel,
 } from '~/utils/settings'
 
 // The Setup tab: everything else config.yaml sets up that the other tabs don't
-// show (schedules, the button, kitchen timers, cameras, triggers, the
+// show (the button, kitchen timers, cameras, triggers, the
 // connections and the rest), so the settings page lists every option. The
 // connections (SettingsConnectionsEditor) and the people and groups
 // (SettingsPeopleEditor) can be changed here, and the calendars on their own
@@ -34,10 +32,7 @@ onMounted(async () => {
   }
 })
 
-const displayName = (id: string) => setup.value?.displays.find(display => display.id === id)?.name ?? id
 const cameraName = (id: string) => setup.value?.cameras.find(camera => camera.id === id)?.name ?? id
-
-const schedulesByDisplay = computed(() => (setup.value?.schedules ?? []).filter(entry => entry.schedules.length > 0))
 
 const GESTURES = [
   { key: 'single', label: 'Single press' },
@@ -114,41 +109,6 @@ const GESTURES = [
           </p>
         </header>
         <SettingsPeopleEditor />
-      </SettingsCard>
-
-      <SettingsCard data-testid="setup-schedules">
-        <header class="head">
-          <h2 class="name">
-            Schedules
-          </h2>
-          <p class="where">
-            <code>schedules</code> under each display
-          </p>
-        </header>
-        <p v-if="schedulesByDisplay.length === 0" class="none" data-testid="setup-no-schedules">
-          No display has a schedule.
-        </p>
-        <section v-for="entry in schedulesByDisplay" :key="entry.display_id" class="panel" :data-display="entry.display_id">
-          <h3 class="subhead">
-            {{ displayName(entry.display_id) }}
-          </h3>
-          <div v-for="schedule in entry.schedules" :key="schedule.id" class="schedule" data-testid="setup-schedule">
-            <p class="item-title">
-              {{ schedule.name }} <code class="id">{{ schedule.id }}</code>
-            </p>
-            <dl class="rows">
-              <div v-for="(rule, index) in schedule.rules" :key="index" class="row" data-testid="setup-schedule-rule">
-                <dt>{{ rule.from }}–{{ rule.to }} · {{ daysLabel(rule.days) }}</dt>
-                <dd>
-                  {{ viewLabel(rule.view) }}<template v-if="rule.layout">
-                    ({{ rule.layout }})
-                  </template>
-                  <span v-if="rule.photo_feed" class="sub">Photos from {{ rule.photo_feed }}</span>
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </section>
       </SettingsCard>
 
       <div class="pair">
@@ -492,10 +452,6 @@ code {
   font-family: var(--font-display);
   font-size: 22px;
   font-weight: 400;
-}
-
-.schedule + .schedule {
-  margin-top: 16px;
 }
 
 .rows {

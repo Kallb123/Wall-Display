@@ -532,4 +532,27 @@ describe('beforeTick', () => {
     expect(emitted).toEqual(['hallway', 'hallway'])
     expect(log.error).toHaveBeenCalledWith('[photos] hallway: could not move the shared photos on: database is locked')
   })
+
+  it('follows the display ids: a display added on a photo view starts its timer, one removed loses it', () => {
+    const { emitted, rotation, views } = setup({ hallway: 'photo' })
+    expect(rotation.isRunning('hallway')).toBe(true)
+
+    views.kitchen = 'photo'
+    rotation.setDisplayIds(['kitchen'])
+
+    expect(rotation.isRunning('hallway')).toBe(false)
+    expect(rotation.isRunning('kitchen')).toBe(true)
+    vi.advanceTimersByTime(INTERVAL * SECOND)
+    expect(emitted).toEqual(['kitchen'])
+  })
+
+  it('ignores a display that is no longer in the config', () => {
+    const { bus, rotation, setView } = setup({ hallway: 'month' })
+    rotation.setDisplayIds([])
+
+    setView('hallway', 'photo')
+    bus.emit('photo.next', { displayId: 'hallway' })
+
+    expect(rotation.isRunning('hallway')).toBe(false)
+  })
 })

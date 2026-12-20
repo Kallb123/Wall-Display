@@ -3,11 +3,11 @@ import type { CustomLayout, CustomLayoutInput } from '../../../shared/layouts'
 import { customLayouts } from '../../../server/db/schema'
 import { LayoutError } from '../../../server/layouts/errors'
 import { createLayoutsService } from '../../../server/layouts/service'
-import { librarySchedulesUsingLayout, schedulesUsingLayout } from '../../../server/layouts/checks'
+import { librarySchedulesUsingLayout } from '../../../server/layouts/checks'
 import { createLayout, deleteLayout, duplicateLayout, getLayout, listLayouts, updateLayout } from '../../../server/layouts/store'
 import type { Schedule } from '../../../shared/schedules'
 import { migratedMemoryDb } from '../db/helpers'
-import type { AppConfig, PhotosConfig } from '../../../server/config/schema'
+import type { PhotosConfig } from '../../../server/config/schema'
 import { configuredFeedIds, photoFeedRefusal } from '../../../server/layouts/feeds'
 
 // The layout store against a migrated in-memory database, the service that
@@ -299,21 +299,6 @@ describe('configuredFeedIds and photoFeedRefusal', () => {
   it('refuses any other, listing the ones there are', () => {
     expect(photoFeedRefusal('local', photos)).toContain('use immich, unsplash, mountains, garden')
     expect(photoFeedRefusal('local', undefined)).toContain('there is no photos block')
-  })
-})
-
-describe('schedulesUsingLayout', () => {
-  const displays = [
-    { id: 'hallway', schedules: [{ id: 'mornings', rules: [{ view: 'custom', layout: 'kitchen' }, { view: 'month' }] }, { id: 'evenings', rules: [{ view: 'night' }] }] },
-    { id: 'kitchen', schedules: [{ id: 'dinner', rules: [{ view: 'custom', layout: 'kitchen' }, { view: 'custom', layout: 'kitchen' }] }] },
-  ] as unknown as AppConfig['displays']
-
-  it('lists each schedule that names the layout once, with its display', () => {
-    expect(schedulesUsingLayout(displays, 'kitchen')).toEqual([{ display: 'hallway', schedule: 'mornings' }, { display: 'kitchen', schedule: 'dinner' }])
-  })
-
-  it('is empty for a layout nothing names', () => {
-    expect(schedulesUsingLayout(displays, 'hall')).toEqual([])
   })
 })
 

@@ -17,10 +17,13 @@ import { loadDisplayState, saveDisplayState } from './store'
 // touches comes in through the options, so a test uses fake timers and an
 // in-memory database.
 
+/** What the control needs to know of a display in the config. */
+export type ControlDisplay = Pick<DisplayConfig, 'id' | 'month_return_minutes' | 'week_start'> & { resume_after_minutes?: number, initial_state?: InitialStateConfig | undefined }
+
 export interface DisplayControlOptions {
   db: Db
   /** The displays in the config: the only ids that have state. `resume_after_minutes` is how long a view chosen by hand pauses the schedule (default 30). */
-  displays: readonly (Pick<DisplayConfig, 'id' | 'month_return_minutes' | 'week_start'> & { resume_after_minutes?: number, initial_state?: InitialStateConfig | undefined })[]
+  displays: readonly ControlDisplay[]
   /** The display time zone, which decides what the current month is. */
   timeZone: string
   bus: EventBus
@@ -68,6 +71,10 @@ export interface DisplayControl {
    * Changes the display's month return timeout and week start, which takes effect at once: the state is settled (a month or week pinned longer ago than the new limit reverts now, a pinned week moves to the first day of its week, and the change is stored and broadcast like any other) and the timer is re-armed for the new limit. Throws `UnknownDisplayError`.
    */
   updateDisplay: (displayId: string, update: { month_return_minutes: number, week_start: 'monday' | 'sunday', resume_after_minutes?: number }) => void
+  /**
+   * Follows the displays in the config, which takes effect at once (a display added, removed or edited on the settings page). A new id is loaded and settled with its `initial_state` and gets its timer. A removed one loses its timer and everything held for it, so `hasDisplay` is false and `getState` throws `UnknownDisplayError` (its stored state is the settings page's to delete). The rest take the new month return, week start, resume minutes and initial state, and are settled and re-armed as `updateDisplay` does. Returns the ids that were added.
+   */
+  setDisplays: (displays: readonly ControlDisplay[]) => string[]
   /**
    * Replaces the custom layouts (by name), which takes effect at once: every display is settled, so one showing a layout that was deleted falls back to the month view, and the change is stored and broadcast like any other.
    */
@@ -128,10 +135,18 @@ export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
 export function createDisplayControl(options: DisplayControlOptions): DisplayControl {
   const { db, timeZone, bus, photosConfigured = () => true, photoIntervalSeconds = () => 60, shareHoldMinutes = () => 5, sharedPhotoExists = () => true, sharedDurationMs = () => null, scheduleExists = () => false, chooseSchedule = () => {}, nextStepAnchor = () => null, refresh, now = () => new Date(), log = console } = options
-  const monthReturnMinutes = new Map(options.displays.map(display => [display.id, display.month_return_minutes]))
-  const weekStarts = new Map(options.displays.map(display => [display.id, display.week_start]))
-  const resumeAfterMinutes = new Map(options.displays.map(display => [display.id, display.resume_after_minutes ?? 30]))
-  const initialStates = new Map(options.displays.map(display => [display.id, display.initial_state]))
+  const monthReturnMinutes = new Map<string, number>()
+  const weekStarts = new Map<string, 'monday' | 'sunday'>()
+  const resumeAfterMinutes = new Map<string, number>()
+  const initialStates = new Map<string, InitialStateConfig | undefined>()
+  /** Remembers a display's settings, for a new one or one that changed. */
+  function remember(display: ControlDisplay): void {
+    monthReturnMinutes.set(display.id, display.month_return_minutes)
+    weekStarts.set(display.id, display.week_start)
+    resumeAfterMinutes.set(display.id, display.resume_after_minutes ?? 30)
+    initialStates.set(display.id, display.initial_state)
+  }
+  for (const display of options.displays) remember(display)
   let layouts: readonly LayoutSummary[] = options.layouts ?? []
   const cameras: readonly CameraSummary[] = options.cameras ?? []
   const states = new Map<string, DisplayState>()
@@ -194,15 +209,18 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
     }, delay))
   }
 
-  // Load every display now, so a month pinned before a restart still reverts on time.
-  for (const { id } of options.displays) {
+  /** Loads a display's state and arms its timer. */
+  function start(displayId: string): void {
     try {
-      settle(id)
+      settle(displayId)
     } catch (error) {
-      log.error(`[control] ${id}: could not store the state: ${error instanceof Error ? error.message : String(error)}`)
+      log.error(`[control] ${displayId}: could not store the state: ${error instanceof Error ? error.message : String(error)}`)
     }
-    schedule(id)
+    schedule(displayId)
   }
+
+  // Load every display now, so a month pinned before a restart still reverts on time.
+  for (const id of monthReturnMinutes.keys()) start(id)
 
   return {
     hasDisplay: displayId => monthReturnMinutes.has(displayId),
@@ -283,15 +301,42 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
       // A commit has re-armed it already; otherwise the timer still counts for the old limit.
       schedule(displayId)
     },
+    setDisplays(next) {
+      const wanted = new Set(next.map(display => display.id))
+      for (const id of [...monthReturnMinutes.keys()]) {
+        if (wanted.has(id)) continue
+        clearTimeout(timers.get(id))
+        timers.delete(id)
+        for (const map of [monthReturnMinutes, weekStarts, resumeAfterMinutes, initialStates, states]) map.delete(id)
+      }
+      const added: string[] = []
+      for (const display of next) {
+        const isNew = !monthReturnMinutes.has(display.id)
+        remember(display)
+        if (isNew) {
+          added.push(display.id)
+          start(display.id)
+          continue
+        }
+        try {
+          settle(display.id)
+        } catch (error) {
+          log.error(`[control] ${display.id}: could not apply the changed display: ${error instanceof Error ? error.message : String(error)}`)
+        }
+        schedule(display.id)
+      }
+      return added
+    },
     setLayouts(next) {
       const previous = layouts
       layouts = next
+      const ids = [...monthReturnMinutes.keys()]
       // A layout on the wall that was edited to another photo feed: its photo is of the old feed, so move on.
-      for (const { id } of options.displays) {
+      for (const id of ids) {
         const state = states.get(id)
         if (state && photoFeedChanged(state, previous, state, next)) bus.emit('photo.next', { displayId: id })
       }
-      for (const { id } of options.displays) {
+      for (const id of ids) {
         try {
           settle(id)
         } catch (error) {

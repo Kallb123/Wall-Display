@@ -193,6 +193,10 @@ const socket = useDisplaySocket(() => unknown.value ? null : displayId.value, {
   onEventsUpdated: () => void loadEvents(),
   // The remote's Hard reload: past the service worker's and the browser's caches, so a new version of the app shows.
   onReload: () => void hardReload(),
+  // Removed on the settings page: the socket has stopped, and the page says the display is unknown.
+  onRemoved: () => {
+    unknown.value = true
+  },
 })
 
 // A preview shows the special days of another date as if it were today. The

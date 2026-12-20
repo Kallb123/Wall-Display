@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Radio, WifiOff } from 'lucide-vue-next'
-import type { ConnectionsStatus, DiscoveryResult, DisplayPreferences, DisplayPreferencesEntry, DisplayStatus, PreferencesStatus, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
+import { Plus, Radio, WifiOff } from 'lucide-vue-next'
+import type { ConnectionsStatus, DiscoveryResult, DisplayPreferences, DisplayPreferencesEntry, DisplaySetupStatus, DisplayStatus, PreferencesStatus, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
 import { isOverlayShowing, overlayIcon } from '~/utils/overlay'
 import { preferenceFailure, styleSummary } from '~/utils/preferences'
 import { requestFailure } from '~/utils/remote'
@@ -24,7 +24,8 @@ import {
 // "Republish discovery", which sends Home Assistant its discovery messages
 // again (for when it has been reset or restarted without them). Since PR 5.6
 // each display card also has its Preferences, and an "Every display" card has
-// the shared ones. Those are read once (not polled, so a form being edited is
+// the shared ones, and (issue 207) a Setup panel with its name, where it starts
+// and its monitor, "Add display" and "Remove display". Those are read once (not polled, so a form being edited is
 // never pulled from under the person) and each Save answers with the new status.
 
 useHead({ title: 'Displays · Settings' })
@@ -93,6 +94,38 @@ async function loadPreferences() {
 
 onMounted(loadPreferences)
 
+/** The displays' setup as the server has it (read once, like the preferences), or null until it has been read. */
+const setup = ref<DisplaySetupStatus | null>(null)
+const setupEntry = (id: string) => setup.value?.displays.find(display => display.id === id)
+
+onMounted(async () => {
+  try {
+    setup.value = await $fetch<DisplaySetupStatus>('/api/settings/display-settings')
+  } catch {
+    // The cards then have no Setup panel, and "Add display" is not offered.
+  }
+})
+
+const adding = ref(false)
+/** What happened to a display that was added or has gone from the list. */
+const setupNote = ref<string | null>(null)
+
+/** A setup write answered: take the new status. An add or a remove also changes the Preferences, so those are read again. */
+function onSetupSaved(status: DisplaySetupStatus, note?: string) {
+  const changed = status.displays.length !== setup.value?.displays.length
+  setup.value = status
+  if (note) setupNote.value = note
+  if (changed) {
+    adding.value = false
+    void loadPreferences()
+  }
+}
+
+function startAdding() {
+  setupNote.value = null
+  adding.value = true
+}
+
 const entryFor = (id: string): DisplayPreferencesEntry | undefined => preferences.value?.displays.find(entry => entry.id === id)
 
 // Each form is its own scope: `shared`, or `display:<id>`.
@@ -148,26 +181,50 @@ function overlayOf(display: DisplayStatus) {
         <AppIcon :icon="WifiOff" :size="20" />
         {{ SERVER_UNREACHABLE }}
       </p>
-      <div class="republish">
-        <SettingsPillButton
-          :disabled="republishing || blocked !== null"
-          :title="blocked ?? undefined"
-          :aria-describedby="blocked ? 'republish-reason' : undefined"
-          data-testid="republish"
-          @click="republish"
-        >
-          <AppIcon :icon="Radio" :size="20" />
-          {{ republishing ? 'Republishing…' : 'Republish discovery' }}
+      <div class="toolbar-actions">
+        <SettingsPillButton v-if="setup" :disabled="adding" data-testid="display-add-open" @click="startAdding">
+          <AppIcon :icon="Plus" :size="20" />
+          Add display
         </SettingsPillButton>
-        <p v-if="blocked" id="republish-reason" class="reason" data-testid="republish-reason">
-          {{ blocked }}
-        </p>
+        <div class="republish">
+          <SettingsPillButton
+            :disabled="republishing || blocked !== null"
+            :title="blocked ?? undefined"
+            :aria-describedby="blocked ? 'republish-reason' : undefined"
+            data-testid="republish"
+            @click="republish"
+          >
+            <AppIcon :icon="Radio" :size="20" />
+            {{ republishing ? 'Republishing…' : 'Republish discovery' }}
+          </SettingsPillButton>
+          <p v-if="blocked" id="republish-reason" class="reason" data-testid="republish-reason">
+            {{ blocked }}
+          </p>
+        </div>
       </div>
     </div>
 
     <SettingsNotice v-if="outcome" :tone="outcome.tone" data-testid="republish-outcome">
       {{ outcome.text }}
     </SettingsNotice>
+
+    <SettingsNotice v-if="setupNote" data-testid="display-setup-note">
+      {{ setupNote }}
+    </SettingsNotice>
+
+    <SettingsCard v-if="adding && setup" data-testid="display-add-card">
+      <header class="head">
+        <div class="titles">
+          <h2 class="name">
+            Add display
+          </h2>
+          <p class="meta">
+            A new wall, with its own address
+          </p>
+        </div>
+      </header>
+      <SettingsDisplayAdd :status="setup" :pin="pin" @saved="onSetupSaved" @cancel="adding = false" />
+    </SettingsCard>
 
     <p v-if="!displays && !failed" class="empty" data-testid="loading">
       Loading&hellip;
@@ -274,6 +331,8 @@ function overlayOf(display: DisplayStatus) {
 
       <SettingsOpenOnDevice :id="display.id" :name="display.name" />
 
+      <SettingsDisplaySetupPanel v-if="setupEntry(display.id)" :setup="setupEntry(display.id)!" :status="setup!" :pin="pin" @saved="onSetupSaved" />
+
       <section v-if="entryFor(display.id)" class="panel" aria-label="Preferences" data-testid="display-preferences">
         <h3 class="subhead">
           Preferences
@@ -373,6 +432,14 @@ function overlayOf(display: DisplayStatus) {
   color: var(--muted);
   font-size: 14px;
   font-weight: 700;
+}
+
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 12px;
 }
 
 .republish {

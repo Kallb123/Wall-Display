@@ -70,8 +70,8 @@ const connectWithMqttJs = (url: string, options: IClientOptions): MqttLink => mq
 
 export interface MqttBridgeOptions {
   config: MqttConfig
-  /** The displays in the config: each one gets a connection. The name is what Home Assistant calls the device when there is more than one display. The schedules are the YAML `schedules:` the display has, which only matter because each used to have a switch: their retained discovery configs are cleared on connect. */
-  displays: readonly { id: string, name: string, schedules?: readonly { id: string }[], monitor?: { track_input: boolean, power: boolean } | undefined }[]
+  /** The displays in the config: each one gets a connection. The name is what Home Assistant calls the device when there is more than one display. */
+  displays: readonly { id: string, name: string, monitor?: { track_input: boolean, power: boolean } | undefined }[]
   /** When the last calendar sync succeeded, for `last_sync/state`. Called on every check, so it should be cheap. Default: never synced. */
   lastSync?: () => Date | null
   /** Today's special day, for `special_day/state` (its name) and `special_day/attributes` (its person's name): `name` is `null` when there is none (published as empty), `person` is `null` when it is linked to nobody, and the whole answer is `undefined` while that isn't known yet (not published). Called on every check, so it should be cheap. Default: not known. */
@@ -181,8 +181,6 @@ export function brokerName(url: string): string {
 interface Link {
   displayId: string
   displayName: string
-  /** The ids of the YAML schedules the display has, whose Home Assistant switches are cleared. */
-  retiredSchedules: readonly string[]
   /** The display's `monitor` block, if it has one: Home Assistant switches that monitor, so the bridge leaves it alone (and, with `track_input`, leaves what it shows to Home Assistant too). */
   monitor: { track_input: boolean, power: boolean } | undefined
   client: MqttLink | undefined
@@ -228,10 +226,9 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     return message
   }
 
-  const links: Link[] = options.displays.map(({ id, name, schedules: yaml = [], monitor }) => ({
+  const links: Link[] = options.displays.map(({ id, name, monitor }) => ({
     displayId: id,
     displayName: name,
-    retiredSchedules: yaml.map(entry => entry.id),
     monitor,
     client: undefined,
     state: 'connecting',
@@ -273,8 +270,6 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       displayCount: links.length,
       layouts: layoutsNow(link).map(layout => layout.name),
       schedules: schedulesNow(link).map(entry => entry.name),
-      // The YAML schedules had a switch each. They don't run any more, so Home Assistant is told to drop them.
-      retiredSchedules: link.retiredSchedules,
     })
     for (const { topic, payload } of messages) send(link, topic, topic, payload)
   }

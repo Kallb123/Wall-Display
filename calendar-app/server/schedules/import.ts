@@ -13,7 +13,12 @@ import { createSchedule, listSchedules } from './store'
 // config order. The library refuses entries that overlap, which the YAML
 // allowed, so a rule that overlaps one already kept is left out with a
 // warning. It runs once per display (`schedule_imports` remembers), so editing
-// the YAML later imports nothing more: the config check warns instead.
+// the YAML later imports nothing more.
+//
+// Once a display's schedules are in the library the key has done its job, so
+// `withoutDisplaySchedules` takes it out of the stored config (issue 207). The
+// copy comes first, from the parsed config, and a display copied before just
+// has the key removed.
 
 /** What a display's YAML schedules become: the schedule to store, and a line for each rule left out. Null for a display with no YAML schedules. */
 export function scheduleFromConfig(display: Pick<DisplayConfig, 'name' | 'schedules'>): { input: ScheduleInput, dropped: string[] } | null {
@@ -84,10 +89,8 @@ export function importConfigSchedules(options: ImportConfigSchedulesOptions): Sc
   const made: Schedule[] = []
   for (const display of displays) {
     if (display.schedules.length === 0) continue
-    if (db.select({ id: scheduleImports.displayId }).from(scheduleImports).where(eq(scheduleImports.displayId, display.id)).get()) {
-      log.warn(`[schedules] ${display.id}: the "schedules" in config.yaml were copied into the library before, so they are not read again; remove them from the config`)
-      continue
-    }
+    // Copied before: nothing to do, and no warning. The key is removed from the stored config by the caller.
+    if (db.select({ id: scheduleImports.displayId }).from(scheduleImports).where(eq(scheduleImports.displayId, display.id)).get()) continue
     try {
       const converted = scheduleFromConfig(display)!
       for (const line of converted.dropped) log.warn(`[schedules] ${display.id}: left out ${line}`)
@@ -102,11 +105,37 @@ export function importConfigSchedules(options: ImportConfigSchedulesOptions): Sc
       db.insert(scheduleImports).values({ displayId: display.id, scheduleId, importedAt: now }).run()
       if (scheduleId !== null) {
         choose(display.id, scheduleId)
-        log.info(`[schedules] ${display.id}: copied the "schedules" from config.yaml into the library as "${made.at(-1)!.name}"; remove them from the config once you are happy with it`)
+        log.info(`[schedules] ${display.id}: copied the "schedules" from config.yaml into the library as "${made.at(-1)!.name}"`)
       }
     } catch (error) {
       log.warn(`[schedules] ${display.id}: could not copy the "schedules" from config.yaml: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   return made
+}
+
+/** One display entry of the stored config that had a `schedules` key. */
+export interface RemovedDisplaySchedules {
+  display_id: string | null
+  /** How many YAML schedules the key held, 0 when it was not a list. */
+  count: number
+}
+
+/**
+ * The stored config's `displays` section without the `schedules` key on any
+ * display, which the library replaced. Pure: `raw` is not changed. `removed`
+ * lists what was dropped, so the caller can log it and knows to write only when
+ * there is something to write.
+ */
+export function withoutDisplaySchedules<T extends { displays?: unknown }>(raw: T): { raw: T, removed: RemovedDisplaySchedules[] } {
+  if (!Array.isArray(raw.displays)) return { raw, removed: [] }
+  const removed: RemovedDisplaySchedules[] = []
+  const displays = raw.displays.map((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null || !('schedules' in entry)) return entry
+    const { schedules, ...rest } = entry as Record<string, unknown>
+    const id = (rest as { id?: unknown }).id
+    removed.push({ display_id: typeof id === 'string' ? id : null, count: Array.isArray(schedules) ? schedules.length : 0 })
+    return rest
+  })
+  return removed.length === 0 ? { raw, removed } : { raw: { ...raw, displays }, removed }
 }

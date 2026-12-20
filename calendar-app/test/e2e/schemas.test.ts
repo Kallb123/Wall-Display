@@ -79,8 +79,17 @@ describe('GET /api/schemas', async () => {
     expect(person({ set: { colour: 'teal' } })).toBe(false)
     expect(person({ colour: '#C67139' })).toBe(false)
 
+    const display = ajv.compile(await $fetch<Record<string, unknown>>('/api/schemas/display'))
+    expect(display({ name: 'Kitchen' }), JSON.stringify(display.errors)).toBe(true)
+    expect(display({ name: 'Kitchen', initial_state: { view: 'week', photo_source: 'shared' }, monitor: { entity_id: 'media_player.tv', wall_source: 'HDMI 1' } }), JSON.stringify(display.errors)).toBe(true)
+    expect(display({ name: 'Kitchen', initial_state: null, monitor: null })).toBe(true)
+    expect(display({ name: 'Kitchen', initial_state: { view: 'custom' } })).toBe(false)
+    expect(display({ name: 'Kitchen', theme: 'dark' })).toBe(false)
+    expect(display({ initial_state: {} })).toBe(false)
+
     const kinds = await $fetch<ConfigKindEntry[]>('/api/schemas')
     expect(kinds.find(entry => entry.kind === 'calendar')).toMatchObject({ read: 'GET /api/settings/calendar-settings', create: 'POST /api/settings/calendars', update: 'PUT /api/settings/calendars/{id}' })
+    expect(kinds.find(entry => entry.kind === 'display')).toMatchObject({ read: 'GET /api/settings/display-settings', create: 'POST /api/settings/displays', update: 'PUT /api/settings/displays/{id}' })
     expect(JSON.stringify(kinds)).not.toContain('secret-')
   })
 

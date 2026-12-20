@@ -58,7 +58,13 @@ async function loadSettings() {
 
 const displayId = computed(() => settings.value?.id ?? null)
 
-const socket = useDisplaySocket(displayId, { role: 'remote' })
+const socket = useDisplaySocket(displayId, {
+  role: 'remote',
+  // Removed on the settings page: the socket has stopped, and the page says the display is unknown.
+  onRemoved: () => {
+    unknown.value = true
+  },
+})
 watch(socket.state, (next) => {
   if (next) state.value = next
 })

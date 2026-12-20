@@ -26,7 +26,7 @@ const installable = canOfferInstall(location)
       </h3>
       <a class="link" :href="link" target="_blank" rel="noopener" data-testid="display-link">{{ link }}</a>
       <p class="note">
-        The device mirrors this display: the same view, dimming and screen off. It shows under Wall page in Connections. To show something different on a demo device, add a display for it in <code>displays:</code> in the config.
+        The device mirrors this display: the same view, dimming and screen off. It shows under Wall page in Connections. To show something different on a demo device, add a display for it with Add display, at the top of this tab.
       </p>
       <p v-if="!installable" class="note warning" data-testid="display-install-note">
         Installing the display as an app needs HTTPS (the local HTTPS address) or <code>localhost</code>. Over plain HTTP like this, the browser won't offer Install from this link.

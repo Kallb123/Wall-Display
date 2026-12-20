@@ -26,8 +26,6 @@ export interface DiscoveryOptions {
   layouts?: readonly string[]
   /** The names of the library schedules: the options of the Schedule select, after `None`. */
   schedules?: readonly string[]
-  /** The ids of the YAML `schedules:` the display has. Each used to get a switch, so its retained config is cleared, which makes Home Assistant drop the switch. */
-  retiredSchedules?: readonly string[]
 }
 
 type Component = 'select' | 'sensor' | 'binary_sensor' | 'button' | 'switch' | 'number' | 'text'
@@ -289,12 +287,10 @@ function entitiesFor(topic: (suffix: KnownTopic) => string, schedules: readonly 
  * Every discovery message for one display, in a fixed order: `<prefix>/<component>/wallcal_<display id>/<object id>/config`
  * with the config as JSON. Publish them retained, so Home Assistant has them even if it starts after the app.
  * The Layout select is there when there are custom layouts to choose from, and with none its config is published empty,
- * which removes it. The Schedule select always is: `None` is an option. The YAML schedules had a switch each, which the library
- * replaced (docs/schedules-plan.md §1), so the configs of the ids in `retiredSchedules` go out empty and Home Assistant drops
- * those switches. Each entity goes offline with the app (the availability topic and its last will), and all share one device.
+ * which removes it. The Schedule select always is: `None` is an option. Each entity goes offline with the app (the availability topic and its last will), and all share one device.
  */
 export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[] {
-  const { prefix, display, displayCount, layouts = [], schedules = [], retiredSchedules = [] } = options
+  const { prefix, display, displayCount, layouts = [], schedules = [] } = options
   const node = `wallcal_${display.id}`
   const topic = (suffix: KnownTopic): string => topicFor(display.id, suffix)
 
@@ -304,9 +300,6 @@ export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[]
     manufacturer: 'Wall Display',
     model: 'Wall Calendar',
   }
-
-  // The object id the old schedule switches had: the id with hyphens swapped for underscores.
-  const retired = retiredSchedules.map((id): DiscoveryMessage => ({ topic: `${prefix}/switch/${node}/schedule_${id.replaceAll('-', '_')}/config`, payload: '' }))
 
   const messages = entitiesFor(topic, schedules, layouts).map((entity) => {
     const configTopic = `${prefix}/${entity.component}/${node}/${entity.objectId}/config`
@@ -325,7 +318,5 @@ export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[]
     }
     return { topic: configTopic, payload: JSON.stringify(config) }
   })
-  // An old id can map to a live entity's topic (a schedule called "paused" had `schedule_paused`, which is the Schedule paused switch now), and that one stays.
-  const live = new Set(messages.map(message => message.topic))
-  return [...messages, ...retired.filter(message => !live.has(message.topic))]
+  return messages
 }

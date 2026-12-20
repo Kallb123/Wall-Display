@@ -601,6 +601,8 @@ export type ServerMessage =
   | { type: 'tiles.updated', display_id: string, tiles: WallTiles }
   /** To the display's sockets when its settings change on the settings page (PR 5.6), and to a new socket on connect. The whole of them, as `GET /api/displays` has them. */
   | { type: 'settings.updated', display_id: string, settings: DisplaySettings }
+  /** To the display's sockets, wall and remote, when it is removed on the settings page (issue 207), just before the server closes them. The page then shows that the display is unknown, and stops reconnecting. */
+  | { type: 'display.removed', display_id: string }
   /** To every socket when the custom layouts change (PR 5.17), and to a new socket on connect. The whole library, by name. */
   | { type: 'layouts.updated', layouts: CustomLayout[] }
   /** To every socket when the schedules change (PR P.2). The whole library, by name. */

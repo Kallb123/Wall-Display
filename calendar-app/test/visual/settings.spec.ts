@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { displayStateSchema } from '../../shared/display'
-import type { CalendarStatus, ConnectionsStatus, DisplayPreferences, DisplayStatus, PhotosSettingsStatus, PreferencesStatus, SharedPreferences } from '../../shared/settings'
+import type { CalendarStatus, ConnectionsStatus, DisplayPreferences, DisplaySetupStatus, DisplayStatus, PhotosSettingsStatus, PreferencesStatus, SharedPreferences } from '../../shared/settings'
 import type { SharedPhotosStatus } from '../../shared/sharing'
 import type { StarChart, StarSettingsEntry } from '../../shared/stars'
 import { NOW, fontsReady } from './helpers'
@@ -14,6 +14,17 @@ import { NOW, fontsReady } from './helpers'
 // as the other specs so "2 minutes ago", "Today" and "Tomorrow" stay put.
 
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+
+// Each display's setup, for its Setup panel: the hallway starts on the agenda, the kitchen as usual.
+const displaySetup: DisplaySetupStatus = {
+  displays: [
+    { id: 'hallway', name: 'Hallway', initial_state: { view: 'agenda' }, monitor: null },
+    { id: 'kitchen', name: 'Kitchen', initial_state: null, monitor: null },
+  ],
+  homeassistant: true,
+  photos: true,
+  photo_sources: ['immich', 'unsplash', 'shared'],
+}
 
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString()
 
@@ -238,6 +249,7 @@ async function playSettings(page: Page, status: ConnectionsStatus = connections,
   })
   await page.route('**/api/settings/calendars', route => route.fulfill({ json: calendars }))
   await page.route('**/api/settings/displays', route => route.fulfill({ json: displays }))
+  await page.route('**/api/settings/display-settings', route => route.fulfill({ json: displaySetup }))
   await page.route('**/api/settings/connections', route => route.fulfill({ json: status }))
   await page.route('**/api/settings/photos', route => route.fulfill({ json: photosStatus }))
   await page.route('**/api/photo-pools', route => route.fulfill({ json: photoPools }))

@@ -59,6 +59,10 @@ class FakeSocket {
     this.onmessage?.({ data: JSON.stringify({ type: 'state.updated', display_id: 'hallway', state }) })
   }
 
+  pushMessage(message: unknown) {
+    this.onmessage?.({ data: JSON.stringify(message) })
+  }
+
   pushSchedules(schedules: unknown) {
     this.onmessage?.({ data: JSON.stringify({ type: 'schedules.updated', schedules }) })
   }
@@ -305,6 +309,19 @@ describe('the remote page', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Unknown display')
+  })
+
+  it('says so when the display is removed on the settings page, and does not connect again', async () => {
+    const { wrapper, socket } = await mountRemote()
+    const sockets = FakeSocket.all.length
+
+    socket!.pushMessage({ type: 'display.removed', display_id: 'hallway' })
+    await flushPromises()
+    socket!.onclose?.()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+
+    expect(wrapper.text()).toContain('Unknown display')
+    expect(FakeSocket.all).toHaveLength(sockets)
   })
 
   it('marks the view on the wall, and a tile sends set_view and takes the answer at once', async () => {

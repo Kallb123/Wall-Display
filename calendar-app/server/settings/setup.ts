@@ -52,21 +52,6 @@ export function setupStatus(config: SetupConfig): SetupStatus {
       : null,
     button: { single: config.button.single, double: config.button.double, long: config.button.long },
     brightness_curve: config.policies.auto_brightness.curve.map(({ lux, brightness }) => ({ lux, brightness })),
-    schedules: config.displays.map(display => ({
-      display_id: display.id,
-      schedules: display.schedules.map(schedule => ({
-        id: schedule.id,
-        name: schedule.name,
-        rules: schedule.rules.map(rule => ({
-          view: rule.view,
-          layout: rule.layout ?? null,
-          photo_feed: rule.photo_feed ?? null,
-          from: rule.from,
-          to: rule.to,
-          days: [...rule.days],
-        })),
-      })),
-    })),
     weather: config.weather ? { entity_id: config.weather.entity_id, poll_seconds: config.weather.poll_seconds } : null,
     alarm: config.alarm ? { entity_id: config.alarm.entity_id, poll_seconds: config.alarm.poll_seconds } : null,
     timers: config.timers

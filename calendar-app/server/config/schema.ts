@@ -420,6 +420,9 @@ const monitor = z.strictObject({
   track_input: z.boolean({ error: 'must be true or false' }).default(true),
 })
 
+// The settings page's display body checks with these same two schemas.
+export { initialState as displayInitialStateSchema, monitor as displayMonitorSchema }
+
 const display = z.strictObject({
   id: slug,
   name: text,
@@ -441,11 +444,15 @@ const display = z.strictObject({
   day_parts: displayFields.day_parts.default({ afternoon: 12, evening: 17 }),
   weather_on_dates: displayFields.weather_on_dates.default({ month: true, week: true, week_parts: true, agenda: true }),
   show_locations: displayFields.show_locations.default(true),
-  /** Built-in schedules (PR 5.4): rules that change the view at set times. Each can be turned off from Home Assistant. */
+  /**
+   * Only read to be copied into the schedule library, once, on the first start (`server/schedules/import.ts`).
+   * They are not run, and the key is removed from the stored config after that copy, so an old config.yaml
+   * still loads but a display saved from the settings page never has it.
+   */
   schedules: z.array(schedule).default([]),
   /** Where the display starts when it has no stored state yet (PR 5.5): its view, photo source and the two policy switches. */
   initial_state: initialState.optional(),
-  /** The monitor as a Home Assistant media_player (PR C.1a): the app switches it to the wall, and can turn it on and off. Not a setting on the settings page. */
+  /** The monitor as a Home Assistant media_player (PR C.1a): the app switches it to the wall, and can turn it on and off. Set on the Displays tab of the settings page. */
   monitor: monitor.optional(),
 }).superRefine((value, ctx) => {
   if (value.month_style !== undefined && value.styles.month !== undefined) {

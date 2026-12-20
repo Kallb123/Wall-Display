@@ -24,7 +24,20 @@ export default defineNitroPlugin((nitroApp) => {
 
   // Compared with the people as they were at the last save, as the bus only says which sections changed.
   let people = store.config().people
+  let displays = store.config().displays
   const offConfig = bus.on('config.updated', ({ sections }) => {
+    if (sections.includes('displays')) {
+      const before = displays
+      displays = store.config().displays
+      // A rename is not a preference key, so the store does not announce it: the walls get the new name here.
+      const renamed = displays.filter((display) => {
+        const earlier = before.find(candidate => candidate.id === display.id)
+        return earlier !== undefined && earlier.name !== display.name
+      }).map(display => display.id)
+      if (renamed.length > 0) bus.emit('settings.updated', { displayIds: renamed, shared: false })
+      // A display that is gone: its walls and remotes are told, and let go.
+      for (const gone of before.filter(earlier => !displays.some(display => display.id === earlier.id))) getSocketHub().closeDisplay(gone.id)
+    }
     if (!sections.includes('people')) return
     const before = people
     people = store.config().people

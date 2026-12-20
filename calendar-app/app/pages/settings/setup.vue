@@ -9,7 +9,8 @@ import { SERVER_UNREACHABLE } from '~/utils/settings'
 // the Home Assistant features (weather, next alarm, kitchen timers, cameras and
 // triggers) and the photo sources (the frame, Immich, Unsplash, the folder, the
 // feeds and sharing) are edited here, and each save applies at once (issue 207).
-// The Backup card downloads all of it, with the database's settings, as a zip.
+// The Backup card downloads all of it, with the database's settings, as a zip,
+// and imports such a zip (or a config.yaml), after which the cards load again.
 
 useHead({ title: 'Setup · Settings' })
 
@@ -19,7 +20,10 @@ const behaviour = ref<BehaviourSettings | null>(null)
 const photos = ref<PhotoSourceSettings | null>(null)
 const failed = ref(false)
 
-onMounted(async () => {
+/** Bumped after an import, so every card (and the editors that load their own settings) starts again. */
+const generation = ref(0)
+
+async function load() {
   try {
     const [status, haFeatures, behaviourSettings, photoSettings] = await Promise.all([
       $fetch<SetupStatus>('/api/settings/setup'),
@@ -34,7 +38,14 @@ onMounted(async () => {
   } catch {
     failed.value = true
   }
-})
+}
+
+onMounted(load)
+
+async function reload() {
+  await load()
+  generation.value += 1
+}
 
 // One PIN request for these editors: a missing PIN opens the dialog once, and each refused save is tried again.
 const pin = usePinRequest(SERVER_UNREACHABLE)
@@ -57,207 +68,209 @@ const pin = usePinRequest(SERVER_UNREACHABLE)
     </p>
 
     <template v-if="setup">
-      <SettingsCard data-testid="setup-connections">
-        <header class="head">
-          <h2 class="name">
-            Connections
-          </h2>
-          <p class="where">
-            <code>homeassistant</code>, <code>mqtt</code> and <code>remote</code>. A save applies at once, with no restart. Secrets are never shown.
-          </p>
-        </header>
-        <SettingsConnectionsEditor />
-      </SettingsCard>
-
-      <SettingsCard v-if="behaviour" data-testid="setup-general">
-        <header class="head">
-          <h2 class="name">
-            General
-          </h2>
-          <p class="where">
-            <code>timezone</code> and <code>sync</code>
-          </p>
-        </header>
-        <SettingsGeneralForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
-      </SettingsCard>
-
-      <SettingsCard data-testid="setup-people">
-        <header class="head">
-          <h2 class="name">
-            People and groups
-          </h2>
-          <p class="where">
-            <code>people</code> and <code>groups</code>. A save applies at once, with no restart. A person's or group's id is chosen when it is added and never changes.
-          </p>
-        </header>
-        <SettingsPeopleEditor />
-      </SettingsCard>
-
-      <div v-if="behaviour" class="pair">
-        <SettingsCard data-testid="setup-button">
+      <div :key="generation" class="cards">
+        <SettingsCard data-testid="setup-connections">
           <header class="head">
             <h2 class="name">
-              Button
+              Connections
             </h2>
             <p class="where">
-              <code>button</code>
+              <code>homeassistant</code>, <code>mqtt</code> and <code>remote</code>. A save applies at once, with no restart. Secrets are never shown.
             </p>
           </header>
-          <SettingsButtonForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+          <SettingsConnectionsEditor />
         </SettingsCard>
 
-        <SettingsCard data-testid="setup-curve">
+        <SettingsCard v-if="behaviour" data-testid="setup-general">
           <header class="head">
             <h2 class="name">
-              Brightness curve
+              General
             </h2>
             <p class="where">
-              <code>policies.auto_brightness.curve</code>
+              <code>timezone</code> and <code>sync</code>
             </p>
           </header>
-          <SettingsCurveForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+          <SettingsGeneralForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
         </SettingsCard>
-      </div>
 
-      <div v-if="features" class="pair">
-        <SettingsCard data-testid="setup-weather">
+        <SettingsCard data-testid="setup-people">
           <header class="head">
             <h2 class="name">
-              Weather
+              People and groups
             </h2>
             <p class="where">
-              <code>weather</code>
+              <code>people</code> and <code>groups</code>. A save applies at once, with no restart. A person's or group's id is chosen when it is added and never changes.
             </p>
           </header>
-          <SettingsPolledEntityForm feature="weather" :settings="features" :pin="pin" @saved="features = $event" />
+          <SettingsPeopleEditor />
         </SettingsCard>
 
-        <SettingsCard data-testid="setup-alarm">
-          <header class="head">
-            <h2 class="name">
-              Next alarm
-            </h2>
-            <p class="where">
-              <code>alarm</code>, for the night view
-            </p>
-          </header>
-          <SettingsPolledEntityForm feature="alarm" :settings="features" :pin="pin" @saved="features = $event" />
-        </SettingsCard>
-      </div>
-
-      <SettingsCard v-if="features" data-testid="setup-timers">
-        <header class="head">
-          <h2 class="name">
-            Kitchen timers
-          </h2>
-          <p class="where">
-            <code>timers</code>
-          </p>
-        </header>
-        <SettingsTimersForm :settings="features" :pin="pin" @saved="features = $event" />
-      </SettingsCard>
-
-      <SettingsCard v-if="features" data-testid="setup-cameras">
-        <header class="head">
-          <h2 class="name">
-            Cameras
-          </h2>
-          <p class="where">
-            <code>cameras</code>
-          </p>
-        </header>
-        <SettingsCamerasEditor :settings="features" :pin="pin" @saved="features = $event" />
-      </SettingsCard>
-
-      <SettingsCard v-if="features" data-testid="setup-triggers">
-        <header class="head">
-          <h2 class="name">
-            Triggers
-          </h2>
-          <p class="where">
-            <code>triggers</code>
-          </p>
-        </header>
-        <SettingsTriggersEditor :settings="features" :pin="pin" @saved="features = $event" />
-      </SettingsCard>
-
-      <template v-if="photos">
-        <SettingsCard data-testid="setup-photo-frame">
-          <header class="head">
-            <h2 class="name">
-              Photo frame
-            </h2>
-            <p class="where">
-              <code>photos</code> and <code>photos.video</code>. How often the photo changes is on the Preferences tab.
-            </p>
-          </header>
-          <SettingsPhotoFrameForm :settings="photos" :pin="pin" @saved="photos = $event" />
-        </SettingsCard>
-
-        <div class="pair">
-          <SettingsCard data-testid="setup-immich">
+        <div v-if="behaviour" class="pair">
+          <SettingsCard data-testid="setup-button">
             <header class="head">
               <h2 class="name">
-                Immich
+                Button
               </h2>
               <p class="where">
-                <code>photos.immich</code>. The address and key are never shown.
+                <code>button</code>
               </p>
             </header>
-            <SettingsImmichForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            <SettingsButtonForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
           </SettingsCard>
 
-          <SettingsCard data-testid="setup-unsplash">
+          <SettingsCard data-testid="setup-curve">
             <header class="head">
               <h2 class="name">
-                Unsplash
+                Brightness curve
               </h2>
               <p class="where">
-                <code>photos.unsplash</code>. The key is never shown.
+                <code>policies.auto_brightness.curve</code>
               </p>
             </header>
-            <SettingsUnsplashForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            <SettingsCurveForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
           </SettingsCard>
         </div>
 
-        <div class="pair">
-          <SettingsCard data-testid="setup-local">
+        <div v-if="features" class="pair">
+          <SettingsCard data-testid="setup-weather">
             <header class="head">
               <h2 class="name">
-                Local folder
+                Weather
               </h2>
               <p class="where">
-                <code>photos.local</code>
+                <code>weather</code>
               </p>
             </header>
-            <SettingsLocalFolderForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            <SettingsPolledEntityForm feature="weather" :settings="features" :pin="pin" @saved="features = $event" />
           </SettingsCard>
 
-          <SettingsCard data-testid="setup-share">
+          <SettingsCard data-testid="setup-alarm">
             <header class="head">
               <h2 class="name">
-                Sharing to the wall
+                Next alarm
               </h2>
               <p class="where">
-                <code>share</code>
+                <code>alarm</code>, for the night view
               </p>
             </header>
-            <SettingsShareForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            <SettingsPolledEntityForm feature="alarm" :settings="features" :pin="pin" @saved="features = $event" />
           </SettingsCard>
         </div>
 
-        <SettingsCard data-testid="setup-feeds">
+        <SettingsCard v-if="features" data-testid="setup-timers">
           <header class="head">
             <h2 class="name">
-              Photo feeds
+              Kitchen timers
             </h2>
             <p class="where">
-              <code>photos.feeds</code>. A feed's id is chosen when it is added and never changes.
+              <code>timers</code>
             </p>
           </header>
-          <SettingsPhotoFeedsEditor :settings="photos" :pin="pin" @saved="photos = $event" />
+          <SettingsTimersForm :settings="features" :pin="pin" @saved="features = $event" />
         </SettingsCard>
-      </template>
+
+        <SettingsCard v-if="features" data-testid="setup-cameras">
+          <header class="head">
+            <h2 class="name">
+              Cameras
+            </h2>
+            <p class="where">
+              <code>cameras</code>
+            </p>
+          </header>
+          <SettingsCamerasEditor :settings="features" :pin="pin" @saved="features = $event" />
+        </SettingsCard>
+
+        <SettingsCard v-if="features" data-testid="setup-triggers">
+          <header class="head">
+            <h2 class="name">
+              Triggers
+            </h2>
+            <p class="where">
+              <code>triggers</code>
+            </p>
+          </header>
+          <SettingsTriggersEditor :settings="features" :pin="pin" @saved="features = $event" />
+        </SettingsCard>
+
+        <template v-if="photos">
+          <SettingsCard data-testid="setup-photo-frame">
+            <header class="head">
+              <h2 class="name">
+                Photo frame
+              </h2>
+              <p class="where">
+                <code>photos</code> and <code>photos.video</code>. How often the photo changes is on the Preferences tab.
+              </p>
+            </header>
+            <SettingsPhotoFrameForm :settings="photos" :pin="pin" @saved="photos = $event" />
+          </SettingsCard>
+
+          <div class="pair">
+            <SettingsCard data-testid="setup-immich">
+              <header class="head">
+                <h2 class="name">
+                  Immich
+                </h2>
+                <p class="where">
+                  <code>photos.immich</code>. The address and key are never shown.
+                </p>
+              </header>
+              <SettingsImmichForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            </SettingsCard>
+
+            <SettingsCard data-testid="setup-unsplash">
+              <header class="head">
+                <h2 class="name">
+                  Unsplash
+                </h2>
+                <p class="where">
+                  <code>photos.unsplash</code>. The key is never shown.
+                </p>
+              </header>
+              <SettingsUnsplashForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            </SettingsCard>
+          </div>
+
+          <div class="pair">
+            <SettingsCard data-testid="setup-local">
+              <header class="head">
+                <h2 class="name">
+                  Local folder
+                </h2>
+                <p class="where">
+                  <code>photos.local</code>
+                </p>
+              </header>
+              <SettingsLocalFolderForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            </SettingsCard>
+
+            <SettingsCard data-testid="setup-share">
+              <header class="head">
+                <h2 class="name">
+                  Sharing to the wall
+                </h2>
+                <p class="where">
+                  <code>share</code>
+                </p>
+              </header>
+              <SettingsShareForm :settings="photos" :pin="pin" @saved="photos = $event" />
+            </SettingsCard>
+          </div>
+
+          <SettingsCard data-testid="setup-feeds">
+            <header class="head">
+              <h2 class="name">
+                Photo feeds
+              </h2>
+              <p class="where">
+                <code>photos.feeds</code>. A feed's id is chosen when it is added and never changes.
+              </p>
+            </header>
+            <SettingsPhotoFeedsEditor :settings="photos" :pin="pin" @saved="photos = $event" />
+          </SettingsCard>
+        </template>
+      </div>
 
       <SettingsCard data-testid="setup-backup">
         <header class="head">
@@ -265,10 +278,11 @@ const pin = usePinRequest(SERVER_UNREACHABLE)
             Backup
           </h2>
           <p class="where">
-            Everything this wall is set up with, in one zip.
+            Everything this wall is set up with, in one zip, and bringing one in.
           </p>
         </header>
         <SettingsBackupExport :pin="pin" />
+        <SettingsBackupImport :pin="pin" @imported="reload" />
       </SettingsCard>
     </template>
 
@@ -287,6 +301,11 @@ const pin = usePinRequest(SERVER_UNREACHABLE)
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+/* Only there to start the cards again after an import: laid out as if it weren't. */
+.cards {
+  display: contents;
 }
 
 .toolbar {

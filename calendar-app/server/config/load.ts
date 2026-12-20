@@ -83,7 +83,12 @@ export function readConfigFile(configFile: string): ConfigFile {
     ])
   }
 
-  const document = parseDocument(text.content, { customTags: [secretTag] })
+  return { file, raw: parseConfigText(text.content, file), text: text.content }
+}
+
+/** Parses the text of a config.yaml, without checking it against the schema: the YAML as plain data, with each `!secret` as a `SecretRef`. `file` names it in the problems. Throws `ConfigError`. */
+export function parseConfigText(content: string, file: string): Record<string, unknown> {
+  const document = parseDocument(content, { customTags: [secretTag] })
   const yamlProblems = [...document.errors, ...document.warnings]
   if (yamlProblems.length > 0) {
     throw new ConfigError(`Invalid config in ${file}`, yamlProblems.map(problem => describeYamlProblem(file, problem)))
@@ -91,7 +96,7 @@ export function readConfigFile(configFile: string): ConfigFile {
   const raw: unknown = document.toJS()
   if (raw === null || raw === undefined) throw new ConfigError(`Invalid config in ${file}`, ['config: the file is empty (it needs at least "people:" and "displays:")'])
   if (!isRecord(raw)) throw new ConfigError(`Invalid config in ${file}`, ['config: must be a mapping of settings, such as "people:" and "displays:"'])
-  return { file, raw: toRefs(raw) as Record<string, unknown>, text: text.content }
+  return toRefs(raw) as Record<string, unknown>
 }
 
 /** What `readSecretsFile` gives back. `secrets` is undefined when there is no file. */
@@ -113,25 +118,31 @@ export function readSecretsFile(secretsFile: string): SecretsFile {
     if (!text.missing) problems.push(`${file}: cannot read secrets file (${text.error})`)
     return { file, secrets: undefined, text: undefined, problems }
   }
+  return { file, ...parseSecretsText(text.content, file), text: text.content }
+}
+
+/** Parses the text of a secrets.yaml: names to values, and the problems with it (`secrets` is undefined when it can't be read as such). */
+export function parseSecretsText(content: string, file: string): { secrets: Record<string, string> | undefined, problems: string[] } {
+  const problems: string[] = []
   // "failsafe" keeps every value as text, so a PIN like 0123 stays 0123.
-  const document = parseDocument(text.content, { schema: 'failsafe' })
+  const document = parseDocument(content, { schema: 'failsafe' })
   const yamlProblems = [...document.errors, ...document.warnings]
   if (yamlProblems.length > 0) {
     for (const problem of yamlProblems) problems.push(describeYamlProblem(file, problem))
-    return { file, secrets: undefined, text: text.content, problems }
+    return { secrets: undefined, problems }
   }
   const data: unknown = document.toJS()
   const secrets: Record<string, string> = {}
-  if (data === null || data === undefined) return { file, secrets, text: text.content, problems }
+  if (data === null || data === undefined) return { secrets, problems }
   if (!isRecord(data)) {
     problems.push(`${file}: must be a mapping of secret names to values`)
-    return { file, secrets: undefined, text: text.content, problems }
+    return { secrets: undefined, problems }
   }
   for (const [key, value] of Object.entries(data)) {
     if (typeof value === 'string') secrets[key] = value
     else problems.push(`${file}: "${key}" must be a single text value`)
   }
-  return { file, secrets, text: text.content, problems }
+  return { secrets, problems }
 }
 
 /** Looks a secret up in secrets.yaml, as read by `readSecretsFile`, saying why when it isn't there. */

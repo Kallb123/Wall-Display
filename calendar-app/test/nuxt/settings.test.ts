@@ -9,6 +9,8 @@ import SchedulesPage from '~/pages/settings/schedules.vue'
 import SetupPage from '~/pages/settings/setup.vue'
 import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
+import { IMPORT_KINDS } from '../../shared/backup'
+import type { ImportPreview } from '../../shared/backup'
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
 import type { BehaviourSettings, CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, HomeAssistantFeatureSettings, PeopleStatus, PersonPreferences, PhotoProviderSettings, PhotoSourceSettings, PhotosSettingsStatus, PreferencesUpdate, SetupStatus } from '../../shared/settings'
 
@@ -260,6 +262,24 @@ async function server(url: string, options: Options = {}) {
   if (url === '/api/settings/export') {
     sent.push({ method, url, body: options.body === undefined ? undefined : JSON.parse(JSON.stringify(options.body)) })
     return new Blob(['zip'], { type: 'application/zip' })
+  }
+  if (url === '/api/settings/import') {
+    const form = options.body as FormData
+    const fields = Object.fromEntries([...form.entries()].map(([name, value]) => [name, typeof value === 'string' ? value : `file:${(value as File).name}`]))
+    sent.push({ method, url, body: fields })
+    const given = JSON.parse(String(fields.secrets)) as Record<string, string>
+    const preview: ImportPreview = {
+      source: 'backup',
+      mode: fields.mode as ImportPreview['mode'],
+      exported_at: '2026-12-19T10:00:00.000Z',
+      changes: Object.fromEntries(IMPORT_KINDS.map(kind => [kind, { added: [], changed: [], removed: [] }])) as unknown as ImportPreview['changes'],
+      missing_secrets: given.homeassistant_token ? [] : ['homeassistant_token'],
+      problems: [],
+      applied: fields.apply === 'true',
+    }
+    preview.changes.layouts = { added: ['Kitchen'], changed: [], removed: ['Study'] }
+    preview.changes.art = { added: ['a.webp', 'b.svg'], changed: [], removed: [] }
+    return preview
   }
   if (url === '/api/settings/photos/refresh') {
     if (!photos.configured) throw refusal(409, 'Photos are not set up: add a photos block to the config')
@@ -1873,5 +1893,34 @@ describe('the Setup tab\'s backup', () => {
     expect(clicked).toHaveBeenCalledOnce()
     expect(backup.find('[data-testid="backup-done"]').text()).toMatch(/^Downloaded wallcal-backup-\d{4}-\d{2}-\d{2}\.zip\.$/)
     clicked.mockRestore()
+  })
+  it('checks a file, shows what it would change, asks for a missing secret, then imports and loads the cards again', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const box = wrapper.find('[data-testid="backup-import"]')
+    expect(box.find('[data-testid="import-check"]').attributes('disabled')).toBeDefined()
+
+    const input = box.find('[data-testid="import-file"]')
+    Object.defineProperty(input.element, 'files', { value: [new File(['zip'], 'wallcal-backup.zip', { type: 'application/zip' })] })
+    await input.trigger('change')
+    await box.find('[data-testid="import-mode-merge"]').setValue(true)
+    await box.find('[data-testid="import-check"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'POST', url: '/api/settings/import', body: { file: 'file:wallcal-backup.zip', mode: 'merge', apply: 'false', secrets: '{}' } }])
+    expect(box.find('[data-testid="import-change-layouts"]').text()).toBe('Layouts: adds Kitchen; removes Study')
+    expect(box.find('[data-testid="import-change-art"]').text()).toBe('Special day pictures: adds 2')
+    expect(box.find('[data-testid="import-change-tiles"]').exists()).toBe(false)
+    expect(box.find('[data-testid="import-apply"]').attributes('disabled')).toBeDefined()
+
+    await box.find('[data-testid="import-secret-homeassistant_token"]').setValue('typed-token')
+    expect(box.find('[data-testid="import-apply"]').attributes('disabled')).toBeUndefined()
+    const loads = gets('/api/settings/setup').length
+    await box.find('[data-testid="import-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(sent[1]).toEqual({ method: 'POST', url: '/api/settings/import', body: { file: 'file:wallcal-backup.zip', mode: 'merge', apply: 'true', secrets: '{"homeassistant_token":"typed-token"}' } })
+    expect(wrapper.find('[data-testid="import-done"]').text()).toContain('Imported')
+    expect(wrapper.find('[data-testid="import-preview"]').exists()).toBe(false)
+    expect(gets('/api/settings/setup').length).toBe(loads + 1)
   })
 })

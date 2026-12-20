@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { backupManifestSchema } from '../../shared/backup'
 import { CONFIG_KIND_INFO, CONFIG_KINDS } from '../../shared/config-kinds'
 import type { ConfigKind, ConfigKindEntry } from '../../shared/config-kinds'
 import { customLayoutInputSchema } from '../../shared/layouts'
@@ -33,6 +34,7 @@ const SCHEMAS: Record<ConfigKind, z.ZodType> = {
   display: displayBodySchema,
   camera: cameraBodySchema,
   trigger: triggerBodySchema,
+  backup: backupManifestSchema,
 }
 
 /** Where a kind's JSON Schema is served. */

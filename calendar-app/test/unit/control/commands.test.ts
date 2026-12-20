@@ -963,3 +963,48 @@ describe('show_shared', () => {
     expect(untilSeconds(show([A, B], 0, { photoIntervalSeconds: 30 }))).toBe(60)
   })
 })
+
+describe('set_days', () => {
+  const grid: LayoutSummary = { id: 'grid', name: 'Grid', components: ['days'] }
+  const week: LayoutSummary = { id: 'week', name: 'Week', components: ['week'] }
+  const context = (now: Date | string = NOW) => ctx(now, RETURN_MINUTES, 'monday', true, [grid, week])
+  const onGrid = (overrides: Partial<DisplayState> = {}) => state({ view: 'custom', layout: 'grid', ...overrides })
+  const days = (value: string, by?: 'day' | 'week' | 'month'): Command => ({ type: 'set_days', days: value, ...(by && { by }) })
+
+  it('steps by a day unless told a week or a month, from today and then from the pinned day', () => {
+    // NOW is Wednesday 28 October 2026.
+    expect(reduceCommand(onGrid(), days('next'), context())).toMatchObject({ view: 'custom', days: '2026-10-29', days_set_at: NOW.toISOString() })
+    expect(reduceCommand(onGrid(), days('prev', 'week'), context()).days).toBe('2026-10-21')
+    expect(reduceCommand(onGrid({ days: '2026-11-04', days_set_at: NOW.toISOString() }), days('next', 'month'), context()).days).toBe('2026-12-04')
+  })
+
+  it('keeps the day of the month, or the last day of a shorter month', () => {
+    expect(reduceCommand(onGrid({ days: '2027-01-31', days_set_at: NOW.toISOString() }), days('next', 'month'), context()).days).toBe('2027-02-28')
+  })
+
+  it('pins a picked day, and unpins for today or current', () => {
+    expect(reduceCommand(onGrid(), days('2027-03-01'), context()).days).toBe('2027-03-01')
+    const pinnedGrid = onGrid({ days: '2027-03-01', days_set_at: NOW.toISOString() })
+    expect(reduceCommand(pinnedGrid, days('current'), context())).toMatchObject({ days: null, days_set_at: null })
+    expect(reduceCommand(pinnedGrid, days('2026-10-28'), context())).toMatchObject({ days: null, days_set_at: null })
+  })
+
+  it('clamps to a year either side of today', () => {
+    expect(reduceCommand(onGrid(), days('2030-01-01'), context()).days).toBe('2027-10-29')
+    expect(reduceCommand(onGrid(), days('2020-01-01'), context()).days).toBe('2025-10-27')
+  })
+
+  it('does nothing on a view without a day grid', () => {
+    const start = state({ view: 'custom', layout: 'week' })
+    expect(reduceCommand(start, days('next'), context())).toMatchObject({ view: 'custom', layout: 'week', days: null })
+    expect(reduceCommand(state({ view: 'month' }), days('next'), context())).toMatchObject({ view: 'month', days: null })
+  })
+
+  it('goes back to today after month_return_minutes, and when the view leaves the grid', () => {
+    const pinnedGrid = onGrid({ days: '2026-11-02', days_set_at: NOW.toISOString() })
+    expect(expireState(pinnedGrid, context()).days).toBe('2026-11-02')
+    expect(expireState(pinnedGrid, context(new Date(NOW.getTime() + RETURN_MINUTES * MINUTE)))).toMatchObject({ days: null, days_set_at: null })
+    expect(reduceCommand(pinnedGrid, { type: 'set_view', view: 'month' }, context())).toMatchObject({ days: null, days_set_at: null })
+    expect(nextExpiry(pinnedGrid, context())).toEqual(new Date(NOW.getTime() + RETURN_MINUTES * MINUTE))
+  })
+})

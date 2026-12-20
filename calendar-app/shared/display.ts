@@ -137,6 +137,11 @@ export type SocketRole = (typeof SOCKET_ROLES)[number]
 export const MONTH_RANGE = 12
 /** How many weeks either side of the current week a pinned week may be. */
 export const WEEK_RANGE = 52
+/** How many days either side of today a pinned day grid start may be: a year, so a step of a month always lands in range. */
+export const DAYS_RANGE = 366
+/** What a step of the day grid's back and forward moves by. */
+export const DAYS_STEPS = ['day', 'week', 'month'] as const
+export type DaysStep = (typeof DAYS_STEPS)[number]
 /** The longest an overlay may be set for: a week, in seconds. */
 export const MAX_OVERLAY_TTL_SECONDS = 7 * 24 * 60 * 60
 /** How long `preview_special_day` shows a special day for when it isn't told (architecture §6.5). */
@@ -340,6 +345,10 @@ export const displayStateSchema = z.object({
   week: dateKey.nullable().default(null),
   /** When the pinned week was last set, as an ISO 8601 instant. `month_return_minutes` counts from here. */
   week_set_at: z.iso.datetime().nullable().default(null),
+  /** The day the day grids count from in place of today (their `start` still applies to it), or null to follow today. */
+  days: dateKey.nullable().default(null),
+  /** When the pinned day was last set, as an ISO 8601 instant. `month_return_minutes` counts from here. */
+  days_set_at: z.iso.datetime().nullable().default(null),
   screen: z.enum(SCREEN_STATES).default('on'),
   photo_source: z.enum(PHOTO_SOURCES).default('immich'),
   /** The last view that wasn't the photo frame: where `toggle_photo` goes back to. Kept by the command handler. */
@@ -384,6 +393,12 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('set_month'), month: z.union([monthKey, z.enum(['current', 'prev', 'next'])], { error: 'must be a month like 2026-10, or current, prev or next' }) }),
   // A date in the wanted week (moved to the week's first day), or current, prev or next.
   z.strictObject({ type: z.literal('set_week'), week: z.union([dateKey, z.enum(['current', 'prev', 'next'])], { error: 'must be a date like 2026-10-26, or current, prev or next' }) }),
+  // The day the day grids count from, or current (today), prev or next. A step moves by `by`: a day unless it says a week or a month.
+  z.strictObject({
+    type: z.literal('set_days'),
+    days: z.union([dateKey, z.enum(['current', 'prev', 'next'])], { error: 'must be a date like 2026-10-26, or current, prev or next' }),
+    by: z.enum(DAYS_STEPS).optional(),
+  }),
   z.strictObject({ type: z.literal('set_screen'), screen: z.enum(SCREEN_STATES) }),
   // Out of range is an error, not clamped: a slider that sends 120 has a bug worth seeing.
   z.strictObject({ type: z.literal('set_brightness'), brightness }),
@@ -464,7 +479,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       .max(MAX_PREVIEW_SECONDS, `must be from ${MIN_PREVIEW_SECONDS} to ${MAX_PREVIEW_SECONDS}`)
       .default(DEFAULT_PREVIEW_SECONDS),
   }).refine(command => (command.id === undefined) !== (command.scene === undefined), { message: 'needs exactly one of id and scene' }),
-], { error: 'must be set_view, next_view, set_month, set_week, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, pause_schedule, resume_schedule, next_step, set_layout, set_overlay, set_camera, set_presence_camera, set_kiosk, show_wall, photo_next, toggle_photo, refresh, reload, show_shared, end_shared or preview_special_day' })
+], { error: 'must be set_view, next_view, set_month, set_week, set_days, set_screen, set_brightness, set_photo_source, set_auto_presence, set_auto_brightness, set_schedule, pause_schedule, resume_schedule, next_step, set_layout, set_overlay, set_camera, set_presence_camera, set_kiosk, show_wall, photo_next, toggle_photo, refresh, reload, show_shared, end_shared or preview_special_day' })
 
 export type Command = z.output<typeof commandSchema>
 /** A command as it is sent, before the schema fills in the defaults (`set_camera`'s `seconds` and `wake`, say). */
@@ -653,6 +668,19 @@ export function currentWeek(now: Date, timeZone: string, weekStart: 'monday' | '
 /** The week `count` weeks after `key` (before it, if negative). */
 export function addWeeks(key: WeekKey, count: number): WeekKey {
   return addDays(key, count * 7)
+}
+
+/** How many days `to` is after `from` (negative if it is before). */
+export function dayDiff(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (24 * 60 * 60 * 1000))
+}
+
+/** `date` moved by `count` months, on the same day of the month, or the month's last day when it is shorter (31 Jan and a month is 28 or 29 Feb). */
+export function addMonthsToDate(date: string, count: number): string {
+  const month = addMonths(date.slice(0, 7), count)
+  const last = addDays(`${addMonths(month, 1)}-01`, -1)
+  const day = `${month}-${date.slice(8, 10)}`
+  return day > last ? last : day
 }
 
 /** How many weeks `to` is after `from` (negative if it is before). Both are first days of weeks. */

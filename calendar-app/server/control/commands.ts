@@ -1,7 +1,8 @@
-import { addMonths, addWeeks, currentMonth, currentWeek, DEFAULT_SHARE_MINUTES, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
-import type { CameraSummary, Command, DisplayState, MonitorInput, MonthKey, ScheduleRun, View, WeekKey } from '../../shared/display'
-import { layoutShowsPhotos, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
+import { addMonths, addMonthsToDate, addWeeks, currentMonth, currentWeek, dayDiff, DAYS_RANGE, DEFAULT_SHARE_MINUTES, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
+import type { CameraSummary, Command, DaysStep, DisplayState, MonitorInput, MonthKey, ScheduleRun, View, WeekKey } from '../../shared/display'
+import { layoutShowsPhotos, viewShowsDays, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
+import { addDays, todayIn } from '../../shared/dates'
 
 import { applyScheduleTick } from '../../shared/schedule-tick'
 import type { ScheduleTick } from '../../shared/schedule-tick'
@@ -187,6 +188,31 @@ function setWeek(state: DisplayState, week: Extract<Command, { type: 'set_week' 
     : { ...state, view, week: clamped, week_set_at: ctx.now.toISOString() }
 }
 
+/** `date` moved one step of `by` forward (`count` 1) or back (-1). */
+function stepDay(date: string, by: DaysStep, count: number): string {
+  switch (by) {
+    case 'day': return addDays(date, count)
+    case 'week': return addDays(date, count * 7)
+    case 'month': return addMonthsToDate(date, count)
+  }
+}
+
+function setDays(state: DisplayState, command: Extract<Command, { type: 'set_days' }>, ctx: ControlContext): DisplayState {
+  // Only a custom layout with a day grid follows the pinned day, and there is no view of its own to switch to, so anywhere else it does nothing.
+  if (!viewShowsDays(state.view, layoutOf(state, ctx))) return state
+  const today = todayIn(ctx.now, ctx.timeZone)
+  const from = state.days ?? today
+  const by = command.by ?? 'day'
+  const target = command.days === 'current'
+    ? today
+    : command.days === 'prev' ? stepDay(from, by, -1) : command.days === 'next' ? stepDay(from, by, 1) : command.days
+  const clamped = addDays(today, Math.max(-DAYS_RANGE, Math.min(DAYS_RANGE, dayDiff(today, target))))
+  // Every pick restarts the return clock, even the same day again: someone is browsing.
+  return clamped === today
+    ? { ...state, days: null, days_set_at: null }
+    : { ...state, days: clamped, days_set_at: ctx.now.toISOString() }
+}
+
 /**
  * The state after `command`. Always finishes with `expireState`, so the rules
  * below hold whatever the command did: leaving the month view, for instance,
@@ -200,7 +226,7 @@ export function reduceCommand(state: DisplayState, command: ControlCommand, ctx:
 }
 
 /** The commands that are someone changing the view by hand: they pause the schedule, so their choice stays up for a while. */
-const PAUSES_THE_SCHEDULE: readonly ControlCommand['type'][] = ['set_view', 'next_view', 'toggle_photo', 'set_layout', 'set_month', 'set_week']
+const PAUSES_THE_SCHEDULE: readonly ControlCommand['type'][] = ['set_view', 'next_view', 'toggle_photo', 'set_layout', 'set_month', 'set_week', 'set_days']
 
 const DEFAULT_RESUME_AFTER_MINUTES = 30
 
@@ -269,6 +295,7 @@ function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext
     case 'toggle_photo': return { ...state, view: state.view === 'photo' ? state.last_calendar_view : 'photo' }
     case 'set_month': return setMonth(state, command.month, ctx)
     case 'set_week': return setWeek(state, command.week, ctx)
+    case 'set_days': return setDays(state, command, ctx)
     // Someone (or a policy) choosing the screen takes over from a camera that woke it: the camera going leaves the screen as it is.
     // The same goes for a share: turning the screen off ends it (it is not turned on again later), and choosing it on keeps the share but leaves the screen as it is when the share ends.
     case 'set_screen': return {
@@ -456,6 +483,12 @@ function weekReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
   return new Date(Date.parse(state.week_set_at) + ctx.monthReturnMinutes * MINUTE_MS)
 }
 
+/** When the pinned day goes back to today, or null if nothing is pinned. The same setting as the month and the week. */
+function daysReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
+  if (state.days === null || state.days_set_at === null) return null
+  return new Date(Date.parse(state.days_set_at) + ctx.monthReturnMinutes * MINUTE_MS)
+}
+
 /**
  * Applies the rules that depend on time and on the view:
  * - a layout that is no longer in the library is forgotten, and a custom view
@@ -469,6 +502,8 @@ function weekReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
  *   `month_return_minutes` (one setting for months and weeks), when it has
  *   become the current week and when it is more than 52 weeks out; if the
  *   display's week start changed, it is moved to the first day of its week;
+ * - a pinned day goes when the view has no day grid, after `month_return_minutes`,
+ *   when it has become today and when it is more than a year out;
  * - an overlay goes at its `until`;
  * - a special day preview goes at its `until`;
  * - the remote's "run this schedule until" goes at its `until`, and the display goes back to its own schedule;
@@ -511,6 +546,19 @@ export function expireState(state: DisplayState, ctx: ControlContext): DisplaySt
     else if (week !== state.week) next = { ...next, week }
   }
 
+  if (state.days === null) {
+    if (state.days_set_at !== null) next = { ...next, days_set_at: null }
+  } else {
+    const returnsAt = daysReturnsAt(state, ctx)
+    const today = todayIn(ctx.now, ctx.timeZone)
+    const stale = !viewShowsDays(next.view, layout)
+      || returnsAt === null
+      || ctx.now.getTime() >= returnsAt.getTime()
+      || state.days === today
+      || Math.abs(dayDiff(today, state.days)) > DAYS_RANGE
+    if (stale) next = { ...next, days: null, days_set_at: null }
+  }
+
   if (state.overlay?.until != null && ctx.now.getTime() >= Date.parse(state.overlay.until)) {
     next = { ...next, overlay: null }
   }
@@ -545,6 +593,8 @@ export function nextExpiry(state: DisplayState, ctx: ControlContext): Date | nul
   if (returnsAt !== null) times.push(returnsAt.getTime())
   const weekReturns = weekReturnsAt(state, ctx)
   if (weekReturns !== null) times.push(weekReturns.getTime())
+  const daysReturns = daysReturnsAt(state, ctx)
+  if (daysReturns !== null) times.push(daysReturns.getTime())
   if (state.overlay?.until != null) times.push(Date.parse(state.overlay.until))
   if (state.preview !== null) times.push(Date.parse(state.preview.until))
   if (state.schedule_until !== null) times.push(Date.parse(state.schedule_until.until))

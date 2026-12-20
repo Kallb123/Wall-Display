@@ -1,9 +1,10 @@
-import { MONTH_RANGE, WEEK_RANGE, currentMonth, currentWeek, monthDiff, weekDiff } from '../../shared/display'
-import type { CommandInput, DisplaySettings, DisplayState } from '../../shared/display'
+import { addDays, todayIn } from '../../shared/dates'
+import { DAYS_RANGE, MONTH_RANGE, WEEK_RANGE, currentMonth, currentWeek, monthDiff, weekDiff } from '../../shared/display'
+import type { CommandInput, DaysStep, DisplaySettings, DisplayState } from '../../shared/display'
 import { monthCommandFor, monthOptions, weekCommandFor, weekOptions } from '~/utils/remote'
 
 /**
- * What the remote's "Month shown" and "Week shown" sections need: the options
+ * What the remote's "Month shown", "Week shown" and "Days shown" sections need: the options
  * on offer, the one on the wall (or the current one, if none is pinned), how far
  * that is from now, and what a pick or a step asks of the wall. Nothing here
  * decides anything: it turns the state into what the pickers show, and a tap into a command.
@@ -38,7 +39,19 @@ export function useRemotePickers(
     void send({ type: 'set_week', week: weekCommandFor(target, currentWeekKey.value) })
   }
 
+  const today = computed(() => settings.value ? todayIn(now.value, settings.value.timezone) : null)
+  const pinnedDay = computed(() => state.value?.days ?? null)
+
   return {
+    days: {
+      today,
+      shown: computed(() => pinnedDay.value ?? today.value),
+      pinned: computed(() => pinnedDay.value !== null),
+      min: computed(() => today.value ? addDays(today.value, -DAYS_RANGE) : ''),
+      max: computed(() => today.value ? addDays(today.value, DAYS_RANGE) : ''),
+      pick: (date: string) => void send({ type: 'set_days', days: date === today.value ? 'current' : date }),
+      step: (to: 'prev' | 'next' | 'current', by: DaysStep) => void send(to === 'current' ? { type: 'set_days', days: 'current' } : { type: 'set_days', days: to, by }),
+    },
     month: {
       options: monthChoices,
       shown: shownMonth,

@@ -1,55 +1,50 @@
 <script setup lang="ts">
 import { Lock, WifiOff } from 'lucide-vue-next'
-import type { SetupStatus } from '../../../shared/settings'
-import {
-  SERVER_UNREACHABLE,
-  buttonActionLabel,
-  cameraKindLabel,
-  commandLabel,
-  displayNames,
-  lengthLabel,
-  pollLabel,
-  triggerWhenLabel,
-} from '~/utils/settings'
+import type { BehaviourSettings, HomeAssistantFeatureSettings, SetupStatus } from '../../../shared/settings'
+import { SERVER_UNREACHABLE } from '~/utils/settings'
 
-// The Setup tab: everything else config.yaml sets up that the other tabs don't
-// show (the button, kitchen timers, cameras, triggers, the
-// connections and the rest), so the settings page lists every option. The
-// connections (SettingsConnectionsEditor) and the people and groups
-// (SettingsPeopleEditor) can be changed here, and the calendars on their own
-// tab; the rest is the config's, and each card names the block to edit.
+// The Setup tab: everything else the config sets up that the other tabs don't
+// show, so the settings page lists every option. The connections, people and
+// groups, the time zone and events kept, the button, the brightness curve and
+// the Home Assistant features (weather, next alarm, kitchen timers, cameras and
+// triggers) are edited here, and each save applies at once (issue 207). The
+// photo videos are still the config's, read only.
 
 useHead({ title: 'Setup · Settings' })
 
 const setup = ref<SetupStatus | null>(null)
+const features = ref<HomeAssistantFeatureSettings | null>(null)
+const behaviour = ref<BehaviourSettings | null>(null)
 const failed = ref(false)
 
 onMounted(async () => {
   try {
-    setup.value = await $fetch<SetupStatus>('/api/settings/setup')
+    const [status, haFeatures, behaviourSettings] = await Promise.all([
+      $fetch<SetupStatus>('/api/settings/setup'),
+      $fetch<HomeAssistantFeatureSettings>('/api/settings/home-assistant-settings'),
+      $fetch<BehaviourSettings>('/api/settings/behaviour-settings'),
+    ])
+    setup.value = status
+    features.value = haFeatures
+    behaviour.value = behaviourSettings
   } catch {
     failed.value = true
   }
 })
 
-const cameraName = (id: string) => setup.value?.cameras.find(camera => camera.id === id)?.name ?? id
-
-const GESTURES = [
-  { key: 'single', label: 'Single press' },
-  { key: 'double', label: 'Double press' },
-  { key: 'long', label: 'Long press' },
-] as const
+// One PIN request for these editors: a missing PIN opens the dialog once, and each refused save is tried again.
+const pin = usePinRequest(SERVER_UNREACHABLE)
 </script>
 
 <template>
   <div class="setup">
     <div class="toolbar">
       <p class="intro">
-        The rest of what <code>config.yaml</code> sets up. Home Assistant, MQTT, the PIN, people and groups can be changed here, and calendars on the Calendars tab; the rest only in the config, and each card names the block to edit.
+        The rest of what the wall is set up with: connections, people, the time zone, the button, the brightness curve and the Home Assistant features. Each save applies at once, with no restart.
       </p>
       <p class="readonly">
         <AppIcon :icon="Lock" :size="18" />
-        Read only, except connections, people and groups
+        Photo videos are read only, for now
       </p>
     </div>
 
@@ -74,29 +69,16 @@ const GESTURES = [
         <SettingsConnectionsEditor />
       </SettingsCard>
 
-      <SettingsCard data-testid="setup-general">
+      <SettingsCard v-if="behaviour" data-testid="setup-general">
         <header class="head">
           <h2 class="name">
             General
           </h2>
           <p class="where">
-            <code>timezone</code> and <code>sync</code>, in the config
+            <code>timezone</code> and <code>sync</code>
           </p>
         </header>
-        <dl class="rows">
-          <div class="row">
-            <dt>Time zone</dt>
-            <dd data-testid="setup-timezone">
-              {{ setup.timezone }}
-            </dd>
-          </div>
-          <div class="row">
-            <dt>Events kept</dt>
-            <dd data-testid="setup-sync">
-              {{ setup.sync.months_back }} months back, {{ setup.sync.months_ahead }} ahead
-            </dd>
-          </div>
-        </dl>
+        <SettingsGeneralForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
       </SettingsCard>
 
       <SettingsCard data-testid="setup-people">
@@ -111,7 +93,7 @@ const GESTURES = [
         <SettingsPeopleEditor />
       </SettingsCard>
 
-      <div class="pair">
+      <div v-if="behaviour" class="pair">
         <SettingsCard data-testid="setup-button">
           <header class="head">
             <h2 class="name">
@@ -121,14 +103,7 @@ const GESTURES = [
               <code>button</code>
             </p>
           </header>
-          <dl class="rows">
-            <div v-for="gesture in GESTURES" :key="gesture.key" class="row">
-              <dt>{{ gesture.label }}</dt>
-              <dd :data-testid="`setup-button-${gesture.key}`">
-                {{ buttonActionLabel(setup.button[gesture.key]) }}
-              </dd>
-            </div>
-          </dl>
+          <SettingsButtonForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
         </SettingsCard>
 
         <SettingsCard data-testid="setup-curve">
@@ -140,16 +115,11 @@ const GESTURES = [
               <code>policies.auto_brightness.curve</code>
             </p>
           </header>
-          <dl class="rows">
-            <div v-for="point in setup.brightness_curve" :key="point.lux" class="row" data-testid="setup-curve-point">
-              <dt>{{ point.lux }} lux</dt>
-              <dd>{{ point.brightness }}%</dd>
-            </div>
-          </dl>
+          <SettingsCurveForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
         </SettingsCard>
       </div>
 
-      <div class="pair">
+      <div v-if="features" class="pair">
         <SettingsCard data-testid="setup-weather">
           <header class="head">
             <h2 class="name">
@@ -159,19 +129,7 @@ const GESTURES = [
               <code>weather</code>
             </p>
           </header>
-          <dl v-if="setup.weather" class="rows">
-            <div class="row">
-              <dt>Entity</dt>
-              <dd><code>{{ setup.weather.entity_id }}</code></dd>
-            </div>
-            <div class="row">
-              <dt>Checked</dt>
-              <dd>{{ pollLabel(setup.weather.poll_seconds) }}</dd>
-            </div>
-          </dl>
-          <p v-else class="none">
-            Not set up: the wall shows no weather.
-          </p>
+          <SettingsPolledEntityForm feature="weather" :settings="features" :pin="pin" @saved="features = $event" />
         </SettingsCard>
 
         <SettingsCard data-testid="setup-alarm">
@@ -180,26 +138,14 @@ const GESTURES = [
               Next alarm
             </h2>
             <p class="where">
-              <code>alarm</code>
+              <code>alarm</code>, for the night view
             </p>
           </header>
-          <dl v-if="setup.alarm" class="rows">
-            <div class="row">
-              <dt>Entity</dt>
-              <dd><code>{{ setup.alarm.entity_id }}</code></dd>
-            </div>
-            <div class="row">
-              <dt>Checked</dt>
-              <dd>{{ pollLabel(setup.alarm.poll_seconds) }}</dd>
-            </div>
-          </dl>
-          <p v-else class="none">
-            Not set up: the night view can't show the next alarm.
-          </p>
+          <SettingsPolledEntityForm feature="alarm" :settings="features" :pin="pin" @saved="features = $event" />
         </SettingsCard>
       </div>
 
-      <SettingsCard data-testid="setup-timers">
+      <SettingsCard v-if="features" data-testid="setup-timers">
         <header class="head">
           <h2 class="name">
             Kitchen timers
@@ -208,29 +154,7 @@ const GESTURES = [
             <code>timers</code>
           </p>
         </header>
-        <template v-if="setup.timers">
-          <dl class="rows">
-            <div class="row">
-              <dt>Checked</dt>
-              <dd data-testid="setup-timers-poll">
-                {{ pollLabel(setup.timers.poll_seconds) }}
-              </dd>
-            </div>
-            <div class="row">
-              <dt>A finished timer stays up for</dt>
-              <dd data-testid="setup-timers-done">
-                {{ setup.timers.done_seconds === 0 ? 'No time' : lengthLabel(setup.timers.done_seconds) }}
-              </dd>
-            </div>
-            <div v-for="entity in setup.timers.entities" :key="entity.entity_id" class="row" data-testid="setup-timer">
-              <dt><code>{{ entity.entity_id }}</code></dt>
-              <dd>{{ displayNames(entity.displays, setup.displays) }}</dd>
-            </div>
-          </dl>
-        </template>
-        <p v-else class="none" data-testid="setup-no-timers">
-          Not set up: no timers show on the wall.
-        </p>
+        <SettingsTimersForm :settings="features" :pin="pin" @saved="features = $event" />
       </SettingsCard>
 
       <SettingsCard v-if="setup.photo_video" data-testid="setup-photo-video">
@@ -270,7 +194,7 @@ const GESTURES = [
         </dl>
       </SettingsCard>
 
-      <SettingsCard data-testid="setup-cameras">
+      <SettingsCard v-if="features" data-testid="setup-cameras">
         <header class="head">
           <h2 class="name">
             Cameras
@@ -279,20 +203,10 @@ const GESTURES = [
             <code>cameras</code>
           </p>
         </header>
-        <ul v-if="setup.cameras.length" class="list">
-          <li v-for="camera in setup.cameras" :key="camera.id" class="item" data-testid="setup-camera">
-            <div class="item-text">
-              <span class="item-title">{{ camera.name }} <code class="id">{{ camera.id }}</code></span>
-              <span class="sub">{{ cameraKindLabel(camera.kind) }}<template v-if="camera.where"> · {{ camera.where }}</template></span>
-            </div>
-          </li>
-        </ul>
-        <p v-else class="none" data-testid="setup-no-cameras">
-          No cameras are set up.
-        </p>
+        <SettingsCamerasEditor :settings="features" :pin="pin" @saved="features = $event" />
       </SettingsCard>
 
-      <SettingsCard data-testid="setup-triggers">
+      <SettingsCard v-if="features" data-testid="setup-triggers">
         <header class="head">
           <h2 class="name">
             Triggers
@@ -301,42 +215,17 @@ const GESTURES = [
             <code>triggers</code>
           </p>
         </header>
-        <template v-if="setup.triggers.length">
-          <section v-for="trigger in setup.triggers" :key="trigger.id" class="panel" data-testid="setup-trigger">
-            <h3 class="subhead">
-              <code class="id">{{ trigger.id }}</code>
-            </h3>
-            <dl class="rows">
-              <div class="row">
-                <dt>When</dt>
-                <dd data-testid="setup-trigger-when">
-                  {{ triggerWhenLabel(trigger.when) }}
-                </dd>
-              </div>
-              <div class="row">
-                <dt>On</dt>
-                <dd data-testid="setup-trigger-displays">
-                  {{ displayNames(trigger.displays, setup.displays) }}
-                </dd>
-              </div>
-              <div class="row">
-                <dt>Does</dt>
-                <dd>
-                  <ol class="actions">
-                    <li v-for="(action, index) in trigger.actions" :key="index" data-testid="setup-trigger-action">
-                      {{ commandLabel(action, cameraName) }}
-                    </li>
-                  </ol>
-                </dd>
-              </div>
-            </dl>
-          </section>
-        </template>
-        <p v-else class="none" data-testid="setup-no-triggers">
-          No triggers are set up.
-        </p>
+        <SettingsTriggersEditor :settings="features" :pin="pin" @saved="features = $event" />
       </SettingsCard>
     </template>
+
+    <SettingsPinDialog
+      v-if="pin.pinNeeded.value"
+      :message="pin.pinMessage.value"
+      :checking="pin.checkingPin.value"
+      @submit="pin.submitPin"
+      @cancel="pin.cancelPin"
+    />
   </div>
 </template>
 
@@ -427,33 +316,6 @@ code {
   font-size: 0.9em;
 }
 
-.id {
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--bg);
-  color: var(--muted);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.panel {
-  padding: 16px 24px;
-  border-radius: 24px;
-  background: var(--bg);
-}
-
-.panel .id {
-  background: var(--surface);
-}
-
-.subhead {
-  margin: 0 0 8px;
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 400;
-}
-
 .rows {
   display: flex;
   flex-direction: column;
@@ -485,61 +347,6 @@ dd {
   font-size: 17px;
   font-weight: 700;
   text-align: right;
-}
-
-.sub {
-  display: block;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.item {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 52px;
-  padding: 8px 0;
-  border-top: 2px solid var(--line);
-}
-
-.item-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 2px;
-}
-
-.item-title {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.actions {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.actions li + li {
-  margin-top: 4px;
-}
-
-.none {
-  margin: 0;
-  color: var(--muted);
-  font-size: 16px;
-  font-weight: 600;
 }
 
 @media (max-width: 760px) {

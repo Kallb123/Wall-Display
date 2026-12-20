@@ -10,7 +10,7 @@ import SetupPage from '~/pages/settings/setup.vue'
 import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
-import type { CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, PeopleStatus, PersonPreferences, PhotoProviderSettings, PhotosSettingsStatus, PreferencesUpdate, SetupStatus } from '../../shared/settings'
+import type { BehaviourSettings, CalendarStatus, ConnectionsStatus, DiscoveryResult, DisplayStatus, HomeAssistantFeatureSettings, PeopleStatus, PersonPreferences, PhotoProviderSettings, PhotosSettingsStatus, PreferencesUpdate, SetupStatus } from '../../shared/settings'
 
 // The settings pages against a pretend server: `$fetch` is replaced by one
 // that answers as the real routes do (architecture §7.6, shared/settings.ts),
@@ -115,6 +115,31 @@ const setupStatus = (changes: Partial<SetupStatus> = {}): SetupStatus => ({
   ...changes,
 })
 
+const featureSettings = (changes: Partial<HomeAssistantFeatureSettings> = {}): HomeAssistantFeatureSettings => ({
+  homeassistant: true,
+  displays: [{ id: 'hallway', name: 'Hallway' }, { id: 'kitchen', name: 'Kitchen' }],
+  weather: { entity_id: 'weather.home', poll_seconds: 600 },
+  alarm: null,
+  timers: { poll_seconds: 30, done_seconds: 60, entities: [{ entity_id: 'sensor.kitchen_speaker_timers', displays: ['kitchen'] }, { entity_id: 'timer.pasta', displays: null }] },
+  cameras: [{ id: 'front_door', name: 'Front door', kind: 'auto', shown_as: 'video', where: 'go2rtc.local:1984/api/stream.mp4' }],
+  triggers: [{
+    id: 'doorbell',
+    when: { entity_id: ['binary_sensor.front_doorbell'], to: ['on'] },
+    actions: [{ type: 'set_camera', camera: 'front_door', seconds: 120, wake: true }, { type: 'set_overlay', overlay: { text: 'Someone is at the door', ttl: 120 } }],
+  }],
+  ...changes,
+})
+
+const behaviourSettings = (changes: Partial<BehaviourSettings> = {}): BehaviourSettings => ({
+  timezone: 'Europe/London',
+  timezone_override: null,
+  sync: { months_back: 12, months_ahead: 12 },
+  button: { single: 'next_view', double: 'toggle_photo', long: 'ha' },
+  brightness_curve: [{ lux: 0, brightness: 30 }, { lux: 20, brightness: 60 }, { lux: 200, brightness: 100 }],
+  mqtt: true,
+  ...changes,
+})
+
 const connections = (changes: { mqtt?: Partial<ConnectionsStatus['mqtt']>, homeassistant?: Partial<ConnectionsStatus['homeassistant']> } = {}): ConnectionsStatus => ({
   mqtt: { configured: true, broker: 'mqtt://mosquitto:1883', discovery: true, connected: 2, total: 2, ...changes.mqtt },
   homeassistant: { configured: false, state: 'off', error: null, checked_at: null, ...changes.homeassistant },
@@ -126,6 +151,12 @@ let displays: DisplayStatus[]
 let status: ConnectionsStatus
 let photos: PhotosSettingsStatus
 let setup: SetupStatus
+let features: HomeAssistantFeatureSettings
+let behaviour: BehaviourSettings
+/** The bodies of the Setup tab's feature and behaviour writes, by method and address. */
+let sent: { method: string, url: string, body: unknown }[]
+/** What the pretend server answers a feature or behaviour write with; by default the settings as they are, as if saved. */
+let featureWrite: (method: string, url: string, body: unknown) => unknown
 let schedules: { id: string, name: string, entries: unknown[] }[]
 let people: PeopleStatus
 let pin: string | null
@@ -171,6 +202,8 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/connections') return structuredClone(status)
     if (url === '/api/settings/photos') return structuredClone(photos)
     if (url === '/api/settings/setup') return structuredClone(setup)
+    if (url === '/api/settings/home-assistant-settings') return structuredClone(features)
+    if (url === '/api/settings/behaviour-settings') return structuredClone(behaviour)
     if (url === '/api/settings/connection-settings') return { homeassistant: { url: 'http://homeassistant.local:8123', token: 'saved' }, mqtt: { url: 'mqtt://mosquitto:1883', username: 'saved', password: 'saved', client_id: 'wallcal', discovery: true, discovery_prefix: 'homeassistant' }, pin: 'saved' }
     if (url === '/api/settings/people') return structuredClone(people)
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
@@ -194,6 +227,11 @@ async function server(url: string, options: Options = {}) {
   }
   if (url === '/api/settings/discovery') return discovery()
   if (method === 'PUT' && url.startsWith('/api/settings/people/')) return savePerson(decodeURIComponent(url.slice('/api/settings/people/'.length)), options.body as PreferencesUpdate<PersonPreferences>)
+  if (/^\/api\/settings\/(general|button|brightness-curve|weather|alarm|timers|cameras|triggers)(\/|$)/.test(url)) {
+    // As JSON, as it would go over the wire (a form's draft may be reactive).
+    sent.push({ method, url, body: options.body === undefined ? undefined : JSON.parse(JSON.stringify(options.body)) })
+    return featureWrite(method, url, options.body)
+  }
   if (url === '/api/settings/photos/refresh') {
     if (!photos.configured) throw refusal(409, 'Photos are not set up: add a photos block to the config')
     await holdPhotosRefresh
@@ -225,6 +263,10 @@ beforeEach(() => {
   status = connections()
   photos = photosStatus()
   setup = setupStatus()
+  features = featureSettings()
+  behaviour = behaviourSettings()
+  sent = []
+  featureWrite = (_method, url) => structuredClone(['/api/settings/general', '/api/settings/button', '/api/settings/brightness-curve'].includes(url) ? behaviour : features)
   schedules = [{ id: 'kitchen-week', name: 'Kitchen week', entries: [{ days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '06:30', to: '08:30', action: { type: 'playlist', steps: [{ view: 'agenda', seconds: 120 }, { view: 'month', seconds: 180 }] } }] }]
   people = { people: [
     { id: 'mum', name: 'Mum', values: { name: 'Mum', aliases: ['Mummy'], colour: '#C67139', initial: 'M' } },
@@ -1288,13 +1330,14 @@ describe('the Setup tab', () => {
   it('shows the general settings, without any secret', async () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
 
-    expect(wrapper.find('[data-testid="setup-timezone"]').text()).toBe('Europe/London')
-    expect(wrapper.find('[data-testid="setup-sync"]').text()).toBe('12 months back, 12 ahead')
+    expect(wrapper.find<HTMLInputElement>('[data-testid="general-timezone"]').element.value).toBe('Europe/London')
+    expect(wrapper.find<HTMLInputElement>('[data-testid="general-back"]').element.value).toBe('12')
+    expect(wrapper.find<HTMLInputElement>('[data-testid="general-ahead"]').element.value).toBe('12')
     // The connections are on their own card, and editable (connections.test.ts).
     expect(wrapper.find('[data-testid="setup-pin"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="setup-connections"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="connection-homeassistant"]').text()).toContain('Set')
-    expect(wrapper.text()).toContain('Read only, except connections, people and groups')
+    expect(wrapper.text()).toContain('Photo videos are read only, for now')
   })
 
   it('lists the people and groups', async () => {
@@ -1384,45 +1427,55 @@ describe('the Setup tab', () => {
 
   it('shows the button, the brightness curve, the weather and that there is no alarm', async () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const value = (selector: string) => wrapper.find<HTMLInputElement | HTMLSelectElement>(selector).element.value
 
-    expect(wrapper.find('[data-testid="setup-button-single"]').text()).toBe('Next view')
-    expect(wrapper.find('[data-testid="setup-button-long"]').text()).toBe('Left to Home Assistant')
-    expect(wrapper.findAll('[data-testid="setup-curve-point"]').map(point => [point.find('dt').text(), point.find('dd').text()])).toEqual([['0 lux', '30%'], ['20 lux', '60%'], ['200 lux', '100%']])
-    expect(wrapper.find('[data-testid="setup-weather"]').text()).toContain('weather.home')
-    expect(wrapper.find('[data-testid="setup-alarm"]').text()).toContain('Not set up')
+    expect(value('[data-testid="button-single"]')).toBe('next_view')
+    expect(value('[data-testid="button-long"]')).toBe('ha')
+    expect(wrapper.findAll('[data-testid="curve-point"]').map(point => [point.find<HTMLInputElement>('[data-testid="curve-lux"]').element.value, point.find<HTMLInputElement>('[data-testid="curve-brightness"]').element.value]))
+      .toEqual([['0', '30'], ['20', '60'], ['200', '100']])
+    expect(value('[data-testid="weather-entity"]')).toBe('weather.home')
+    expect(wrapper.find('[data-testid="weather-off"]').exists()).toBe(true)
+    expect(value('[data-testid="alarm-entity"]')).toBe('')
+    expect(wrapper.find('[data-testid="alarm-off"]').exists()).toBe(false)
   })
 
   it('shows the kitchen timers, with the displays each shows on', async () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
 
-    expect(wrapper.find('[data-testid="setup-timers-poll"]').text()).toBe('Every 30 seconds')
-    expect(wrapper.find('[data-testid="setup-timers-done"]').text()).toBe('1 minute')
-    expect(wrapper.findAll('[data-testid="setup-timer"]').map(row => [row.find('dt').text(), row.find('dd').text()])).toEqual([
-      ['sensor.kitchen_speaker_timers', 'Kitchen'],
-      ['timer.pasta', 'Every display'],
-    ])
+    expect(wrapper.find<HTMLInputElement>('[data-testid="timers-poll"]').element.value).toBe('30')
+    expect(wrapper.find<HTMLInputElement>('[data-testid="timers-done"]').element.value).toBe('60')
+    const rows = wrapper.findAll('[data-testid="timer-entity"]')
+    expect(rows.map(row => row.find<HTMLInputElement>('[data-testid="timer-entity-id"]').element.value)).toEqual(['sensor.kitchen_speaker_timers', 'timer.pasta'])
+    expect(rows.map(row => [row.find<HTMLInputElement>('[data-testid="timer-display-hallway"]').element.checked, row.find<HTMLInputElement>('[data-testid="timer-display-kitchen"]').element.checked])).toEqual([[false, true], [true, true]])
   })
 
-  it('shows the cameras and the triggers, in words', async () => {
+  it('shows the cameras and the triggers, in words, and never a camera\'s address', async () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
 
     expect(wrapper.find('[data-testid="setup-camera"]').text()).toContain('Front door')
     expect(wrapper.find('[data-testid="setup-camera"]').text()).toContain('Video stream · go2rtc.local:1984/api/stream.mp4')
-    expect(wrapper.find('[data-testid="setup-trigger-when"]').text()).toBe('binary_sensor.front_doorbell changes to “on”')
-    expect(wrapper.find('[data-testid="setup-trigger-displays"]').text()).toBe('Every display')
-    expect(wrapper.findAll('[data-testid="setup-trigger-action"]').map(action => action.text())).toEqual([
-      'Show the camera Front door for 2 minutes, waking the screen',
-      'Show the message “Someone is at the door” for 2 minutes',
-    ])
+    expect(wrapper.find('[data-testid="setup-trigger-when"]').text()).toBe('When binary_sensor.front_doorbell changes to “on”, on Every display')
+    expect(wrapper.find('[data-testid="setup-trigger-actions"]').text()).toBe('Show the camera Front door for 2 minutes, waking the screen · Show the message “Someone is at the door” for 2 minutes')
   })
 
   it('says when there are no timers, cameras or triggers', async () => {
-    setup = setupStatus({ timers: null, cameras: [], triggers: [] })
+    features = featureSettings({ timers: null, cameras: [], triggers: [] })
     const wrapper = await mountAt(SetupPage, '/settings/setup')
 
-    expect(wrapper.find('[data-testid="setup-no-timers"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="timers-none"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="timers-off"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="setup-no-cameras"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="setup-no-triggers"]').exists()).toBe(true)
+  })
+
+  it('says what needs Home Assistant when it is not set up, and offers no trigger to add', async () => {
+    features = featureSettings({ homeassistant: false, weather: null, timers: null, triggers: [] })
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+
+    for (const id of ['weather-needs-ha', 'alarm-needs-ha', 'timers-needs-ha', 'triggers-needs-ha']) expect(wrapper.find(`[data-testid="${id}"]`).exists(), id).toBe(true)
+    expect(wrapper.find('[data-testid="trigger-add-open"]').exists()).toBe(false)
+    // A camera is the wall's own, with no Home Assistant needed.
+    expect(wrapper.find('[data-testid="camera-add-open"]').exists()).toBe(true)
   })
 
   it('says the server can\'t be reached, when it can\'t', async () => {
@@ -1430,5 +1483,209 @@ describe('the Setup tab', () => {
     const wrapper = await mountAt(SetupPage, '/settings/setup')
 
     expect(wrapper.find('[data-testid="unreachable"]').exists()).toBe(true)
+  })
+})
+
+describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
+  const form = (wrapper: Awaited<ReturnType<typeof mountAt>>, id: string) => wrapper.find(`[data-testid="${id}"]`)
+  const fieldRefusal = (fields: Record<string, string>, problems: string[] = []) =>
+    Object.assign(refusal(400, 'Not saved'), { data: { statusCode: 400, message: 'Not saved', data: { fields, problems } } })
+
+  it('saves the time zone and the months kept, and says so', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const general = form(wrapper, 'general-form')
+    expect(general.find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+
+    await general.find('[data-testid="general-timezone"]').setValue('Europe/Paris')
+    await general.find('[data-testid="general-ahead"]').setValue('24')
+    behaviour = behaviourSettings({ timezone: 'Europe/Paris', sync: { months_back: 12, months_ahead: 24 } })
+    await general.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/general', body: { timezone: 'Europe/Paris', sync: { months_back: 12, months_ahead: 24 } } }])
+    expect(general.find('[data-testid="general-outcome"]').text()).toContain('Saved')
+    expect(general.find('[data-testid="unsaved"]').exists()).toBe(false)
+  })
+
+  it('says when WALLCAL_TIMEZONE overrides the time zone', async () => {
+    behaviour = behaviourSettings({ timezone_override: 'America/New_York' })
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+
+    expect(wrapper.find('[data-testid="general-override"]').text()).toContain('America/New_York')
+  })
+
+  it('shows the server\'s message under the field it refused', async () => {
+    featureWrite = () => {
+      throw fieldRefusal({ 'sync.months_back': 'must be at most 60' })
+    }
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const general = form(wrapper, 'general-form')
+    await general.find('[data-testid="general-back"]').setValue('99')
+    await general.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(general.find('[data-testid="field-error"]').text()).toBe('Months back must be at most 60')
+  })
+
+  it('saves what each press of the button does', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const button = form(wrapper, 'button-form')
+    await button.find('[data-testid="button-double"]').setValue('toggle_screen')
+    await button.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/button', body: { single: 'next_view', double: 'toggle_screen', long: 'ha' } }])
+  })
+
+  it('adds a point to the brightness curve and saves it, and keeps at least two', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const curve = form(wrapper, 'curve-form')
+    await curve.find('[data-testid="curve-add"]').trigger('click')
+    expect(curve.findAll('[data-testid="curve-point"]')).toHaveLength(4)
+    await curve.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent[0]!.body).toEqual({ curve: [{ lux: 0, brightness: 30 }, { lux: 20, brightness: 60 }, { lux: 200, brightness: 100 }, { lux: 2000, brightness: 100 }] })
+
+    behaviour = behaviourSettings({ brightness_curve: [{ lux: 0, brightness: 30 }, { lux: 200, brightness: 100 }] })
+    wrapper.unmount()
+    const two = await mountAt(SetupPage, '/settings/setup')
+    expect(two.findAll('[data-testid="curve-remove"]').every(button => button.attributes('disabled') !== undefined)).toBe(true)
+  })
+
+  it('changes the weather\'s entity, and turns it off', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const weather = form(wrapper, 'weather-form')
+    await weather.find('[data-testid="weather-entity"]').setValue('weather.garden')
+    await weather.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    await weather.find('[data-testid="weather-off"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([
+      { method: 'PUT', url: '/api/settings/weather', body: { entity_id: 'weather.garden', poll_seconds: 600 } },
+      { method: 'DELETE', url: '/api/settings/weather', body: undefined },
+    ])
+  })
+
+  it('shows why the alarm can\'t be turned off', async () => {
+    features = featureSettings({ alarm: { entity_id: 'sensor.phone_next_alarm', poll_seconds: 300 } })
+    featureWrite = () => {
+      throw fieldRefusal({}, ['displays[0].night_text: is next_alarm, but there is no "alarm" block'])
+    }
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await form(wrapper, 'alarm-form').find('[data-testid="alarm-off"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="alarm-problem"]').text()).toContain('is next_alarm')
+  })
+
+  it('edits the timers: which displays one shows on, and a new entity', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const timers = form(wrapper, 'timers-form')
+    // timer.pasta shows on every display: unticking the hallway leaves the kitchen.
+    await timers.findAll('[data-testid="timer-entity"]')[1]!.find('[data-testid="timer-display-hallway"]').setValue(false)
+    await timers.find('[data-testid="timer-add"]').trigger('click')
+    await timers.findAll('[data-testid="timer-entity-id"]')[2]!.setValue('timer.eggs')
+    await timers.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent[0]!.body).toEqual({
+      entities: [
+        { entity_id: 'sensor.kitchen_speaker_timers', displays: ['kitchen'] },
+        { entity_id: 'timer.pasta', displays: ['kitchen'] },
+        { entity_id: 'timer.eggs' },
+      ],
+      poll_seconds: 30,
+      done_seconds: 60,
+    })
+  })
+
+  it('adds a camera, with an id made from its name', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-testid="camera-add-open"]').trigger('click')
+    const camera = wrapper.find('[data-testid="camera-form"]')
+    await camera.find('[data-testid="camera-name"]').setValue('Back garden')
+    expect(camera.find<HTMLInputElement>('[data-testid="camera-id"]').element.value).toBe('back-garden')
+    await camera.find('[data-testid="camera-url"]').setValue('http://go2rtc.local:1984/api/frame.jpeg?src=garden')
+    await camera.trigger('submit')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'POST', url: '/api/settings/cameras', body: { id: 'back-garden', name: 'Back garden', url: 'http://go2rtc.local:1984/api/frame.jpeg?src=garden', kind: 'auto' } }])
+    expect(wrapper.find('[data-testid="cameras-note"]').text()).toBe('Added the camera Back garden.')
+  })
+
+  it('edits a camera without asking for its address again', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-testid="camera-edit"]').trigger('click')
+    const camera = wrapper.find('[data-testid="camera-form"]')
+    expect(camera.find<HTMLInputElement>('[data-testid="camera-url"]').element.value).toBe('')
+    expect(camera.text()).toContain('Saved: go2rtc.local:1984/api/stream.mp4.')
+    await camera.find('[data-testid="camera-kind"]').setValue('page')
+    await camera.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/cameras/front_door', body: { name: 'Front door', kind: 'page' } }])
+  })
+
+  it('adds a trigger in the form: an entity, the displays, and an action', async () => {
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-testid="trigger-add-open"]').trigger('click')
+    const trigger = wrapper.find('[data-testid="trigger-form"]')
+    await trigger.find('[data-testid="trigger-id"]').setValue('garage')
+    await trigger.find('[data-testid="trigger-entities"]').setValue('binary_sensor.garage_door, binary_sensor.side_gate')
+    await trigger.find('[data-testid="trigger-from"]').setValue('off')
+    await trigger.find('[data-testid="trigger-display-kitchen"]').setValue(false)
+    await trigger.find('[data-testid="trigger-action-seconds"]').setValue('30')
+    await trigger.find('[data-testid="trigger-action-add"]').trigger('click')
+    await trigger.find('[data-testid="trigger-action-choice"]').setValue('set_overlay')
+    await trigger.find('[data-testid="trigger-action-text"]').setValue('Garage open')
+    await trigger.find('[data-testid="trigger-action-add"]').trigger('click')
+    expect(trigger.findAll('[data-testid="trigger-action"]').map(action => action.text())).toEqual(['Show the camera Front door for 30 seconds, waking the screen', 'Show the message “Garage open”'])
+    await trigger.trigger('submit')
+    await flushPromises()
+
+    expect(sent).toEqual([{
+      method: 'POST',
+      url: '/api/settings/triggers',
+      body: {
+        id: 'garage',
+        when: { entity_id: ['binary_sensor.garage_door', 'binary_sensor.side_gate'], from: ['off'], to: ['on'] },
+        displays: ['hallway'],
+        actions: [{ type: 'set_camera', camera: 'front_door', seconds: 30, wake: true }, { type: 'set_overlay', overlay: { text: 'Garage open' } }],
+      },
+    }])
+    expect(wrapper.find('[data-testid="triggers-note"]').text()).toContain('Added the trigger garage')
+  })
+
+  it('edits a trigger to wait for an event, and shows a refused field under it', async () => {
+    featureWrite = () => {
+      throw fieldRefusal({ 'when.event_type': 'must be an event type like "doorbell_pressed"' })
+    }
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await wrapper.find('[data-testid="trigger-edit"]').trigger('click')
+    const trigger = wrapper.find('[data-testid="trigger-form"]')
+    await trigger.find('[data-testid="trigger-kind-event"]').setValue(true)
+    await trigger.find('[data-testid="trigger-event"]').setValue('door bell')
+    await trigger.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent[0]!.body).toMatchObject({ when: { event_type: 'door bell' } })
+    expect(trigger.find('[data-testid="field-error"]').text()).toBe('Event type must be an event type like "doorbell_pressed"')
+  })
+
+  it('asks for the PIN before a save, then saves', async () => {
+    pin = '4821'
+    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    await form(wrapper, 'button-form').find('[data-testid="button-single"]').setValue('none')
+    await form(wrapper, 'button-form').find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="pin-dialog"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="pin-input"]').setValue('4821')
+    await wrapper.find('[data-testid="pin-dialog"] form').trigger('submit')
+    await flushPromises()
+
+    expect(sent.map(request => request.url)).toEqual(['/api/settings/button'])
   })
 })

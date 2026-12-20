@@ -10,7 +10,7 @@ What it does so far:
 - Turns the panel on and off when the app asks (`pi/screen/set`), and publishes what the panel is doing (`pi/screen/state`). See [Screen power](#screen-power).
 - Reads a push button on a GPIO pin, tells single, double and long presses apart, and publishes each one to `pi/button`. See [Button](#button).
 - Reads an LD2410 or LD2420 mmWave sensor, from a GPIO pin or its serial data, and can add other sensors (a door sensor on a pin, a Zigbee PIR through MQTT), or watches with a USB camera, for movement and, with a model you provide, for people. It publishes whether someone is there to `pi/presence` (retained). See [Presence](#presence).
-- Reads a VEML7700 or BH1750 ambient light sensor over I²C and publishes the room's brightness in lux to `pi/illuminance`, when it changes meaningfully and at least every 30 seconds. See [Light sensor](#light-sensor).
+- Reads a VEML7700 or BH1750 ambient light sensor over I²C and publishes the room's brightness in lux to `pi/illuminance`, when it changes meaningfully and at least every 30 seconds. See [Light sensor](#light-sensor). Without one, the camera can estimate it instead: see [Light from the camera](#light-from-the-camera).
 - If the app goes away, turns the screen off when nobody is there and on again when someone comes, and off and on at the screen-off times of the display's schedule, until the app is back. See [Offline fallback](#offline-fallback).
 
 The agent only talks to the broker. It holds no state of its own, and the app works the same without it. With the default `black` screen back end it does nothing to the panel at all.
@@ -823,6 +823,44 @@ Watch it with the Mosquitto tools while you cover the sensor with your hand:
 mosquitto_sub -h <broker> -t 'wallcal/<display id>/pi/illuminance' -v
 ```
 
+### Light from the camera
+
+A Pi with a camera input and no light sensor can estimate the room's light from the camera, while the camera carries on watching for motion and people. Give the camera input `light: true`:
+
+```yaml
+sensors:
+  presence: true
+  light: false          # the light comes from one place: the sensor or the camera
+presence:
+  inputs:
+    - id: camera
+      type: camera
+      light: true
+```
+
+The estimate goes to `pi/illuminance` in lux, exactly as a sensor's reading would, so the Illuminance entity in Home Assistant and the app's auto brightness work without any change. `light.change_percent`, `light.change_lux` and `light.report_seconds` decide which estimates are published, as for a sensor.
+
+How it works: the vision service sends the mean brightness of the whole picture (the motion `mask` doesn't apply, because a masked window is still light in the room), and the exposure time and gain the camera used for it. The brightness alone would say little, because the camera's auto exposure brings every picture back towards mid-grey. What changes with the room's light is how long the camera has to expose for, and how much it has to amplify. So the agent divides the light in the picture by the exposure (and the gain), and turns that into lux with a constant that suits a typical webcam ([`camera_light.py`](src/wallcal_agent/camera_light.py)). Only these numbers leave the vision service, as before: never a frame.
+
+It is an estimate, not a measurement. It follows the room up and down well enough for auto brightness and automations, but to read close to real lux, tune it:
+
+- **`scale`** (default 1) multiplies the estimate. Hold a lux meter (a phone app is close enough) by the wall, note what it says and what Home Assistant shows, and set `scale` to the meter's reading divided by the camera's.
+- **`gain_unity`** (default none) is the raw V4L2 gain at which the camera doesn't amplify. Most webcams turn the gain up only once the exposure is at its longest, in a dim room. Without `gain_unity` the gain is ignored, so a dim room reads brighter than it is. `v4l2-ctl -d /dev/video0 --list-ctrls` shows the camera's `gain` with its `min` and `default`; the `default` is usually a good value.
+
+```yaml
+      light:
+        scale: 1.3
+        gain_unity: 32
+```
+
+Things to know:
+
+- **It needs the camera on.** While the camera is switched off (the Camera switch, or its `off_hours`), the service is down, or the camera is broken, nothing is published, and Home Assistant shows the entity as unavailable after three report intervals, as for an unplugged sensor. A camera in `off_hours` at night therefore gives no light at night, which the auto brightness's night action needs: leave `off_hours` out if you want it.
+- **A dark room still gives a reading.** A camera too dark to see anyone (blind) still says how dark it is, which is what the light is for.
+- **The camera has to say what exposure it used.** Most UVC webcams report the exposure they chose under auto exposure. One that doesn't gives no estimate, and the agent warns once: `the camera doesn't say what exposure it uses, so it can't estimate the room's light`.
+- **Point it into the room.** The screen lights the room at night, and the camera sees that, like a sensor would.
+- **One source.** The camera's estimate is not used to decide whether the camera itself is blind (`dark_lux` needs a real sensor), and `light` on a camera with `sensors.light` on is a config error.
+
 ## Offline fallback
 
 The app's presence policy turns the screen on and off, but it runs on the home server. If the server is down, the wall would stay as it was, lit all night. So the agent has a small rule of its own for that case: it goes by the presence sensor (`sensors.presence`), and by the screen-off times of the schedule the display runs (see [The screen timetable](#the-screen-timetable)). Without a presence sensor it follows the screen-off times alone. With `fallback.enabled: false` the agent never does this.
@@ -906,7 +944,7 @@ Everything is under `wallcal/<display id>/`, as text. The contract has the schem
 | `pi/presence/<id>` | yes | `ON`, `OFF` or empty (unknown) for one input, only with more than one input. `<id>` is the input's `id`. |
 | `pi/camera/state` | yes | `ON` or `OFF`: the camera switch (the saved choice, not `off_hours`), only when `sensors.presence` is on and there is a camera input. Published on every connect and every request. See [The camera and privacy](#the-camera-and-privacy). |
 | `pi/presence/people` | no | The number of people a camera input sees, a whole number such as `2`. Only with a `camera` input that has person detection on, and only once it has counted. Sent when it changes, at most once a second, and again on every connect. See [Distance and detail](#distance-and-detail). |
-| `pi/illuminance` | no | The room's light in lux, at most two decimal places such as `12.5`, only when `sensors.light` is on. Published when it changes meaningfully and at least every `light.report_seconds`. Not retained: a stale reading is worse than none. |
+| `pi/illuminance` | no | The room's light in lux, at most two decimal places such as `12.5`, only when `sensors.light` is on, or a camera input estimates it (its `light`, see [Light from the camera](#light-from-the-camera)). Published when it changes meaningfully and at least every `light.report_seconds`. Not retained: a stale reading is worse than none. |
 
 It subscribes to `pi/kiosk/set` (QoS 1), `console` or `kiosk` (not retained), and writes the request to `/run/wallcal-kiosk-control/request` for the kiosk's control on the host, which switches the Pi's own screen between a command-line login and the kiosk (see "Getting a console" in [`kiosk/README.md`](../kiosk/README.md#getting-a-console)). `WALLCAL_KIOSK_CONTROL_PATH` moves the file; the Compose file points it at the host's folder, mounted in. A retained or empty message is ignored, and a request with nowhere to go (the control isn't installed) is a warning.
 

@@ -827,7 +827,7 @@ Every input changes this state through the same command handler. Every change is
 | HA companion app | The same HA entities. You can add the remote page as a Webpage card too. |
 | Physical button | `pi-agent` → MQTT event → app button mapping (see §7.4) |
 | mmWave presence | `pi-agent` → MQTT (`pi/presence`) → app presence policy (§7.7) and/or HA automations |
-| Ambient light | `pi-agent` → MQTT (`pi/illuminance`) → app auto-brightness policy (§7.7) and/or HA automations |
+| Ambient light | `pi-agent` (light sensor, or an estimate from the camera) → MQTT (`pi/illuminance`) → app auto-brightness policy (§7.7) and/or HA automations |
 | Built-in schedule | The library schedule the display runs, which the app works out from the clock, for example "agenda 06:30–09:00, then the month view" or "screen off 22:30–06:30" (§7.8). Optional. HA can choose, pause and skip it (`schedule/set`, `schedule/paused/set`, `schedule/next/set`), and can do the same job with automations. |
 
 ### 7.3 MQTT topics
@@ -1143,7 +1143,7 @@ These run in the app and each has an HA switch to turn it off. The display's sch
   - **Switched on.** When `auto_brightness` is turned on with a reading already known, the brightness goes to the curve's value at once, whatever the step, and if the room is dark the night action applies as above. Until the first reading after a start, nothing changes.
   - **While it is on, it owns the brightness.** A brightness set by hand is put back at the next reading, unless it is within `min_step` of the curve. With no readings (the agent is offline, or `sensors.light` is off) nothing changes: the policy has no timers and holds the wall as it was.
 
-  The policy applies `set_brightness`, `set_screen` and the internal `night_view` command (the night view, which pauses the schedule, or its end) through the same command handler as every other input. It is in `server/control/brightness.ts`. Every view or screen change it makes is logged with the lux that caused it; brightness changes are not, because there would be one every few minutes at dusk. It needs the Pi agent with the light sensor on (`sensors.light`). The HA "Auto brightness" switch turns it off.
+  The policy applies `set_brightness`, `set_screen` and the internal `night_view` command (the night view, which pauses the schedule, or its end) through the same command handler as every other input. It is in `server/control/brightness.ts`. Every view or screen change it makes is logged with the lux that caused it; brightness changes are not, because there would be one every few minutes at dusk. It needs the Pi agent with the light sensor on (`sensors.light`), or with a camera input that estimates the light (its `light`, below). The HA "Auto brightness" switch turns it off.
 
 The thresholds above (`off_after_minutes`, `quiet_hours`, and every auto brightness setting but the `curve`) can also be changed on the settings page's Displays tab while the app runs (§7.6).
 
@@ -1182,6 +1182,7 @@ Anything the schedule can't say belongs in HA automations (see the Home Assistan
   - `gpiozero` for the button (debounce; single, double and long press detection)
   - the mmWave sensor: the LD2410's OUT pin read as a plain GPIO input by default (debounced, so a change counts once it has held for `presence.hold_ms`), or its UART frames as an option (`presence.source: uart`)
   - I²C reader for the light sensor: a VEML7700 (which switches between two sensitivities by itself, so one reading works from a dark room to daylight) or a BH1750, read every `light.sample_ms` (1 s). It publishes when the reading changes meaningfully (by `light.change_percent`, 10 %, and by at least `light.change_lux`, 0.5 lx, so noise in the dark doesn't count) and at least every `light.report_seconds` (30 s)
+  - or, on a Pi with no light sensor, the room's light estimated from the camera (the camera input's `light`, issue 214). `wallcal-vision` adds to each report the mean brightness of the whole frame and the exposure time and gain the camera says it used; the agent turns them into lux (the light in the picture, with its gamma undone, divided by the exposure and the gain, times a constant for a typical webcam and the config's `scale`) and publishes that to the same `pi/illuminance`, through the same reporter. Auto exposure is why the brightness alone won't do: it keeps every picture near mid-grey. It is published only while the camera is on and healthy (a blind camera still gives one: it is a dark room), never fed back to the camera's own `dark_lux`, and not allowed together with `sensors.light`.
   - screen control (see §8.3)
   - offline fallback: reads the app's `…/availability`, and while the app has been away for `fallback.timeout_minutes` it turns the screen off when nobody is there and on when someone comes (§10)
   - MQTT with last-will availability, plus HA discovery for its own entities

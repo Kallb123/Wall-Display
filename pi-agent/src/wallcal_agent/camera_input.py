@@ -44,6 +44,12 @@ What it says while it is switched off is "don't know", never "nobody": `Evidence
 reading. A camera someone has switched off is not a room that has been seen empty, so the fusion leaves it out as it
 does a dark one, and only the wording of the reasons ("switched off") differs. A service that is not there is still
 unhealthy, whether the camera is switched off or not.
+
+With `light` set (the camera's `light` config), each report is also turned into an estimate of the room's light, in lux
+(camera_light.py), which goes to the listener `set_lux_listener` gave: the agent publishes it as the room's light when
+the Pi has no light sensor. Only a healthy camera that is switched on gives one. A blind camera does too, because "too
+dark to see anyone" is just what the light is for. A camera that won't say what exposure it used gives none, with one
+warning.
 """
 
 import contextlib
@@ -56,6 +62,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime
 
+from .camera_light import CameraLight, estimate_lux
 from .fusion import Evidence
 from .hardware import PresenceError
 from .off_hours import OffHours
@@ -306,6 +313,7 @@ class CameraInput:
         poll: float = POLL_S,
         off_hours: OffHours | None = None,
         wall_clock: Callable[[], datetime] = datetime.now,
+        light: CameraLight | None = None,
     ) -> None:
         self._id = input_id
         self._settings = settings
@@ -316,6 +324,11 @@ class CameraInput:
         self._poll = poll
         self._off_hours = off_hours
         self._wall_clock = wall_clock
+        self._light = light
+        # Where the room's light goes (`set_lux_listener`). Called from the thread, with the lux and the time.
+        self._on_lux: Callable[[float, float], None] | None = None
+        # Whether the warning that the camera won't say its exposure has been given, since the last estimate.
+        self._warned_no_exposure = False
         # The switch, which `set_switch` sets from any thread, under the lock. On until something says otherwise.
         self._switch = True
         # The agent's fused presence, which `note_presence` sets from any thread, under the lock. None until it has one.
@@ -398,6 +411,16 @@ class CameraInput:
         """
         with self._lock:
             self._presence = present
+
+    @property
+    def estimates_light(self) -> bool:
+        """Whether this camera estimates the room's light (its `light` config)."""
+        return self._light is not None
+
+    def set_lux_listener(self, listener: Callable[[float, float], None] | None) -> None:
+        """Where the room's light, as this camera estimates it, goes: called on the input's thread with the lux and the
+        time. Set it before `start`. Nothing is estimated without `light`."""
+        self._on_lux = listener
 
     def note_lux(self, lux: float, at: float) -> None:
         """The room's light, from the agent's light sensor, so a camera in a dark room counts as blind (`dark_lux`).
@@ -593,6 +616,30 @@ class CameraInput:
             self._complain(f"the camera is not working: {report.error or 'no reason given'}")
         self._note_person(report)
         self._report(evidence)
+        self._estimate_light(report, now)
+
+    def _estimate_light(self, report: VisionReport, now: float) -> None:
+        """Passes on the room's light from this report, if the camera estimates it and the report can give it."""
+        light, listener = self._light, self._on_lux
+        if light is None or listener is None:
+            return
+        if not (report.healthy and report.enabled) or report.scene_luma is None:
+            return
+        lux = estimate_lux(report.scene_luma, report.exposure, report.gain, light)
+        if lux is None:
+            if not self._warned_no_exposure:
+                self._warned_no_exposure = True
+                logger.warning(
+                    "Camera input %s: the camera doesn't say what exposure it uses, so it can't estimate the room's "
+                    "light",
+                    self._id,
+                )
+            return
+        self._warned_no_exposure = False
+        try:
+            listener(lux, now)
+        except Exception:
+            logger.exception("The camera's light listener failed")
 
     def _note_person(self, report: VisionReport) -> None:
         """A warning, once for each text, when the person detector can't work, and a line at info, once, when it has

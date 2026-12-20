@@ -153,6 +153,11 @@ presence:
 #       dark_luma: 25            # default 25, 0 to 255; below this mean brightness the camera is blind
 #       dark_lux: 3              # default 3, 0 to 100000; with sensors.light on, below this many lux it is blind too
 #       off_hours: {from: "23:00", to: "06:30"}  # default none; the camera is off from..to, local time, may cross midnight; quote the times
+#       light: true              # default false; estimate the room's light from the camera and publish it to pi/illuminance,
+#                                # for a Pi with no light sensor (not with sensors.light on). Or, to tune it:
+#       light:
+#         scale: 1.0             # default 1, 0.001 to 1000; multiplies the estimate, to match a real lux meter
+#         gain_unity: 32         # default none (gain ignored); the camera's raw V4L2 gain at 1x
 #       motion:
 #         fps: 5                 # default 5, 0.2 to 30; frames looked at a second while something moves
 #         idle_fps: 2            # default 2, 0.2 to fps; and after 10 seconds of stillness
@@ -176,7 +181,8 @@ presence:
 
 # The ambient light sensor (a VEML7700 or a BH1750 on the I2C bus), used when sensors.light is true. The agent publishes
 # the room's brightness in lux to pi/illuminance, and the app's auto brightness policy can dim the display with it.
-# These are checked even while the sensor is off.
+# These are checked even while the sensor is off. With a camera that estimates the light instead (its light: setting),
+# change_percent, change_lux and report_seconds apply to its estimates too.
 #
 # Wiring, for either chip: VIN to 3.3 V (pin 1), GND to GND (pin 6), SDA to GPIO2 (pin 3), SCL to GPIO3 (pin 5).
 # Switch I2C on first: sudo raspi-config, Interface Options, I2C. Then i2cdetect -y 1 (from the i2c-tools package)

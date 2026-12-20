@@ -26,6 +26,7 @@ frame is never kept, logged or written: `read_luma` returns it to the caller, wh
 """
 
 import logging
+import math
 import os
 from collections.abc import Callable
 from typing import Any, Protocol
@@ -134,6 +135,23 @@ class Camera:
         """The frame last grabbed as a 2-D uint8 grey image, or None if it can't be read."""
         frame = self.read_frame()
         return None if frame is None else frame.luma
+
+    def exposure(self) -> tuple[float | None, float | None]:
+        """The exposure time (V4L2's units of 100 microseconds) and the raw gain the camera is using now, for the
+        room's light (issue 214). Each is None when the camera won't say: OpenCV gives 0 or less for a control the
+        camera doesn't have, and a gain below 0. Under auto exposure most UVC webcams report the value they chose."""
+        capture = self._capture
+        if capture is None:
+            return None, None
+        try:
+            exposure = float(capture.get(cv2.CAP_PROP_EXPOSURE))
+            gain = float(capture.get(cv2.CAP_PROP_GAIN))
+        except (cv2.error, TypeError, ValueError):
+            return None, None
+        return (
+            exposure if math.isfinite(exposure) and exposure > 0 else None,
+            gain if math.isfinite(gain) and gain >= 0 else None,
+        )
 
     def close(self) -> None:
         """Releases the device, so a webcam with an activity light shows it is off. Safe to call twice."""

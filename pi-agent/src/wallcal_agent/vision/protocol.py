@@ -24,11 +24,12 @@ The agent listens on `SOCKET_PATH` and the service connects. Four messages exist
 - **report**, service to agent, when `healthy`, `blind`, `moving` or `people` changes, and otherwise once a second
   (`REPORT_INTERVAL_S`), so silence means the service is stuck: `{"type": "report", "healthy": true, "enabled": true,
   "blind": false, "motion": 0.0812, "moving": true, "luma": 87.2, "error": null, "people": 1, "person_conf": 0.81,
-  "largest_box": 0.34, "person_error": null}`. Numbers only: a report never carries a frame or any part of one.
+  "largest_box": 0.34, "person_error": null, "scene_luma": 92.4, "exposure": 333.0, "gain": 64.0}`. Numbers only: a
+  report never carries a frame or any part of one.
   `error` is a short text saying why the camera isn't healthy (for the agent's log), else null. `enabled` is false
   while the camera is closed because it was switched off; the service is then healthy (it is doing what it was told),
-  and blind, moving, motion, luma, error and the person fields are false, 0, null, null and null. It is also sent when
-  `healthy`, `enabled`, `blind` or `moving` changes.
+  and blind, moving, motion, luma, error, the person fields and the light fields are false, 0, null, null, null and
+  null. It is also sent when `healthy`, `enabled`, `blind` or `moving` changes.
 
   The person fields are the person detector's (see `VisionReport`): `people` is how many people its latest run saw,
   null while it has no current answer (person detection is off or not working, it hasn't run since the camera could
@@ -38,13 +39,20 @@ The agent listens on `SOCKET_PATH` and the service connects. Four messages exist
   says why person detection is not working (no model at the path, the model's shapes are wrong, no runtime), else
   null, and `people` is then null. Motion keeps working when person detection doesn't.
 
+  The light fields are for estimating the room's light (camera_light.py, issue 214): `scene_luma` is the mean
+  brightness of the whole frame, 0 to 255, the motion mask left out of it (a window that is masked for motion is still
+  light in the room); `exposure` is the exposure time the camera says it used, in V4L2's units of 100 microseconds,
+  and `gain` its raw V4L2 gain. Each is null when there is no frame, or when the camera won't say (OpenCV gives 0 or
+  less for a control the camera doesn't have).
+
 A line longer than `MAX_LINE_BYTES` is an error, and so is one that isn't a known message with sound values. Each side
 treats a bad line as a broken peer: it is logged and the connection is closed.
 
 A decoder ignores keys it doesn't know in a report (and a report without `enabled` is enabled, one without the person
 fields has them null), so a newer service can talk to an older agent; what the agent sends is checked strictly, because
 both ends are always installed together. Version 2 added the enabled message, and version 3 the person settings, the
-presence message and the person fields of the report.
+presence message and the person fields of the report. The report's light fields came later without a new version,
+because they are only in the report, which an older agent reads without them.
 """
 
 import json
@@ -94,6 +102,9 @@ DEFAULT_MODEL_PATH = "/var/lib/wallcal-agent/models/person.onnx"
 # The Docker images set this to /models, where Compose mounts pi/models read-only into both containers.
 MODELS_DIR_ENV = "WALLCAL_MODELS_DIR"
 MODEL_FILE_NAME = "person.onnx"
+# What a report's exposure (V4L2's 100 microsecond units: up to 1000 s) and raw gain may be.
+EXPOSURE_RANGE = (0.0, 10000000.0)
+GAIN_RANGE = (0.0, 1000000.0)
 # The most people a report may count. Far more than a room holds; it only bounds a bad value.
 MAX_PEOPLE = 100
 
@@ -204,6 +215,12 @@ class VisionReport:
     # Why person detection isn't working (no model, wrong shapes, no runtime), short, for the agent's log. `people` is
     # None with it.
     person_error: str | None = None
+    # The mean brightness of the whole frame, mask or no mask, 0 to 255. None before the first frame.
+    scene_luma: float | None = None
+    # The exposure time the camera used, in V4L2's units of 100 microseconds. None: no frame, or the camera won't say.
+    exposure: float | None = None
+    # The camera's raw V4L2 gain. None: no frame, or the camera won't say.
+    gain: float | None = None
 
 
 @dataclass(frozen=True)
@@ -299,6 +316,9 @@ def encode_report(report: VisionReport) -> bytes:
             "person_conf": None if report.person_conf is None else round(report.person_conf, 3),
             "largest_box": None if report.largest_box is None else round(report.largest_box, 3),
             "person_error": _cut(report.person_error),
+            "scene_luma": None if report.scene_luma is None else round(report.scene_luma, 2),
+            "exposure": None if report.exposure is None else round(report.exposure, 2),
+            "gain": None if report.gain is None else round(report.gain, 2),
         }
     )
 
@@ -387,11 +407,20 @@ def _check_report(report: VisionReport) -> None:
         and report.error is None
         and report.people is None
         and report.person_error is None
+        and report.scene_luma is None
+        and report.exposure is None
+        and report.gain is None
     ):
         raise ProtocolError("a camera that is switched off is healthy and reports nothing else")
     _check_range(report.motion, (0.0, 1.0), "motion")
     if report.luma is not None:
         _check_range(report.luma, (0.0, 255.0), "luma")
+    if report.scene_luma is not None:
+        _check_range(report.scene_luma, (0.0, 255.0), "scene_luma")
+    if report.exposure is not None:
+        _check_range(report.exposure, EXPOSURE_RANGE, "exposure")
+    if report.gain is not None:
+        _check_range(report.gain, GAIN_RANGE, "gain")
     if report.people is None:
         if report.person_conf is not None or report.largest_box is not None:
             raise ProtocolError("person_conf and largest_box come only with people")
@@ -586,6 +615,10 @@ def _optional_text(message: dict[str, Any], key: str) -> str | None:
     return _cut(value)
 
 
+def _optional_float(message: dict[str, Any], key: str) -> float | None:
+    return None if message.get(key) is None else _float(message, key)
+
+
 def decode_report(line: bytes) -> VisionReport:
     """The report in one line, or ProtocolError. Keys it doesn't know are ignored (see the module text)."""
     message = _object(line)
@@ -604,6 +637,9 @@ def decode_report(line: bytes) -> VisionReport:
         person_conf=None if message.get("person_conf") is None else _float(message, "person_conf"),
         largest_box=None if message.get("largest_box") is None else _float(message, "largest_box"),
         person_error=_optional_text(message, "person_error"),
+        scene_luma=_optional_float(message, "scene_luma"),
+        exposure=_optional_float(message, "exposure"),
+        gain=_optional_float(message, "gain"),
     )
     _check_report(report)
     return report

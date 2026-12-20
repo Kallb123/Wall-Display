@@ -66,6 +66,8 @@ class FakeCamera:
         self.ok = True
         self.closed = False
         self.reads = 0
+        self.exposure_value: float | None = 333.0
+        self.gain_value: float | None = 64.0
 
     def describe(self) -> str:
         return "YUYV 320x240"
@@ -76,6 +78,9 @@ class FakeCamera:
     def read_frame(self) -> Any:
         self.reads += 1
         return FakeFrame() if self.ok else None
+
+    def exposure(self) -> tuple[float | None, float | None]:
+        return self.exposure_value, self.gain_value
 
     def close(self) -> None:
         self.closed = True
@@ -94,7 +99,7 @@ class FakeDetector:
     def process(self, gray: Any, at: float) -> MotionResult:
         assert gray.shape == (240, 320)
         self.calls.append(at)
-        return MotionResult(at, self.motion, self.moving, False, self.blind, 90.0, 12)
+        return MotionResult(at, self.motion, self.moving, False, self.blind, 90.0, 12, 95.0)
 
 
 class FakePerson:
@@ -338,9 +343,32 @@ def test_reports_carry_numbers_and_never_a_frame(h: Harness):
             "person_conf",
             "largest_box",
             "person_error",
+            "scene_luma",
+            "exposure",
+            "gain",
         }
-        assert len(line) < 300
+        assert len(line) < 350
         assert b"173" not in line  # the fake camera's pixel value
+
+
+def test_reports_carry_the_whole_frames_brightness_and_the_cameras_exposure_and_gain(h: Harness):
+    h.start()
+    h.run(1.5)
+    report = h.reports()[-1]
+    assert report.scene_luma == 95.0
+    assert report.exposure == 333.0
+    assert report.gain == 64.0
+
+
+def test_a_camera_that_wont_say_its_exposure_reports_null(h: Harness):
+    h.start()
+    h.cameras[-1].exposure_value = None
+    h.cameras[-1].gain_value = None
+    h.run(1.5)
+    report = h.reports()[-1]
+    assert report.scene_luma == 95.0
+    assert report.exposure is None
+    assert report.gain is None
 
 
 # --- Adaptive rate ---
@@ -613,7 +641,7 @@ def test_switching_on_again_reopens_the_camera(h: Harness):
     h.run(1.5)
     reports = h.reports()
     assert reports[0].enabled
-    assert reports[-1] == VisionReport(healthy=True, luma=90.0)
+    assert reports[-1] == VisionReport(healthy=True, luma=90.0, scene_luma=95.0, exposure=333.0, gain=64.0)
 
 
 def test_a_repeated_enabled_message_changes_nothing(h: Harness):
@@ -714,6 +742,9 @@ def test_reports_while_switched_off_carry_no_numbers(h: Harness):
             "person_conf": None,
             "largest_box": None,
             "person_error": None,
+            "scene_luma": None,
+            "exposure": None,
+            "gain": None,
         }
 
 

@@ -392,6 +392,8 @@ def test_report_round_trip():
         VisionReport(healthy=True, moving=True, luma=90.0, people=2, person_conf=0.812, largest_box=0.341),
         VisionReport(healthy=True, luma=90.0, people=0, person_conf=0.2),
         VisionReport(healthy=True, luma=90.0, person_error="no model at /var/lib/wallcal-agent/models/person.onnx"),
+        VisionReport(healthy=True, luma=90.0, scene_luma=92.4, exposure=333.0, gain=64.0),
+        VisionReport(healthy=True, blind=True, luma=3.0, scene_luma=4.5, exposure=1250.0, gain=None),
     ):
         data = encode_report(report)
         assert data.endswith(b"\n")
@@ -430,6 +432,9 @@ def test_decode_report_refuses_a_non_boolean_enabled():
         {"error": "something"},
         {"people": 0, "person_conf": 0.1},
         {"person_error": "no model"},
+        {"scene_luma": 90.0},
+        {"exposure": 333.0},
+        {"gain": 64.0},
     ],
 )
 def test_a_switched_off_report_is_healthy_and_carries_nothing_else(changes: dict[str, Any]):
@@ -458,7 +463,14 @@ def test_report_numbers_are_rounded_and_carry_nothing_else():
         "person_conf": None,
         "largest_box": None,
         "person_error": None,
+        "scene_luma": None,
+        "exposure": None,
+        "gain": None,
     }
+    message = json.loads(
+        encode_report(VisionReport(healthy=True, luma=80.0, scene_luma=92.456, exposure=333.333, gain=64.006))
+    )
+    assert (message["scene_luma"], message["exposure"], message["gain"]) == (92.46, 333.33, 64.01)
     message = json.loads(
         encode_report(VisionReport(healthy=True, luma=80.0, people=1, person_conf=0.81234, largest_box=0.33333))
     )
@@ -517,6 +529,19 @@ def test_encoding_refuses_values_out_of_range():
         encode_report(VisionReport(healthy=True, luma=300.0))
     with pytest.raises(ProtocolError, match="motion must be 0 to 1"):
         encode_report(VisionReport(healthy=True, motion=float("nan")))
+    with pytest.raises(ProtocolError, match="scene_luma must be 0 to 255"):
+        encode_report(VisionReport(healthy=True, scene_luma=-1.0))
+    with pytest.raises(ProtocolError, match="exposure must be"):
+        encode_report(VisionReport(healthy=True, exposure=float("inf")))
+    with pytest.raises(ProtocolError, match="gain must be"):
+        encode_report(VisionReport(healthy=True, gain=-2.0))
+
+
+def test_decode_report_refuses_a_light_field_that_is_not_a_number():
+    good = json.loads(encode_report(VisionReport(healthy=True)))
+    for key in ("scene_luma", "exposure", "gain"):
+        with pytest.raises(ProtocolError, match=f"{key} must be a number"):
+            decode_report(line({**good, key: "90"}))
 
 
 def test_decode_report_ignores_keys_it_does_not_know():
@@ -526,9 +551,9 @@ def test_decode_report_ignores_keys_it_does_not_know():
     assert decode_report(line(message)) == VisionReport(healthy=True, moving=True)
 
 
-def test_a_report_without_the_person_fields_has_them_null():
+def test_a_report_without_the_person_or_light_fields_has_them_null():
     message = json.loads(encode_report(VisionReport(healthy=True, moving=True)))
-    for key in ("people", "person_conf", "largest_box", "person_error"):
+    for key in ("people", "person_conf", "largest_box", "person_error", "scene_luma", "exposure", "gain"):
         del message[key]
     assert decode_report(line(message)) == VisionReport(healthy=True, moving=True)
 

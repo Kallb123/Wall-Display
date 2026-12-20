@@ -24,8 +24,8 @@ export interface DisplayControlOptions {
   db: Db
   /** The displays in the config: the only ids that have state. `resume_after_minutes` is how long a view chosen by hand pauses the schedule (default 30). */
   displays: readonly ControlDisplay[]
-  /** The display time zone, which decides what the current month is. */
-  timeZone: string
+  /** The display time zone, which decides what the current month is. A function is asked at every command, so a time zone saved on the settings page applies at once. */
+  timeZone: string | (() => string)
   bus: EventBus
   /** The custom layouts at start, by name (PR 5.17). They change while it runs through `setLayouts`. Default: none. */
   layouts?: readonly LayoutSummary[]
@@ -79,6 +79,8 @@ export interface DisplayControl {
    * Replaces the custom layouts (by name), which takes effect at once: every display is settled, so one showing a layout that was deleted falls back to the month view, and the change is stored and broadcast like any other.
    */
   setLayouts: (layouts: readonly LayoutSummary[]) => void
+  /** Replaces the cameras `set_camera` accepts (the config's, saved on the settings page). A camera on the wall that is gone stays until its time is up or it is taken down. */
+  setCameras: (cameras: readonly CameraSummary[]) => void
   /** Cancels every timer. Later commands still work, but nothing reverts on its own. */
   stop: () => void
 }
@@ -148,13 +150,14 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
   }
   for (const display of options.displays) remember(display)
   let layouts: readonly LayoutSummary[] = options.layouts ?? []
-  const cameras: readonly CameraSummary[] = options.cameras ?? []
+  let cameras: readonly CameraSummary[] = options.cameras ?? []
+  const zone = typeof timeZone === 'function' ? timeZone : () => timeZone
   const states = new Map<string, DisplayState>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   let stopped = false
 
   function contextFor(displayId: string): ControlContext {
-    return { now: now(), timeZone, monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, resumeAfterMinutes: resumeAfterMinutes.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras, photoIntervalSeconds: photoIntervalSeconds(), shareHoldMinutes: shareHoldMinutes(), sharedDurationMs }
+    return { now: now(), timeZone: zone(), monthReturnMinutes: monthReturnMinutes.get(displayId)!, weekStart: weekStarts.get(displayId)!, resumeAfterMinutes: resumeAfterMinutes.get(displayId)!, photosConfigured: photosConfigured(), layouts, cameras, photoIntervalSeconds: photoIntervalSeconds(), shareHoldMinutes: shareHoldMinutes(), sharedDurationMs }
   }
 
   function assertKnown(displayId: string): void {
@@ -326,6 +329,9 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
         schedule(display.id)
       }
       return added
+    },
+    setCameras(next) {
+      cameras = next
     },
     setLayouts(next) {
       const previous = layouts

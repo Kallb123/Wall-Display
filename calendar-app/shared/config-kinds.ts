@@ -20,6 +20,8 @@ export const CONFIG_KINDS = [
   'group',
   'calendar',
   'display',
+  'camera',
+  'trigger',
 ] as const
 export type ConfigKind = (typeof CONFIG_KINDS)[number]
 
@@ -167,6 +169,31 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
       'The create body is the same with id (lowercase letters, digits and hyphens, not used by another display) and optionally copy_preferences_from, the id of a display whose preferences (theme, style, schedule…) the new one starts with; without it the new display has the defaults.',
       'initial_state is only read until the display has stored state. An initial view of photo or week_photo needs a photos block, and photo_source must be one of photo_sources from GET /api/settings/display-settings. A monitor needs Home Assistant (homeassistant in the same answer).',
       'DELETE /api/settings/displays/{id} is refused for the last display and while a timer, trigger or tile names it; the display\'s stored state goes with it.',
+    ],
+  },
+  camera: {
+    title: 'camera',
+    description: 'A camera feed the wall can show over its view (a doorbell, say), by the address of a feed the wall\'s browser loads itself, such as one from go2rtc. A trigger or the remote puts it up with a set_camera action.',
+    read: 'GET /api/settings/home-assistant-settings',
+    create: 'POST /api/settings/cameras',
+    update: 'PUT /api/settings/cameras/{id}',
+    notes: [
+      'The update body replaces name, url and kind: this schema. The create body is the same with id (lowercase letters, digits and hyphens, not used by another camera) and url required.',
+      'url is write-only: no read gives it back (only its host and path, as where), and left out on an update it keeps the saved one. It must be an address the wall can reach.',
+      'kind is page, image or video; left out (auto) it is read from the address: .mp4 or .webm is a video, .mjpeg or a picture is an image, anything else a page in a frame.',
+      'DELETE /api/settings/cameras/{id} is refused while a trigger shows the camera.',
+    ],
+  },
+  trigger: {
+    title: 'trigger',
+    description: 'Something in Home Assistant the wall acts on, such as a doorbell ringing: when an entity changes state, or an event fires on Home Assistant\'s bus, its actions (the commands POST /api/displays/{id}/commands takes) are applied to its displays.',
+    read: 'GET /api/settings/home-assistant-settings',
+    create: 'POST /api/settings/triggers',
+    update: 'PUT /api/settings/triggers/{id}',
+    notes: [
+      'The update body replaces the trigger: this schema. The create body is the same with id (lowercase letters, digits and hyphens, not used by another trigger).',
+      'when sets either entity_id (with optional from and to states) or event_type (with optional event_data the event must contain), not both.',
+      'displays left out is every display; otherwise ids from the same answer. A set_camera action names a camera from cameras there. Needs Home Assistant set up.',
     ],
   },
 }

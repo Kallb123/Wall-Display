@@ -1,6 +1,7 @@
 import type { StyleOverrides, Style, ViewStyles } from './styles'
 import type { CameraKind, Command, DayParts, DisplayState, Motion, NightText, Orientation, PhotoSource, SocketRole, TakeoverArtPlace, Theme, View, WeatherOnDates, WeekHours } from './display'
 import type { MediaCounts, MediaKind } from './photos'
+import type { TriggerSettings } from './triggers'
 
 // What the settings pages (architecture §7.6) and the server agree on. Pure
 // types: no I/O, and no imports from server/, so the pages can use them too.
@@ -760,4 +761,118 @@ export interface SetupStatus {
   cameras: { id: string, name: string, kind: CameraKind, where: string | null }[]
   /** A trigger's `displays` is null for every display; `actions` are the commands it applies, with their defaults filled in. */
   triggers: { id: string, when: SetupTriggerWhen, displays: string[] | null, actions: Command[] }[]
+}
+
+// Home Assistant features (issue 207) ------------------------------------------
+//
+// The weather, the next alarm, kitchen timers, cameras and triggers, edited on
+// the Setup tab. Each reads Home Assistant, so each needs it set up. A save
+// writes the config in the database, and the service that reads it starts
+// again at once, with no restart. No secret: a camera's address is write-only,
+// as it may carry a token, and only its host and path come back.
+
+/** `weather` and `alarm`: the entity, and how often it is read. */
+export interface PolledEntitySettings {
+  entity_id: string
+  poll_seconds: number
+}
+
+/** One of the kitchen timers' entities. `displays` is null for every display. */
+export interface TimerEntitySettings {
+  entity_id: string
+  displays: string[] | null
+}
+
+/** `timers`, with the defaults filled in. */
+export interface TimersSettings {
+  entities: TimerEntitySettings[]
+  poll_seconds: number
+  done_seconds: number
+}
+
+/** A camera as the Setup tab edits it. */
+export interface CameraSettings {
+  id: string
+  /** As written: null shows the id. */
+  name: string | null
+  /** As written: `auto` reads it from the address. */
+  kind: 'auto' | CameraKind
+  /** How it is shown: `kind`, or what `auto` makes of the address. */
+  shown_as: CameraKind
+  /** The address's host and path, without credentials, query or fragment. The address itself is never sent back. */
+  where: string | null
+}
+
+/** `GET /api/settings/home-assistant-settings`, and the answer to every write below. */
+export interface HomeAssistantFeatureSettings {
+  /** Whether Home Assistant is set up: everything here needs it, except the cameras. */
+  homeassistant: boolean
+  /** Every display, in config order, for the timers' and triggers' display lists. */
+  displays: { id: string, name: string }[]
+  weather: PolledEntitySettings | null
+  alarm: PolledEntitySettings | null
+  timers: TimersSettings | null
+  cameras: CameraSettings[]
+  /** As written, with every list a list and each action's defaults filled in. `displays` left out is every display. */
+  triggers: TriggerSettings[]
+}
+
+/** `PUT /api/settings/weather` and `PUT /api/settings/alarm`. `poll_seconds` left out is the default. `DELETE` on either turns it off. */
+export interface PolledEntityUpdate {
+  entity_id: string
+  poll_seconds?: number
+}
+
+/** `PUT /api/settings/timers` replaces the kitchen timers. `DELETE /api/settings/timers` turns them off. */
+export interface TimersUpdate {
+  /** At least one. `displays` left out is every display. */
+  entities: { entity_id: string, displays?: string[] }[]
+  poll_seconds?: number
+  done_seconds?: number
+}
+
+/** `PUT /api/settings/cameras/:id`. `url` left out keeps the saved address; `name` and `kind` left out are the defaults. */
+export interface CameraBody {
+  name?: string
+  url?: string
+  kind?: 'auto' | CameraKind
+}
+
+/** `POST /api/settings/cameras`. `DELETE /api/settings/cameras/:id` is refused while a trigger shows the camera. */
+export interface CameraCreate extends CameraBody {
+  id: string
+  url: string
+}
+
+// Behaviour (issue 207) ---------------------------------------------------------
+//
+// The time zone, the events kept, the button and the brightness curve, edited
+// on the Setup tab and applied at once.
+
+/** `GET /api/settings/behaviour-settings`, and the answer to every write below. */
+export interface BehaviourSettings {
+  /** As saved (the default if never set). */
+  timezone: string
+  /** `WALLCAL_TIMEZONE`, which overrides what is saved, or null. */
+  timezone_override: string | null
+  sync: { months_back: number, months_ahead: number }
+  button: { single: SetupButtonAction, double: SetupButtonAction, long: SetupButtonAction }
+  /** `policies.auto_brightness.curve`: lux to brightness, lux going up. */
+  brightness_curve: { lux: number, brightness: number }[]
+  /** Whether MQTT is on: the button and the light sensor reach the app over it. */
+  mqtt: boolean
+}
+
+/** `PUT /api/settings/general`: the time zone and the events kept. */
+export interface GeneralUpdate {
+  timezone: string
+  sync: { months_back: number, months_ahead: number }
+}
+
+/** `PUT /api/settings/button`: what each press does. */
+export type ButtonUpdate = BehaviourSettings['button']
+
+/** `PUT /api/settings/brightness-curve`: at least two points, lux going up. */
+export interface BrightnessCurveUpdate {
+  curve: { lux: number, brightness: number }[]
 }

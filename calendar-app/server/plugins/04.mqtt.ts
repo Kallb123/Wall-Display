@@ -55,12 +55,22 @@ export default defineNitroPlugin(async (nitroApp) => {
         bus: useEventBus(),
       })
       setBrightnessPolicy(brightness)
-      const unsubscribe = useEventBus().on('settings.updated', ({ shared }) => {
-        if (!shared) return
+      const applyPolicies = () => {
         const { policies } = settings.config()
         presence.setConfig(policies.auto_presence)
         brightness.setConfig(policies.auto_brightness)
+      }
+      const offShared = useEventBus().on('settings.updated', ({ shared }) => {
+        if (shared) applyPolicies()
       })
+      // The brightness curve saved on the Setup tab applies from the next reading, with no reconnect.
+      const offPolicies = useEventBus().on('config.updated', ({ sections }) => {
+        if (sections.includes('policies')) applyPolicies()
+      })
+      const unsubscribe = () => {
+        offShared()
+        offPolicies()
+      }
       const bridge = createMqttBridge({
         config: input.mqtt,
         displays: input.displays,

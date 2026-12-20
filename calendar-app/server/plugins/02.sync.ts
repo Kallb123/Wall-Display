@@ -89,6 +89,12 @@ export default defineNitroPlugin((nitroApp) => {
       if (sections.includes('timezone')) void scheduler.refreshAll()
     }
 
+    // More or fewer months of events kept: sync every calendar now for the new window.
+    if (sections.includes('sync') && !sections.includes('timezone')) {
+      console.info('[sync] the months of events kept changed: syncing every calendar now')
+      void scheduler.refreshAll()
+    }
+
     // A new Home Assistant address or token: sync the calendars that read from it now, not at their next poll.
     if (sections.includes('homeassistant')) {
       console.info('[sync] the Home Assistant config changed: syncing its calendars now')

@@ -6,8 +6,10 @@ import { photoPoolInputSchema } from '../../shared/photoPools'
 import { scheduleInputSchema } from '../../shared/schedules'
 import { specialDayInputSchema, specialDaySceneInputSchema } from '../../shared/special-days'
 import { tileBodySchema } from '../../shared/tiles'
+import { triggerBodySchema } from '../../shared/triggers'
 import { calendarBodySchema } from '../settings/calendars'
 import { displayBodySchema } from '../settings/displays'
+import { cameraBodySchema } from '../settings/features'
 import { groupBodySchema, personUpdateSchema } from '../settings/people'
 import { displayPreferencesSchema, sharedPreferencesSchema } from '../settings/preferences'
 
@@ -29,6 +31,8 @@ const SCHEMAS: Record<ConfigKind, z.ZodType> = {
   group: groupBodySchema,
   calendar: calendarBodySchema,
   display: displayBodySchema,
+  camera: cameraBodySchema,
+  trigger: triggerBodySchema,
 }
 
 /** Where a kind's JSON Schema is served. */

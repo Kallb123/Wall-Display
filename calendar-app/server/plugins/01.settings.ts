@@ -38,6 +38,10 @@ export default defineNitroPlugin((nitroApp) => {
       // A display that is gone: its walls and remotes are told, and let go.
       for (const gone of before.filter(earlier => !displays.some(display => display.id === earlier.id))) getSocketHub().closeDisplay(gone.id)
     }
+    // The time zone and the cameras are part of every display's settings, so every wall and remote gets them again.
+    if (sections.includes('timezone') || sections.includes('cameras')) {
+      bus.emit('settings.updated', { displayIds: store.config().displays.map(display => display.id), shared: false })
+    }
     if (!sections.includes('people')) return
     const before = people
     people = store.config().people

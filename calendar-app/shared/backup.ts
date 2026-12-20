@@ -62,3 +62,39 @@ export interface BackupOptions {
   /** Each person's stars by day. */
   star_counts: boolean
 }
+
+// Import ------------------------------------------------------------------------
+
+/** Replace everything with what the file holds, or merge it in by id (what the file has wins; what it doesn't have stays). */
+export const IMPORT_MODES = ['replace', 'merge'] as const
+export type ImportMode = (typeof IMPORT_MODES)[number]
+
+/** What an import adds, changes and takes away of one kind, by name. */
+export interface ImportChanges {
+  added: string[]
+  changed: string[]
+  removed: string[]
+}
+
+export const IMPORT_KINDS = ['config', 'layouts', 'schedules', 'tiles', 'photo_pools', 'special_day_scenes', 'special_days', 'star_settings', 'star_counts', 'art'] as const
+export type ImportKind = (typeof IMPORT_KINDS)[number]
+
+/**
+ * `POST /api/settings/import`'s answer: what the file is, what it would change
+ * (or changed, once applied), the secrets it needs a value for, and what stops
+ * it. Nothing is saved while `problems` or `missing_secrets` has anything in it.
+ */
+export interface ImportPreview {
+  /** A backup from an export, or a config.yaml (with its secrets.yaml, in a zip). */
+  source: 'backup' | 'config'
+  mode: ImportMode
+  /** When the backup was made; null for a config.yaml. */
+  exported_at: string | null
+  /** By kind. The config's are its top-level sections. A config.yaml changes nothing but the config. */
+  changes: Record<ImportKind, ImportChanges>
+  /** Secrets the config names that have no value: not in the file, not saved here and not set in the environment. Give them to apply. */
+  missing_secrets: string[]
+  /** What is wrong with the file, or with the settings it would make. */
+  problems: string[]
+  applied: boolean
+}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,10 +17,18 @@ import { adjustStars, saveStarSettings } from '../../../server/stars/store'
 import { createTile } from '../../../server/tiles/store'
 
 // One of every setting the backup carries, for the export and import tests.
+// The config they need: `BACKUP_CONFIG`, as `rawConfig`'s extra.
+
+/** The config the seeded settings name: the person mum and the local photo folder. */
+export const BACKUP_CONFIG = { photos: { local: { path: '/srv/photos' } }, homeassistant: { url: 'http://ha.local:8123', token: 'HA-TOKEN' } }
 
 export const NOW = new Date('2026-12-20T10:00:00Z')
-export const TILE_ART = `${'a'.repeat(64)}.webp`
-export const FULL_ART = `${'b'.repeat(64)}.svg`
+export const TILE_ART_BYTES = 'tile-art-bytes'
+export const FULL_ART_BYTES = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+// Art is named by the SHA-256 of its bytes, and the import checks that it is.
+const hashName = (bytes: string, ext: string) => `${createHash('sha256').update(bytes).digest('hex')}.${ext}`
+export const TILE_ART = hashName(TILE_ART_BYTES, 'webp')
+export const FULL_ART = hashName(FULL_ART_BYTES, 'svg')
 
 const ARRANGEMENT = { rows: [{ size: 1, panes: [{ component: 'photo', size: 2 }, { component: 'week', size: 3 }] }] }
 
@@ -37,7 +46,7 @@ export function seedSettings(db: Db): { artDir: string } {
   adjustStars(db, 'mum', '2026-12-18', 3, NOW)
 
   const artDir = mkdtempSync(join(tmpdir(), 'wallcal-art-'))
-  writeFileSync(join(artDir, TILE_ART), 'tile-art-bytes')
-  writeFileSync(join(artDir, FULL_ART), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+  writeFileSync(join(artDir, TILE_ART), TILE_ART_BYTES)
+  writeFileSync(join(artDir, FULL_ART), FULL_ART_BYTES)
   return { artDir }
 }

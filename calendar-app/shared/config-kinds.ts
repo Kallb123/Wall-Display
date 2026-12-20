@@ -22,6 +22,7 @@ export const CONFIG_KINDS = [
   'display',
   'camera',
   'trigger',
+  'backup',
 ] as const
 export type ConfigKind = (typeof CONFIG_KINDS)[number]
 
@@ -194,6 +195,18 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
       'The update body replaces the trigger: this schema. The create body is the same with id (lowercase letters, digits and hyphens, not used by another trigger).',
       'when sets either entity_id (with optional from and to states) or event_type (with optional event_data the event must contain), not both.',
       'displays left out is every display; otherwise ids from the same answer. A set_camera action names a camera from cameras there. Needs Home Assistant set up.',
+    ],
+  },
+  backup: {
+    title: 'backup',
+    description: 'Everything an install is set up with, as manifest.json in the zip the export makes: the config as written (each secret as { "$secret": name }), the layouts, schedules, tiles, photo pools, special days and their scenes, the star charts, and the names of the special day art, which is in the zip\'s art/ folder named by the SHA-256 of its bytes.',
+    read: 'POST /api/settings/export',
+    create: null,
+    update: 'POST /api/settings/import',
+    notes: [
+      'The export\'s body is { secrets, star_counts }, each true or false (false by default): without secrets, secrets is null and the import asks for each one secret_names lists.',
+      'The import is a multipart form: file (the zip, or a config.yaml, or a zip with a config.yaml and its secrets.yaml), mode (replace or merge, by id), secrets (JSON of names and values) and apply (true to save). It answers what would change, the secrets it needs and any problems, and saves nothing until there are none.',
+      'Both are writes, so they need the PIN when one is set.',
     ],
   },
 }

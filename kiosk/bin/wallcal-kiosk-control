@@ -48,7 +48,27 @@ status() {
   if [[ -e $FLAG ]]; then echo console; else echo kiosk; fi
 }
 
+# The kiosk runs in tty1's login session (~/.profile execs the session script, which execs the compositor). Restarting
+# getty@tty1 doesn't end that session: logind keeps a session's processes in their own scope, outside getty's, and the
+# hang-up the new getty sends is a SIGHUP, which labwc takes as "reload your config" and carries on. So the session is
+# ended by name first, which stops the compositor and Chromium with it, and then getty is restarted. The same on the
+# way back, so a console login is logged out rather than left running behind the kiosk.
+end_tty1_session() {
+  local id tty
+  if ! command -v loginctl >/dev/null 2>&1; then
+    return 0
+  fi
+  for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+    tty=$(loginctl show-session "$id" -p TTY --value 2>/dev/null) || continue
+    if [[ $tty == tty1 ]]; then
+      log "ending session $id on tty1"
+      loginctl terminate-session "$id" || log "could not end session $id"
+    fi
+  done
+}
+
 restart_getty() {
+  end_tty1_session
   systemctl daemon-reload
   systemctl restart getty@tty1.service
 }

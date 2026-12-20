@@ -117,7 +117,7 @@ Run `setup.sh` again with only the option you want to change. Options you leave 
 sudo ./wall-display/kiosk/setup.sh --mode auto
 ```
 
-You can also edit `/etc/wallcal-kiosk/kiosk.conf`, which has four keys: `WALLCAL_URL`, `WALLCAL_COMPOSITOR`, `WALLCAL_MODE` and `WALLCAL_ROTATE`. Either way, apply the change with `sudo reboot` or `sudo systemctl restart getty@tty1`.
+You can also edit `/etc/wallcal-kiosk/kiosk.conf`, which has four keys: `WALLCAL_URL`, `WALLCAL_COMPOSITOR`, `WALLCAL_MODE` and `WALLCAL_ROTATE`. Either way, apply the change with `sudo reboot` or `sudo wallcal-kiosk-control kiosk`.
 
 ## Extra Chromium flags
 
@@ -141,7 +141,7 @@ sudo wallcal-kiosk-control kiosk     # start the kiosk again (restarts it if it 
 wallcal-kiosk-control status         # console or kiosk
 ```
 
-`console` restarts `getty@tty1` without the kiosk's auto-login, which ends the kiosk's session (labwc and Chromium with it). It asks for a password, so a keyboard left plugged into the Pi doesn't give anyone a shell. Asked for again while the console is showing, it does nothing, so nobody typing at the console is thrown out. `kiosk` always restarts `getty@tty1`, so it doubles as a way to restart a kiosk that has gone wrong. Everything it changes is in `/run` (a flag in `/run/wallcal-kiosk` and a drop-in in `/run/systemd/system/getty@tty1.service.d`), so it works with the read-only overlay file system, and a reboot always brings the kiosk back.
+`console` ends the kiosk's login session on `tty1` (labwc and Chromium with it) and restarts `getty@tty1` without the kiosk's auto-login. Restarting `getty@tty1` alone isn't enough: logind keeps the session's processes outside getty's, and labwc takes the hang-up as a signal to reload its config and carries on. It asks for a password, so a keyboard left plugged into the Pi doesn't give anyone a shell. Asked for again while the console is showing, it does nothing, so nobody typing at the console is thrown out. `kiosk` always ends whatever session is on `tty1` and restarts `getty@tty1`, so it doubles as a way to restart a kiosk that has gone wrong. Everything it changes is in `/run` (a flag in `/run/wallcal-kiosk` and a drop-in in `/run/systemd/system/getty@tty1.service.d`), so it works with the read-only overlay file system, and a reboot always brings the kiosk back.
 
 `setup.sh` installs it, with `wallcal-kiosk-control.path`, a systemd path unit that runs it when the Pi agent leaves a request in `/run/wallcal-kiosk-control`. A Pi set up before this needs `setup.sh` run again, with the overlay file system off, and the Pi agent's container recreated (`docker compose up -d` in `pi/`) so it gets the new folder. The agent logs a warning if the control isn't there to take its request. Under Docker the Compose file in `pi/` mounts that folder into the agent's container.
 
@@ -149,10 +149,10 @@ To stop the kiosk for good, across reboots, and get an auto-login shell on `tty1
 
 ```sh
 sudo touch /etc/wallcal-kiosk/disabled
-sudo systemctl restart getty@tty1
+sudo wallcal-kiosk-control kiosk
 ```
 
-Delete that file and restart `getty@tty1` again to bring the kiosk back. With the overlay file system on, the file only lasts until the next reboot.
+Delete that file and run `sudo wallcal-kiosk-control kiosk` again to bring the kiosk back. With the overlay file system on, the file only lasts until the next reboot.
 
 Raspberry Pi OS leaves a user's processes running when they log out, so the launcher can outlive its compositor. It exits once its compositor's Wayland socket is gone or has been replaced by a new compositor's, and doesn't start Chromium again. Launchers from before this check kept restarting Chromium and opened the display in the next compositor to start, such as the one `hw-probe render` starts. Re-run `setup.sh` to install the new launcher. Until then, check for a leftover launcher with `pgrep -af wallcal-kiosk` and stop it with `kill <pid>`.
 
@@ -302,7 +302,7 @@ With no `wallcal-agent` user and the uid turned off there is nothing to do, and 
 
 **Wrong resolution.** Check `--mode`. Try `--mode auto` to use the monitor's preferred mode, or ask for a mode your monitor supports. The launcher sets the mode once, when it starts, and carries on if the monitor refuses it (the log says so).
 
-**A mouse cursor shows.** It shouldn't. `labwc` and `cage` draw a pointer even with no mouse plugged in (it appears near the top-left corner after boot), so `setup.sh` installs a cursor theme in which every cursor is invisible, `/usr/share/icons/wallcal-blank`, and `wallcal-kiosk-session` selects it with `XCURSOR_THEME`. A mouse plugged in for testing shows no pointer either. If you still see one, re-run `setup.sh` (a Pi set up before the theme existed doesn't have it) and restart the kiosk with `sudo systemctl restart getty@tty1`. To get the pointer back for a while, delete that folder and restart the kiosk: the compositor falls back to its default cursors. The next `setup.sh` run puts the folder back.
+**A mouse cursor shows.** It shouldn't. `labwc` and `cage` draw a pointer even with no mouse plugged in (it appears near the top-left corner after boot), so `setup.sh` installs a cursor theme in which every cursor is invisible, `/usr/share/icons/wallcal-blank`, and `wallcal-kiosk-session` selects it with `XCURSOR_THEME`. A mouse plugged in for testing shows no pointer either. If you still see one, re-run `setup.sh` (a Pi set up before the theme existed doesn't have it) and restart the kiosk with `sudo wallcal-kiosk-control kiosk`. To get the pointer back for a while, delete that folder and restart the kiosk: the compositor falls back to its default cursors. The next `setup.sh` run puts the folder back.
 
 **Why `labwc`?** It is what Raspberry Pi OS itself uses, and `wlr-randr` works with it, which the launcher uses to set the mode and which the Pi agent can use to turn the panel off (see Screen power). `cage` is a fallback. It may not let `wlr-randr` change the mode, in which case the monitor's preferred mode is used.
 

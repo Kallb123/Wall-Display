@@ -82,6 +82,8 @@ export type PiField =
   | { kind: 'number', key: string, label: string, hint: string, integer?: boolean, min?: number, max?: number, above?: number }
   | { kind: 'choice', key: string, label: string, hint: string, options: { value: string, label: string }[] }
   | { kind: 'roles', key: string, label: string, hint: string }
+  | { kind: 'boolean', key: string, label: string, hint: string, text: string }
+  | { kind: 'window', key: string, label: string, hint: string }
 
 /** A group of fields: the presence settings as a whole, how the inputs are combined, or one input. */
 export interface PiGroup {
@@ -90,7 +92,7 @@ export interface PiGroup {
   fields: (PiField & { path: string })[]
 }
 
-/** A field's value as the form holds it: text for a number or a choice, the ticked roles (null for the agent's default) for roles. */
+/** A field's value as the form holds it: text for a number or a choice, `true` or `false` as text for a boolean, the ticked roles (null for the agent's default) for roles, and [from, to] as HH:MM for a window (two empty strings for none). */
 export type PiDraftValue = string | string[] | null
 export type PiDraft = Record<string, PiDraftValue>
 
@@ -131,6 +133,23 @@ const FUSION_FIELDS: Record<string, PiField[]> = {
 }
 const FUSION_HOLD: PiField = { kind: 'number', key: 'presence.fusion.hold_ms', label: 'Combined hold', hint: 'Milliseconds of hold on the combined answer, after each input\'s own, 0 to 10000. Empty for 0.', integer: true, min: 0, max: 10_000 }
 
+const CAMERA_FIELDS: PiField[] = [
+  { kind: 'window', key: 'off_hours', label: 'Off hours', hint: 'The camera is off from the first time to the second, on the Pi\'s clock, and may cross midnight. Both empty for never.' },
+  { kind: 'number', key: 'dark_luma', label: 'Dark below', hint: 'The picture\'s mean brightness, 0 to 255, below which the camera counts as blind. Empty for 25.', min: 0, max: 255 },
+  { kind: 'number', key: 'dark_lux', label: 'Dark below (lux)', hint: 'With a light sensor, the lux below which the camera counts as blind, 0 to 100000. Empty for 3.', min: 0, max: 100_000 },
+  { kind: 'number', key: 'motion.fps', label: 'Frames a second', hint: 'While something moves, 0.2 to 30. Empty for 5.', min: 0.2, max: 30 },
+  { kind: 'number', key: 'motion.idle_fps', label: 'Frames a second when still', hint: 'After 10 seconds of stillness, 0.2 to the moving rate. Empty for 2.', min: 0.2, max: 30 },
+  { kind: 'number', key: 'motion.learn_rate', label: 'Learning rate', hint: 'How fast the background learns the scene, 0.001 to 1. Empty for 0.05.', min: 0.001, max: 1 },
+  { kind: 'number', key: 'motion.min_area', label: 'Smallest movement', hint: 'The share of the picture that must change, 0 to 1. Empty for 0.005.', min: 0, max: 1 },
+  { kind: 'number', key: 'motion.min_frames', label: 'For frames', hint: 'How many frames in a row it must change for, 1 to 100. Empty for 2.', integer: true, min: 1, max: 100 },
+  { kind: 'number', key: 'motion.light_jump', label: 'Light jump', hint: 'A change in brightness bigger than this share is a light going on, not a person, 0.01 to 10. Empty for 0.2.', min: 0.01, max: 10 },
+  { kind: 'boolean', key: 'person.enabled', label: 'Person detection', hint: 'Looks for people as well as motion, when the model is installed.', text: 'Look for people' },
+  { kind: 'number', key: 'person.min_confidence', label: 'Least confidence', hint: 'A box scoring less is not a person, 0.05 to 0.99. Empty for 0.45.', min: 0.05, max: 0.99 },
+  { kind: 'number', key: 'person.active_interval_s', label: 'Look every (moving)', hint: 'Seconds between looks while something moves and nobody has been seen, 0.5 to 60. Empty for 2.', min: 0.5, max: 60 },
+  { kind: 'number', key: 'person.still_interval_s', label: 'Look every (still)', hint: 'Seconds between looks at someone sitting still, 1 to 600 and at least the moving one. Empty for 15.', min: 1, max: 600 },
+  { kind: 'number', key: 'person.max_per_minute', label: 'Most looks a minute', hint: '1 to 600. Empty for 30.', integer: true, min: 1, max: 600 },
+]
+
 function inputFields(type: string, mode: string, several: boolean): PiField[] {
   const fields: PiField[] = [
     { kind: 'number', key: 'hold_ms', label: 'Hold', hint: 'Milliseconds, 0 to 10000. Empty to use the presence hold.', integer: true, min: 0, max: 10_000 },
@@ -141,6 +160,7 @@ function inputFields(type: string, mode: string, several: boolean): PiField[] {
       { kind: 'number', key: 'max_m', label: 'To', hint: 'Metres: only someone at most this far away counts, up to 11.2. Empty for 11.2.', min: 0, max: 11.2 },
     )
   }
+  if (type === 'camera') fields.push(...CAMERA_FIELDS)
   if (type === 'mqtt') fields.push({ kind: 'number', key: 'stale_after_s', label: 'Stale after', hint: 'Seconds without a message before the sensor counts as failed, 1 to 86400. Empty for never.', min: 1, max: 86_400 })
   if (several) fields.push({ kind: 'roles', key: 'roles', label: 'Roles', hint: 'What this input does when inputs are combined. None ticked for its default.' })
   if (several && mode === 'confirm' && type === 'ld2420_uart') {
@@ -198,6 +218,11 @@ function fieldOf(state: PiSettingsState, path: string): PiField | undefined {
 
 /** A value as the form holds it. */
 function toDraft(field: PiField, value: unknown): PiDraftValue {
+  if (field.kind === 'boolean') return value === true ? 'true' : 'false'
+  if (field.kind === 'window') {
+    const window = value as { from?: unknown, to?: unknown } | null
+    return window && typeof window.from === 'string' && typeof window.to === 'string' ? [window.from, window.to] : ['', '']
+  }
   if (field.kind === 'roles') return Array.isArray(value) ? value.filter((role): role is string => typeof role === 'string') : null
   if (value === null || value === undefined) return ''
   return String(value)
@@ -212,6 +237,12 @@ export function piFieldsDraft(state: PiSettingsState): PiDraft {
 
 /** What is wrong with a field's typed value, or null. The agent checks it again, with the rules that span fields. */
 export function piFieldProblem(field: PiField, value: PiDraftValue): string | null {
+  if (field.kind === 'window') {
+    const [from = '', to = ''] = Array.isArray(value) ? value : []
+    if (from === '' && to === '') return null
+    if (!CLOCK.test(from) || !CLOCK.test(to)) return 'Both times, or neither'
+    return from === to ? 'Two different times' : null
+  }
   if (field.kind !== 'number' || typeof value !== 'string' || value.trim() === '') return null
   const number = Number(value)
   if (!Number.isFinite(number)) return 'A number'
@@ -222,8 +253,15 @@ export function piFieldProblem(field: PiField, value: PiDraftValue): string | nu
   return null
 }
 
+const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
 /** A field's value to send. */
 function fromDraft(field: PiField, value: PiDraftValue): unknown {
+  if (field.kind === 'boolean') return value === 'true'
+  if (field.kind === 'window') {
+    const [from = '', to = ''] = Array.isArray(value) ? value : []
+    return from === '' && to === '' ? null : { from, to }
+  }
   if (field.kind === 'roles') return Array.isArray(value) && value.length > 0 ? PI_ROLES.filter(role => value.includes(role)) : null
   if (typeof value !== 'string' || value.trim() === '') return null
   return field.kind === 'number' ? Number(value) : value

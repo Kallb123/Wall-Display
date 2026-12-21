@@ -23,8 +23,8 @@ import {
 // over its config file and restarts to use them. Says nothing at all until the
 // agent has published its settings (no MQTT, or an agent from before this),
 // so a display without one looks as it always did. So far the presence tuning
-// and the camera's light; the other settings join them in later steps of
-// issue 219.
+// and the camera (its motion, person detection, off hours, dark levels and
+// light); the other settings join them in later steps of issue 219.
 
 const props = defineProps<{
   displayId: string
@@ -114,6 +114,21 @@ function setField(path: string, event: Event) {
   fields.value = { ...fields.value, [path]: (event.target as HTMLInputElement | HTMLSelectElement).value }
 }
 
+function setBoolean(path: string, event: Event) {
+  fields.value = { ...fields.value, [path]: (event.target as HTMLInputElement).checked ? 'true' : 'false' }
+}
+
+function windowPart(path: string, index: 0 | 1): string {
+  const value = fields.value[path]
+  return Array.isArray(value) ? value[index] ?? '' : ''
+}
+
+function setWindow(path: string, index: 0 | 1, event: Event) {
+  const parts: [string, string] = [windowPart(path, 0), windowPart(path, 1)]
+  parts[index] = (event.target as HTMLInputElement).value
+  fields.value = { ...fields.value, [path]: parts }
+}
+
 function hasRole(path: string, role: string): boolean {
   const value = fields.value[path]
   return Array.isArray(value) && value.includes(role)
@@ -171,8 +186,8 @@ function setScale(event: Event) {
         v-for="field in group.fields"
         :key="field.path"
         :label="field.label"
-        :label-for="field.kind === 'roles' ? undefined : `${scope}-${field.path}`"
-        :label-id="field.kind === 'roles' ? `${scope}-${field.path}-label` : undefined"
+        :label-for="field.kind === 'roles' || field.kind === 'window' ? undefined : `${scope}-${field.path}`"
+        :label-id="field.kind === 'roles' || field.kind === 'window' ? `${scope}-${field.path}-label` : undefined"
         :hint="fieldHint(field)"
         :error="problem(field)"
         :name="field.path"
@@ -202,6 +217,38 @@ function setScale(event: Event) {
             >
             {{ role }}
           </label>
+        </div>
+        <label v-else-if="field.kind === 'boolean'" class="check">
+          <input
+            :id="`${scope}-${field.path}`"
+            type="checkbox"
+            :checked="fieldText(field.path) === 'true'"
+            :disabled="!canSend || write.saving.value"
+            :data-testid="`pi-field-${field.path}`"
+            @change="setBoolean(field.path, $event)"
+          >
+          {{ field.text }}
+        </label>
+        <div v-else-if="field.kind === 'window'" class="window" role="group" :aria-labelledby="`${scope}-${field.path}-label`" :data-testid="`pi-field-${field.path}`">
+          <input
+            class="sd-input"
+            type="time"
+            aria-label="From"
+            :value="windowPart(field.path, 0)"
+            :disabled="!canSend || write.saving.value"
+            :data-testid="`pi-window-${field.path}-from`"
+            @input="setWindow(field.path, 0, $event)"
+          >
+          <span aria-hidden="true">to</span>
+          <input
+            class="sd-input"
+            type="time"
+            aria-label="To"
+            :value="windowPart(field.path, 1)"
+            :disabled="!canSend || write.saving.value"
+            :data-testid="`pi-window-${field.path}-to`"
+            @input="setWindow(field.path, 1, $event)"
+          >
         </div>
         <input
           v-else
@@ -331,6 +378,12 @@ fieldset.group {
   padding: 0;
   margin-bottom: 4px;
   font-weight: 600;
+}
+
+.window {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .roles {

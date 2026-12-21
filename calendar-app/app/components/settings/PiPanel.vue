@@ -2,6 +2,8 @@
 import type { PiSettingsChange, PiSettingsResult, PiSettingsStatus } from '../../../shared/piSettings'
 import { piCameraInput, piInputPath } from '../../../shared/piSettings'
 import type { PiCameraLightDraft, PiDraft, PiField } from '~/utils/piSettings'
+import type { PiMaskPolygon } from '~/utils/piMask'
+import { piMaskChanges, piMaskOf, piMaskPath } from '~/utils/piMask'
 import {
   PI_ROLES,
   piCameraLightChange,
@@ -52,15 +54,20 @@ const draftRevision = ref<number | null>(null)
 const groups = computed(() => state.value ? piGroups(state.value, fields.value) : [])
 const fieldChanges = computed(() => state.value ? piFieldsChanges(state.value, fields.value) : {})
 const lightChange = computed(() => state.value && draft.value ? piCameraLightChange(state.value, draft.value) : null)
+const mask = ref<PiMaskPolygon[]>([])
+const maskPath = computed(() => state.value ? piMaskPath(state.value) : null)
+const maskSource = computed(() => state.value && maskPath.value ? state.value.source[maskPath.value] : undefined)
+const maskChange = computed(() => state.value ? piMaskChanges(state.value, mask.value) : {})
 const change = computed(() => {
   if (!state.value || fieldChanges.value === null) return null
-  const changes = { ...fieldChanges.value, ...lightChange.value?.changes }
+  const changes = { ...fieldChanges.value, ...lightChange.value?.changes, ...maskChange.value }
   return Object.keys(changes).length > 0 ? { base_revision: state.value.revision, changes, reset: [] as string[] } : null
 })
 const dirty = computed(() => change.value !== null || fieldChanges.value === null)
 function startFrom(now: NonNullable<typeof state.value>) {
   draft.value = piCameraLightDraft(now)
   fields.value = piFieldsDraft(now)
+  mask.value = piMaskOf(now)
   draftRevision.value = now.revision
 }
 watch(state, (now) => {
@@ -340,7 +347,20 @@ function setScale(event: Event) {
         Use the config file's
       </SettingsPillButton>
     </div>
-    <p v-else-if="groups.length === 0" class="line" data-testid="pi-nothing">
+    <div v-if="camera && maskPath" class="group" data-testid="pi-camera-mask">
+      <SettingsPreferenceField
+        label="Areas the motion ignores"
+        :hint="`Movement inside these areas doesn't count as someone there, such as a window with trees outside or a television. ${piSourceLabel(maskSource)}.`"
+        name="camera-mask"
+        :scope="scope"
+      >
+        <SettingsPiMaskEditor v-model="mask" :display-id="displayId" :pin="pin" :disabled="!canSend || write.saving.value" />
+      </SettingsPreferenceField>
+      <SettingsPillButton v-if="maskSource === 'remote' && !dirty" :disabled="!canSend || write.saving.value" data-testid="pi-mask-reset" @click="useFileFor(maskPath ? [maskPath] : [])">
+        Use the config file's
+      </SettingsPillButton>
+    </div>
+    <p v-else-if="!camera && groups.length === 0" class="line" data-testid="pi-nothing">
       Nothing to change here yet for this Pi.
     </p>
 

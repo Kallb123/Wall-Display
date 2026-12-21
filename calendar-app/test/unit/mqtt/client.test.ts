@@ -101,7 +101,7 @@ class FakeClient extends EventEmitter implements MqttLink {
 }
 
 /** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch), light sensor and monitor input. */
-const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, 'schedule/set', 'schedule/paused/set', 'schedule/next/set', SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC, 'pi/settings/state', 'pi/settings/result'].map(suffix => `wallcal/hallway/${suffix}`)
+const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, 'schedule/set', 'schedule/paused/set', 'schedule/next/set', SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC, 'pi/settings/state', 'pi/settings/result', 'pi/camera/snapshot'].map(suffix => `wallcal/hallway/${suffix}`)
 
 /** The schedule state topics, published after `STATE_TOPICS`. */
 const SCHEDULE_STATES = ['schedule/state', 'schedule/paused/state', 'schedule/step/state', 'schedule/override/state']
@@ -3123,9 +3123,44 @@ describe('the Pi agent\'s settings (issue 219)', () => {
     const { bridge, client } = setup()
     client().up()
     const pending = bridge.restartPiAgent('hallway')
+    const snapshot = bridge.piSnapshot('hallway', 'camera')
 
     await bridge.stop()
 
     await expect(pending).resolves.toEqual({ kind: 'offline' })
+    await expect(snapshot).resolves.toEqual({ kind: 'offline' })
+  })
+
+  it('asks for a snapshot, not retained, and resolves with the picture that has its request id', async () => {
+    const SNAPSHOT_GET = 'wallcal/hallway/pi/camera/snapshot/get'
+    const SNAPSHOT = 'wallcal/hallway/pi/camera/snapshot'
+    const { bridge, client, log } = setup()
+    client().up()
+
+    const pending = bridge.piSnapshot('hallway', 'camera')
+    const request = lastRequest(client(), SNAPSHOT_GET)
+    expect(Object.keys(request)).toEqual(['request_id', 'input'])
+    expect(request.input).toBe('camera')
+    expect(client().published.find(message => message.topic === SNAPSHOT_GET)).toMatchObject({ qos: 1, retain: false })
+
+    const picture = { request_id: request.request_id, input: 'camera', ok: true, jpeg: '/9j/AAAA', width: 480, height: 270 }
+    client().message(SNAPSHOT, JSON.stringify({ ...picture, request_id: 'other' }))
+    client().message(SNAPSHOT, JSON.stringify(picture), true)
+    client().message(SNAPSHOT, JSON.stringify(picture))
+
+    await expect(pending).resolves.toEqual({ kind: 'answer', snapshot: picture })
+    // Never logged: it is a picture of the room.
+    expect(JSON.stringify([log.info.mock.calls, log.warn.mock.calls])).not.toContain('/9j/AAAA')
+  })
+
+  it('times out when no snapshot comes, and sends nothing while the connection is down', async () => {
+    const { bridge, client } = setup()
+    await expect(bridge.piSnapshot('hallway', 'camera')).resolves.toEqual({ kind: 'offline' })
+    client().up()
+
+    const pending = bridge.piSnapshot('hallway', 'camera')
+    vi.advanceTimersByTime(PI_SETTINGS_WAIT_MS)
+
+    await expect(pending).resolves.toEqual({ kind: 'timeout' })
   })
 })

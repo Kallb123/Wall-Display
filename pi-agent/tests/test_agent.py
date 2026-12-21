@@ -39,7 +39,7 @@ from wallcal_agent.hardware import Hardware, PresenceError, WifiWatchdogStatus
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
 from wallcal_agent.presence_record import PresenceRecorder, RecordedEvidence, RecordedForget, read_recording
 from wallcal_agent.state import load_screen_schedule, save_screen_schedule
-from wallcal_agent.vision.protocol import CameraPerson, CameraSettings
+from wallcal_agent.vision.protocol import CameraPerson, CameraSettings, Snapshot
 
 from .conftest import PASSWORD, AgentRig, FakeClock, FakeMessageInfo, FakeMqttClient, Published
 
@@ -594,6 +594,9 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     camera = CameraRig(config, rig.system, rig.screen)
     camera.camera.push_people(2)
     camera.wait(1.0)
+
+    # A snapshot is only published in answer to a request.
+    camera.client.message_arrives(CAMERA_SNAPSHOT_GET, '{"request_id":"s1"}')
 
     # A settings result is only published in answer to a request (this agent can't change its settings, so it refuses).
     rig.client.message_arrives(AGENT_RESTART, '{"request_id":"r1"}')
@@ -5119,6 +5122,12 @@ class FakeCameraInput(FakeEvidenceInput):
         self.switch_calls.append(on)
         self.switch_before_start.append(self._on_evidence is None)
 
+    def request_snapshot(self, done: Callable[[Snapshot], None]) -> None:
+        """Answers at once with `snapshot_answer` (a small picture unless a test sets another)."""
+        done(self.snapshot_answer)
+
+    snapshot_answer = Snapshot("x", "/9j/AAAA", 480, 270, None)
+
     def note_lux(self, lux: float, at: float) -> None:
         self.lux.append((lux, at))
 
@@ -5540,6 +5549,8 @@ def test_the_detail_has_the_cameras_people(camera_rig: CameraRig) -> None:
 # The camera switch. `pi/camera/set` is saved, handed to the camera input and answered with the retained state.
 
 CAMERA_SET = "wallcal/hallway/pi/camera/set"
+CAMERA_SNAPSHOT_GET = "wallcal/hallway/pi/camera/snapshot/get"
+CAMERA_SNAPSHOT = "wallcal/hallway/pi/camera/snapshot"
 CAMERA_STATE = "wallcal/hallway/pi/camera/state"
 CAMERA_DISCOVERY = "homeassistant/switch/wallcal_pi_hallway/camera/config"
 
@@ -6571,3 +6582,54 @@ def test_with_a_presence_sensor_a_window_beats_the_room_and_a_wake_window_does_n
     presence_becomes(rig, True)
     rig.agent.run_fallback_work()
     assert panel_requests(rig) == [True]
+
+
+def snapshot_answers(client: FakeMqttClient) -> list[dict[str, Any]]:
+    found = [p for p in client.publishes if p.topic == CAMERA_SNAPSHOT]
+    assert all(p.retain is False for p in found)
+    return [json.loads(p.payload or "") for p in found]
+
+
+def test_a_snapshot_request_is_answered_with_the_picture(camera_rig: CameraRig) -> None:
+    assert (CAMERA_SNAPSHOT_GET, 1) in camera_rig.client.subscriptions
+
+    camera_rig.client.message_arrives(CAMERA_SNAPSHOT_GET, '{"request_id":"abc-1"}')
+
+    assert snapshot_answers(camera_rig.client) == [
+        {"request_id": "abc-1", "input": "camera", "ok": True, "jpeg": "/9j/AAAA", "width": 480, "height": 270}
+    ]
+
+
+def test_a_refused_snapshot_says_why(camera_rig: CameraRig) -> None:
+    camera_rig.camera.snapshot_answer = Snapshot("", None, None, None, "the camera is switched off")
+
+    camera_rig.client.message_arrives(CAMERA_SNAPSHOT_GET, '{"request_id":"r","input":"camera"}')
+
+    assert snapshot_answers(camera_rig.client) == [
+        {"request_id": "r", "input": "camera", "ok": False, "error": "the camera is switched off"}
+    ]
+
+
+def test_a_snapshot_of_an_input_that_is_not_a_camera_is_refused(camera_rig: CameraRig) -> None:
+    camera_rig.client.message_arrives(CAMERA_SNAPSHOT_GET, '{"request_id":"r","input":"door"}')
+
+    assert snapshot_answers(camera_rig.client) == [
+        {"request_id": "r", "input": "door", "ok": False, "error": "there is no camera input 'door'"}
+    ]
+
+
+@pytest.mark.parametrize("payload", ["", "nope", "[]", '{"request_id":""}', '{"request_id":"a b"}', '{"input":"x"}'])
+def test_a_bad_snapshot_request_is_ignored(camera_rig: CameraRig, payload: str) -> None:
+    camera_rig.client.message_arrives(CAMERA_SNAPSHOT_GET, payload)
+
+    assert snapshot_answers(camera_rig.client) == []
+
+
+def test_a_retained_snapshot_request_takes_no_picture(camera_rig: CameraRig) -> None:
+    camera_rig.client.message_arrives(CAMERA_SNAPSHOT_GET, '{"request_id":"old"}', retain=True)
+
+    assert snapshot_answers(camera_rig.client) == []
+
+
+def test_without_a_camera_there_is_no_snapshot_subscription(presence_rig: AgentRig) -> None:
+    assert (CAMERA_SNAPSHOT_GET, 1) not in presence_rig.client.subscriptions

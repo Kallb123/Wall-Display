@@ -108,6 +108,12 @@ export const PI_CAMERA_STATE_TOPIC = 'pi/camera/state'
 /** Switches the Pi agent's camera on or off, `ON` or `OFF`. For the agent, so under `pi/`. Not retained, because a request replayed after a restart of the agent or the broker would undo what someone chose at the wall. Home Assistant's Camera switch sends it too. */
 export const PI_CAMERA_SET_TOPIC = 'pi/camera/set'
 
+/** Asks the Pi agent for one small picture from a camera input, as JSON with a `request_id` and the `input`, to draw the motion mask on (issue 219). Sent only when someone presses the settings page's snapshot button. Not retained: a replayed request would take a picture nobody asked for. The agent answers on `PI_CAMERA_SNAPSHOT_TOPIC`. */
+export const PI_CAMERA_SNAPSHOT_GET_TOPIC = 'pi/camera/snapshot/get'
+
+/** The Pi agent's answer to a snapshot request: the picture as base64 JPEG, or why there is none. Not retained, so the picture is never kept on the broker. */
+export const PI_CAMERA_SNAPSHOT_TOPIC = 'pi/camera/snapshot'
+
 /** Switches the Pi's own screen between a command-line login (`console`) and the kiosk (`kiosk`). For the agent, which hands it to the kiosk's control on the Pi, so under `pi/`. Not retained, because a request replayed after a restart of the agent or the broker would take the wall away from whoever is using it. */
 export const PI_KIOSK_SET_TOPIC = 'pi/kiosk/set'
 

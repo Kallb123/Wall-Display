@@ -30,14 +30,17 @@ let status: PiSettingsStatus = { connected: false, state: null }
 let answer: PiSettingsResult = { request_id: 'x', ok: true, revision: 3, applied: 'reloading', errors: [] }
 const sent: unknown[] = []
 let restarts = 0
+let snapshot: unknown = { ok: true, jpeg: '/9j/AAAA', width: 480, height: 270 }
 
 beforeEach(() => {
   status = { connected: false, state: null }
   answer = { request_id: 'x', ok: true, revision: 3, applied: 'reloading', errors: [] }
   sent.length = 0
   restarts = 0
+  snapshot = { ok: true, jpeg: '/9j/AAAA', width: 480, height: 270 }
   fetchMock.mockImplementation(async (url: string, options?: { method?: string, body?: unknown }) => {
     if (url === '/api/remote') return { pin_required: false }
+    if (url === `${URL}/snapshot` && options?.method === 'POST') return structuredClone(snapshot)
     if (url !== URL && url !== `${URL}/restart`) throw new Error(`Not found: ${url}`)
     if (url === `${URL}/restart` && options?.method === 'POST') {
       restarts++
@@ -177,5 +180,52 @@ describe('the Pi agent panel', () => {
     status = { connected: false, state: settings() }
     const wrapper = await mountPanel()
     expect(find(wrapper, 'pi-restart').attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('the motion mask', () => {
+  /** Clicks the frame at fractions of its size, the frame being 480 by 270 at the page's top left. */
+  async function clickAt(wrapper: Awaited<ReturnType<typeof mountPanel>>, x: number, y: number) {
+    const frame = find(wrapper, 'pi-mask-frame')
+    ;(frame.element as SVGSVGElement).getBoundingClientRect = () => ({ left: 0, top: 0, width: 480, height: 270, right: 480, bottom: 270, x: 0, y: 0, toJSON: () => ({}) })
+    await frame.trigger('click', { clientX: x * 480, clientY: y * 270 })
+  }
+
+  it('takes a picture only when asked, and draws an area to ignore on it', async () => {
+    status = { connected: true, state: settings() }
+    const wrapper = await mountPanel()
+    expect(find(wrapper, 'pi-mask-picture').exists()).toBe(false)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/snapshot'))).toBe(false)
+
+    await find(wrapper, 'pi-mask-snapshot').trigger('click')
+    await flushPromises()
+    expect(find(wrapper, 'pi-mask-picture').attributes('href')).toBe('data:image/jpeg;base64,/9j/AAAA')
+
+    await find(wrapper, 'pi-mask-add').trigger('click')
+    await clickAt(wrapper, 0.5, 0)
+    await clickAt(wrapper, 1, 0)
+    expect(find(wrapper, 'pi-mask-finish').attributes('disabled')).toBeDefined()
+    await clickAt(wrapper, 1, 0.5)
+    await find(wrapper, 'pi-mask-finish').trigger('click')
+    expect(find(wrapper, 'pi-mask-area-0').exists()).toBe(true)
+
+    await find(wrapper, 'save').trigger('click')
+    await flushPromises()
+    expect(sent).toEqual([{ base_revision: 2, changes: { 'presence.inputs.cam.motion.mask': [[[0.5, 0], [1, 0], [1, 0.5]]] }, reset: [] }])
+  })
+
+  it('removes an area, and says why the camera took no picture', async () => {
+    status = { connected: true, state: settings({ values: { 'presence.inputs.cam.light': false, 'presence.inputs.cam.motion.mask': [[[0, 0], [0.2, 0], [0.2, 0.2]]] } }) }
+    snapshot = { ok: false, error: 'the camera is switched off' }
+    const wrapper = await mountPanel()
+
+    await find(wrapper, 'pi-mask-snapshot').trigger('click')
+    await flushPromises()
+    expect(find(wrapper, 'pi-mask-refused').text()).toBe('The camera didn\'t take a picture: the camera is switched off.')
+
+    await find(wrapper, 'pi-mask-remove-0').trigger('click')
+    await find(wrapper, 'save').trigger('click')
+    await flushPromises()
+    expect(sent).toEqual([{ base_revision: 2, changes: { 'presence.inputs.cam.motion.mask': [] }, reset: [] }])
   })
 })

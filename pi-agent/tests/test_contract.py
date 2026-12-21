@@ -20,6 +20,7 @@ from wallcal_agent.discovery import discovery_messages
 from wallcal_agent.fusion import Evidence, FusionInput, FusionSettings, FusionSnapshot, PresenceFusion
 from wallcal_agent.hardware import WifiWatchdogStatus
 from wallcal_agent.hardware.fake import FakeScreen, FakeSystemInfo
+from wallcal_agent.vision.protocol import Snapshot
 
 from .conftest import AgentRig
 from .test_agent import CameraRig, RadarRig
@@ -657,6 +658,12 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
         camera.wait(1.0)
     for payload in contract["topics"][topics.CAMERA_SET]["examples"]:
         camera.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SET}", payload)
+    # A snapshot for each example request, then one refused, and one for an input that isn't a camera.
+    for payload in contract["topics"][topics.CAMERA_SNAPSHOT_GET]["examples"]:
+        camera.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SNAPSHOT_GET}", payload)
+    camera.camera.snapshot_answer = Snapshot("", None, None, None, "the camera is switched off")
+    camera.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SNAPSHOT_GET}", '{"request_id":"c3"}')
+    camera.client.message_arrives(f"wallcal/hallway/{topics.CAMERA_SNAPSHOT_GET}", '{"request_id":"c4","input":"door"}')
     camera.agent.stop()
 
     under_wallcal = [

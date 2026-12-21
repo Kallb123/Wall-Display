@@ -3,10 +3,10 @@
 Pure and standard library only, because the agent imports it and the agent must not need numpy or OpenCV. It imports
 nothing from `config` either (so no PyYAML), like the other modules the `hw-probe` sensor probes load.
 
-The agent listens on `SOCKET_PATH` and the service connects. Four messages exist:
+The agent listens on `SOCKET_PATH` and the service connects. Six messages exist:
 
 - **settings**, agent to service, sent as soon as the service connects (and only then):
-  `{"type": "settings", "version": 3, "device": "/dev/video0", "dark_luma": 25, "dark_lux": 3, "motion": {"fps": 5,
+  `{"type": "settings", "version": 4, "device": "/dev/video0", "dark_luma": 25, "dark_lux": 3, "motion": {"fps": 5,
   "idle_fps": 2, "learn_rate": 0.05, "min_area": 0.005, "min_frames": 2, "light_jump": 0.2, "mask": [[[0.7, 0], [1,
   0], [1, 0.45]]]}, "person": {"enabled": true, "model": "/var/lib/wallcal-agent/models/person.onnx",
   "model_format": "yolov8", "size": 320, "runtime": "onnxruntime", "min_confidence": 0.45, "active_interval_s": 2,
@@ -45,14 +45,24 @@ The agent listens on `SOCKET_PATH` and the service connects. Four messages exist
   and `gain` its raw V4L2 gain. Each is null when there is no frame, or when the camera won't say (OpenCV gives 0 or
   less for a control the camera doesn't have).
 
+- **snapshot_request**, agent to service, only when someone asks for one from the app's settings page, to draw the
+  motion mask on (issue 219): `{"type": "snapshot_request", "id": "a1b2"}`.
+- **snapshot**, service to agent, the answer: `{"type": "snapshot", "id": "a1b2", "jpeg": "<base64>", "width": 480,
+  "height": 270, "error": null}`, or with `jpeg`, `width` and `height` null and `error` saying why there is none (the
+  camera is switched off or not open). This is the one message that carries a picture, and only this one, made from
+  the next frame after a request, at most `SNAPSHOT_MAX_WIDTH` wide and small enough for a line of
+  `MAX_SERVICE_LINE_BYTES`. The service never sends one unasked, keeps none, and never makes one while the camera is
+  switched off (it is closed then).
+
 A line longer than `MAX_LINE_BYTES` is an error, and so is one that isn't a known message with sound values. Each side
 treats a bad line as a broken peer: it is logged and the connection is closed.
 
 A decoder ignores keys it doesn't know in a report (and a report without `enabled` is enabled, one without the person
 fields has them null), so a newer service can talk to an older agent; what the agent sends is checked strictly, because
-both ends are always installed together. Version 2 added the enabled message, and version 3 the person settings, the
-presence message and the person fields of the report. The report's light fields came later without a new version,
-because they are only in the report, which an older agent reads without them.
+both ends are always installed together. Version 2 added the enabled message, version 3 the person settings, the
+presence message and the person fields of the report, and version 4 the snapshot messages. The report's light
+fields came later without a new version, because they are only in the report, which an older agent reads without
+them.
 """
 
 import json
@@ -66,9 +76,15 @@ from typing import Any
 SOCKET_PATH = "/run/wallcal-agent/vision.sock"
 # The group the socket is given, so the service (running as its own user, in this group) may connect and nobody else.
 SOCKET_GROUP = "wallcal-vision"
-PROTOCOL_VERSION = 3
-# Settings with a full mask are the longest message, a few kilobytes at most.
+PROTOCOL_VERSION = 4
+# Settings with a full mask are the longest message but a snapshot, a few kilobytes at most.
 MAX_LINE_BYTES = 65536
+# A snapshot may be longer: the agent reads the service's lines with this limit.
+MAX_SERVICE_LINE_BYTES = 196608
+# The widest snapshot the service sends, in pixels. Enough to draw a mask on, small enough for MQTT and a line.
+SNAPSHOT_MAX_WIDTH = 480
+# A snapshot request's id: short text, as the agent makes it.
+SNAPSHOT_ID_MAX = 64
 # The service reports at least this often.
 REPORT_INTERVAL_S = 1.0
 # No report for this long and the agent counts the camera as failed.
@@ -237,13 +253,31 @@ class FusedPresence:
     present: bool | None
 
 
+@dataclass(frozen=True)
+class SnapshotRequest:
+    """The snapshot_request message: the agent wants one picture."""
+
+    id: str
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """The snapshot message: one JPEG (as base64 text) and its size, or why there is none."""
+
+    id: str
+    jpeg: str | None
+    width: int | None
+    height: int | None
+    error: str | None
+
+
 # --- Encoding ---
 
 
-def _line(message: dict[str, Any]) -> bytes:
+def _line(message: dict[str, Any], limit: int = MAX_LINE_BYTES) -> bytes:
     data = json.dumps(message, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
-    if len(data) > MAX_LINE_BYTES:
-        raise ProtocolError(f"message is longer than {MAX_LINE_BYTES} bytes")
+    if len(data) > limit:
+        raise ProtocolError(f"message is longer than {limit} bytes")
     return data
 
 
@@ -297,6 +331,28 @@ def _cut(text: str | None) -> str | None:
     if text is not None and len(text) > MAX_ERROR_LENGTH:
         return text[: MAX_ERROR_LENGTH - 3] + "..."
     return text
+
+
+def encode_snapshot_request(request_id: str) -> bytes:
+    """The snapshot_request message as one line."""
+    if not request_id or len(request_id) > SNAPSHOT_ID_MAX:
+        raise ProtocolError("a snapshot request's id must be 1 to 64 characters")
+    return _line({"type": "snapshot_request", "id": request_id})
+
+
+def encode_snapshot(snapshot: Snapshot) -> bytes:
+    """The snapshot message as one line. Raises ProtocolError when the picture is too big for a line."""
+    return _line(
+        {
+            "type": "snapshot",
+            "id": snapshot.id,
+            "jpeg": snapshot.jpeg,
+            "width": snapshot.width,
+            "height": snapshot.height,
+            "error": _cut(snapshot.error),
+        },
+        MAX_SERVICE_LINE_BYTES,
+    )
 
 
 def encode_report(report: VisionReport) -> bytes:
@@ -596,9 +652,23 @@ def decode_presence(line: bytes) -> FusedPresence:
     return FusedPresence(present=present)
 
 
-def decode_from_agent(line: bytes) -> CameraSettings | Enabled | FusedPresence:
-    """Whichever of the agent's three messages the line is, or ProtocolError."""
+def decode_snapshot_request(line: bytes) -> SnapshotRequest:
+    """The snapshot_request message in one line, or ProtocolError. Strict, like the settings."""
+    message = _object(line)
+    if message.get("type") != "snapshot_request":
+        raise ProtocolError("not a snapshot request")
+    _keys(message, ("type", "id"), "snapshot_request")
+    request_id = message.get("id")
+    if not isinstance(request_id, str) or not request_id or len(request_id) > SNAPSHOT_ID_MAX:
+        raise ProtocolError("id must be 1 to 64 characters")
+    return SnapshotRequest(id=request_id)
+
+
+def decode_from_agent(line: bytes) -> CameraSettings | Enabled | FusedPresence | SnapshotRequest:
+    """Whichever of the agent's four messages the line is, or ProtocolError."""
     kind = _object(line).get("type")
+    if kind == "snapshot_request":
+        return decode_snapshot_request(line)
     if kind == "settings":
         return decode_settings(line)
     if kind == "enabled":
@@ -643,6 +713,35 @@ def decode_report(line: bytes) -> VisionReport:
     )
     _check_report(report)
     return report
+
+
+def decode_snapshot(line: bytes) -> Snapshot:
+    """The snapshot message in one line, or ProtocolError. A picture comes with its size, or there is an error."""
+    message = _object(line)
+    if message.get("type") != "snapshot":
+        raise ProtocolError("not a snapshot")
+    request_id = message.get("id")
+    if not isinstance(request_id, str) or not request_id or len(request_id) > SNAPSHOT_ID_MAX:
+        raise ProtocolError("id must be 1 to 64 characters")
+    jpeg = message.get("jpeg")
+    error = _optional_text(message, "error")
+    if jpeg is None:
+        if error is None:
+            raise ProtocolError("a snapshot without a picture must say why")
+        return Snapshot(id=request_id, jpeg=None, width=None, height=None, error=error)
+    if not isinstance(jpeg, str) or not jpeg:
+        raise ProtocolError("jpeg must be base64 text or null")
+    width, height = _int(message, "width"), _int(message, "height")
+    if not (0 < width <= 4096 and 0 < height <= 4096):
+        raise ProtocolError("width and height must be 1 to 4096")
+    return Snapshot(id=request_id, jpeg=jpeg, width=width, height=height, error=None)
+
+
+def decode_from_service(line: bytes) -> VisionReport | Snapshot:
+    """A report or a snapshot, or ProtocolError."""
+    if _object(line).get("type") == "snapshot":
+        return decode_snapshot(line)
+    return decode_report(line)
 
 
 class LineReader:

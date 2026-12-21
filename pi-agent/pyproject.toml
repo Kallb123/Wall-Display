@@ -21,7 +21,7 @@ dependencies = [
 dev = [
   "pytest>=8",
   "jsonschema>=4.21",
-  "ruff==0.17.6",
+  "ruff==0.17.7",
 ]
 # The camera: only for `wallcal-vision`, installed by `install.sh --vision`. The agent never imports these.
 # onnxruntime runs the person-detection model, if you give it one; without a model the camera uses motion only.

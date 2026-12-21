@@ -29,14 +29,20 @@ function settings(changes: Partial<PiSettingsState> = {}): PiSettingsState {
 let status: PiSettingsStatus = { connected: false, state: null }
 let answer: PiSettingsResult = { request_id: 'x', ok: true, revision: 3, applied: 'reloading', errors: [] }
 const sent: unknown[] = []
+let restarts = 0
 
 beforeEach(() => {
   status = { connected: false, state: null }
   answer = { request_id: 'x', ok: true, revision: 3, applied: 'reloading', errors: [] }
   sent.length = 0
+  restarts = 0
   fetchMock.mockImplementation(async (url: string, options?: { method?: string, body?: unknown }) => {
     if (url === '/api/remote') return { pin_required: false }
-    if (url !== URL) throw new Error(`Not found: ${url}`)
+    if (url !== URL && url !== `${URL}/restart`) throw new Error(`Not found: ${url}`)
+    if (url === `${URL}/restart` && options?.method === 'POST') {
+      restarts++
+      return structuredClone({ ...answer, applied: 'reloading' })
+    }
     if (options?.method === 'PUT') {
       sent.push(options.body)
       return structuredClone(answer)
@@ -154,5 +160,22 @@ describe('the Pi agent panel', () => {
     await flushPromises()
 
     expect(sent).toEqual([{ base_revision: 2, changes: { 'presence.inputs.cam.off_hours': { from: '23:00', to: '06:30' }, 'presence.inputs.cam.person.enabled': false }, reset: [] }])
+  })
+
+  it('restarts the agent, and only while the Pi is connected', async () => {
+    status = { connected: true, state: settings() }
+    const wrapper = await mountPanel()
+
+    await find(wrapper, 'pi-restart').trigger('click')
+    await flushPromises()
+
+    expect(restarts).toBe(1)
+    expect(find(wrapper, 'pi-restart-outcome').text()).toBe('The agent is restarting. It is back in a few seconds.')
+  })
+
+  it('can\'t restart an agent that isn\'t connected', async () => {
+    status = { connected: false, state: settings() }
+    const wrapper = await mountPanel()
+    expect(find(wrapper, 'pi-restart').attributes('disabled')).toBeDefined()
   })
 })

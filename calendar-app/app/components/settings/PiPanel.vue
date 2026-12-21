@@ -11,7 +11,7 @@ import {
   piFieldsChanges,
   piFieldsDraft,
   piGroupRemotePaths,
-  piPresenceGroups,
+  piGroups,
   piRemoteCount,
   piResultOutcome,
   piScaleProblem,
@@ -24,7 +24,8 @@ import {
 // agent has published its settings (no MQTT, or an agent from before this),
 // so a display without one looks as it always did. So far the presence tuning
 // and the camera (its motion, person detection, off hours, dark levels and
-// light); the other settings join them in later steps of issue 219.
+// light), then the button, the light sensor, the offline fallback, the
+// screen and the diagnostics, and a button that restarts the agent.
 
 const props = defineProps<{
   displayId: string
@@ -34,6 +35,7 @@ const props = defineProps<{
 const url = `/api/settings/displays/${encodeURIComponent(props.displayId)}/pi`
 const { data, reload } = usePolledFetch<PiSettingsStatus>(url, 5_000)
 const write = useSettingsWrite<PiSettingsResult>(props.pin)
+const restart = useSettingsWrite<PiSettingsResult>(props.pin)
 const answerProblems = ref<string[]>([])
 const scope = `pi-${props.displayId}`
 
@@ -47,7 +49,7 @@ const draft = ref<PiCameraLightDraft | null>(null)
 const fields = ref<PiDraft>({})
 // The form follows the agent until someone edits it; a new revision (a change from another page, or the agent back after a restart) starts it again.
 const draftRevision = ref<number | null>(null)
-const groups = computed(() => state.value ? piPresenceGroups(state.value, fields.value) : [])
+const groups = computed(() => state.value ? piGroups(state.value, fields.value) : [])
 const fieldChanges = computed(() => state.value ? piFieldsChanges(state.value, fields.value) : {})
 const lightChange = computed(() => state.value && draft.value ? piCameraLightChange(state.value, draft.value) : null)
 const change = computed(() => {
@@ -90,6 +92,14 @@ async function send(body: PiSettingsChange) {
   write.outcome.value = { tone: outcome.tone, text: outcome.text }
   answerProblems.value = outcome.problems
   await reload()
+}
+
+async function restartAgent() {
+  await restart.run(
+    headers => $fetch<PiSettingsResult>(`${url}/restart`, { method: 'POST', headers }),
+    () => {},
+    'The agent is restarting. It is back in a few seconds.',
+  )
 }
 
 async function save() {
@@ -170,6 +180,15 @@ function setScale(event: Event) {
         · {{ remoteCount }} {{ remoteCount === 1 ? 'setting' : 'settings' }} changed here
       </template>
     </p>
+
+    <div class="restart">
+      <SettingsPillButton :disabled="!data.connected || restart.saving.value" data-testid="pi-restart" @click="restartAgent">
+        {{ restart.saving.value ? 'Restarting…' : 'Restart the agent' }}
+      </SettingsPillButton>
+      <SettingsNotice v-if="restart.outcome.value" :tone="restart.outcome.value.tone" data-testid="pi-restart-outcome">
+        {{ restart.outcome.value.text }}
+      </SettingsNotice>
+    </div>
 
     <SettingsNotice v-if="!data.connected" tone="error" class="notice" data-testid="pi-offline">
       The Pi isn't connected, so changes can't be sent. These are its settings as it last said.
@@ -352,6 +371,14 @@ function setScale(event: Event) {
 
 .line {
   margin: 0 0 8px;
+}
+
+.restart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
 }
 
 .notice {

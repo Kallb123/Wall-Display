@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import topics
+from .camera_light import SCALE_RANGE
 from .presence_report import DETAIL_KEEPALIVE
 
 DEVICE_NAME = "Wall Calendar Pi"
@@ -47,6 +48,34 @@ EXPIRY_INTERVALS = 3
 # Home Assistant takes the text "None" from a template as "unknown", which is what an empty payload means for the
 # distance and for an input's state.
 EMPTY_IS_UNKNOWN = "{{ value if value else 'None' }}"
+
+
+# The settings entities (settings_entities.py): the paths they change, the number's step (a scale is tuned against a
+# lux meter, so two places is plenty), and the templates that read their state from pi/settings/state.
+FALLBACK_PATH = "fallback.enabled"
+SCALE_STEP = 0.01
+
+
+def light_path(camera_id: str) -> str:
+    return f"presence.inputs.{camera_id}.light"
+
+
+def light_state_template(camera_id: str) -> str:
+    """The camera light switch's state, from pi/settings/state: on when the light is an object."""
+    return f"{{{{ 'ON' if value_json['values']['{light_path(camera_id)}'] is mapping else 'OFF' }}}}"
+
+
+def scale_state_template(camera_id: str) -> str:
+    """The scale number's state, from pi/settings/state: the scale, or None (unknown) while the light is off."""
+    return (
+        f"{{% set light = value_json['values']['{light_path(camera_id)}'] %}}"
+        "{{ light['scale'] if light is mapping else 'None' }}"
+    )
+
+
+def fallback_state_template() -> str:
+    """The fallback switch's state, from pi/settings/state."""
+    return f"{{{{ 'ON' if value_json['values']['{FALLBACK_PATH}'] else 'OFF' }}}}"
 
 
 @dataclass(frozen=True)
@@ -75,6 +104,8 @@ def discovery_messages(
     presence_distance: bool = False,
     camera: bool = False,
     people: bool = False,
+    settings_editable: bool = False,
+    settings_camera: str | None = None,
 ) -> list[DiscoveryMessage]:
     """Every discovery message for one Pi, in a fixed order, at `<prefix>/<kind>/wallcal_pi_<id>/<object>/config`.
 
@@ -90,6 +121,11 @@ def discovery_messages(
     `presence`). With `presence` false the first two, the switch and "People in view" are empty messages as above, and
     so are the switch without a camera input and "People in view" without one that has person detection on. The
     per-input ones are only emitted for the ids given: nothing names the ones that have gone from the config.
+
+    Last come the settings entities (settings_entities.py), configuration controls whose state is read from the
+    retained pi/settings/state: "Camera light" (a switch) and "Camera light scale" (a number) when `settings_editable`
+    and `settings_camera` (the camera input's id) are given, and "Offline fallback" (a switch) when
+    `settings_editable` is. Otherwise each is an empty message.
     """
     node = f"wallcal_pi_{display_id}"
     device = {
@@ -357,6 +393,69 @@ def discovery_messages(
                 "icon": "mdi:account-group",
             }
             if presence and people
+            else None,
+        )
+    )
+    # The settings entities: controls, so `config` and never expiring (their state is retained and only changes when
+    # someone changes it). Each command is handled like a change from the app's settings page, which restarts the agent
+    # for a few seconds, so the number is a box and not a slider, which would send a change at every step.
+    settings_state = topics.topic_for(display_id, topics.SETTINGS_STATE)
+    camera_settings = settings_editable and settings_camera is not None
+    entities.append(
+        (
+            "switch",
+            "camera_light",
+            "Camera light",
+            None,
+            False,
+            {
+                "command_topic": topics.topic_for(display_id, topics.SETTINGS_CAMERA_LIGHT_SET),
+                "state_topic": settings_state,
+                "value_template": light_state_template(settings_camera or ""),
+                "entity_category": "config",
+                "icon": "mdi:brightness-auto",
+            }
+            if camera_settings
+            else None,
+        )
+    )
+    entities.append(
+        (
+            "number",
+            "camera_light_scale",
+            "Camera light scale",
+            None,
+            False,
+            {
+                "command_topic": topics.topic_for(display_id, topics.SETTINGS_CAMERA_LIGHT_SCALE_SET),
+                "state_topic": settings_state,
+                "value_template": scale_state_template(settings_camera or ""),
+                "min": SCALE_RANGE[0],
+                "max": SCALE_RANGE[1],
+                "step": SCALE_STEP,
+                "mode": "box",
+                "entity_category": "config",
+                "icon": "mdi:tune-variant",
+            }
+            if camera_settings
+            else None,
+        )
+    )
+    entities.append(
+        (
+            "switch",
+            "fallback",
+            "Offline fallback",
+            None,
+            False,
+            {
+                "command_topic": topics.topic_for(display_id, topics.SETTINGS_FALLBACK_SET),
+                "state_topic": settings_state,
+                "value_template": fallback_state_template(),
+                "entity_category": "config",
+                "icon": "mdi:monitor-shimmer",
+            }
+            if settings_editable
             else None,
         )
     )

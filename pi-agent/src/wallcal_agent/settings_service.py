@@ -15,6 +15,7 @@ its settings can't be changed, and refuses every request with that reason.
 """
 
 import logging
+import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
@@ -22,15 +23,18 @@ from typing import Any, Protocol
 from .config import Config, ConfigError, config_from_data, read_config_data
 from .remote_settings import (
     Problem,
+    SetRequest,
     SettingsError,
     apply_overrides,
     decide,
+    effective_values,
     parse_restart,
     parse_set,
     request_id_of,
     result_payload,
     state_payload,
 )
+from .settings_entities import entity_change
 from .state import load_settings, save_settings
 
 logger = logging.getLogger(__name__)
@@ -149,9 +153,39 @@ class SettingsService:
             logger.warning("Refused a settings request: %s", error)
             self._answer(request_id, False, None, [Problem(error.path, str(error))])
             return
+        self._apply(request)
+
+    def handle_entity(self, topic: str, text: str) -> None:
+        """A command from one of the Home Assistant entities (settings_entities.py): the change it means is handled
+        like a pi/settings/set request with no base revision, and answered on pi/settings/result with an id that starts
+        `ha-`. A switch already in that position changes nothing, but the state is published again so Home Assistant
+        shows it."""
+        if text == "":
+            return  # someone cleared a retained message: nothing asked
+        request_id = f"ha-{secrets.token_hex(6)}"
+        try:
+            changes = entity_change(topic, text, effective_values(self._config), self.camera_id())
+        except SettingsError as error:
+            logger.warning("Refused a command from Home Assistant: %s", error)
+            self._answer(request_id, False, None, [Problem(error.path, str(error))])
+            return
+        if changes is None:
+            self.publish_state()
+            return
+        logger.info("Home Assistant asked to change %s", ", ".join(sorted(changes)))
+        self._apply(SetRequest(request_id, None, changes, ()))
+
+    def camera_id(self) -> str | None:
+        """The camera input's id, if there is one (there is one at most). Its settings can be changed whether or not
+        presence is on, as on the app's settings page."""
+        return next((item.id for item in self._config.presence.inputs if item.type == "camera"), None)
+
+    def _apply(self, request: SetRequest) -> None:
         refusal = self._refusal()
         if refusal is not None:
             self._answer(request.request_id, False, None, [Problem(None, refusal)])
+            if request.request_id.startswith("ha-"):
+                self.publish_state()  # so Home Assistant's switch goes back to what the agent runs
             return
         assert self._source is not None
         try:
@@ -163,6 +197,8 @@ class SettingsService:
         if outcome.problems:
             logger.warning("Refused a settings request: %s", "; ".join(problem.message for problem in outcome.problems))
             self._answer(request.request_id, False, None, list(outcome.problems))
+            if request.request_id.startswith("ha-"):
+                self.publish_state()
             return
         assert outcome.overrides is not None and outcome.config is not None
         try:

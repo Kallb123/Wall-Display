@@ -21,6 +21,8 @@ dependencies = [
 dev = [
   "pytest>=8",
   "jsonschema>=4.21",
+  # Renders the Home Assistant value templates in the discovery tests, as Home Assistant would.
+  "jinja2>=3.1",
   "ruff==0.17.7",
 ]
 # The camera: only for `wallcal-vision`, installed by `install.sh --vision`. The agent never imports these.

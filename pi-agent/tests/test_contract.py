@@ -486,12 +486,17 @@ def test_discovery_topics_are_contract_topics_for_this_display(contract: dict[st
         presence_distance=True,
         camera=True,
         people=True,
+        settings_editable=True,
+        settings_camera="camera",
     ):
         config = json.loads(message.payload)
         for key in ("state_topic", "availability_topic"):
             name = contract_name_of(config[key])
             assert name in contract["topics"], f"{key} {config[key]}"
             assert contract["topics"][name]["direction"] == "from_pi"
+        if "command_topic" in config:
+            name = contract_name_of(config["command_topic"])
+            assert contract["topics"][name]["direction"] == "to_pi", name
         assert config["payload_available"] == topics.ONLINE
         assert config["payload_not_available"] == topics.OFFLINE
         assert accepts(contract, name_of(config["availability_topic"]), config["payload_available"])

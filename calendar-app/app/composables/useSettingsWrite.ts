@@ -40,7 +40,7 @@ export function useSettingsWrite<T>(pin: ReturnType<typeof usePinRequest>) {
       const { status, message, fields, problems: rest } = connectionFailure(caught)
       fieldErrors.value = fields
       problems.value = rest
-      outcome.value = { tone: 'error', text: status === null ? SERVER_UNREACHABLE : status === 400 ? message ?? 'The server refused that' : status === 404 ? message ?? 'That is no longer there' : 'The server couldn\'t save that' }
+      outcome.value = { tone: 'error', text: status === null ? SERVER_UNREACHABLE : status === 400 ? message ?? 'The server refused that' : status === 404 ? message ?? 'That is no longer there' : (status === 409 || status === 504) && message ? message : 'The server couldn\'t save that' }
       return false
     } finally {
       saving.value = false

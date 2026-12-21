@@ -863,6 +863,8 @@ Things to know:
 
 ## Settings from the app
 
+Changes are made on the settings page's Displays tab, in the display's **Pi agent** panel, which appears once the agent has published its settings over MQTT.
+
 About 45 tuning settings can be changed from the app's settings page as well as in `agent.yaml`: the presence timings and fusion, each input's ranges, weights and roles, the camera's motion, person detection, light and mask, the button's timings, the light sensor's reporting, the offline fallback, the screen's polling and the diagnostics' interval. The pins, devices, model paths, MQTT and kiosk settings stay in the file only: a wrong one there could leave the wall unable to hear the app to undo it.
 
 The app's changes are kept as overrides in the state file (`/var/lib/wallcal-agent/state.json`), never written into `agent.yaml`. The agent starts from its defaults, then the file, then the overrides, then the `WALLCAL_*` environment variables. Every change is checked the same way the file is, and refused with a reason if it doesn't fit. A change the agent can't apply on the spot makes it exit with code 75 after it answers; Docker (`restart: unless-stopped`) and systemd (`Restart=always`) start it again, with the change, in a few seconds.

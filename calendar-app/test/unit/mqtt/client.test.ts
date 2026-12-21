@@ -10,7 +10,7 @@ import type { ControlCommand } from '../../../server/control/commands'
 import { UnknownSharedPhotoError } from '../../../server/control/service'
 import { createEventBus } from '../../../server/events/bus'
 import type { EventBus } from '../../../server/events/bus'
-import { createMqttBridge, MAX_RECONNECT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
+import { createMqttBridge, MAX_RECONNECT_MS, PI_SETTINGS_WAIT_MS, RECHECK_MS, reconnectDelayMs, STABLE_MS, STOP_WAIT_MS } from '../../../server/mqtt/client'
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
 import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_KIOSK_SET_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
@@ -101,7 +101,7 @@ class FakeClient extends EventEmitter implements MqttLink {
 }
 
 /** What a connection subscribes to besides Home Assistant's birth topic: the command topics and the Pi agent's button, presence (with its detail and camera switch), light sensor and monitor input. */
-const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, 'schedule/set', 'schedule/paused/set', 'schedule/next/set', SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => `wallcal/hallway/${suffix}`)
+const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, 'schedule/set', 'schedule/paused/set', 'schedule/next/set', SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC, 'pi/settings/state', 'pi/settings/result'].map(suffix => `wallcal/hallway/${suffix}`)
 
 /** The schedule state topics, published after `STATE_TOPICS`. */
 const SCHEDULE_STATES = ['schedule/state', 'schedule/paused/state', 'schedule/step/state', 'schedule/override/state']
@@ -3049,5 +3049,83 @@ describe('the screen route and back end', () => {
     expect(bridge.status()[0]!.screenBackend).toBe('cec')
     expect(log.warn).toHaveBeenCalledTimes(1)
     expect(log.warn.mock.calls[0]![0]).toContain('pi/screen/backend: must be black, cec or output')
+  })
+})
+
+describe('the Pi agent\'s settings (issue 219)', () => {
+  const STATE = 'wallcal/hallway/pi/settings/state'
+  const RESULT = 'wallcal/hallway/pi/settings/result'
+  const SET = 'wallcal/hallway/pi/settings/set'
+  const RESTART = 'wallcal/hallway/pi/agent/restart'
+  const SETTINGS = {
+    schema: 1,
+    revision: 3,
+    agent_version: '0.9.0',
+    editable: true,
+    available: { sensors: { button: false, presence: true, light: false }, inputs: [{ id: 'camera', type: 'camera' }] },
+    values: { 'presence.inputs.camera.light': { scale: 1, gain_unity: null }, 'fallback.enabled': true },
+    source: { 'presence.inputs.camera.light': 'remote', 'fallback.enabled': 'default' },
+  }
+
+  function lastRequest(client: { payloadsOn: (topic: string) => string[] }, topic: string): Record<string, unknown> {
+    const payloads = client.payloadsOn(topic)
+    return JSON.parse(payloads[payloads.length - 1]!) as Record<string, unknown>
+  }
+
+  it('keeps the retained settings, clears them on an empty message, and warns about ones it can\'t read', () => {
+    const { bridge, client, log } = setup()
+    client().up()
+    expect(bridge.piSettings('hallway')).toEqual({ connected: true, state: null })
+    expect(bridge.piSettings('nowhere')).toEqual({ connected: false, state: null })
+
+    client().message(STATE, JSON.stringify(SETTINGS), true)
+    expect(bridge.piSettings('hallway').state).toMatchObject({ revision: 3, agent_version: '0.9.0' })
+
+    client().message(STATE, JSON.stringify({ ...SETTINGS, schema: 2 }), true)
+    expect(bridge.piSettings('hallway').state).toMatchObject({ revision: 3 })
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('ignored a message on pi/settings/state'))
+
+    client().message(STATE, '', true)
+    expect(bridge.piSettings('hallway').state).toBeNull()
+  })
+
+  it('sends a change, not retained, and resolves with the answer that has its request id', async () => {
+    const { bridge, client } = setup()
+    client().up()
+
+    const pending = bridge.changePiSettings('hallway', { base_revision: 3, changes: { 'presence.inputs.camera.light': true }, reset: [] })
+    const request = lastRequest(client(), SET)
+    expect(request).toMatchObject({ base_revision: 3, changes: { 'presence.inputs.camera.light': true }, reset: [] })
+    expect(client().published.find(message => message.topic === SET)).toMatchObject({ qos: 1, retain: false })
+
+    // Someone else's answer, and a retained one, are not this request's.
+    client().message(RESULT, JSON.stringify({ request_id: 'other', ok: true, revision: 9, applied: 'unchanged', errors: [] }))
+    client().message(RESULT, JSON.stringify({ request_id: request.request_id, ok: true, revision: 9, applied: 'unchanged', errors: [] }), true)
+    client().message(RESULT, JSON.stringify({ request_id: request.request_id, ok: true, revision: 4, applied: 'reloading', errors: [] }))
+
+    await expect(pending).resolves.toEqual({ kind: 'answer', result: { request_id: request.request_id, ok: true, revision: 4, applied: 'reloading', errors: [] } })
+  })
+
+  it('times out when the agent doesn\'t answer, and sends nothing while the connection is down', async () => {
+    const { bridge, client, log } = setup()
+    await expect(bridge.changePiSettings('hallway', { base_revision: null, changes: {}, reset: ['light.report_seconds'] })).resolves.toEqual({ kind: 'offline' })
+    client().up()
+
+    const pending = bridge.restartPiAgent('hallway')
+    expect(Object.keys(lastRequest(client(), RESTART))).toEqual(['request_id'])
+    vi.advanceTimersByTime(PI_SETTINGS_WAIT_MS)
+
+    await expect(pending).resolves.toEqual({ kind: 'timeout' })
+    expect(log.warn).toHaveBeenCalledWith(`[mqtt] hallway: the Pi agent did not answer the request to restart within ${PI_SETTINGS_WAIT_MS / 1000} s`)
+  })
+
+  it('lets go of a waiting request when it stops', async () => {
+    const { bridge, client } = setup()
+    client().up()
+    const pending = bridge.restartPiAgent('hallway')
+
+    await bridge.stop()
+
+    await expect(pending).resolves.toEqual({ kind: 'offline' })
   })
 })

@@ -26,7 +26,7 @@ describe('idList', () => {
 
 describe('the frame', () => {
   it('starts from the defaults with no photos block', () => {
-    expect(photoFrameBody(photoFrameDraftFrom(null))).toEqual({ match_orientation: false, cache_max_mb: 2048, video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 } })
+    expect(photoFrameBody(photoFrameDraftFrom(null))).toEqual({ interval_seconds: 60, match_orientation: false, cache_max_mb: 2048, video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 } })
   })
 })
 

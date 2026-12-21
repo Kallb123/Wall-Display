@@ -136,6 +136,7 @@ const featureSettings = (changes: Partial<HomeAssistantFeatureSettings> = {}): H
 
 const photoSourceSettings = (changes: Partial<NonNullable<PhotoSourceSettings['photos']>> = {}, share: Partial<PhotoSourceSettings['share']> = {}): PhotoSourceSettings => ({
   photos: {
+    interval_seconds: 60,
     match_orientation: false,
     cache_max_mb: 2048,
     video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 },
@@ -181,6 +182,8 @@ let setup: SetupStatus
 let features: HomeAssistantFeatureSettings
 let behaviour: BehaviourSettings
 let photoSources: PhotoSourceSettings
+/** Whether reading the photo settings fails. */
+let photoSourcesFail = false
 /** The bodies of the feature and behaviour writes, by method and address. */
 let sent: { method: string, url: string, body: unknown }[]
 /** What the pretend server answers a feature or behaviour write with; by default the settings as they are, as if saved. */
@@ -232,7 +235,10 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/settings/setup') return structuredClone(setup)
     if (url === '/api/settings/home-assistant-settings') return structuredClone(features)
     if (url === '/api/settings/behaviour-settings') return structuredClone(behaviour)
-    if (url === '/api/settings/photo-settings') return structuredClone(photoSources)
+    if (url === '/api/settings/photo-settings') {
+      if (photoSourcesFail) throw refusal(500, 'boom')
+      return structuredClone(photoSources)
+    }
     if (url === '/api/settings/connection-settings') return { homeassistant: { url: 'http://homeassistant.local:8123', token: 'saved' }, mqtt: { url: 'mqtt://mosquitto:1883', username: 'saved', password: 'saved', client_id: 'wallcal', discovery: true, discovery_prefix: 'homeassistant' }, pin: 'saved' }
     if (url === '/api/settings/people') return structuredClone(people)
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
@@ -318,6 +324,7 @@ beforeEach(() => {
   features = featureSettings()
   behaviour = behaviourSettings()
   photoSources = photoSourceSettings()
+  photoSourcesFail = false
   sent = []
   featureWrite = (_method, url) => structuredClone(['/api/settings/general', '/api/settings/button', '/api/settings/brightness-curve'].includes(url)
     ? behaviour
@@ -367,7 +374,7 @@ describe('the settings shell', () => {
   it('shows the tab\'s page below the tabs', async () => {
     const photos = await mountAt(App, '/settings/photos')
     expect(photos.find('[data-testid="cache-card"]').exists()).toBe(true)
-    expect(photos.findAll('[data-testid="provider-card"]')).toHaveLength(2)
+    expect(photos.findAll('[data-provider]').map(card => card.attributes('data-provider'))).toEqual(['immich', 'local', 'family'])
 
     const days = await mountAt(App, '/settings/special-days')
     expect(days.find('[data-testid="special-days-page"]').exists()).toBe(true)
@@ -855,7 +862,6 @@ describe('the Photos tab', () => {
   it('shows each source with its name, details, pool, cached count and last listing', async () => {
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
-    expect(wrapper.findAll('[data-testid="provider-card"]')).toHaveLength(2)
     expect(text(wrapper, 'provider-name', 'immich')).toBe('Immich')
     expect(text(wrapper, 'provider-detail', 'immich')).toBe('Albums · immich.local:2283')
     expect(text(wrapper, 'provider-photos', 'immich')).toBe('120 photos')
@@ -927,13 +933,49 @@ describe('the Photos tab', () => {
     })
   })
 
-  it('shows a feed by its own name, with its source and what it asks for', async () => {
-    photos = photosStatus({ providers: [provider({ id: 'mountains', source: 'unsplash', name: 'Mountains', mode: null, where: 'mountain lake', photos: 60 })] })
+  it('shows how a feed is doing in its row', async () => {
+    photos = photosStatus({ providers: [provider(), provider({ id: 'family', name: 'Family', where: null, photos: 60, last_error: 'The album is not there' })] })
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
-    expect(text(wrapper, 'provider-name', 'mountains')).toBe('Mountains')
-    expect(text(wrapper, 'provider-detail', 'mountains')).toBe('Unsplash · mountain lake')
-    expect(text(wrapper, 'provider-photos', 'mountains')).toBe('60 photos')
+    expect(find(wrapper, 'feeds-card').findAll('[data-provider]')).toHaveLength(1)
+    expect(card(wrapper, 'family').text()).toContain('Family')
+    expect(text(wrapper, 'provider-photos', 'family')).toBe('60 photos')
+    expect(text(wrapper, 'provider-status', 'family')).toBe('Out of reach')
+    expect(text(wrapper, 'provider-error', 'family')).toContain('The album is not there')
+  })
+
+  it('offers to set up a source that is off, and opens its settings', async () => {
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+    const unsplash = find(wrapper, 'unsplash-card')
+
+    expect(unsplash.find('[data-testid="provider-status"]').text()).toBe('Not set up')
+    expect(unsplash.find('[data-testid="unsplash-form"]').exists()).toBe(false)
+    const edit = unsplash.find('[data-testid="source-edit"]')
+    expect(edit.text()).toBe('Set up')
+    expect(edit.attributes('aria-label')).toBe('Set up Unsplash')
+    await edit.trigger('click')
+    expect(edit.attributes('aria-expanded')).toBe('true')
+    expect(unsplash.find('[data-testid="unsplash-form"]').exists()).toBe(true)
+    await edit.trigger('click')
+    expect(unsplash.find('[data-testid="unsplash-form"]').exists()).toBe(false)
+  })
+
+  it('says a source just set up isn\'t listed yet', async () => {
+    photos = photosStatus({ providers: [] })
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+    expect(find(wrapper, 'immich-card').find('[data-testid="provider-status"]').text()).toBe('Not listed yet')
+    expect(find(wrapper, 'immich-card').find('[data-testid="source-edit"]').text()).toBe('Edit')
+  })
+
+  it('still shows how the sources are doing when the settings can\'t be read', async () => {
+    photoSourcesFail = true
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+
+    expect(find(wrapper, 'photo-settings-unreachable').exists()).toBe(true)
+    expect(text(wrapper, 'provider-name', 'immich')).toBe('Immich')
+    expect(text(wrapper, 'provider-status', 'local')).toBe('Working')
+    expect(find(wrapper, 'source-edit').exists()).toBe(false)
   })
 
   it('shows the cache size against its cap, with a bar', async () => {
@@ -957,15 +999,6 @@ describe('the Photos tab', () => {
     expect(find(wrapper, 'cache-bar').attributes('data-full')).toBe('true')
   })
 
-  it('shows the interval and whether photos of the other shape are left out', async () => {
-    photos = photosStatus({ interval_seconds: 90, match_orientation: true })
-    const wrapper = await mountAt(PhotosPage, '/settings/photos')
-
-    expect(find(wrapper, 'photo-interval').text()).toBe('Every 90 seconds')
-    expect(find(wrapper, 'photo-match-orientation').text()).toBe('Left out')
-    expect(find(wrapper, 'photo-cache-limit').text()).toBe('2 GB')
-  })
-
   it('shows a source that never worked as an error, and one that has stopped as out of reach with its cache still showing', async () => {
     photos = photosStatus({
       providers: [
@@ -986,19 +1019,21 @@ describe('the Photos tab', () => {
 
   it('says the photo frame is off, with no sources, when the config has no photos block', async () => {
     photos = { configured: false }
+    photoSources = { photos: null, share: photoSourceSettings().share }
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
     expect(find(wrapper, 'photos-off').text()).toContain('Set up a folder of pictures, an Immich server or Unsplash below')
     expect(find(wrapper, 'cache-card').exists()).toBe(false)
-    expect(find(wrapper, 'provider-card').exists()).toBe(false)
+    expect(wrapper.find('[data-provider]').exists()).toBe(false)
     expect(find(wrapper, 'refresh').attributes('disabled')).toBeDefined()
   })
 
-  it('says so when no source is set up under the photos block', async () => {
+  it('offers every source when none is set up under the photos block', async () => {
     photos = photosStatus({ providers: [] })
+    photoSources = photoSourceSettings({ immich: null, local: null, feeds: [] })
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
-    expect(find(wrapper, 'no-providers').exists()).toBe(true)
+    for (const id of ['immich', 'unsplash', 'local']) expect(find(wrapper, `${id}-card`).find('[data-testid="source-edit"]').text()).toBe('Set up')
     expect(find(wrapper, 'cache-card').exists()).toBe(true)
   })
 
@@ -1007,7 +1042,7 @@ describe('the Photos tab', () => {
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
     expect(find(wrapper, 'google-ignored').text()).toContain('Google Photos isn\'t supported yet')
-    expect(wrapper.findAll('[data-testid="provider-card"]')).toHaveLength(2)
+    expect(find(wrapper, 'immich-card').attributes('data-provider')).toBe('immich')
   })
 
   it('says it is loading before the first answer, and that the server cannot be reached when it never answers', async () => {
@@ -1016,14 +1051,14 @@ describe('the Photos tab', () => {
 
     expect(find(wrapper, 'loading').exists()).toBe(false)
     expect(find(wrapper, 'unreachable').text()).toBe('Couldn\'t reach the server')
-    expect(find(wrapper, 'provider-card').exists()).toBe(false)
+    expect(wrapper.find('[data-provider]').exists()).toBe(false)
   })
 
   it('shows nothing secret: the page only knows what the route sends', async () => {
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
-    // The Immich form below has a field called API key, always empty; the status cards have no such thing.
-    for (const card of wrapper.findAll('[data-testid="provider-card"]')) expect(card.html()).not.toMatch(/api[_ -]?key/i)
+    // The Immich form has a field called API key, always empty; closed, there is no such thing on the page.
+    expect(wrapper.html()).not.toMatch(/api[_ -]?key/i)
   })
 
   describe('Refresh now', () => {
@@ -1754,12 +1789,19 @@ describe('the Home Assistant and behaviour editors', () => {
 
 describe('the photo editors', () => {
   const form = (wrapper: Awaited<ReturnType<typeof mountAt>>, id: string) => wrapper.find(`[data-testid="${id}"]`)
+  /** The page with the settings of one source open. */
+  async function openSource(...ids: string[]) {
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+    for (const id of ids) await wrapper.find(`[data-testid="${id}-card"] [data-testid="source-edit"]`).trigger('click')
+    return wrapper
+  }
   const fieldRefusal = (fields: Record<string, string>, problems: string[] = []) =>
     Object.assign(refusal(400, 'Not saved'), { data: { statusCode: 400, message: 'Not saved', data: { fields, problems } } })
 
   it('shows the frame and the sources, with the Immich host and no key', async () => {
-    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+    const wrapper = await openSource('immich', 'unsplash', 'local')
 
+    expect(wrapper.find<HTMLInputElement>('[data-testid="photo-interval"]').element.value).toBe('60')
     expect(wrapper.find<HTMLInputElement>('[data-testid="photo-cache-mb"]').element.value).toBe('2048')
     expect(wrapper.find<HTMLInputElement>('[data-testid="photo-video-height"]').element.value).toBe('1080')
     const immich = form(wrapper, 'immich-form')
@@ -1778,13 +1820,14 @@ describe('the photo editors', () => {
   it('saves the frame', async () => {
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
     const frame = form(wrapper, 'photo-frame-form')
+    await frame.find('[data-testid="photo-interval"]').setValue('90')
     await frame.find('[data-testid="photo-match-orientation"]').setValue(true)
     await frame.find('[data-testid="photo-cache-mb"]').setValue('512')
     await frame.find('[data-testid="photo-video-long"]').setValue('skip')
     await frame.trigger('submit')
     await flushPromises()
 
-    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/photos', body: { match_orientation: true, cache_max_mb: 512, video: { max_seconds: 60, long: 'skip', loop_short: false, max_height: 1080 } } }])
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/photos', body: { interval_seconds: 90, match_orientation: true, cache_max_mb: 512, video: { max_seconds: 60, long: 'skip', loop_short: false, max_height: 1080 } } }])
     expect(frame.find('[data-testid="photo-frame-outcome"]').text()).toContain('Saved')
   })
 
@@ -1794,12 +1837,12 @@ describe('the photo editors', () => {
 
     expect(wrapper.find('[data-testid="photo-frame-off"]').exists()).toBe(true)
     expect(form(wrapper, 'photo-frame-form').find('[data-testid="save"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-testid="immich-off"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="immich-card"] [data-testid="source-edit"]').text()).toBe('Set up')
     expect(wrapper.find('[data-testid="setup-no-feeds"]').exists()).toBe(true)
   })
 
   it('changes Immich to random photos, keeping the address and key', async () => {
-    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+    const wrapper = await openSource('immich')
     const immich = form(wrapper, 'immich-form')
     await immich.find('[data-testid="immich-mode"]').setValue('random')
     await immich.find('[data-testid="immich-people"]').setValue('p1, p2')
@@ -1818,7 +1861,7 @@ describe('the photo editors', () => {
     featureWrite = () => {
       throw fieldRefusal({ refresh_minutes: 'must be at least 10' })
     }
-    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+    const wrapper = await openSource('unsplash')
     const unsplash = form(wrapper, 'unsplash-form')
     await unsplash.find('[data-testid="secret-unsplash-key"] input').setValue('typed-key')
     await unsplash.find('[data-testid="unsplash-what"]').setValue('topics')
@@ -1832,7 +1875,7 @@ describe('the photo editors', () => {
   })
 
   it('turns the folder off, and shows why a source can\'t be', async () => {
-    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+    const wrapper = await openSource('local', 'immich')
     await form(wrapper, 'local-form').find('[data-testid="local-off"]').trigger('click')
     await flushPromises()
     featureWrite = () => {
@@ -1889,7 +1932,8 @@ describe('the photo editors', () => {
   })
 
   it('turns sharing off', async () => {
-    const wrapper = await mountAt(PhotosPage, '/settings/photos')
+    const wrapper = await openSource('share')
+    expect(wrapper.find('[data-testid="share-card"] [data-testid="provider-status"]').text()).toBe('On')
     const share = form(wrapper, 'share-form')
     await share.find('[data-testid="share-enabled"]').setValue(false)
     await share.find('[data-testid="share-keep"]').setValue('0')

@@ -16,7 +16,7 @@ import { isRecord, parseSettingsBody, refusalFromProblems, SettingsRefusedError,
 import type { SettingsChange } from './refusal'
 
 // The photo sources and sharing, as the Photos tab edits them (issue 207): the
-// frame (`photos.match_orientation`, `cache_max_mb`, `video`), Immich, Unsplash,
+// frame (`photos.interval_seconds`, `match_orientation`, `cache_max_mb`, `video`), Immich, Unsplash,
 // the local folder, `photos.feeds` and `share`. Pure, like features.ts: the
 // routes hand in the stored config as written (`ConfigStore.raw()`) and save
 // what comes back, and the store checks the whole config (ranges, ids, a feed
@@ -44,6 +44,7 @@ const unsplashId = z.union([z.string(), z.number()])
 
 /** `PUT /api/settings/photos`. */
 export const photoFrameBodySchema = z.strictObject({
+  interval_seconds: z.number().optional(),
   match_orientation: z.boolean(),
   cache_max_mb: z.number(),
   video: z.strictObject({
@@ -237,6 +238,7 @@ export function photoSourceSettings(config: Pick<AppConfig, 'photos' | 'share'>,
   return {
     photos: photos
       ? {
+          interval_seconds: photos.interval_seconds,
           // `landscape_only` is the older name of the same switch.
           match_orientation: photos.match_orientation || photos.landscape_only,
           cache_max_mb: photos.cache_max_mb,
@@ -284,12 +286,13 @@ function withPhotos(raw: RawConfig, photos: Entry): RawConfig {
   return { ...raw, photos }
 }
 
-/** Sets the frame: whether photos of the other shape are left out, the cache's size and how videos are made. Makes the `photos` block if there is none. */
+/** Sets the frame: how long each photo stays (left out, it is kept as it is), whether photos of the other shape are left out, the cache's size and how videos are made. Makes the `photos` block if there is none. */
 export function applyPhotoFrame(raw: RawConfig, input: unknown): SettingsChange {
   const body = parseSettingsBody(photoFrameBodySchema, input)
   const photos = without(photosOf(raw), 'landscape_only')
   const video = definedOrNone(body.video)
-  const next = defined({ ...photos, match_orientation: body.match_orientation, cache_max_mb: body.cache_max_mb, video })
+  const interval = body.interval_seconds === undefined ? {} : { interval_seconds: body.interval_seconds }
+  const next = defined({ ...photos, ...interval, match_orientation: body.match_orientation, cache_max_mb: body.cache_max_mb, video })
   if (video === undefined) Reflect.deleteProperty(next, 'video')
   return { raw: withPhotos(raw, next), secrets: {}, refusal: problems => refusalFromProblems(problems, 'photos') }
 }

@@ -556,7 +556,8 @@ describe('the shared preferences', () => {
     const wrapper = await open()
 
     expect(shared(wrapper).find('h2').text()).toBe('Every display')
-    expect((shared(wrapper).find('[data-testid="photo_interval_seconds"]').element as HTMLInputElement).value).toBe('60')
+    // The photo frame's interval is on the Photos tab.
+    expect(shared(wrapper).find('[data-testid="photo_interval_seconds"]').exists()).toBe(false)
     expect((shared(wrapper).find('[data-testid="off_after_minutes"]').element as HTMLInputElement).value).toBe('10')
     expect((shared(wrapper).find('[data-testid="night_below_lux"]').element as HTMLInputElement).value).toBe('')
     expect(shared(wrapper).find('[data-testid="quiet_hours"]').attributes('aria-checked')).toBe('false')
@@ -602,21 +603,6 @@ describe('the shared preferences', () => {
     await flushPromises()
 
     expect(card.find('[data-pref="night_below_lux"] [data-testid="field-error"]').text()).toBe('is needed when night_action is night_view')
-  })
-
-  it('disables the photo interval, with a note, without a photos block', async () => {
-    current = status({ photos_configured: false })
-    const wrapper = await open()
-    const card = shared(wrapper)
-
-    expect(card.find('[data-testid="photo_interval_seconds"]').attributes('disabled')).toBeDefined()
-    expect(card.text()).toContain('Photos are not set up')
-  })
-
-  it('leaves the photo interval open with a photos block', async () => {
-    const wrapper = await open()
-
-    expect(shared(wrapper).find('[data-testid="photo_interval_seconds"]').attributes('disabled')).toBeUndefined()
   })
 
   it('says the policies need MQTT when there is no mqtt block, and not when there is', async () => {

@@ -41,6 +41,7 @@ export const idText = (ids: readonly string[] | null | undefined): string => (id
 // The frame -------------------------------------------------------------------
 
 export interface PhotoFrameDraft {
+  intervalSeconds: string
   matchOrientation: boolean
   cacheMaxMb: string
   maxSeconds: string
@@ -52,6 +53,7 @@ export interface PhotoFrameDraft {
 /** The frame as saved, or the config's defaults when there is no `photos` block. */
 export function photoFrameDraftFrom(photos: PhotoSourceSettings['photos']): PhotoFrameDraft {
   return {
+    intervalSeconds: numberText(photos?.interval_seconds ?? 60),
     matchOrientation: photos?.match_orientation ?? false,
     cacheMaxMb: numberText(photos?.cache_max_mb ?? 2048),
     maxSeconds: numberText(photos?.video.max_seconds ?? 60),
@@ -63,6 +65,7 @@ export function photoFrameDraftFrom(photos: PhotoSourceSettings['photos']): Phot
 
 export function photoFrameBody(draft: PhotoFrameDraft): PhotoFrameUpdate {
   return {
+    interval_seconds: typedNumber(draft.intervalSeconds) as number,
     match_orientation: draft.matchOrientation,
     cache_max_mb: typedNumber(draft.cacheMaxMb) as number,
     video: {

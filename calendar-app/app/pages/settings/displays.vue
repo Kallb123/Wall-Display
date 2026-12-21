@@ -321,7 +321,6 @@ function overlayOf(display: DisplayStatus) {
       </header>
       <SettingsSharedPreferencesForm
         :entry="preferences.shared"
-        :photos-configured="preferences.photos_configured"
         :mqtt-configured="preferences.mqtt_configured"
         :saving="savingScopes[SHARED] ?? false"
         :errors="refusals[SHARED] ?? NO_ERRORS"

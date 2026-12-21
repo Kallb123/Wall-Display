@@ -96,6 +96,17 @@ describe('applyPhotoFrame', () => {
     expect(settings().photos).toMatchObject({ match_orientation: true, cache_max_mb: 500, video: { max_seconds: 30, long: 'skip', loop_short: false, max_height: 1080 } })
   })
 
+  it('sets how long each photo stays, and refuses under five seconds', () => {
+    const { save, settings } = setup({ photos: { interval_seconds: 30 } })
+    expect(settings().photos?.interval_seconds).toBe(30)
+    save(raw => applyPhotoFrame(raw, { interval_seconds: 90, match_orientation: false, cache_max_mb: 2048 }))
+    expect(settings().photos?.interval_seconds).toBe(90)
+    expect(refusal(() => save(raw => applyPhotoFrame(raw, { interval_seconds: 2, match_orientation: false, cache_max_mb: 2048 })))).toEqual({
+      fields: { interval_seconds: expect.any(String) },
+      problems: [],
+    })
+  })
+
   it('drops the older landscape_only for match_orientation, and keeps the rest of the block', () => {
     const { save, store } = setup({ photos: { landscape_only: true, interval_seconds: 30, local: { path: '/srv' } } })
     save(raw => applyPhotoFrame(raw, { match_orientation: false, cache_max_mb: 2048 }))

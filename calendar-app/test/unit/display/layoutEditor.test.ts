@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, customLayoutInputSchema } from '../../../shared/layouts'
 import type { CustomLayoutInput, LayoutArrangement, LayoutComponent } from '../../../shared/layouts'
-import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_SIZE_LABELS, paneSizeDisabled, setPaneSize } from '../../../app/utils/layoutEditor'
+import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_SIZE_LABELS, paneSizeDisabled, setPaneSize, setPaneTimeAnimation } from '../../../app/utils/layoutEditor'
 
 const arrangement = (...rows: [number, ...[LayoutComponent, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component, size: paneSize })) })),
@@ -545,6 +545,25 @@ describe('pane options', () => {
     // Only the photo frame has sizes, and only when it is shown.
     expect(setPaneSize(input, 'week', 'date_size', 'xs')).toBe(input)
     expect(setPaneSize(newLayoutInput('X'), 'photo', 'time_size', 'xs').options).toEqual({})
+  })
+
+  it('sets how the photo frame\'s time changes, keeping only what differs from the default', () => {
+    const input = toggleComponent(newLayoutInput('X'), 'photo', true)
+    const next = setPaneTimeAnimation(input, 'roll')
+
+    expect(next.options).toEqual({ photo: { time_animation: 'roll' } })
+    valid(next)
+    expect(setPaneTimeAnimation(next, 'none').options).toEqual({})
+    expect(setPaneTimeAnimation(next, 'roll')).toBe(next)
+    // Only where there is a photo frame.
+    const without = newLayoutInput('X')
+    expect(setPaneTimeAnimation(without, 'roll')).toBe(without)
+  })
+
+  it('offers the blinking colon only where the time is shown', () => {
+    expect(paneOptionLabel('photo', 'blink_colon')).toBe('Blinking colon')
+    expect(paneOptionDisabled('blink_colon', { ...DEFAULT_PANE_OPTIONS })).toBe(false)
+    expect(paneOptionDisabled('blink_colon', { ...DEFAULT_PANE_OPTIONS, show_time: false })).toBe(true)
   })
 
   it('offers a size only for an overlay that is shown, and labels them', () => {

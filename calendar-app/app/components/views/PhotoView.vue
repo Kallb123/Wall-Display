@@ -85,6 +85,13 @@ import type { ViewProps } from '../../utils/views'
 // The full-screen frame and the week and photo view use the defaults: the time
 // and the weather in the walking corner, on glass, and no date and no forecast.
 //
+// The time's digits can be animated as they change (`time_animation`: fade, slide,
+// roll or flip) and its colon can blink (`blink_colon`), both off unless the layout
+// asks for them (`AnimatedTime.vue`). Neither waits for the display's ambient
+// `motion`, since the layout asked for them by name, but like a clip they stop
+// while playback is suspended (below): the digits then change at once and the
+// colon stays lit.
+//
 // A layout can also turn on today's forecast (`show_forecast`, off unless asked
 // for, with a corner of its own): a row of four columns in a pill, under the
 // time's line and the date where they share its corner, one for each part of the
@@ -804,7 +811,7 @@ function joinedHeight(corner: Corner): number | undefined {
       >
         <div class="pill-body">
         <div v-if="pill.time" class="line">
-          <span v-if="options.show_time" class="clock" :style="overlaySizeStyle(options.time_size)" data-testid="photo-clock">{{ time }}</span>
+          <span v-if="options.show_time" class="clock" :style="overlaySizeStyle(options.time_size)" data-testid="photo-clock"><AnimatedTime :time="time" :animation="options.time_animation" :blink="options.blink_colon" :still="suspended" /></span>
           <span v-if="weatherNow" class="weather" :style="overlaySizeStyle(options.weather_size)" :title="weatherNow.label ?? undefined" data-testid="photo-weather">
             <AppIcon v-if="weatherNow.icon" :icon="weatherNow.icon" :size="pane ? 48 : 64" />
             <span v-if="weatherNow.temperature">{{ weatherNow.temperature }}</span>
@@ -869,6 +876,9 @@ function joinedHeight(corner: Corner): number | undefined {
   --pill-faint: var(--glass-faint);
   --pill-marker: rgba(255, 255, 255, 0.6);
   --pill-text-shadow: var(--glass-text-shadow);
+  /* The cards of the flip clock (`time_animation`): opaque, whatever the pill is, so a falling flap hides what is behind it. */
+  --flip-card: #2b2826;
+  --flip-hinge: rgba(0, 0, 0, 0.55);
 }
 
 /* The overlays on the theme's tile colour, with its text colours, as the Tiles pane draws its cards: no blur and no shadow on the text. */
@@ -879,6 +889,8 @@ function joinedHeight(corner: Corner): number | undefined {
   --pill-faint: color-mix(in srgb, var(--muted) 70%, transparent);
   --pill-marker: var(--muted);
   --pill-text-shadow: none;
+  --flip-card: color-mix(in srgb, var(--text) 10%, var(--tile));
+  --flip-hinge: var(--tile);
 }
 
 /* Drawn past the box on the sides it bleeds over, and clipped by the pane it is in. */

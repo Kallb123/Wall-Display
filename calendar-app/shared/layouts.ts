@@ -137,6 +137,8 @@ export interface LayoutArrangement {
  * the day (`show_forecast`, off unless turned on), which has a corner of its own,
  * and the day the photo on show was taken (`show_photo_date`, off unless turned
  * on, for a photo whose source knows it), which has a corner of its own too.
+ * `blink_colon` is whether the colon of the photo frame's time blinks, on for one
+ * second and off for the next (off unless turned on).
  * `rounded_corners` is whether the photo pane's corners are
  * rounded where they are not the stage's own, on unless turned off. `weather_on_dates` is whether a
  * calendar pane draws the day's forecast next to its dates, which for a
@@ -145,7 +147,7 @@ export interface LayoutArrangement {
  * is room, which for a full-screen view is the display's `show_locations`. Not every option
  * means something to every component (`PANE_OPTIONS`).
  */
-export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'rounded_corners', 'weather_on_dates', 'show_locations'] as const
+export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations'] as const
 export type PaneOptionKey = (typeof PANE_OPTION_KEYS)[number]
 
 /**
@@ -229,13 +231,26 @@ export type CardStyle = (typeof CARD_STYLES)[number]
 export const PANE_CARD_STYLE_KEYS = { card_style: 'tiles', overlay_style: 'photo' } as const satisfies Record<string, LayoutComponent>
 export type PaneCardStyleKey = keyof typeof PANE_CARD_STYLE_KEYS
 
+/**
+ * How the digits of the photo frame's time change, one at a time as each does:
+ * `none`, at once, as they always have; `fade`, the old melting into the new;
+ * `slide`, the new pushing the old up and out; `roll`, a wheel of digits that
+ * spins a whole turn and settles; `flip`, the falling flaps of a split-flap
+ * board, which also puts each digit on a card.
+ */
+export const TIME_ANIMATIONS = ['none', 'fade', 'slide', 'roll', 'flip'] as const
+export type TimeAnimation = (typeof TIME_ANIMATIONS)[number]
+
+/** The pane option that is a time animation. It applies to the photo frame alone. */
+export type PaneTimeAnimationOption = { time_animation: TimeAnimation }
+
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle>>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption>
 
 /** The options a view draws by: every key present. `tile_ids` is null for every tile. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle>
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption
 
-/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, on glass, and no date, no forecast and no photo date. Tiles are drawn on the theme's cards. */
+/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, on glass, with no animation, and no date, no forecast and no photo date. Tiles are drawn on the theme's cards. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   show_title: true,
   show_sidebar: true,
@@ -248,6 +263,7 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   show_weather: true,
   show_forecast: false,
   show_photo_date: false,
+  blink_colon: false,
   rounded_corners: true,
   weather_on_dates: true,
   show_locations: true,
@@ -268,6 +284,7 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   tile_styles: {},
   card_style: 'theme',
   overlay_style: 'glass',
+  time_animation: 'none',
 }
 
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
@@ -279,7 +296,7 @@ export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   days: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   stars: ['show_title'],
   tiles: [],
-  photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'rounded_corners'],
+  photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'blink_colon', 'rounded_corners'],
 }
 
 /** Which corner options apply to which component: only the photo frame has overlays to place. */
@@ -434,6 +451,8 @@ const paneTileStyleSchema = z.strictObject({
 
 const cardStyleOption = z.enum(CARD_STYLES, { error: `must be ${CARD_STYLES.join(' or ')}` }).optional()
 
+const timeAnimationOption = z.enum(TIME_ANIMATIONS, { error: `must be ${TIME_ANIMATIONS.slice(0, -1).join(', ')} or ${TIME_ANIMATIONS.at(-1)}` }).optional()
+
 const styleOption = z.enum(PANE_STYLES, { error: `must be ${PANE_STYLES.slice(0, -1).join(', ')} or ${PANE_STYLES.at(-1)}` }).optional()
 
 const paneOptionsSchema = z.strictObject({
@@ -448,6 +467,7 @@ const paneOptionsSchema = z.strictObject({
   show_weather: optionFlag,
   show_forecast: optionFlag,
   show_photo_date: optionFlag,
+  blink_colon: optionFlag,
   rounded_corners: optionFlag,
   weather_on_dates: optionFlag,
   show_locations: optionFlag,
@@ -474,6 +494,7 @@ const paneOptionsSchema = z.strictObject({
     .optional(),
   card_style: cardStyleOption,
   overlay_style: cardStyleOption,
+  time_animation: timeAnimationOption,
 })
 
 const optionsSchema = z.strictObject({
@@ -585,6 +606,9 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
       if (set[key] !== undefined && component !== 'tiles') {
         ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
       }
+    }
+    if (set.time_animation !== undefined && component !== 'photo') {
+      ctx.addIssue({ code: 'custom', path: ['options', component, 'time_animation'], message: `must not be set on a ${component} pane` })
     }
     for (const [key, owner] of Object.entries(PANE_CARD_STYLE_KEYS) as [PaneCardStyleKey, LayoutComponent][]) {
       if (set[key] !== undefined && component !== owner) {

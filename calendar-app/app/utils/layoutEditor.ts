@@ -3,7 +3,7 @@ import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
-import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions } from '../../shared/layouts'
+import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions, TimeAnimation } from '../../shared/layouts'
 import { sameJson } from '../../shared/same-json'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
@@ -76,14 +76,16 @@ export function paneOptionLabel(component: LayoutComponent, key: PaneOptionKey):
     case 'show_weather': return 'Weather'
     case 'show_forecast': return "Today's forecast"
     case 'show_photo_date': return 'Photo date'
+    case 'blink_colon': return 'Blinking colon'
     case 'rounded_corners': return 'Rounded corners'
     case 'weather_on_dates': return 'Weather on dates'
     case 'show_locations': return 'Locations'
   }
 }
 
-/** Whether the editor shows an option switched off and out of reach: the initials only matter on events that are coloured. */
-export const paneOptionDisabled = (key: PaneOptionKey, options: ResolvedPaneOptions): boolean => key === 'show_initials' && !options.fill_events
+/** Whether the editor shows an option switched off and out of reach: the initials only matter on events that are coloured, and the colon only where the time is shown. */
+export const paneOptionDisabled = (key: PaneOptionKey, options: ResolvedPaneOptions): boolean =>
+  (key === 'show_initials' && !options.fill_events) || (key === 'blink_colon' && !options.show_time)
 
 /** The words the editor uses for each corner option. The weather sits beside the time, so it goes where the time goes. */
 export const PANE_CORNER_LABELS: Record<PaneCornerKey, string> = {
@@ -122,6 +124,15 @@ export const PANE_SIZE_LABELS: Record<PaneSizeKey, string> = {
 export const CARD_STYLE_LABELS: Record<CardStyle, string> = {
   theme: 'Theme',
   glass: 'Glass',
+}
+
+/** The words the editor uses for each way the time's digits can change. */
+export const TIME_ANIMATION_LABELS: Record<TimeAnimation, string> = {
+  none: 'None',
+  fade: 'Fade',
+  slide: 'Slide',
+  roll: 'Roll',
+  flip: 'Flip cards',
 }
 
 /** The words the editor uses for each size, as on a clothes label. */
@@ -463,6 +474,20 @@ export function setPaneCardStyle(input: CustomLayoutInput, key: PaneCardStyleKey
   if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
   const set: PaneOptions = value === DEFAULT_PANE_OPTIONS[key] ? withoutKey(current, key) : { ...current, [key]: value }
   const options = Object.keys(set).length > 0 ? { ...input.options, [component]: set } : withoutKey(input.options, component)
+  return { ...input, options }
+}
+
+/**
+ * Sets how the digits of the photo frame's time change, as `setPaneCardStyle`
+ * does for what it is drawn on: `none` is the default and is not kept, and a
+ * layout with no photo pane changes nothing.
+ */
+export function setPaneTimeAnimation(input: CustomLayoutInput, value: TimeAnimation): CustomLayoutInput {
+  if (!componentsOf(input).includes('photo')) return input
+  const current = input.options.photo ?? {}
+  if ((current.time_animation ?? DEFAULT_PANE_OPTIONS.time_animation) === value) return input
+  const set: PaneOptions = value === DEFAULT_PANE_OPTIONS.time_animation ? withoutKey(current, 'time_animation') : { ...current, time_animation: value }
+  const options = Object.keys(set).length > 0 ? { ...input.options, photo: set } : withoutKey(input.options, 'photo')
   return { ...input, options }
 }
 

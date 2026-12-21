@@ -139,6 +139,14 @@ const photoSized = layout(
   { photo: { show_date: true, date_corner: 'bottom-left', time_size: 'xxl', weather_size: 'xs', date_size: 'xs' } },
 )
 
+// The flip clock (`time_animation`) at rest, whose digits are on cards, on glass and on the theme's colour, with the date beneath it.
+const photoFlip = (overlay_style: 'glass' | 'theme') => layout(
+  `photo-flip-${overlay_style}`,
+  { rows: [row(1, ['photo', 2], ['agenda', 1])] },
+  { rows: [row(2, ['photo', 1]), row(1, ['agenda', 1])] },
+  { photo: { show_date: true, time_size: 'xl', time_animation: 'flip', overlay_style } },
+)
+
 // The star chart (architecture §4.8b). The frozen clock is Wednesday 28 October,
 // so the week is Monday 26 October to Sunday 1 November. Isla counts the week
 // against a goal of 6 and has beaten it, Theo counts days against a goal of 3
@@ -505,6 +513,16 @@ test.describe('the photo frame\'s overlays', () => {
     await expect(page.getByTestId('layout-pane-photo').getByTestId('photo-pill')).toHaveCount(2)
     await expect(page).toHaveScreenshot('custom-photo-theme-overlays-light.png')
   })
+
+  for (const style of ['glass', 'theme'] as const) {
+    test(`the flip clock's cards on ${style}`, async ({ page, request }) => {
+      await openWithPhoto(page, 'hallway', photoFlip(style), await photoNamed(request, 'local:sunset-landscape.jpg'))
+      await settle(page)
+
+      await expect(page.getByTestId('photo-clock')).toHaveText('09:41')
+      await expect(page.getByTestId('photo-pill')).toHaveScreenshot(`custom-photo-flip-${style}-light.png`)
+    })
+  }
 
   test('tiles on glass floating over the photo, as its pills are drawn', async ({ page, request }) => {
     await openWithPhoto(page, 'hallway', tilesOnGlass, await photoNamed(request, 'local:sunset-landscape.jpg'), wallTiles)

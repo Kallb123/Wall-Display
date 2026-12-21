@@ -470,6 +470,33 @@ describe('the layouts editor', () => {
     expect((writes[0]!.body as { options: unknown }).options).toEqual({ photo: { time_size: 'xxl', show_date: true, date_size: 'xs' } })
   })
 
+  it('chooses how the photo frame\'s time changes and whether its colon blinks, with a sample that plays the choice', async () => {
+    const wrapper = await mountManager()
+    const select = () => wrapper.find('[data-testid="option-time_animation"]')
+    const sample = () => wrapper.find('[data-testid="time-sample"]')
+
+    expect((select().element as HTMLSelectElement).value).toBe('none')
+    expect(select().findAll('option').map(option => option.text())).toEqual(['None', 'Fade', 'Slide', 'Roll', 'Flip cards'])
+    expect(sample().text()).toBe('09:41')
+    expect(wrapper.find('[data-testid="play-time-animation"]').attributes('disabled')).toBeDefined()
+
+    await select().setValue('slide')
+    await flushPromises()
+    expect(sample().find('[role="img"]').attributes('aria-label')).toBe('09:42')
+    expect(sample().findAll('[data-changing="true"]')).toHaveLength(1)
+    await click(wrapper, 'play-time-animation')
+    expect(sample().find('[role="img"]').attributes('aria-label')).toBe('09:43')
+    await click(wrapper, 'option-blink_colon')
+
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ photo: { time_animation: 'slide', blink_colon: true } })
+
+    await click(wrapper, 'option-show_time')
+    expect(select().attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="option-blink_colon"]').attributes('disabled')).toBeDefined()
+    expect(sample().exists()).toBe(false)
+  })
+
   it('chooses the photo feed beside the photo pane\'s options, and leaves the choice out where the feeds are not known', async () => {
     const feeds = [
       { id: 'unsplash', name: 'Unsplash', source: 'unsplash' },

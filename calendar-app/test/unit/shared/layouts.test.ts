@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, layoutShowsStars, LAYOUT_COMPONENTS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_OPTION_KEYS, PANE_SIZES, PANE_SIZE_KEYS, customLayoutInputSchema, customLayoutSchema, layoutComponents, layoutHas, layoutIdSchema, layoutShowsCalendar,
+  DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, layoutShowsStars, LAYOUT_COMPONENTS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_OPTION_KEYS, PANE_SIZES, PANE_SIZE_KEYS, TIME_ANIMATIONS, customLayoutInputSchema, customLayoutSchema, layoutComponents, layoutHas, layoutIdSchema, layoutShowsCalendar,
   layoutDayGrids, layoutPhotoFeed, layoutShowsMonth, layoutShowsPhotos, layoutShowsWeek, layoutSummary, paneOptions, transposeArrangement, viewShowsMonth, viewShowsPhotos, viewShowsWeek,
 } from '../../../shared/layouts'
 import { isStyledComponent } from '../../../shared/styles'
@@ -428,13 +428,13 @@ describe('pane options', () => {
   })
 
   it('knows which options each component has', () => {
-    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'rounded_corners', 'weather_on_dates', 'show_locations'])
+    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations'])
     expect(PANE_OPTIONS.month).toEqual(['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'])
     for (const component of ['week_parts', 'agenda', 'days'] as const) expect(PANE_OPTIONS[component]).toContain('show_initials')
     expect(PANE_OPTIONS.week).not.toContain('show_initials')
     expect(DEFAULT_PANE_OPTIONS.show_initials).toBe(true)
     expect(PANE_OPTIONS.week).toEqual(['show_title', 'show_hours', 'weather_on_dates', 'show_locations'])
-    expect(PANE_OPTIONS.photo).toEqual(['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'rounded_corners'])
+    expect(PANE_OPTIONS.photo).toEqual(['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'blink_colon', 'rounded_corners'])
     expect(Object.keys(PANE_OPTIONS)).toEqual([...LAYOUT_COMPONENTS])
     expect(PANE_CORNERS.photo).toEqual(['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner'])
     for (const component of LAYOUT_COMPONENTS.filter(component => component !== 'photo')) expect(PANE_CORNERS[component]).toEqual([])
@@ -484,6 +484,19 @@ describe('pane options', () => {
     expect(paneOptions(customLayoutInputSchema.parse(withOptions(options)), 'photo')).toMatchObject({ time_size: 'xxl', weather_size: 'xs', date_size: 'xxs' })
     expect(problem(withOptions({ photo: { time_size: 'huge' } }))).toBe('options.photo.time_size: must be xxs, xs, s, m, l, xl or xxl')
     expect(problem(withOptions({ week: { date_size: 'l' } }))).toBe('options.week.date_size: must not be set on a week pane')
+  })
+
+  it('leaves the photo frame\'s time still unless the layout says otherwise, and takes an animation and a blinking colon on a photo pane only', () => {
+    expect(TIME_ANIMATIONS).toEqual(['none', 'fade', 'slide', 'roll', 'flip'])
+    expect(paneOptions(null, 'photo')).toMatchObject({ time_animation: 'none', blink_colon: false })
+    for (const time_animation of TIME_ANIMATIONS) expect(problem(withOptions({ photo: { time_animation } }))).toBeUndefined()
+    const options = { photo: { time_animation: 'flip', blink_colon: true } }
+    expect(customLayoutInputSchema.parse(withOptions(options)).options).toEqual(options)
+    expect(paneOptions(customLayoutInputSchema.parse(withOptions(options)), 'photo')).toMatchObject({ time_animation: 'flip', blink_colon: true })
+    expect(problem(withOptions({ photo: { time_animation: 'spin' } }))).toBe('options.photo.time_animation: must be none, fade, slide, roll or flip')
+    expect(problem(withOptions({ photo: { blink_colon: 'yes' } }))).toBe('options.photo.blink_colon: must be true or false')
+    expect(problem(withOptions({ week: { time_animation: 'fade' } }))).toBe('options.week.time_animation: must not be set on a week pane')
+    expect(problem(withOptions({ week: { blink_colon: true } }))).toBe('options.week.blink_colon: must not be set on a week pane')
   })
 
   it('rounds the photo pane\'s corners unless the layout says otherwise, and takes the option on a photo pane only', () => {

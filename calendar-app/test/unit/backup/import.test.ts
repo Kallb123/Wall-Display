@@ -270,4 +270,14 @@ describe('planImport and applyImport', () => {
     expect(readSettingsState(into.db, into.store.raw()).star_counts).toEqual([{ person_id: 'mum', date: '2026-12-01', count: 2 }])
     expect([...listArtFiles(into.artDir)].sort()).toEqual([TILE_ART, FULL_ART].sort())
   })
+
+  it('plans the Pi agents\' settings in a backup for the displays the new config has', () => {
+    const { zip } = source()
+    const withPi = editManifest(zip, manifest => ({ ...manifest, pi_settings: { hallway: { 'presence.hold_ms': 750, 'fallback.enabled': false }, gone: { 'presence.hold_ms': 1 } } }))
+    const { plan: made } = plan(target(), readImportFile(withPi))
+
+    expect(made.pi).toEqual([{ display_id: 'hallway', overrides: { 'presence.hold_ms': 750, 'fallback.enabled': false } }])
+    expect(made.preview.pi_settings).toEqual([{ display_id: 'hallway', count: 2, outcome: null, message: null }])
+    expect(plan(target(), readImportFile(zip)).plan.preview.pi_settings).toEqual([])
+  })
 })

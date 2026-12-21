@@ -338,6 +338,8 @@ export interface ImportPlan {
   secrets: Record<string, string>
   /** The art to write, by name. */
   art: Map<string, Uint8Array>
+  /** The Pi agents' settings to send once it is saved, by display id: only for displays the new config has. */
+  pi: { display_id: string, overrides: Record<string, unknown> }[]
 }
 
 /** Works out what importing `incoming` into `current` would make, and what is wrong with it. Saves nothing. */
@@ -418,6 +420,14 @@ export function planImport(current: SettingsState, incoming: IncomingFile, optio
     }
   }
 
+  const nextDisplays = Array.isArray(next.raw.displays) ? (next.raw.displays as Entry[]).map(display => String(display.id)) : []
+  const pi = incoming.source === 'backup' && incoming.manifest.pi_settings
+    ? Object.entries(incoming.manifest.pi_settings)
+        .filter(([id]) => nextDisplays.includes(id))
+        .map(([display_id, overrides]) => ({ display_id, overrides }))
+        .sort((a, b) => a.display_id.localeCompare(b.display_id))
+    : []
+
   return {
     preview: {
       source: incoming.source,
@@ -427,10 +437,12 @@ export function planImport(current: SettingsState, incoming: IncomingFile, optio
       missing_secrets: missing,
       problems,
       applied: false,
+      pi_settings: pi.map(({ display_id, overrides }) => ({ display_id, count: Object.keys(overrides).length, outcome: null, message: null })),
     },
     next,
     secrets,
     art,
+    pi,
   }
 }
 

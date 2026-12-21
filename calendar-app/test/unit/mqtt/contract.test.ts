@@ -185,7 +185,7 @@ describe('the topics', () => {
   })
 
   it('has pi/camera/set, pi/kiosk/set, pi/screen/set, pi/screen/route and pi/screen/schedule as the topics to publish to the pi agent, the screen topics and the timetable retained and the camera and kiosk switches not', () => {
-    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual([PI_AGENT_RESTART_TOPIC, 'pi/camera/set', PI_KIOSK_SET_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_SCHEDULE_TOPIC, PI_SCREEN_TOPIC, PI_SETTINGS_SET_TOPIC])
+    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual([PI_AGENT_RESTART_TOPIC, 'pi/camera/set', 'pi/camera/snapshot/get', PI_KIOSK_SET_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_SCHEDULE_TOPIC, PI_SCREEN_TOPIC, PI_SETTINGS_SET_TOPIC])
     expect(contract.topics[PI_SETTINGS_SET_TOPIC]!.retained).toBe(false)
     expect(contract.topics[PI_AGENT_RESTART_TOPIC]!.retained).toBe(false)
     expect(contract.topics[PI_SETTINGS_STATE_TOPIC]!.retained).toBe(true)

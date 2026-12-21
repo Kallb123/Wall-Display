@@ -282,3 +282,23 @@ def test_cross_checks_apply_as_they_do_to_the_file() -> None:
     assert "the light sensor is on" in outcome.problems[0].message
     with pytest.raises(ConfigError):
         load_with_light({"presence.inputs.camera.light": True})
+
+
+def test_a_mask_drawn_in_the_app_is_taken_and_an_empty_one_clears_it() -> None:
+    # What the app's mask editor sends: fractions to four places, edges included.
+    drawn = [[[0.5, 0], [1, 0], [1, 0.5]], [[0, 0.1234], [0.25, 0.1234], [0.25, 1], [0, 1]]]
+    request = parse_set(json.dumps({"request_id": "a", "changes": {"presence.inputs.camera.motion.mask": drawn}}))
+    outcome = decide(request, 0, {}, file_data(), load)
+    assert outcome.problems == ()
+    assert outcome.config is not None
+    assert effective_values(outcome.config)["presence.inputs.camera.motion.mask"] == drawn
+
+    cleared = parse_set('{"request_id":"b","changes":{"presence.inputs.camera.motion.mask":[]}}')
+    assert decide(cleared, 0, {}, file_data(), load).problems == ()
+
+
+def test_a_mask_area_of_two_points_is_refused_with_its_path() -> None:
+    request = parse_set('{"request_id":"a","changes":{"presence.inputs.camera.motion.mask":[[[0,0],[1,1]]]}}')
+    outcome = decide(request, 0, {}, file_data(), load)
+    assert outcome.overrides is None
+    assert outcome.problems[0].path == "presence.inputs.camera.motion.mask"

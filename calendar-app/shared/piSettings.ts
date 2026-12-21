@@ -78,6 +78,35 @@ export function parsePiSettingsResult(payload: string): PiSettingsResult | null 
   return parseJson(payload, piSettingsResultSchema)
 }
 
+/** The Pi agent's answer on `pi/camera/snapshot`: one small picture from the camera (base64 JPEG, at most 480 pixels wide) to draw the motion mask on, or why there is none. Never stored. */
+export const piSnapshotSchema = z.union([
+  z.strictObject({
+    request_id: z.string().regex(/^[\w-]{1,64}$/),
+    input: z.string().min(1).max(64).nullable(),
+    ok: z.literal(true),
+    jpeg: z.string().min(1).regex(/^[A-Za-z0-9+/=]+$/),
+    width: z.number().int().min(1).max(4096),
+    height: z.number().int().min(1).max(4096),
+  }),
+  z.strictObject({
+    request_id: z.string().regex(/^[\w-]{1,64}$/),
+    input: z.string().min(1).max(64).nullable(),
+    ok: z.literal(false),
+    error: z.string().min(1).max(300),
+  }),
+])
+export type PiSnapshot = z.infer<typeof piSnapshotSchema>
+
+/** The snapshot as the settings page gets it from `POST /api/settings/displays/:id/pi/snapshot`: the picture, or why there is none. */
+export type PiSnapshotAnswer =
+  | { ok: true, jpeg: string, width: number, height: number }
+  | { ok: false, error: string }
+
+/** Reads a `pi/camera/snapshot` answer, or null when it is not one. */
+export function parsePiSnapshot(payload: string): PiSnapshot | null {
+  return parseJson(payload, piSnapshotSchema)
+}
+
 /** The path of a setting of a presence input, by its id. */
 export function piInputPath(inputId: string, key: string): string {
   return `presence.inputs.${inputId}.${key}`

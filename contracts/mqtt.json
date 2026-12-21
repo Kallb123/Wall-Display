@@ -1272,99 +1272,90 @@
       "payload": {
         "encoding": "json",
         "schema": {
-          "type": "object",
-          "properties": {
-            "request_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_-]{1,64}$"
-            },
-            "input": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "ok": {
-              "type": "boolean"
-            },
-            "jpeg": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9+/=]+$"
-            },
-            "width": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 4096
-            },
-            "height": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 4096
-            },
-            "error": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "request_id",
-            "input",
-            "ok"
-          ],
-          "additionalProperties": false,
           "oneOf": [
             {
+              "type": "object",
               "properties": {
+                "request_id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "input": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "ok": {
                   "const": true
+                },
+                "jpeg": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9+/=]+$"
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
                 }
               },
               "required": [
+                "request_id",
+                "input",
+                "ok",
                 "jpeg",
                 "width",
                 "height"
               ],
-              "not": {
-                "required": [
-                  "error"
-                ]
-              }
+              "additionalProperties": false
             },
             {
+              "type": "object",
               "properties": {
+                "request_id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "input": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "ok": {
                   "const": false
+                },
+                "error": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
                 }
               },
               "required": [
+                "request_id",
+                "input",
+                "ok",
                 "error"
               ],
-              "not": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "jpeg"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "width"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "height"
-                    ]
-                  }
-                ]
-              }
+              "additionalProperties": false
             }
           ]
         }

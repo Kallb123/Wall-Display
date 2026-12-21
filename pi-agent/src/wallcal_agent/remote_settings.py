@@ -210,7 +210,8 @@ def blame(message: str, paths: list[str], data: Any) -> str | None:
     best_length = -1
     for path in paths:
         written = config_path(path, data)
-        if (message.startswith(f"{written}:") or message.startswith(f"{written}.")) and len(written) > best_length:
+        # "path: ...", or a part of it: "path.key: ..." or "path[0]: ..." (one polygon of a mask).
+        if message.startswith((f"{written}:", f"{written}.", f"{written}[")) and len(written) > best_length:
             best, best_length = path, len(written)
     return best
 

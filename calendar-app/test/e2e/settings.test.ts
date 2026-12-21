@@ -212,6 +212,10 @@ describe('the settings API, with Home Assistant and a broker that are not there,
     expect((await fetch('/api/settings/displays/hallway/pi', { method: 'PUT', body: JSON.stringify({ base_revision: 0 }), headers: { ...right, 'content-type': 'application/json' } })).status).toBe(400)
     expect((await fetch('/api/settings/displays/nowhere/pi', { method: 'PUT', body: JSON.stringify(body), headers: { ...right, 'content-type': 'application/json' } })).status).toBe(404)
     expect((await fetch('/api/settings/displays/hallway/pi/restart', { method: 'POST', headers: right })).status).toBe(409)
+    // A snapshot is a picture of the room, so it needs the PIN; with no Pi there is no camera to ask.
+    expect((await fetch('/api/settings/displays/hallway/pi/snapshot', { method: 'POST' })).status).toBe(401)
+    expect((await fetch('/api/settings/displays/hallway/pi/snapshot', { method: 'POST', headers: right })).status).toBe(409)
+    expect((await fetch('/api/settings/displays/nowhere/pi/snapshot', { method: 'POST', headers: right })).status).toBe(404)
   })
 
   it('POST /api/settings/discovery publishes for no one when no display is connected to the broker', async () => {

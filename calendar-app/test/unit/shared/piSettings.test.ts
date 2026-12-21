@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parsePiSettingsResult, parsePiSettingsState, piSettingsChangeSchema, readPiCameraLight, writePiCameraLight } from '../../../shared/piSettings'
 import type { PiSettingsState } from '../../../shared/piSettings'
-import { piCameraLightChange, piCameraLightDraft, piCameraLightReset, piRemoteCount, piResultOutcome, piScaleProblem, piSourceLabel } from '../../../app/utils/piSettings'
+import { piCameraLightChange, piCameraLightDraft, piCameraLightReset, piFieldProblem, piFieldsChanges, piFieldsDraft, piGroupRemotePaths, piPresenceGroups, piRemoteCount, piResultOutcome, piScaleProblem, piSourceLabel } from '../../../app/utils/piSettings'
 
 const contract = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../contracts/mqtt.json', import.meta.url)), 'utf8')) as { topics: Record<string, { examples: string[], invalid_examples: string[] }> }
 
@@ -82,5 +82,62 @@ describe('what the Pi section says', () => {
     expect(piResultOutcome({ request_id: 'a', ok: true, revision: 6, applied: 'unchanged', errors: [] }).text).toBe('Saved. The agent already runs with that.')
     expect(piResultOutcome({ request_id: 'a', ok: false, revision: 5, applied: null, errors: [{ path: 'presence.inputs.cam.light', message: 'scale: must be a number' }, { path: null, message: 'stale' }] }))
       .toEqual({ tone: 'error', text: 'The Pi agent didn\'t take that', problems: ['presence.inputs.cam.light: scale: must be a number', 'stale'] })
+  })
+})
+
+describe('the presence fields', () => {
+  const VALUES = { 'presence.hold_ms': 500, 'presence.distance_report_m': 0.1, 'presence.fusion.mode': 'any', 'presence.fusion.hold_ms': 0, 'presence.fusion.confirm_window_s': 5, 'presence.fusion.unconfirmable': 'trust_trigger', 'presence.fusion.veto_after_s': null, 'presence.fusion.on_score': 1, 'presence.fusion.off_score': 0.4, 'presence.inputs.radar.hold_ms': 500, 'presence.inputs.radar.roles': null, 'presence.inputs.radar.weight': null, 'presence.inputs.radar.decay_s': 5, 'presence.inputs.radar.min_m': 0, 'presence.inputs.radar.max_m': 11.2, 'presence.inputs.radar.thresholds': null, 'presence.inputs.radar.trust_within_m': null, 'presence.inputs.door.hold_ms': 500, 'presence.inputs.door.roles': ['trigger', 'hold'], 'presence.inputs.door.weight': null, 'presence.inputs.door.decay_s': 5, 'presence.inputs.z.hold_ms': 500, 'presence.inputs.z.roles': null, 'presence.inputs.z.weight': null, 'presence.inputs.z.decay_s': 5, 'presence.inputs.z.stale_after_s': null }
+  const several: PiSettingsState = {
+    ...state(false),
+    available: { sensors: { button: false, presence: true, light: false }, inputs: [{ id: 'radar', type: 'ld2420_uart' }, { id: 'door', type: 'gpio' }, { id: 'z', type: 'mqtt' }] },
+    values: VALUES,
+    source: { 'presence.hold_ms': 'remote', 'presence.fusion.mode': 'file', 'presence.inputs.door.roles': 'remote' },
+  }
+  const paths = (mode: string) => piPresenceGroups(several, { 'presence.fusion.mode': mode }).map(group => [group.title, group.fields.map(field => field.path.replace(/^presence\./, ''))])
+
+  it('shows the fields that go with the combining mode, and never the thresholds', () => {
+    expect(paths('any')).toEqual([
+      ['Presence', ['hold_ms', 'distance_report_m']],
+      ['Combining the sensors', ['fusion.mode', 'fusion.hold_ms']],
+      ['radar · LD2420 radar', ['inputs.radar.hold_ms', 'inputs.radar.min_m', 'inputs.radar.max_m', 'inputs.radar.roles']],
+      ['door · GPIO sensor', ['inputs.door.hold_ms', 'inputs.door.roles']],
+      ['z · MQTT sensor', ['inputs.z.hold_ms', 'inputs.z.stale_after_s', 'inputs.z.roles']],
+    ])
+    expect(paths('confirm')[1]).toEqual(['Combining the sensors', ['fusion.mode', 'fusion.hold_ms', 'fusion.confirm_window_s', 'fusion.unconfirmable', 'fusion.veto_after_s']])
+    expect(paths('confirm')[2]![1]).toContain('inputs.radar.trust_within_m')
+    expect(paths('score')[3]).toEqual(['door · GPIO sensor', ['inputs.door.hold_ms', 'inputs.door.roles', 'inputs.door.weight', 'inputs.door.decay_s']])
+  })
+
+  it('shows only the hold for a single input that is not a radar, and nothing without presence', () => {
+    const one: PiSettingsState = { ...several, available: { ...several.available, inputs: [{ id: 'door', type: 'gpio' }] }, values: { 'presence.hold_ms': 500, 'presence.inputs.door.hold_ms': 500 } }
+    expect(piPresenceGroups(one, {}).map(group => group.fields.map(field => field.path))).toEqual([['presence.hold_ms'], ['presence.inputs.door.hold_ms']])
+    expect(piPresenceGroups({ ...several, available: { ...several.available, inputs: [] }, values: {} }, {})).toEqual([])
+  })
+
+  it('sends only what changed, an empty number as null and no roles as the default', () => {
+    const draft = piFieldsDraft(several)
+    expect(draft['presence.hold_ms']).toBe('500')
+    expect(draft['presence.fusion.veto_after_s']).toBe('')
+    expect(draft['presence.inputs.door.roles']).toEqual(['trigger', 'hold'])
+    expect(piFieldsChanges(several, draft)).toEqual({})
+
+    expect(piFieldsChanges(several, { ...draft, 'presence.hold_ms': '750', 'presence.inputs.radar.hold_ms': '', 'presence.inputs.door.roles': null, 'presence.inputs.radar.roles': ['hold', 'trigger'] }))
+      .toEqual({ 'presence.hold_ms': 750, 'presence.inputs.radar.hold_ms': null, 'presence.inputs.door.roles': null, 'presence.inputs.radar.roles': ['trigger', 'hold'] })
+    expect(piFieldsChanges(several, { ...draft, 'presence.hold_ms': '-1' })).toBeNull()
+  })
+
+  it('checks numbers against their ranges', () => {
+    const hold = { kind: 'number' as const, key: 'hold_ms', label: 'Hold', hint: '', integer: true, min: 0, max: 10_000 }
+    expect(piFieldProblem(hold, '1.5')).toBe('A whole number')
+    expect(piFieldProblem(hold, '10001')).toBe('At most 10000')
+    expect(piFieldProblem(hold, 'x')).toBe('A number')
+    expect(piFieldProblem({ ...hold, integer: false, min: undefined, above: 0 }, '0')).toBe('More than 0')
+    expect(piFieldProblem(hold, '')).toBeNull()
+  })
+
+  it('finds a group\'s settings that were changed here', () => {
+    const groups = piPresenceGroups(several, {})
+    expect(piGroupRemotePaths(several, groups[0]!)).toEqual(['presence.hold_ms'])
+    expect(piGroupRemotePaths(several, groups[3]!)).toEqual(['presence.inputs.door.roles'])
   })
 })

@@ -110,4 +110,30 @@ describe('the Pi agent panel', () => {
 
     expect(sent).toEqual([{ base_revision: 2, changes: {}, reset: ['presence.inputs.cam.light'] }])
   })
+
+  it('edits the presence settings, showing the fields of the mode chosen', async () => {
+    status = {
+      connected: true,
+      state: settings({
+        available: { sensors: { button: false, presence: true, light: false }, inputs: [{ id: 'radar', type: 'ld2410_uart' }, { id: 'cam', type: 'camera' }] },
+        values: { 'presence.hold_ms': 500, 'presence.fusion.mode': 'any', 'presence.fusion.hold_ms': 0, 'presence.fusion.on_score': 1, 'presence.fusion.off_score': 0.4, 'presence.inputs.radar.hold_ms': 500, 'presence.inputs.radar.roles': null, 'presence.inputs.cam.light': false },
+        source: {},
+      }),
+    }
+    const wrapper = await mountPanel()
+
+    expect(find(wrapper, 'pi-field-presence.fusion.on_score').exists()).toBe(false)
+    await find(wrapper, 'pi-field-presence.fusion.mode').setValue('score')
+    await find(wrapper, 'pi-field-presence.fusion.on_score').setValue('1.5')
+    await find(wrapper, 'pi-role-presence.inputs.radar.roles-confirm').setValue(true)
+    await find(wrapper, 'pi-field-presence.hold_ms').setValue('-5')
+    expect(wrapper.find('[data-pref="presence.hold_ms"] [data-testid="field-error"]').text()).toBe('At least 0')
+    await find(wrapper, 'save').trigger('click')
+    expect(sent).toEqual([])
+    await find(wrapper, 'pi-field-presence.hold_ms').setValue('')
+    await find(wrapper, 'save').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ base_revision: 2, changes: { 'presence.hold_ms': null, 'presence.fusion.mode': 'score', 'presence.fusion.on_score': 1.5, 'presence.inputs.radar.roles': ['confirm'] }, reset: [] }])
+  })
 })

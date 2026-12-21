@@ -3,7 +3,7 @@ import { Eye } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { currentMonth, DEFAULT_DAY_PARTS, DEFAULT_WEATHER_ON_DATES, DEFAULT_WEEK_HOURS, displayStateSchema, firstDayOfWeek } from '../../shared/display'
 import type { DisplaySettings, DisplayState, NextAlarm, SceneLook, View, WallTimer } from '../../shared/display'
-import { DEFAULT_PANE_OPTIONS, layoutHas, layoutSummary, paneOptions } from '../../shared/layouts'
+import { DEFAULT_PANE_OPTIONS, PHOTO_FRAME_OPTIONS, layoutHas, layoutSummary, paneOptions } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { ScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
@@ -271,7 +271,7 @@ const motion = computed(() => motionRuns({ motion: settings.value?.motion, scree
 const mediaPlays = computed(() => mediaMayPlay({ screen: state.value.screen, brightness: state.value.brightness }))
 /** The corners the photo frame's pills are in: the walking corner on the photo frame and the week and photo view, and wherever the layout puts the time and the date in a custom layout. */
 const photoPillCorners = computed(() => {
-  const options = state.value.view === 'custom' ? paneOptions(currentLayout.value, 'photo') : DEFAULT_PANE_OPTIONS
+  const options = state.value.view === 'custom' ? paneOptions(currentLayout.value, 'photo') : state.value.view === 'photo' ? PHOTO_FRAME_OPTIONS : DEFAULT_PANE_OPTIONS
   return photoPills(options, photoCorner.value, overlayShowing.value).map(pill => pill.corner)
 })
 /** The offline badge is top right, which a pill may have, and then it takes the other side. The pill's pane reaches the stage's top right corner on the photo frame, on the portrait stage of the week and photo view, where the photo is on top (on the landscape stage the photo is on the left), and in a custom layout whose photo pane is there. */

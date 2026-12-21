@@ -9,6 +9,7 @@ import type { WallTiles } from '../../shared/tiles'
 import { fixtureEvents } from '../helpers/fixtureEvents'
 import { fontsReady, playServer, settle } from './helpers'
 import weather from './fixtures/weather.json' with { type: 'json' }
+import { ROOMY } from './fixtures/locations'
 
 // Custom layouts at the frozen clock (PR 5.17, architecture §4.8): the existing
 // views arranged in panes, each drawn at its own size or, where its pane is
@@ -118,7 +119,16 @@ const photoAlone = layout(
   'photo-alone',
   { rows: [row(1, ['photo', 1])] },
   { rows: [row(1, ['photo', 1])] },
-  { photo: { show_date: true, show_weather: false, time_corner: 'bottom-right', date_corner: 'bottom-right' } },
+  { photo: { show_date: true, show_weather: false, time_corner: 'bottom-right', date_corner: 'bottom-right', show_next_event: true, next_event_corner: 'bottom-right' } },
+)
+
+// The next event and where it is (issue 244), beside the agenda: in a pill of its
+// own at the bottom left, with the time and the weather top left.
+const photoNextEvent = layout(
+  'photo-next-event',
+  { rows: [row(1, ['photo', 2], ['agenda', 1])] },
+  { rows: [row(2, ['photo', 1]), row(1, ['agenda', 1])] },
+  { photo: { show_next_event: true, show_next_location: true, next_event_corner: 'bottom-left' } },
 )
 
 // The day the photo was taken: beside the agenda, in a pill of its own at the
@@ -292,8 +302,8 @@ async function photoNamed(request: APIRequestContext, id: string): Promise<Photo
 }
 
 /** Opens `display` showing `shown` with `photo` in its photo pane, and waits for the photo to be drawn at full strength. */
-async function openWithPhoto(page: Page, display: string, shown: CustomLayout, photo: PhotoInfo, tiles?: WallTiles) {
-  await playServer(page, { view: 'custom', layout: shown.id }, events, weather, { layouts: [shown], tiles })
+async function openWithPhoto(page: Page, display: string, shown: CustomLayout, photo: PhotoInfo, tiles?: WallTiles, shownEvents = events) {
+  await playServer(page, { view: 'custom', layout: shown.id }, shownEvents, weather, { layouts: [shown], tiles })
   // Routes added last are tried first, so this answers before the one `playServer` may have set.
   await page.route('**/api/photos/next**', route => route.fulfill({ json: { photo } }))
   await page.goto(`/display?id=${display}`)
@@ -490,6 +500,17 @@ test.describe('the photo frame\'s overlays', () => {
     await expect(pills.getByTestId('photo-weather')).toHaveCount(0)
     await expect(pills.getByTestId('photo-date')).toHaveText('Wednesday 28 October')
     await expect(page).toHaveScreenshot('custom-photo-alone-dark.png')
+  })
+
+  test('the next event and its location in their own pill at the bottom left, beside the agenda', async ({ page, request }) => {
+    await openWithPhoto(page, 'hallway', photoNextEvent, await photoNamed(request, 'local:sunset-landscape.jpg'), undefined, ROOMY)
+    await settle(page)
+
+    const pills = page.getByTestId('layout-pane-photo').getByTestId('photo-pill')
+    await expect(pills).toHaveCount(2)
+    await expect(pills.nth(1)).toHaveAttribute('data-corner', 'bottom-left')
+    await expect(pills.nth(1).getByTestId('photo-next-location')).toHaveText('Parkside Dental Practice')
+    await expect(page).toHaveScreenshot('custom-photo-next-event-light.png')
   })
 
   test('the day the photo was taken in its own pill at the bottom right, beside the agenda', async ({ page, request }) => {

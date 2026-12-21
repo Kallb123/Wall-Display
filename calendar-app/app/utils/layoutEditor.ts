@@ -76,6 +76,8 @@ export function paneOptionLabel(component: LayoutComponent, key: PaneOptionKey):
     case 'show_weather': return 'Weather'
     case 'show_forecast': return "Today's forecast"
     case 'show_photo_date': return 'Photo date'
+    case 'show_next_event': return 'Next event'
+    case 'show_next_location': return 'Next event location'
     case 'blink_colon': return 'Blinking colon'
     case 'rounded_corners': return 'Rounded corners'
     case 'weather_on_dates': return 'Weather on dates'
@@ -83,9 +85,9 @@ export function paneOptionLabel(component: LayoutComponent, key: PaneOptionKey):
   }
 }
 
-/** Whether the editor shows an option switched off and out of reach: the initials only matter on events that are coloured, and the colon only where the time is shown. */
+/** Whether the editor shows an option switched off and out of reach: the initials only matter on events that are coloured, the colon only where the time is shown, and the next event's location only with the next event. */
 export const paneOptionDisabled = (key: PaneOptionKey, options: ResolvedPaneOptions): boolean =>
-  (key === 'show_initials' && !options.fill_events) || (key === 'blink_colon' && !options.show_time)
+  (key === 'show_initials' && !options.fill_events) || (key === 'blink_colon' && !options.show_time) || (key === 'show_next_location' && !options.show_next_event)
 
 /** The words the editor uses for each corner option. The weather sits beside the time, so it goes where the time goes. */
 export const PANE_CORNER_LABELS: Record<PaneCornerKey, string> = {
@@ -93,6 +95,7 @@ export const PANE_CORNER_LABELS: Record<PaneCornerKey, string> = {
   date_corner: 'Date',
   forecast_corner: 'Forecast',
   photo_date_corner: 'Photo date',
+  next_event_corner: 'Next event',
 }
 
 /** The words the editor uses for each corner. `auto` walks round the corners against burn-in. */
@@ -108,6 +111,7 @@ export const OVERLAY_CORNER_LABELS: Record<OverlayCorner, string> = {
 export function paneCornerDisabled(key: PaneCornerKey, options: ResolvedPaneOptions): boolean {
   if (key === 'forecast_corner') return !options.show_forecast
   if (key === 'photo_date_corner') return !options.show_photo_date
+  if (key === 'next_event_corner') return !options.show_next_event
   return key === 'time_corner' ? !options.show_time && !options.show_weather : !options.show_date
 }
 
@@ -118,6 +122,7 @@ export const PANE_SIZE_LABELS: Record<PaneSizeKey, string> = {
   date_size: 'Date size',
   forecast_size: 'Forecast size',
   photo_date_size: 'Photo date size',
+  next_event_size: 'Next event size',
 }
 
 /** The words the editor uses for each card style. */
@@ -154,6 +159,7 @@ export function paneSizeDisabled(key: PaneSizeKey, options: ResolvedPaneOptions)
     case 'date_size': return !options.show_date
     case 'forecast_size': return !options.show_forecast
     case 'photo_date_size': return !options.show_photo_date
+    case 'next_event_size': return !options.show_next_event
   }
 }
 

@@ -137,6 +137,8 @@ export interface LayoutArrangement {
  * the day (`show_forecast`, off unless turned on), which has a corner of its own,
  * and the day the photo on show was taken (`show_photo_date`, off unless turned
  * on, for a photo whose source knows it), which has a corner of its own too.
+ * The next event (`show_next_event`, off unless turned on) has a corner of its own
+ * as well, and `show_next_location` adds where it is under its title.
  * `blink_colon` is whether the colon of the photo frame's time blinks, on for one
  * second and off for the next (off unless turned on).
  * `rounded_corners` is whether the photo pane's corners are
@@ -147,7 +149,7 @@ export interface LayoutArrangement {
  * is room, which for a full-screen view is the display's `show_locations`. Not every option
  * means something to every component (`PANE_OPTIONS`).
  */
-export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations'] as const
+export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations'] as const
 export type PaneOptionKey = (typeof PANE_OPTION_KEYS)[number]
 
 /**
@@ -159,8 +161,8 @@ export type PaneOptionKey = (typeof PANE_OPTION_KEYS)[number]
 export const OVERLAY_CORNERS = ['auto', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] as const
 export type OverlayCorner = (typeof OVERLAY_CORNERS)[number]
 
-/** The pane options that are a corner rather than on or off: where the photo frame's time (with the weather), its date, its forecast and the photo's date sit. */
-export const PANE_CORNER_KEYS = ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner'] as const
+/** The pane options that are a corner rather than on or off: where the photo frame's time (with the weather), its date, its forecast, the photo's date and the next event sit. */
+export const PANE_CORNER_KEYS = ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'] as const
 export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 
 /**
@@ -171,8 +173,8 @@ export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 export const OVERLAY_SIZES = ['xxs', 'xs', 's', 'm', 'l', 'xl', 'xxl'] as const
 export type OverlaySize = (typeof OVERLAY_SIZES)[number]
 
-/** The pane options that are a size: how big the photo frame's time, weather, date, forecast and photo date are each drawn. */
-export const PANE_SIZE_KEYS = ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'] as const
+/** The pane options that are a size: how big the photo frame's time, weather, date, forecast, photo date and next event are each drawn. */
+export const PANE_SIZE_KEYS = ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size', 'next_event_size'] as const
 export type PaneSizeKey = (typeof PANE_SIZE_KEYS)[number]
 
 /**
@@ -250,7 +252,7 @@ export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCo
 /** The options a view draws by: every key present. `tile_ids` is null for every tile. */
 export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption
 
-/** What a pane looks like when nothing is set, and what every full-screen view uses. The photo frame shows the time and the weather in the walking corner, at the middle size, on glass, with no animation, and no date, no forecast and no photo date. Tiles are drawn on the theme's cards. */
+/** What a pane looks like when nothing is set, and what every full-screen view uses, except that the full-screen photo frame adds the next event (`PHOTO_FRAME_OPTIONS`). The photo frame shows the time and the weather in the walking corner, at the middle size, on glass, with no animation, and no date, no forecast, no photo date and no next event. Tiles are drawn on the theme's cards. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   show_title: true,
   show_sidebar: true,
@@ -263,6 +265,8 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   show_weather: true,
   show_forecast: false,
   show_photo_date: false,
+  show_next_event: false,
+  show_next_location: false,
   blink_colon: false,
   rounded_corners: true,
   weather_on_dates: true,
@@ -271,11 +275,13 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   date_corner: 'auto',
   forecast_corner: 'auto',
   photo_date_corner: 'auto',
+  next_event_corner: 'auto',
   time_size: 'm',
   weather_size: 'm',
   date_size: 'm',
   forecast_size: 'm',
   photo_date_size: 'm',
+  next_event_size: 'm',
   style: 'display',
   tile_ids: null,
   tile_size: 'm',
@@ -287,6 +293,9 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   time_animation: 'none',
 }
 
+/** What the photo frame view (not a layout's photo pane) draws by: the defaults, and the next event, in the time's pill. */
+export const PHOTO_FRAME_OPTIONS: ResolvedPaneOptions = { ...DEFAULT_PANE_OPTIONS, show_next_event: true }
+
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
 export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   month: ['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
@@ -296,7 +305,7 @@ export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   days: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   stars: ['show_title'],
   tiles: [],
-  photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'blink_colon', 'rounded_corners'],
+  photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners'],
 }
 
 /** Which corner options apply to which component: only the photo frame has overlays to place. */
@@ -308,7 +317,7 @@ export const PANE_CORNERS: Record<LayoutComponent, readonly PaneCornerKey[]> = {
   days: [],
   stars: [],
   tiles: [],
-  photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner'],
+  photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'],
 }
 
 /** Which size options apply to which component: only the photo frame has overlays to size. */
@@ -320,7 +329,7 @@ export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
   days: [],
   stars: [],
   tiles: [],
-  photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size'],
+  photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size', 'next_event_size'],
 }
 
 /** The options of a layout, by component. They are shared by both arrangements: they are style, where a day grid's shape is geometry. */
@@ -467,6 +476,8 @@ const paneOptionsSchema = z.strictObject({
   show_weather: optionFlag,
   show_forecast: optionFlag,
   show_photo_date: optionFlag,
+  show_next_event: optionFlag,
+  show_next_location: optionFlag,
   blink_colon: optionFlag,
   rounded_corners: optionFlag,
   weather_on_dates: optionFlag,
@@ -475,11 +486,13 @@ const paneOptionsSchema = z.strictObject({
   date_corner: cornerOption,
   forecast_corner: cornerOption,
   photo_date_corner: cornerOption,
+  next_event_corner: cornerOption,
   time_size: sizeOption,
   weather_size: sizeOption,
   date_size: sizeOption,
   forecast_size: sizeOption,
   photo_date_size: sizeOption,
+  next_event_size: sizeOption,
   style: styleOption,
   tile_ids: z.array(tileIdSchema)
     .min(1, 'must choose at least one tile (or be left out for every tile)')

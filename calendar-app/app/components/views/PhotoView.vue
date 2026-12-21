@@ -2,7 +2,8 @@
 import { Camera, Droplet, ImageOff } from 'lucide-vue-next'
 import { coversBox, photoResponseSchema } from '../../../shared/photos'
 import type { MediaKind, PhotoInfo } from '../../../shared/photos'
-import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
+import { DEFAULT_PANE_OPTIONS, PHOTO_FRAME_OPTIONS } from '../../../shared/layouts'
+import { eventLocation } from '../../../shared/location'
 import { currentWeather, dayForecast, formatRain, formatTemperature, weatherLabel } from '../../../shared/weather'
 import { bleeds } from '~/utils/bleed'
 import { browserStorage } from '~/utils/displayCache'
@@ -78,12 +79,19 @@ import type { ViewProps } from '../../utils/views'
 // bottom corner moves to the top while the overlay banner shows, as the walking
 // one does. Each overlay also has a size, XXS to XXL (issue 185), drawn as a
 // CSS zoom on just that overlay (`overlaySizeStyle`), so the pill grows or
-// shrinks round it and is measured as drawn. The next event, on a full-screen
-// frame, rides under the clock and keeps the standard size. The pills are on
+// shrinks round it and is measured as drawn. The pills are on
 // dark glass, or on the theme's tile colour with its text colours when the
 // layout says so (`overlay_style`), so they can match the Tiles pane's cards.
 // The full-screen frame and the week and photo view use the defaults: the time
 // and the weather in the walking corner, on glass, and no date and no forecast.
+// The full-screen frame adds the next event under them (`PHOTO_FRAME_OPTIONS`).
+//
+// A layout shows the next event only when it asks for it (`show_next_event`, issue
+// 244), whether the photo is a pane or fills the stage, with a corner and a size
+// of its own, and with or without the clock. `show_next_location` adds where the
+// event is, in a quieter line under its title, when it has a location worth
+// showing (`eventLocation`). With no event to come, a pill that would hold only
+// that is left out.
 //
 // The time's digits can be animated as they change (`time_animation`: fade, slide,
 // roll or flip) and its colon can blink (`blink_colon`), both off unless the layout
@@ -606,7 +614,7 @@ watch(() => props.motion, (on) => {
   if (on && top.value !== null && drifts.value[top.value] === null && clips.value[top.value] === null) startDrift(top.value)
 })
 
-const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
+const options = computed(() => props.paneOptions ?? (props.pane ? DEFAULT_PANE_OPTIONS : PHOTO_FRAME_OPTIONS))
 
 /** The bleed as the layers' offsets, or nothing at all for a frame that keeps to its box. */
 const bleedStyle = computed(() => {
@@ -667,12 +675,15 @@ const forecastParts = computed(() => (forecast.value?.parts ?? []).map(part => (
 /** The day the photo on show was taken, or null when it is off or not known. */
 const photoDate = computed(() => options.value.show_photo_date && takenAt.value ? formatFullDate(takenAt.value, props.timezone) : null)
 
-const upcoming = computed(() => props.pane || !options.value.show_time ? null : nextEvent(props.events, props.now, props.timezone))
+/** The next event, or null when it is off or there is none to come. */
+const upcoming = computed(() => options.value.show_next_event ? nextEvent(props.events, props.now, props.timezone) : null)
+/** Where the next event is, or null when the layout doesn't ask for it or there is nothing worth showing. */
+const upcomingLocation = computed(() => options.value.show_next_location ? eventLocation(upcoming.value?.event.location) : null)
 
-/** The pills to draw, each in its corner. One with only the weather, and no weather to show, or only a forecast or a photo date with nothing to show, is left out. */
+/** The pills to draw, each in its corner. One with only the weather, and no weather to show, or only a forecast, a photo date or a next event with nothing to show, is left out. */
 const pills = computed(() => photoPills(options.value, props.photoCorner ?? 'top-left', props.overlayShowing ?? false)
-  .map(pill => ({ ...pill, time: pill.time && (options.value.show_time || weatherNow.value !== null), forecast: pill.forecast && forecast.value !== null, photoDate: pill.photoDate && photoDate.value !== null }))
-  .filter(pill => pill.time || pill.date || pill.forecast || pill.photoDate))
+  .map(pill => ({ ...pill, time: pill.time && (options.value.show_time || weatherNow.value !== null), forecast: pill.forecast && forecast.value !== null, photoDate: pill.photoDate && photoDate.value !== null, nextEvent: pill.nextEvent && upcoming.value !== null }))
+  .filter(pill => pill.time || pill.date || pill.forecast || pill.photoDate || pill.nextEvent))
 
 /** What a pill measures in layout pixels: its width, and the height its content wants (without any height given to join it to its neighbour). */
 interface PillSize {
@@ -797,7 +808,7 @@ function joinedHeight(corner: Corner): number | undefined {
       />
     </TransitionGroup>
 
-    <!-- Keyed by the corner and what is in it, so a move fades a pill out where it was and in where it goes. -->
+    <!-- Keyed by the corner and what is in it, so a move fades a pill out where it was and in where it goes. Not by the next event, which comes and goes through the day and must not make the clock above it fade. -->
     <TransitionGroup name="pill-move">
       <div
         v-for="pill in pills"
@@ -844,10 +855,13 @@ function joinedHeight(corner: Corner): number | undefined {
           </div>
         </div>
 
-        <div v-if="pill.time && upcoming" class="next" data-testid="photo-next-event">
+        <div v-if="pill.nextEvent && upcoming" class="next" :class="{ placed: upcomingLocation }" :style="overlaySizeStyle(options.next_event_size)" data-testid="photo-next-event">
           <span class="marker" :style="{ background: upcoming.event.people[0]?.colour ?? 'var(--pill-marker)' }" />
           <span class="when" data-testid="photo-next-time">{{ upcoming.time }}</span>
-          <span class="what" data-testid="photo-next-title">{{ eventLabel(upcoming.event) }}</span>
+          <span class="details">
+            <span class="what" data-testid="photo-next-title">{{ eventLabel(upcoming.event) }}</span>
+            <span v-if="upcomingLocation" class="where" data-testid="photo-next-location">{{ upcomingLocation }}</span>
+          </span>
         </div>
         </div>
       </div>
@@ -1379,9 +1393,44 @@ function joinedHeight(corner: Corner): number | undefined {
   font-variant-numeric: tabular-nums;
 }
 
+/* The title, and under it where the event is when the layout asks for that. */
+.details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The time stays beside the title, and the marker runs down both lines. */
+.next.placed {
+  align-items: flex-start;
+}
+
+.next.placed .marker {
+  align-self: stretch;
+  height: auto;
+}
+
+.where {
+  overflow: hidden;
+  color: var(--pill-quiet);
+  font-size: 0.75em;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact .next {
+  gap: 18px;
+  font-size: 44px;
+}
+
+.compact .marker {
+  width: 12px;
+  height: 54px;
+}
+
 /* One line, cut with an ellipsis. */
 .what {
-  min-width: 0;
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;

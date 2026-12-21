@@ -383,7 +383,7 @@ mqtt:
 # start the block (all but google, which is not built) is changed on the
 # settings page (Photos tab), and applies at once.
 photos:
-  interval_seconds: 60 # at least 5; how long each photo stays while a display is on the photo view (also on the /settings Displays tab)
+  interval_seconds: 60 # at least 5; how long each photo stays while a display is on the photo view (also on the /settings Photos tab)
   match_orientation: false # true shows each display only photos of its own shape: no portrait photos on a landscape display, no landscape ones on a portrait display
   # landscape_only: false # the older name of match_orientation, which it still means
   cache_max_mb: 2048 # size cap of the rendered photos; the ones shown longest ago go first

@@ -6,8 +6,8 @@ import { photoFrameBody, photoFrameDraftFrom } from '~/utils/photoEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// The photo frame on the Photos tab (issue 207): whether photos of the other
-// shape are left out, how big the cache may grow, and how videos are made fit
+// The photo frame on the Photos tab (issue 207): how long each photo stays,
+// whether photos of the other shape are left out, how big the cache may grow, and how videos are made fit
 // to play. The first save makes the config's photos block. The photo service
 // starts again on the new settings.
 
@@ -25,7 +25,7 @@ watch(() => props.settings.photos, (next) => {
 })
 
 const dirty = computed(() => props.settings.photos === null || !sameJson(photoFrameBody(draft.value), photoFrameBody(photoFrameDraftFrom(props.settings.photos))))
-const ids = { cache: useId(), seconds: useId(), long: useId(), height: useId() }
+const ids = { interval: useId(), cache: useId(), seconds: useId(), long: useId(), height: useId() }
 const errors = computed(() => write.fieldErrors.value)
 
 async function save() {
@@ -47,11 +47,17 @@ function discard() {
     <p v-if="!settings.photos" class="se-none" data-testid="photo-frame-off">
       The photo frame isn't set up yet. Save here, or set up a source below, to turn it on.
     </p>
-    <label class="se-tick">
-      <input v-model="draft.matchOrientation" type="checkbox" data-testid="photo-match-orientation">
-      Show each display only photos of its own shape
-    </label>
     <div class="se-grid">
+      <div class="sd-field">
+        <label :for="ids.interval" class="sd-label">Each photo stays for (seconds)</label>
+        <input :id="ids.interval" v-model="draft.intervalSeconds" class="sd-input" type="number" inputmode="numeric" min="5" :aria-invalid="errors.interval_seconds !== undefined" data-testid="photo-interval">
+        <p v-if="errors.interval_seconds" class="sd-error" data-testid="field-error">
+          Each photo stays for {{ errors.interval_seconds }}
+        </p>
+        <p v-else class="sd-hint">
+          At least 5. The same on every display.
+        </p>
+      </div>
       <div class="sd-field">
         <label :for="ids.cache" class="sd-label">Cache limit (MB)</label>
         <input :id="ids.cache" v-model="draft.cacheMaxMb" class="sd-input" type="number" inputmode="numeric" min="1" :aria-invalid="errors.cache_max_mb !== undefined" data-testid="photo-cache-mb">
@@ -90,6 +96,10 @@ function discard() {
         </span>
       </div>
     </div>
+    <label class="se-tick">
+      <input v-model="draft.matchOrientation" type="checkbox" data-testid="photo-match-orientation">
+      Show each display only photos of its own shape
+    </label>
     <label class="se-tick">
       <input v-model="draft.loopShort" type="checkbox" data-testid="photo-video-loop">
       Loop a short clip until it is time for the next photo

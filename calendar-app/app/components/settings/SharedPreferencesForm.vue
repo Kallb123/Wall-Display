@@ -11,14 +11,18 @@ import {
 } from '~/utils/preferences'
 import '~/assets/special-days-form.css'
 
-// The preferences every display shares (PR 5.6): the photo frame's interval and
-// the two policies' thresholds. Like the per-display form, it edits a draft and
-// sends only the keys that were edited. A number box left blank is null, which
-// the server accepts for the lux thresholds and refuses (with a message here)
-// for the rest.
+// The preferences every display shares (PR 5.6): the two policies' thresholds.
+// The photo frame's interval is one of them for the API, but it is changed on
+// the Photos tab. Like the per-display form, it edits a draft and sends only
+// the keys that were edited. A number box left blank is null, which the server
+// accepts for the lux thresholds and refuses (with a message here) for the
+// rest.
+
+/** What this form changes: all of them but the photo frame's interval. */
+const KEYS = SHARED_PREFERENCE_KEYS.filter(key => key !== 'photo_interval_seconds')
+
 const props = defineProps<{
   entry: PreferencesEntry<SharedPreferences>
-  photosConfigured: boolean
   mqttConfigured: boolean
   saving: boolean
   errors: Record<string, string>
@@ -32,22 +36,22 @@ const draft = ref<SharedPreferences>(draftOf(props.entry.values))
 let sent: string[] = []
 
 watch(() => props.entry, (next, before) => {
-  draft.value = refreshedDraft(draft.value, before.values, next.values, SHARED_PREFERENCE_KEYS, sent)
+  draft.value = refreshedDraft(draft.value, before.values, next.values, KEYS, sent)
   sent = []
 })
 
-const dirty = computed(() => editedKeys(draft.value, props.entry.values, SHARED_PREFERENCE_KEYS).length > 0)
+const dirty = computed(() => editedKeys(draft.value, props.entry.values, KEYS).length > 0)
 
 // The code (issue 202): every key as YAML or JSON. Once what is typed passes, it is the draft; the server checks the values when it is saved.
 const { mode } = useEditorMode()
 const codeInvalid = ref(false)
-const codeSchema = preferenceKeysSchema(SHARED_PREFERENCE_KEYS)
+const codeSchema = preferenceKeysSchema(KEYS)
 /** What the server refused at the last save, by key, for the code to show. */
 const codeProblems = computed(() => Object.entries(props.errors).filter(([key]) => key !== '_').map(([key, message]) => `${key}: ${message}`))
 
 function save() {
   if (mode.value === 'code' && codeInvalid.value) return
-  const update = saveUpdate(draft.value, props.entry.values, SHARED_PREFERENCE_KEYS)
+  const update = saveUpdate(draft.value, props.entry.values, KEYS)
   if (!update) return
   sent = Object.keys(update.set)
   emit('submit', update)
@@ -57,7 +61,7 @@ function discard() {
   draft.value = draftOf(props.entry.values)
 }
 
-type NumberKey = 'photo_interval_seconds' | 'off_after_minutes' | 'night_below_lux' | 'night_above_lux' | 'min_step' | 'smoothing_seconds'
+type NumberKey = 'off_after_minutes' | 'night_below_lux' | 'night_above_lux' | 'min_step' | 'smoothing_seconds'
 
 function setNumber(key: NumberKey, event: Event) {
   // Blank is null; only the lux thresholds may be, and the server says so for the others.
@@ -106,39 +110,6 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
       </p>
     </template>
     <template v-else>
-      <section class="group" aria-labelledby="shared-photos">
-        <h3 id="shared-photos" class="subhead">
-          Photo frame
-        </h3>
-        <div class="grid">
-          <SettingsPreferenceField
-            scope="shared"
-            name="photo_interval_seconds"
-            label="Each photo stays for"
-            label-for="pref-photo_interval_seconds"
-           
-           
-            :hint="photosConfigured ? 'Seconds, at least 5.' : 'Photos are not set up: add a photos block to the config to change this.'"
-            :error="errors.photo_interval_seconds"
-           
-          >
-            <input
-              id="pref-photo_interval_seconds"
-              class="sd-input"
-              type="number"
-              inputmode="numeric"
-              min="5"
-              :value="draft.photo_interval_seconds ?? ''"
-              :disabled="!photosConfigured"
-              :aria-invalid="invalid('photo_interval_seconds')"
-              :aria-describedby="describedby('photo_interval_seconds', true)"
-              data-testid="photo_interval_seconds"
-              @input="setNumber('photo_interval_seconds', $event)"
-            >
-          </SettingsPreferenceField>
-        </div>
-      </section>
-
       <p v-if="!mqttConfigured" class="sd-hint note" data-testid="mqtt-note">
         The auto presence and auto brightness policies only run when the config has an mqtt block, as the sensors report over MQTT. You can still set them here for when it does.
       </p>

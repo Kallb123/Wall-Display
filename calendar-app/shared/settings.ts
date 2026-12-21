@@ -986,6 +986,7 @@ export interface ShareSettings {
 export interface PhotoSourceSettings {
   /** Null when the config has no `photos` block: the first save of any part makes one. */
   photos: {
+    interval_seconds: number
     match_orientation: boolean
     cache_max_mb: number
     video: PhotoVideoSettings
@@ -997,8 +998,9 @@ export interface PhotoSourceSettings {
   share: ShareSettings
 }
 
-/** `PUT /api/settings/photos`: the frame. What is left out of `video` is the default. */
+/** `PUT /api/settings/photos`: the frame. `interval_seconds` left out keeps what is saved. What is left out of `video` is the default. */
 export interface PhotoFrameUpdate {
+  interval_seconds?: number
   match_orientation: boolean
   cache_max_mb: number
   video?: Partial<PhotoVideoSettings>

@@ -142,6 +142,7 @@ const photos: PhotosSettingsStatus = {
   google_ignored: false,
   providers: [
     { id: 'immich', source: 'immich', name: 'Immich', mode: 'albums', where: 'immich.local:2283', photos: 1240, kinds: { photo: 1180, animation: 12, video: 48 }, cached: 312, last_success_at: minutesAgo(7), last_error: null },
+    { id: 'family', source: 'immich', name: 'Family', mode: 'albums', where: 'immich.local:2283', photos: 86, kinds: { photo: 80, animation: 0, video: 6 }, cached: 24, last_success_at: minutesAgo(7), last_error: null },
     { id: 'local', source: 'local', name: 'Local folder', mode: null, where: '/photos', photos: 0, kinds: { photo: 0, animation: 0, video: 0 }, cached: 36, last_success_at: minutesAgo(190), last_error: 'The photo folder is not there' },
   ],
   feeds: [
@@ -242,6 +243,7 @@ const SHARED_PICTURES: Record<string, string> = { [SHARED_A]: 'sunset-landscape.
 /** The photo sources as the Photos tab edits them. Played, as the real folder's path is the machine's own. */
 const photoSources: PhotoSourceSettings = {
   photos: {
+    interval_seconds: 60,
     match_orientation: true,
     cache_max_mb: 2048,
     video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 },
@@ -356,7 +358,7 @@ test.describe('light', () => {
   test('Photos looks right', async ({ page }) => {
     await openPhotos(page)
 
-    await expect(page.getByTestId('provider-card')).toHaveCount(2)
+    await expect(page.locator('[data-provider]')).toHaveCount(3)
     await expect(page.getByTestId('shared-photo')).toHaveCount(2)
     await expect(page).toHaveScreenshot('photos-light.png', { fullPage: true })
   })
@@ -394,7 +396,7 @@ test.describe('dark', () => {
   test('Photos looks right', async ({ page }) => {
     await openPhotos(page)
 
-    await expect(page.getByTestId('provider-card')).toHaveCount(2)
+    await expect(page.locator('[data-provider]')).toHaveCount(3)
     await expect(page.getByTestId('shared-photo')).toHaveCount(2)
     await expect(page).toHaveScreenshot('photos-dark.png', { fullPage: true })
   })
@@ -456,6 +458,16 @@ test.describe('on a tablet held upright', () => {
   })
 })
 
+test('a photo source opens its settings under its status, on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openPhotos(page)
+  const card = page.getByTestId('local-card')
+  await card.getByTestId('source-edit').click()
+
+  await expect(card.getByTestId('local-path')).toHaveValue('/photos')
+  await expect(card).toHaveScreenshot('photo-source-open-phone.png')
+})
+
 test('the Photos tab says what the Shared list will hold when it is empty', async ({ page }) => {
   await openPhotos(page, photos, { ...sharedPhotos, photos: [], count: 0, bytes: 0 })
 
@@ -515,7 +527,7 @@ test('Photos refresh asks for the PIN, then refreshes with it', async ({ page })
     ? { status: 200, body: '' }
     : { status: 401, json: { statusCode: 401, message: 'Wrong PIN' } }))
   await page.goto('/settings/photos')
-  await expect(page.getByTestId('provider-card')).toHaveCount(2)
+  await expect(page.locator('[data-provider]')).toHaveCount(3)
   await fontsReady(page)
 
   await page.getByTestId('refresh').click()

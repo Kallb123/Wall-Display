@@ -1,39 +1,30 @@
 <script setup lang="ts">
-import { Cloud, FolderOpen, Images, RefreshCw, Share2, WifiOff } from 'lucide-vue-next'
-import type { PhotoSource } from '../../../shared/display'
-import type { PhotosSettingsStatus } from '../../../shared/settings'
+import { Images, RefreshCw, WifiOff } from 'lucide-vue-next'
+import type { PhotoProviderSettings, PhotoSourceSettings, PhotosSettingsStatus } from '../../../shared/settings'
 import PhotoPoolsSection from '~/components/photos/PhotoPoolsSection.vue'
 import { requestFailure } from '~/utils/remote'
 import {
   SERVER_UNREACHABLE,
   bytesLabel,
   cachePercent,
-  fullDateTime,
-  mediaCountsLabel,
-  pollLabel,
-  providerChip,
-  providerDetail,
-  relativeTime,
   transcodingLabel,
 } from '~/utils/settings'
+import '~/assets/settings-cards.css'
 
-// The Photos tab (architecture §7.6): where the photo frame's pictures come
-// from and how each source is doing, how full the cache is against its cap,
-// and how the rotation is set. The sources are set up in the cards at the end
-// (SettingsPhotoSetup) and the interval on the Displays tab, and no secret is
-// sent here. It reads what the server reports and asks
-// again every 15 seconds while the tab is open. "Refresh now" lists every
-// source again. Under the cache, "Your pools" is where a person mixes sources
-// into pools of their own (PhotoPoolsSection), which a layout's photo pane can
-// show; those are the writes on this tab. After the sources, "Shared" lists the
-// photos sent to the wall from a phone (SettingsSharedPhotos), with a delete
-// button each.
+// The Photos tab (architecture §7.6): the photo frame's own settings, how full
+// the cache is and how the clips are doing, then a card for each source with
+// its status and, behind Edit, its settings (issue 236). After the sources come
+// the feeds, "Your pools", where a person mixes sources into pools of their own
+// (PhotoPoolsSection), and sharing, with the photos sent to the wall from a
+// phone (SettingsSharedPhotos). The status is asked for again every 15 seconds
+// while the tab is open; the settings are read once, so a form being filled in
+// isn't pulled from under the person. No secret is sent here. "Refresh now"
+// lists every source again.
 
 useHead({ title: 'Photos · Settings' })
 
-const now = useNow(15_000)
-const timezone = useWallTimezone()
 const { data: photos, failed, reload } = usePolledFetch<PhotosSettingsStatus>('/api/settings/photos', 15_000)
+const { data: settings, failed: settingsFailed } = useSettingsRead<PhotoSourceSettings>('/api/settings/photo-settings')
 
 const pin = usePinRequest(SERVER_UNREACHABLE)
 const refreshing = ref(false)
@@ -57,8 +48,6 @@ async function refreshNow() {
   }
 }
 
-const SOURCE_ICONS: Record<PhotoSource, typeof Cloud> = { immich: Cloud, google: Cloud, local: FolderOpen, unsplash: Cloud, shared: Share2 }
-
 const configured = computed(() => photos.value?.configured ? photos.value : null)
 const percent = computed(() => configured.value ? cachePercent(configured.value.cache_bytes, configured.value.cache_max_bytes) : 0)
 
@@ -73,12 +62,17 @@ const cacheParts = computed(() => {
 })
 const moreUnplayable = computed(() => configured.value ? Math.max(0, configured.value.unplayable_count - configured.value.unplayable.length) : 0)
 
-function lastListing(success: string | null): string {
-  return success ? relativeTime(success, now.value) : 'Never'
+const providers = computed(() => configured.value?.providers ?? [])
+
+/** How a source's own feed is doing. Its id is the source's name. */
+function providerOf(id: string): PhotoProviderSettings | null {
+  return providers.value.find(provider => provider.id === id) ?? null
 }
 
-function lastListingTitle(success: string | null): string | undefined {
-  return success ? fullDateTime(success, timezone.value) : undefined
+/** Each save applies at once: the forms take the settings as they are now, and the sources' status is read again. */
+function saved(next: PhotoSourceSettings) {
+  settings.value = next
+  void reload()
 }
 </script>
 
@@ -107,13 +101,27 @@ function lastListingTitle(success: string | null): string | undefined {
     </p>
 
     <SettingsPlaceholder v-else-if="photos && !photos.configured" :icon="Images" title="Photo frame is off" data-testid="photos-off">
-      The photo frame isn't set up, so it has nothing to show. Set up a folder of pictures, an Immich server or Unsplash below. The sources and the cache will be listed here.
+      The photo frame isn't set up, so it has nothing to show. Set up a folder of pictures, an Immich server or Unsplash below.
     </SettingsPlaceholder>
 
     <template v-if="configured">
       <SettingsNotice v-if="configured.google_ignored" data-testid="google-ignored">
         The google block in the config is ignored: Google Photos isn't supported yet.
       </SettingsNotice>
+    </template>
+
+    <SettingsNotice v-if="settingsFailed && !settings" tone="error" data-testid="photo-settings-unreachable">
+      The photo settings couldn't be read, so they can't be changed here now. Reload the page to try again.
+    </SettingsNotice>
+
+    <SettingsCard v-if="settings" data-testid="photo-frame-card">
+      <SettingsCardHead title="Photo frame">
+        <code>photos</code> and <code>photos.video</code>
+      </SettingsCardHead>
+      <SettingsPhotoFrameForm :settings="settings" :pin="pin" @saved="saved" />
+    </SettingsCard>
+
+    <template v-if="configured">
 
       <SettingsCard data-testid="cache-card">
         <header class="head">
@@ -145,26 +153,6 @@ function lastListingTitle(success: string | null): string | undefined {
             <dt>{{ part.label }}</dt>
             <dd :data-testid="`cache-${part.key}`">
               {{ bytesLabel(part.bytes) }}
-            </dd>
-          </div>
-        </dl>
-        <dl class="facts">
-          <div class="fact">
-            <dt>Photo changes</dt>
-            <dd data-testid="photo-interval">
-              {{ pollLabel(configured.interval_seconds) }}
-            </dd>
-          </div>
-          <div class="fact">
-            <dt>Photos of the other shape</dt>
-            <dd data-testid="photo-match-orientation">
-              {{ configured.match_orientation ? 'Left out' : 'Shown' }}
-            </dd>
-          </div>
-          <div class="fact">
-            <dt>Cache limit</dt>
-            <dd data-testid="photo-cache-limit">
-              {{ bytesLabel(configured.cache_max_bytes) }}
             </dd>
           </div>
         </dl>
@@ -209,66 +197,40 @@ function lastListingTitle(success: string | null): string | undefined {
           </p>
         </section>
       </SettingsCard>
+    </template>
 
-      <PhotoPoolsSection />
+    <template v-if="settings">
+      <SettingsPhotoSourceCard title="Immich" about="Photos from your own Immich server." :on="Boolean(settings.photos?.immich)" :provider="providerOf('immich')" editable data-testid="immich-card">
+        <SettingsImmichForm :settings="settings" :pin="pin" @saved="saved" />
+      </SettingsPhotoSourceCard>
+      <SettingsPhotoSourceCard title="Unsplash" about="Free photography, with an access key from unsplash.com." :on="Boolean(settings.photos?.unsplash)" :provider="providerOf('unsplash')" editable data-testid="unsplash-card">
+        <SettingsUnsplashForm :settings="settings" :pin="pin" @saved="saved" />
+      </SettingsPhotoSourceCard>
+      <SettingsPhotoSourceCard title="Local folder" about="A folder of pictures on the server." :on="Boolean(settings.photos?.local)" :provider="providerOf('local')" editable data-testid="local-card">
+        <SettingsLocalFolderForm :settings="settings" :pin="pin" @saved="saved" />
+      </SettingsPhotoSourceCard>
 
-      <p v-if="configured.providers.length === 0" class="empty small" data-testid="no-providers">
-        No photo source is available: set up an Immich server, a local folder or Unsplash below.
-      </p>
-
-      <SettingsCard v-for="provider in configured.providers" :key="provider.id" :data-provider="provider.id" data-testid="provider-card">
-        <header class="head">
-          <div class="titles">
-            <h2 class="name" data-testid="provider-name">
-              {{ provider.name }}
-            </h2>
-            <p class="source" data-testid="provider-detail">
-              <AppIcon :icon="SOURCE_ICONS[provider.source]" :size="18" />
-              {{ providerDetail(provider) }}
-            </p>
-          </div>
-          <SettingsStatusChip :status="providerChip(provider)" data-testid="provider-status" />
-        </header>
-
-        <dl class="facts">
-          <div class="fact">
-            <dt>In the pool</dt>
-            <dd data-testid="provider-photos">
-              {{ mediaCountsLabel(provider.kinds) }}
-            </dd>
-          </div>
-          <div class="fact">
-            <dt>Cached</dt>
-            <dd data-testid="provider-cached">
-              {{ provider.cached }}
-            </dd>
-          </div>
-          <div class="fact">
-            <dt>Last listing</dt>
-            <dd :title="lastListingTitle(provider.last_success_at)" data-testid="provider-last-success">
-              {{ lastListing(provider.last_success_at) }}
-            </dd>
-          </div>
-        </dl>
-
-        <SettingsNotice v-if="provider.last_error" tone="error" data-testid="provider-error">
-          <p class="error-title">
-            Last try failed
-          </p>
-          <p class="error-message">
-            {{ provider.last_error }}
-          </p>
-          <p v-if="provider.cached > 0" class="error-message">
-            Photos already in the cache keep showing meanwhile.
-          </p>
-        </SettingsNotice>
+      <SettingsCard data-testid="feeds-card">
+        <SettingsCardHead title="Photo feeds">
+          <code>photos.feeds</code>. A feed's id is chosen when it is added and never changes.
+        </SettingsCardHead>
+        <SettingsPhotoFeedsEditor :settings="settings" :providers="providers" :pin="pin" @saved="saved" />
       </SettingsCard>
     </template>
 
+    <!-- The settings couldn't be read: how each source and feed is doing still shows. -->
+    <template v-else-if="settingsFailed">
+      <SettingsPhotoSourceCard v-for="provider in providers" :key="provider.id" :title="provider.name" about="" on :provider="provider" :editable="false" data-testid="provider-card" />
+    </template>
+
+    <PhotoPoolsSection v-if="configured" />
+
+    <SettingsPhotoSourceCard v-if="settings" title="Sharing to the wall" about="Photos and videos sent from a phone." :on="settings.share.enabled" :provider="providerOf('shared')" :status="{ label: settings.share.enabled ? 'On' : 'Off', tone: settings.share.enabled ? 'ok' : 'off', detail: null }" editable data-testid="share-card">
+      <SettingsShareForm :settings="settings" :pin="pin" @saved="saved" />
+    </SettingsPhotoSourceCard>
+
     <!-- Shown whenever sharing is on, also with no photos block, and not at all when it is off. -->
     <SettingsSharedPhotos />
-
-    <SettingsPhotoSetup :pin="pin" @saved="reload" />
 
     <SettingsPinDialog
       v-if="pin.pinNeeded.value"
@@ -338,21 +300,12 @@ function lastListingTitle(success: string | null): string | undefined {
   text-align: center;
 }
 
-.empty.small {
-  padding: 16px 0;
-  font-size: 22px;
-}
-
 .head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
-}
-
-.titles {
-  min-width: 0;
 }
 
 .name {
@@ -362,17 +315,6 @@ function lastListingTitle(success: string | null): string | undefined {
   font-size: 32px;
   font-weight: 400;
   line-height: 1.1;
-}
-
-.source {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 15px;
-  font-weight: 700;
-  overflow-wrap: anywhere;
 }
 
 .size {
@@ -470,19 +412,5 @@ dd {
   font-size: 18px;
   font-weight: 700;
   overflow-wrap: anywhere;
-}
-
-.error-title,
-.error-message {
-  margin: 0;
-}
-
-.error-title {
-  font-weight: 700;
-}
-
-.error-message {
-  margin-top: 2px;
-  font-weight: 500;
 }
 </style>

@@ -40,7 +40,7 @@ async function save() {
   await write.run(
     headers => $fetch<PhotoSourceSettings>('/api/settings/photos/immich', { method: 'PUT', body: immichBody(saved.value, draft.value), headers }),
     answer => emit('saved', answer),
-    'Saved. Immich is listed again; see the Photos tab for how it went.',
+    'Saved. Immich is listed again; its status above says how it went.',
   )
 }
 

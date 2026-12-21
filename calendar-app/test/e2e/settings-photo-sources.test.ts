@@ -85,8 +85,8 @@ describe('the photo sources API', async () => {
   })
 
   it('sets the frame, and names a wrong field', async () => {
-    const saved = await send('PUT', '/api/settings/photos', { match_orientation: true, cache_max_mb: 256, video: { max_seconds: 30 } })
-    expect(saved.data).toMatchObject({ photos: { match_orientation: true, cache_max_mb: 256, video: { max_seconds: 30, long: 'trim' } } })
+    const saved = await send('PUT', '/api/settings/photos', { interval_seconds: 45, match_orientation: true, cache_max_mb: 256, video: { max_seconds: 30 } })
+    expect(saved.data).toMatchObject({ photos: { interval_seconds: 45, match_orientation: true, cache_max_mb: 256, video: { max_seconds: 30, long: 'trim' } } })
     const wrong = await send('PUT', '/api/settings/photos', { match_orientation: true, cache_max_mb: 256, video: { max_height: 1081 } })
     expect(wrong.status).toBe(400)
     expect(refusal(wrong).fields).toEqual({ 'video.max_height': 'must be an even number' })

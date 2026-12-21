@@ -49,6 +49,14 @@ describe('applyGeneral', () => {
     expect(settings()).toMatchObject({ timezone: 'Europe/Paris', sync: { months_back: 3, months_ahead: 24 } })
   })
 
+  it('saves one without the other, leaving it as it was', () => {
+    const { save, settings } = setup()
+    save(raw => applyGeneral(raw, { timezone: 'Europe/Paris', sync: { months_back: 3, months_ahead: 24 } }))
+    save(raw => applyGeneral(raw, { timezone: 'Europe/Rome' }))
+    save(raw => applyGeneral(raw, { sync: { months_back: 5, months_ahead: 6 } }))
+    expect(settings()).toMatchObject({ timezone: 'Europe/Rome', sync: { months_back: 5, months_ahead: 6 } })
+  })
+
   it('names each wrong field', () => {
     const { save } = setup()
     expect(refusal(() => save(raw => applyGeneral(raw, { timezone: 'Mars/Olympus', sync: { months_back: -1, months_ahead: 61 } }))).fields).toEqual({

@@ -309,7 +309,7 @@ export function canOfferInstall(location: Pick<Location, 'protocol' | 'hostname'
   return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 }
 
-// The Setup tab: what the config's schedules, button, cameras, triggers and
+// Setup in words: what the config's schedules, button, cameras, triggers and
 // timers say, in words.
 
 /** `1 second`, `90 seconds`, `5 minutes`, `2 hours`: a length of time in the largest whole unit. */

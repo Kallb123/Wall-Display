@@ -310,7 +310,7 @@ const detects = Object.keys(CALENDAR_DETECT_LABELS) as CalendarDetect[]
                 </label>
               </div>
               <p v-if="!homeassistant" class="sd-hint" data-testid="cal-no-ha">
-                Home Assistant isn't set up, so a calendar can't read from it yet. Set it up on the Setup tab first.
+                Home Assistant isn't set up, so a calendar can't read from it yet. Set it up on the Home Assistant tab first.
               </p>
             </div>
 

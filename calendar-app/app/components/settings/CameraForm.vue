@@ -9,7 +9,7 @@ import { cameraBody, cameraCreateBody, cameraDraftFrom } from '~/utils/setupEdit
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// One camera on the Setup tab (issue 207), to add or to edit: its name, the
+// One camera on the Home Assistant tab (issue 207), to add or to edit: its name, the
 // address of a feed the wall's browser loads (such as go2rtc's), and how to
 // show it. The address is write-only, as it may hold a token: an edit leaves
 // it blank to keep the saved one. The id is chosen when it is added.

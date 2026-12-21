@@ -8,7 +8,7 @@ import type { PhotoFeedSource } from '~/utils/photoEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// One photo feed on the Setup tab (issue 207), to add or to edit: a named pool
+// One photo feed on the Photos tab (issue 207), to add or to edit: a named pool
 // of photos from one source, which a layout, a schedule or a pool shows by its
 // id. Immich and Unsplash feeds take the address and key from the source set
 // up above, and what a feed leaves blank follows that source. The id is chosen

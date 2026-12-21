@@ -5,7 +5,7 @@ import { localBody, localDraftFrom } from '~/utils/photoEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// The local folder on the Setup tab (issue 207): a folder of pictures on the
+// The local folder on the Photos tab (issue 207): a folder of pictures on the
 // server, and whether its videos and animations play. A save lists it again.
 
 const props = defineProps<{

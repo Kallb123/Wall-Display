@@ -195,7 +195,7 @@ export interface PhotoUnplayableItem extends PhotoMediaItem {
 /** The most unplayable items `GET /api/settings/photos` lists; `unplayable_count` says how many there are in all. */
 export const MAX_UNPLAYABLE_LISTED = 50
 
-/** What `photos.video` sets (the Setup tab shows it). */
+/** What `photos.video` sets (the Photos tab edits it). */
 export interface PhotoVideoSettings {
   /** A longer clip plays only its first `max_seconds` (`long: trim`), or is left out (`long: skip`). */
   max_seconds: number
@@ -622,7 +622,7 @@ export interface PreferencesRefusal {
   fields: Partial<Record<string, string>>
 }
 
-// The Setup tab: everything else the config sets up, shown so the page lists
+// The setup summary: everything else the config sets up, shown so the page lists
 // every option even where it can't be changed here yet. Read only, and like the
 // rest of this file it carries no secret: the Home Assistant token, the MQTT
 // password, the PIN and the Unsplash and Immich keys stay in the config, and a
@@ -645,7 +645,7 @@ export type SetupButtonAction =
 
 // Connections (issue 207) ----------------------------------------------------
 //
-// Home Assistant, MQTT and the PIN, edited on the Setup tab. A save writes the
+// Home Assistant, MQTT and the PIN, edited on the System and Home Assistant tabs. A save writes the
 // config in the database, and each service that uses the connection
 // reconnects straight away, with no restart. A secret is write-only: the page
 // learns only whether one is set, and where it comes from, never its value.
@@ -766,7 +766,7 @@ export interface SetupStatus {
 // Home Assistant features (issue 207) ------------------------------------------
 //
 // The weather, the next alarm, kitchen timers, cameras and triggers, edited on
-// the Setup tab. Each reads Home Assistant, so each needs it set up. A save
+// the Home Assistant tab. Each reads Home Assistant, so each needs it set up. A save
 // writes the config in the database, and the service that reads it starts
 // again at once, with no restart. No secret: a camera's address is write-only,
 // as it may carry a token, and only its host and path come back.
@@ -790,7 +790,7 @@ export interface TimersSettings {
   done_seconds: number
 }
 
-/** A camera as the Setup tab edits it. */
+/** A camera as the Home Assistant tab edits it. */
 export interface CameraSettings {
   id: string
   /** As written: null shows the id. */
@@ -847,7 +847,7 @@ export interface CameraCreate extends CameraBody {
 // Behaviour (issue 207) ---------------------------------------------------------
 //
 // The time zone, the events kept, the button and the brightness curve, edited
-// on the Setup tab and applied at once.
+// on the System, Calendars and Displays tabs and applied at once.
 
 /** `GET /api/settings/behaviour-settings`, and the answer to every write below. */
 export interface BehaviourSettings {
@@ -863,10 +863,10 @@ export interface BehaviourSettings {
   mqtt: boolean
 }
 
-/** `PUT /api/settings/general`: the time zone and the events kept. */
+/** `PUT /api/settings/general`: the time zone (System tab), the events kept (Calendars tab), or both. What is left out stays as it is. */
 export interface GeneralUpdate {
-  timezone: string
-  sync: { months_back: number, months_ahead: number }
+  timezone?: string
+  sync?: { months_back: number, months_ahead: number }
 }
 
 /** `PUT /api/settings/button`: what each press does. */
@@ -880,7 +880,7 @@ export interface BrightnessCurveUpdate {
 // Photo sources and sharing (issue 207) -----------------------------------------
 //
 // The `photos` block (the frame, Immich, Unsplash, the local folder and the
-// feeds) and `share`, edited on the Setup tab and applied at once: a save
+// feeds) and `share`, edited on the Photos tab and applied at once: a save
 // starts the photo service again on the new settings. The Immich address and
 // both keys are write-only: only the Immich host, and whether each key is set,
 // are sent.

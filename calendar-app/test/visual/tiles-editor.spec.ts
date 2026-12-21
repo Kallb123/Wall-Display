@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import type { SavedTile, TileCheck, TilesResponse } from '../../shared/tiles'
 import { NOW, fontsReady } from './helpers'
 
-// The Tiles settings tab (issue 73) on a laptop and on a phone: the list of
+// The tiles on the Layouts settings tab (issue 73) on a laptop and on a phone: the list of
 // tiles with their previews (the bins not read yet), and the editor with a reading from Home
 // Assistant. The tiles and the check are played by the test; the rest is the
 // real server's. NOW is a Wednesday at 09:41 in London.
@@ -38,7 +38,7 @@ async function playTiles(page: Page, tiles: SavedTile[] = TILES, homeassistant =
 
 async function openTiles(page: Page, tiles?: SavedTile[], homeassistant?: boolean) {
   await playTiles(page, tiles, homeassistant)
-  await page.goto('/settings/tiles')
+  await page.goto('/settings/layouts')
   await expect(page.getByTestId('tiles-manager')).toBeVisible()
   await fontsReady(page)
 }

@@ -17,7 +17,7 @@ import { lastSyncAt } from '../sources/store'
 // change to the shared preferences at once.
 // It never waits for the broker, so a broker that is down doesn't delay the boot,
 // and without the block it does nothing.
-// It follows the config (issue 207): when the Setup tab changes the broker, the
+// It follows the config (issue 207): when the System tab changes the broker, the
 // time zone, the button, or the displays' ids, names or monitor, the
 // bridge and the policies are made again, and the new bridge republishes the
 // discovery configs when it connects. A display's theme or any other
@@ -63,7 +63,7 @@ export default defineNitroPlugin(async (nitroApp) => {
       const offShared = useEventBus().on('settings.updated', ({ shared }) => {
         if (shared) applyPolicies()
       })
-      // The brightness curve saved on the Setup tab applies from the next reading, with no reconnect.
+      // The brightness curve saved on the Displays tab applies from the next reading, with no reconnect.
       const offPolicies = useEventBus().on('config.updated', ({ sections }) => {
         if (sections.includes('policies')) applyPolicies()
       })

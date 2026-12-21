@@ -22,7 +22,7 @@ export default defineNitroPlugin((nitroApp) => {
     },
     // An edit can move a date the resolution doesn't show, which a schedule's special-day override follows for 400 days (PR P.9).
     onDataChange: () => bus.emit('special_days.changed', {}),
-    // Read at each resolve: a time zone saved on the Setup tab moves midnight from the refresh below.
+    // Read at each resolve: a time zone saved on the System tab moves midnight from the refresh below.
     timeZone: () => useConfig().timezone,
     onChange: specialDays => bus.emit('special_days.updated', { specialDays }),
   })

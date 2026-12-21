@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import type { DisplaySettings } from '../../../shared/display'
 import type { DisplayStatus, PhotoFeedChoice, PhotosSettingsStatus } from '../../../shared/settings'
-import type { TilesResponse } from '../../../shared/tiles'
+import type { SavedTile } from '../../../shared/tiles'
+import TilesManager from '~/components/tiles/TilesManager.vue'
 
 // The Layouts tab (architecture §7.6): the shared library of custom layouts,
 // to add, edit, copy, delete and put on a wall. All of that is the manager's;
 // this page tells it which displays there are (and what each shows now, to mark
 // the layouts in use), whether a photo source is set up, and which photo feeds
 // are, for the photo pane's "Photos from", and the Home Assistant tiles, for
-// the Tiles pane's choice of tiles.
+// the Tiles pane's choice of tiles. The tiles themselves are made in the
+// section below the layouts, whose list the choice follows.
 
 useHead({ title: 'Layouts · Settings' })
 
@@ -25,6 +27,10 @@ const photoFeeds = ref<PhotoFeedChoice[] | null>(null)
 /** The tiles a Tiles pane can choose, in order. Null until the server has said, which leaves the choice out. */
 const tiles = ref<{ id: string, label: string }[] | null>(null)
 
+function onTiles(library: SavedTile[]) {
+  tiles.value = library.map(({ id, label }) => ({ id, label }))
+}
+
 /** Until the server has said, assume photos are available: a layout that has them stays editable either way. */
 const photosConfigured = ref(true)
 onMounted(async () => {
@@ -33,12 +39,6 @@ onMounted(async () => {
     photosConfigured.value = all.some(display => display.photo_sources.length > 0)
   } catch {
     // The manager reports an unreachable server itself.
-  }
-  try {
-    const library = await $fetch<TilesResponse>('/api/tiles')
-    tiles.value = library.tiles.map(tile => ({ id: tile.id, label: tile.label }))
-  } catch {
-    // Without them a Tiles pane keeps the choice it has, and the choice is not offered.
   }
   try {
     const status = await $fetch<PhotosSettingsStatus>('/api/settings/photos')
@@ -55,6 +55,8 @@ onMounted(async () => {
       A layout puts several views on the wall at once, such as a photo beside the week. Each has one arrangement for a landscape wall and one for a portrait wall.
     </p>
     <LayoutsManager :displays="displays" :photos-configured="photosConfigured" :photo-feeds="photoFeeds" :tiles="tiles" />
+
+    <TilesManager id="tiles" @changed="onTiles" />
   </div>
 </template>
 

@@ -6,7 +6,7 @@ import { photoFrameBody, photoFrameDraftFrom } from '~/utils/photoEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// The photo frame on the Setup tab (issue 207): whether photos of the other
+// The photo frame on the Photos tab (issue 207): whether photos of the other
 // shape are left out, how big the cache may grow, and how videos are made fit
 // to play. The first save makes the config's photos block. The photo service
 // starts again on the new settings.

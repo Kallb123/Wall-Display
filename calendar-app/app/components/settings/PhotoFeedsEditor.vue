@@ -4,7 +4,7 @@ import type { PhotoSourceSettings } from '../../../shared/settings'
 import { photoFeedSummary } from '~/utils/photoEditors'
 import '~/assets/setup-editors.css'
 
-// The photo feeds on the Setup tab (issue 207): named pools of photos from one
+// The photo feeds on the Photos tab (issue 207): named pools of photos from one
 // source each, beyond the sources' own. Add, edit and remove, each saved at once.
 
 const props = defineProps<{

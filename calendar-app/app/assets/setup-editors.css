@@ -1,5 +1,5 @@
 /*
- * The Setup tab's editors for the Home Assistant features and the behaviour
+ * The settings tabs' editors for the Home Assistant features and the behaviour
  * settings (issue 207): a form's grid of fields, its foot of buttons, and the
  * list a card shows of its cameras or triggers. Global, like
  * special-days-form.css whose controls they use, hence the `se-` prefix.

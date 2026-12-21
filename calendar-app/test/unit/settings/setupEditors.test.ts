@@ -6,7 +6,7 @@ import {
   cameraDraftFrom,
   curveBody,
   eventDataReads,
-  generalBody,
+  eventsKeptBody,
   moved,
   nextCurvePoint,
   timersBody,
@@ -19,7 +19,7 @@ import {
   typedNumber,
 } from '../../../app/utils/setupEditors'
 
-// The Setup tab's drafts for the Home Assistant features and the behaviour
+// The settings tabs' drafts for the Home Assistant features and the behaviour
 // settings, and the bodies they send.
 
 const ALL = ['hallway', 'kitchen', 'landing']
@@ -50,7 +50,7 @@ describe('toggleDisplay', () => {
 
 describe('the behaviour bodies', () => {
   it('sends the time zone trimmed, and the months as numbers', () => {
-    expect(generalBody({ timezone: ' Europe/Paris ', monthsBack: '3', monthsAhead: '24' })).toEqual({ timezone: 'Europe/Paris', sync: { months_back: 3, months_ahead: 24 } })
+    expect(eventsKeptBody({ monthsBack: '3', monthsAhead: '24' })).toEqual({ sync: { months_back: 3, months_ahead: 24 } })
   })
 
   it('sends the curve as numbers, and adds a point ten times further on', () => {

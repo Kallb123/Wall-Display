@@ -6,7 +6,7 @@ import { clearNuxtState } from '#imports'
 import TilesManager from '~/components/tiles/TilesManager.vue'
 import type { SavedTile, TileCheck, TilesResponse } from '../../shared/tiles'
 
-// The Tiles tab (issue 73) against a pretend server: `$fetch` answers as
+// The tiles on the Layouts tab (issue 73) against a pretend server: `$fetch` answers as
 // /api/tiles does and every request is recorded.
 
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }))

@@ -5,7 +5,7 @@ import { commandLabel, displayNames, triggerWhenLabel } from '~/utils/settings'
 import { triggerWhenSummary } from '~/utils/setupEditors'
 import '~/assets/setup-editors.css'
 
-// The triggers on the Setup tab (issue 207): something in Home Assistant the
+// The triggers on the Home Assistant tab (issue 207): something in Home Assistant the
 // wall acts on. Add, edit and remove, each saved and listened for at once.
 
 const props = defineProps<{
@@ -36,7 +36,7 @@ function saved(settings: HomeAssistantFeatureSettings, text?: string) {
 <template>
   <div class="se-form" data-testid="triggers-editor">
     <p v-if="!settings.homeassistant" class="se-none" data-testid="triggers-needs-ha">
-      Needs Home Assistant: set it up under Connections first.
+      Needs Home Assistant: set it up above first.
     </p>
     <p v-else-if="settings.triggers.length === 0 && openId !== 'new'" class="se-none" data-testid="setup-no-triggers">
       No triggers are set up.

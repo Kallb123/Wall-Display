@@ -9,12 +9,14 @@ import { conditionSummary, previewTile, tileDraftOf, tileSummary } from '~/utils
 import TileCard from '../views/TileCard.vue'
 import TileEditor from './TileEditor.vue'
 
-// The Tiles tab (issue 73): the Home Assistant tiles, in the order the wall
+// The tiles, on the Layouts tab (issue 73): the Home Assistant tiles, in the order the wall
 // draws them, each a card with its preview and what it reads, when it shows
 // and where. They can be added, edited, moved up and down, and deleted, behind
 // the shared PIN like the rest of settings. One tile is edited at a time, in a
 // form that replaces its card (or comes first for a new one). The list is read
 // every 15 seconds, and again after each write.
+
+const emit = defineEmits<{ changed: [tiles: SavedTile[]] }>()
 
 const { data: response, failed, reload } = usePolledFetch<TilesResponse>('/api/tiles', 15_000)
 
@@ -28,6 +30,7 @@ const note = ref<{ tone: 'note' | 'error', text: string } | null>(null)
 const deleting = ref<SavedTile | null>(null)
 
 const tiles = computed(() => response.value?.tiles ?? [])
+watch(tiles, now => emit('changed', now))
 const editedTile = computed(() => editing.value && editing.value !== 'new' ? tiles.value.find(tile => tile.id === editing.value) ?? null : null)
 const displayNames = computed(() => new Map((response.value?.displays ?? []).map(display => [display.id, display.name])))
 const full = computed(() => tiles.value.length >= MAX_TILES)
@@ -131,7 +134,7 @@ const cardPreview = (tile: SavedTile) => previewTile(tileDraftOf(tile), response
           Your tiles
         </h2>
         <p class="intro">
-          In the order the wall draws them. Put a Tiles pane in a custom layout to show them.
+          Home Assistant values on the wall, such as the temperature outside, in the order the wall draws them. Put a Tiles pane in a layout to show them. Each can show only at certain times, or only while a value is above or below a threshold.
         </p>
       </div>
       <SettingsPillButton variant="primary" :disabled="!response || editing === 'new' || full" data-testid="new-tile" @click="open('new')">
@@ -147,7 +150,7 @@ const cardPreview = (tile: SavedTile) => previewTile(tileDraftOf(tile), response
       {{ SERVER_UNREACHABLE }}
     </SettingsNotice>
     <SettingsNotice v-if="response && !response.homeassistant" tone="note" data-testid="tiles-no-ha">
-      Home Assistant isn't set up, so the tiles are kept but nothing reads them. Add a <code>homeassistant</code> block with its address and a token to the config.
+      Home Assistant isn't set up, so the tiles are kept but nothing reads them. Set it up on the Home Assistant tab.
     </SettingsNotice>
     <p v-if="full" class="full" data-testid="tiles-full">
       There can be at most {{ MAX_TILES }} tiles.

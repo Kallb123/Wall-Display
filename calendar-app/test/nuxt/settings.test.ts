@@ -6,7 +6,9 @@ import CalendarsPage from '~/pages/settings/calendars.vue'
 import DisplaysPage from '~/pages/settings/displays.vue'
 import PhotosPage from '~/pages/settings/photos.vue'
 import SchedulesPage from '~/pages/settings/schedules.vue'
-import SetupPage from '~/pages/settings/setup.vue'
+import HomeAssistantPage from '~/pages/settings/home-assistant.vue'
+import PeoplePage from '~/pages/settings/people.vue'
+import SystemPage from '~/pages/settings/system.vue'
 import { displayStateSchema } from '../../shared/display'
 import type { DisplayState } from '../../shared/display'
 import { IMPORT_KINDS } from '../../shared/backup'
@@ -179,7 +181,7 @@ let setup: SetupStatus
 let features: HomeAssistantFeatureSettings
 let behaviour: BehaviourSettings
 let photoSources: PhotoSourceSettings
-/** The bodies of the Setup tab's feature and behaviour writes, by method and address. */
+/** The bodies of the feature and behaviour writes, by method and address. */
 let sent: { method: string, url: string, body: unknown }[]
 /** What the pretend server answers a feature or behaviour write with; by default the settings as they are, as if saved. */
 let featureWrite: (method: string, url: string, body: unknown) => unknown
@@ -349,15 +351,17 @@ describe('the settings shell', () => {
     ['/settings/special-days', 'Special days'],
     ['/settings/schedules', 'Schedules'],
     ['/settings/displays', 'Displays'],
-    ['/settings/setup', 'Setup'],
+    ['/settings/people', 'People'],
+    ['/settings/home-assistant', 'Home Assistant'],
+    ['/settings/system', 'System'],
   ])('shows the nine tabs, with the one for %s marked as the current page', async (route, active) => {
     const wrapper = await mountAt(App, route)
 
     expect(wrapper.find('h1').text()).toBe('Settings')
     const tabs = wrapper.findAll('nav a')
-    expect(tabs.map(tab => tab.text())).toEqual(['Calendars', 'Photos', 'Special days', 'Layouts', 'Tiles', 'Schedules', 'Stars', 'Displays', 'Setup'])
+    expect(tabs.map(tab => tab.text())).toEqual(['Calendars', 'People', 'Photos', 'Special days', 'Layouts', 'Schedules', 'Displays', 'Home Assistant', 'System'])
     expect(tabs.filter(tab => tab.attributes('aria-current') === 'page').map(tab => tab.text())).toEqual([active])
-    expect(tabs.map(tab => tab.attributes('href'))).toEqual(['/settings/calendars', '/settings/photos', '/settings/special-days', '/settings/layouts', '/settings/tiles', '/settings/schedules', '/settings/stars', '/settings/displays', '/settings/setup'])
+    expect(tabs.map(tab => tab.attributes('href'))).toEqual(['/settings/calendars', '/settings/people', '/settings/photos', '/settings/special-days', '/settings/layouts', '/settings/schedules', '/settings/displays', '/settings/home-assistant', '/settings/system'])
   })
 
   it('shows the tab\'s page below the tabs', async () => {
@@ -390,6 +394,16 @@ describe('the settings shell', () => {
 
     expect(wrapper.find('[data-testid="schedules-page"]').text()).toContain('Choose which schedule a display runs on the Displays tab.')
     expect(wrapper.findAll('[data-testid="schedule-row"]')).toHaveLength(1)
+  })
+
+  it.each([
+    ['/settings/setup', '/settings/system'],
+    ['/settings/stars', '/settings/people'],
+    ['/settings/tiles', '/settings/layouts'],
+  ])('sends the old address %s to %s', async (old, tab) => {
+    await mountAt(App, old)
+
+    expect(useRouter().currentRoute.value.path).toBe(tab)
   })
 
   it('opens /settings on the Calendars tab', async () => {
@@ -773,11 +787,11 @@ describe('the Displays tab', () => {
 
     it('is disabled, with the reason, when MQTT is off', async () => {
       status = connections({ mqtt: { configured: false, broker: null, discovery: false, connected: 0, total: 0 } })
-      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+      const wrapper = await mountAt(SystemPage, '/settings/system')
 
       expect(button(wrapper).attributes('disabled')).toBeDefined()
       expect(wrapper.find('[data-testid="republish-reason"]').text()).toMatch(/^MQTT is off/)
-      expect(button(wrapper).attributes('aria-describedby')).toBe('republish-reason')
+      expect(button(wrapper).attributes('aria-describedby')).toBe(wrapper.find('[data-testid="republish-reason"]').attributes('id'))
 
       await button(wrapper).trigger('click')
       await flushPromises()
@@ -786,7 +800,7 @@ describe('the Displays tab', () => {
 
     it('is disabled, with the reason, when discovery is off', async () => {
       status = connections({ mqtt: { discovery: false } })
-      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+      const wrapper = await mountAt(SystemPage, '/settings/system')
 
       expect(button(wrapper).attributes('disabled')).toBeDefined()
       expect(wrapper.find('[data-testid="republish-reason"]').text()).toMatch(/^Discovery is off/)
@@ -795,10 +809,10 @@ describe('the Displays tab', () => {
     it('posts, and says which displays it was published for', async () => {
       displays = [display(), display({ id: 'kitchen', name: 'Kitchen' })]
       discovery = () => ({ republished: ['hallway', 'kitchen'] })
-      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+      const wrapper = await mountAt(SystemPage, '/settings/system')
 
       expect(button(wrapper).attributes('disabled')).toBeUndefined()
-      expect(wrapper.find('[data-testid="republish-reason"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="republish-reason"]').text()).toMatch(/^Tells Home Assistant/)
 
       await button(wrapper).trigger('click')
       await flushPromises()
@@ -809,7 +823,7 @@ describe('the Displays tab', () => {
 
     it('says when it was published for none', async () => {
       discovery = () => ({ republished: [] })
-      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+      const wrapper = await mountAt(SystemPage, '/settings/system')
 
       await button(wrapper).trigger('click')
       await flushPromises()
@@ -821,7 +835,7 @@ describe('the Displays tab', () => {
       discovery = () => {
         throw refusal(409, 'MQTT discovery is turned off in the config')
       }
-      const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+      const wrapper = await mountAt(SystemPage, '/settings/system')
 
       await button(wrapper).trigger('click')
       await flushPromises()
@@ -974,7 +988,7 @@ describe('the Photos tab', () => {
     photos = { configured: false }
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
-    expect(find(wrapper, 'photos-off').text()).toContain('Set up a folder of pictures, an Immich server or Unsplash on the Setup tab')
+    expect(find(wrapper, 'photos-off').text()).toContain('Set up a folder of pictures, an Immich server or Unsplash below')
     expect(find(wrapper, 'cache-card').exists()).toBe(false)
     expect(find(wrapper, 'provider-card').exists()).toBe(false)
     expect(find(wrapper, 'refresh').attributes('disabled')).toBeDefined()
@@ -1008,7 +1022,8 @@ describe('the Photos tab', () => {
   it('shows nothing secret: the page only knows what the route sends', async () => {
     const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
-    expect(wrapper.html()).not.toMatch(/api[_ -]?key/i)
+    // The Immich form below has a field called API key, always empty; the status cards have no such thing.
+    for (const card of wrapper.findAll('[data-testid="provider-card"]')) expect(card.html()).not.toMatch(/api[_ -]?key/i)
   })
 
   describe('Refresh now', () => {
@@ -1172,9 +1187,9 @@ describe('the PIN', () => {
     expect(wrapper.find('[data-testid="pin-message"]').text()).toBe(PIN_ERRORS.wrong)
   })
 
-  it('asks on the Displays tab too, and republishes once it is right', async () => {
+  it('asks on the System tab too, and republishes once it is right', async () => {
     pin = '4821'
-    const wrapper = await mountAt(DisplaysPage, '/settings/displays')
+    const wrapper = await mountAt(SystemPage, '/settings/system')
 
     await wrapper.find('[data-testid="republish"]').trigger('click')
     await flushPromises()
@@ -1355,28 +1370,26 @@ describe('polling', () => {
   })
 })
 
-describe('the Setup tab', () => {
-  it('shows the general settings, without any secret', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+describe('what the Setup tab held, on the tabs it went to', () => {
+  it('shows the time zone, the PIN and the broker, without any secret', async () => {
+    const wrapper = await mountAt(SystemPage, '/settings/system')
 
-    expect(wrapper.find<HTMLInputElement>('[data-testid="general-timezone"]').element.value).toBe('Europe/London')
-    expect(wrapper.find<HTMLInputElement>('[data-testid="general-back"]').element.value).toBe('12')
-    expect(wrapper.find<HTMLInputElement>('[data-testid="general-ahead"]').element.value).toBe('12')
-    // The connections are on their own card, and editable (connections.test.ts).
-    expect(wrapper.find('[data-testid="setup-pin"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="setup-connections"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="connection-homeassistant"]').text()).toContain('Set')
+    expect(wrapper.find<HTMLInputElement>('[data-testid="time-zone"]').element.value).toBe('Europe/London')
+    // Editable, too (connections.test.ts). Home Assistant is on its own tab.
+    expect(wrapper.find('[data-testid="connection-pin"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="connection-mqtt"]').text()).toContain('Set')
+    expect(wrapper.find('[data-testid="connection-homeassistant"]').exists()).toBe(false)
   })
 
   it('lists the people and groups', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PeoplePage, '/settings/people')
 
     expect(wrapper.find('[data-testid="setup-person"]').text()).toContain('Also Mummy')
     expect(wrapper.find('[data-testid="setup-group"]').text()).toContain('Group of Mum')
   })
 
   it('changes a person\'s colour from the palette, with a live preview, and saves it', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PeoplePage, '/settings/people')
     const row = () => wrapper.find('[data-person="mum"]')
 
     expect(row().find('[data-testid="person-editor"]').exists()).toBe(false)
@@ -1404,7 +1417,7 @@ describe('the Setup tab', () => {
   })
 
   it('takes any colour typed, and warns when it is too dark or too like someone else\'s', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PeoplePage, '/settings/people')
     await wrapper.find('[data-person="mum"] [data-testid="person-edit"]').trigger('click')
     const editor = () => wrapper.find('[data-testid="person-editor"]')
 
@@ -1421,7 +1434,7 @@ describe('the Setup tab', () => {
 
   it('changes the letter, and has no way back to a config file now the config is in the database', async () => {
     people.people[0] = { ...people.people[0]!, values: { name: 'Mum', aliases: ['Mummy'], colour: '#4F9D96', initial: 'M' } }
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PeoplePage, '/settings/people')
     await wrapper.find('[data-person="mum"] [data-testid="person-edit"]').trigger('click')
     const editor = () => wrapper.find('[data-testid="person-editor"]')
 
@@ -1438,7 +1451,7 @@ describe('the Setup tab', () => {
 
   it('asks for the PIN before saving a colour, then saves it', async () => {
     pin = '4821'
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PeoplePage, '/settings/people')
     await wrapper.find('[data-person="theo"] [data-testid="person-edit"]').trigger('click')
     await wrapper.find('[data-testid="person-editor"] [data-colour="#9A7BC4"]').trigger('click')
     await wrapper.find('[data-testid="person-editor"] [data-testid="save"]').trigger('click')
@@ -1453,14 +1466,22 @@ describe('the Setup tab', () => {
     expect(people.people[1]!.values.colour).toBe('#9A7BC4')
   })
 
-  it('shows the button, the brightness curve, the weather and that there is no alarm', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+  it('shows the button and the brightness curve', async () => {
+    const wrapper = await mountAt(DisplaysPage, '/settings/displays')
     const value = (selector: string) => wrapper.find<HTMLInputElement | HTMLSelectElement>(selector).element.value
 
     expect(value('[data-testid="button-single"]')).toBe('next_view')
     expect(value('[data-testid="button-long"]')).toBe('ha')
     expect(wrapper.findAll('[data-testid="curve-point"]').map(point => [point.find<HTMLInputElement>('[data-testid="curve-lux"]').element.value, point.find<HTMLInputElement>('[data-testid="curve-brightness"]').element.value]))
       .toEqual([['0', '30'], ['20', '60'], ['200', '100']])
+  })
+
+  it('shows the weather, and that there is no alarm', async () => {
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
+    const value = (selector: string) => wrapper.find<HTMLInputElement>(selector).element.value
+
+    expect(wrapper.find('[data-testid="connection-homeassistant"]').text()).toContain('Set')
+    expect(wrapper.find('[data-testid="connection-mqtt"]').exists()).toBe(false)
     expect(value('[data-testid="weather-entity"]')).toBe('weather.home')
     expect(wrapper.find('[data-testid="weather-off"]').exists()).toBe(true)
     expect(value('[data-testid="alarm-entity"]')).toBe('')
@@ -1468,7 +1489,7 @@ describe('the Setup tab', () => {
   })
 
   it('shows the kitchen timers, with the displays each shows on', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
 
     expect(wrapper.find<HTMLInputElement>('[data-testid="timers-poll"]').element.value).toBe('30')
     expect(wrapper.find<HTMLInputElement>('[data-testid="timers-done"]').element.value).toBe('60')
@@ -1478,7 +1499,7 @@ describe('the Setup tab', () => {
   })
 
   it('shows the cameras and the triggers, in words, and never a camera\'s address', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
 
     expect(wrapper.find('[data-testid="setup-camera"]').text()).toContain('Front door')
     expect(wrapper.find('[data-testid="setup-camera"]').text()).toContain('Video stream · go2rtc.local:1984/api/stream.mp4')
@@ -1488,7 +1509,7 @@ describe('the Setup tab', () => {
 
   it('says when there are no timers, cameras or triggers', async () => {
     features = featureSettings({ timers: null, cameras: [], triggers: [] })
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
 
     expect(wrapper.find('[data-testid="timers-none"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="timers-off"]').exists()).toBe(false)
@@ -1498,7 +1519,7 @@ describe('the Setup tab', () => {
 
   it('says what needs Home Assistant when it is not set up, and offers no trigger to add', async () => {
     features = featureSettings({ homeassistant: false, weather: null, timers: null, triggers: [] })
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
 
     for (const id of ['weather-needs-ha', 'alarm-needs-ha', 'timers-needs-ha', 'triggers-needs-ha']) expect(wrapper.find(`[data-testid="${id}"]`).exists(), id).toBe(true)
     expect(wrapper.find('[data-testid="trigger-add-open"]').exists()).toBe(false)
@@ -1508,55 +1529,68 @@ describe('the Setup tab', () => {
 
   it('says the server can\'t be reached, when it can\'t', async () => {
     unreachable = true
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
 
     expect(wrapper.find('[data-testid="unreachable"]').exists()).toBe(true)
   })
 })
 
-describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
+describe('the Home Assistant and behaviour editors', () => {
   const form = (wrapper: Awaited<ReturnType<typeof mountAt>>, id: string) => wrapper.find(`[data-testid="${id}"]`)
   const fieldRefusal = (fields: Record<string, string>, problems: string[] = []) =>
     Object.assign(refusal(400, 'Not saved'), { data: { statusCode: 400, message: 'Not saved', data: { fields, problems } } })
 
-  it('saves the time zone and the months kept, and says so', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
-    const general = form(wrapper, 'general-form')
-    expect(general.find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+  it('saves the time zone alone, and says so', async () => {
+    const wrapper = await mountAt(SystemPage, '/settings/system')
+    const zone = form(wrapper, 'time-zone-form')
+    expect(zone.find('[data-testid="save"]').attributes('disabled')).toBeDefined()
 
-    await general.find('[data-testid="general-timezone"]').setValue('Europe/Paris')
-    await general.find('[data-testid="general-ahead"]').setValue('24')
-    behaviour = behaviourSettings({ timezone: 'Europe/Paris', sync: { months_back: 12, months_ahead: 24 } })
-    await general.find('[data-testid="save"]').trigger('click')
+    await zone.find('[data-testid="time-zone"]').setValue('Europe/Paris')
+    behaviour = behaviourSettings({ timezone: 'Europe/Paris' })
+    await zone.find('[data-testid="save"]').trigger('click')
     await flushPromises()
 
-    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/general', body: { timezone: 'Europe/Paris', sync: { months_back: 12, months_ahead: 24 } } }])
-    expect(general.find('[data-testid="general-outcome"]').text()).toContain('Saved')
-    expect(general.find('[data-testid="unsaved"]').exists()).toBe(false)
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/general', body: { timezone: 'Europe/Paris' } }])
+    expect(zone.find('[data-testid="time-zone-outcome"]').text()).toContain('Saved')
+    expect(zone.find('[data-testid="unsaved"]').exists()).toBe(false)
+  })
+
+  it('saves the months kept alone, on the Calendars tab', async () => {
+    const wrapper = await mountAt(CalendarsPage, '/settings/calendars')
+    const kept = form(wrapper, 'events-kept-form')
+    expect(kept.find<HTMLInputElement>('[data-testid="events-kept-back"]').element.value).toBe('12')
+
+    await kept.find('[data-testid="events-kept-ahead"]').setValue('24')
+    behaviour = behaviourSettings({ sync: { months_back: 12, months_ahead: 24 } })
+    await kept.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ method: 'PUT', url: '/api/settings/general', body: { sync: { months_back: 12, months_ahead: 24 } } }])
+    expect(kept.find('[data-testid="events-kept-outcome"]').text()).toContain('Saved')
   })
 
   it('says when WALLCAL_TIMEZONE overrides the time zone', async () => {
     behaviour = behaviourSettings({ timezone_override: 'America/New_York' })
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(SystemPage, '/settings/system')
 
-    expect(wrapper.find('[data-testid="general-override"]').text()).toContain('America/New_York')
+    expect(wrapper.find('[data-testid="time-zone-override"]').text()).toContain('America/New_York')
   })
 
   it('shows the server\'s message under the field it refused', async () => {
     featureWrite = () => {
       throw fieldRefusal({ 'sync.months_back': 'must be at most 60' })
     }
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
-    const general = form(wrapper, 'general-form')
-    await general.find('[data-testid="general-back"]').setValue('99')
-    await general.find('[data-testid="save"]').trigger('click')
+    const wrapper = await mountAt(CalendarsPage, '/settings/calendars')
+    const kept = form(wrapper, 'events-kept-form')
+    await kept.find('[data-testid="events-kept-back"]').setValue('99')
+    await kept.find('[data-testid="save"]').trigger('click')
     await flushPromises()
 
-    expect(general.find('[data-testid="field-error"]').text()).toBe('Months back must be at most 60')
+    expect(kept.find('[data-testid="field-error"]').text()).toBe('Months back must be at most 60')
   })
 
   it('saves what each press of the button does', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(DisplaysPage, '/settings/displays')
     const button = form(wrapper, 'button-form')
     await button.find('[data-testid="button-double"]').setValue('toggle_screen')
     await button.find('[data-testid="save"]').trigger('click')
@@ -1566,7 +1600,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
   })
 
   it('adds a point to the brightness curve and saves it, and keeps at least two', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(DisplaysPage, '/settings/displays')
     const curve = form(wrapper, 'curve-form')
     await curve.find('[data-testid="curve-add"]').trigger('click')
     expect(curve.findAll('[data-testid="curve-point"]')).toHaveLength(4)
@@ -1577,12 +1611,12 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
 
     behaviour = behaviourSettings({ brightness_curve: [{ lux: 0, brightness: 30 }, { lux: 200, brightness: 100 }] })
     wrapper.unmount()
-    const two = await mountAt(SetupPage, '/settings/setup')
+    const two = await mountAt(DisplaysPage, '/settings/displays')
     expect(two.findAll('[data-testid="curve-remove"]').every(button => button.attributes('disabled') !== undefined)).toBe(true)
   })
 
   it('changes the weather\'s entity, and turns it off', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
     const weather = form(wrapper, 'weather-form')
     await weather.find('[data-testid="weather-entity"]').setValue('weather.garden')
     await weather.find('[data-testid="save"]').trigger('click')
@@ -1601,7 +1635,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
     featureWrite = () => {
       throw fieldRefusal({}, ['displays[0].night_text: is next_alarm, but there is no "alarm" block'])
     }
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
     await form(wrapper, 'alarm-form').find('[data-testid="alarm-off"]').trigger('click')
     await flushPromises()
 
@@ -1609,7 +1643,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
   })
 
   it('edits the timers: which displays one shows on, and a new entity', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
     const timers = form(wrapper, 'timers-form')
     // timer.pasta shows on every display: unticking the hallway leaves the kitchen.
     await timers.findAll('[data-testid="timer-entity"]')[1]!.find('[data-testid="timer-display-hallway"]').setValue(false)
@@ -1630,7 +1664,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
   })
 
   it('adds a camera, with an id made from its name', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
     await wrapper.find('[data-testid="camera-add-open"]').trigger('click')
     const camera = wrapper.find('[data-testid="camera-form"]')
     await camera.find('[data-testid="camera-name"]').setValue('Back garden')
@@ -1644,7 +1678,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
   })
 
   it('edits a camera without asking for its address again', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
     await wrapper.find('[data-testid="camera-edit"]').trigger('click')
     const camera = wrapper.find('[data-testid="camera-form"]')
     expect(camera.find<HTMLInputElement>('[data-testid="camera-url"]').element.value).toBe('')
@@ -1657,7 +1691,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
   })
 
   it('adds a trigger in the form: an entity, the displays, and an action', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
     await wrapper.find('[data-testid="trigger-add-open"]').trigger('click')
     const trigger = wrapper.find('[data-testid="trigger-form"]')
     await trigger.find('[data-testid="trigger-id"]').setValue('garage')
@@ -1690,7 +1724,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
     featureWrite = () => {
       throw fieldRefusal({ 'when.event_type': 'must be an event type like "doorbell_pressed"' })
     }
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(HomeAssistantPage, '/settings/home-assistant')
     await wrapper.find('[data-testid="trigger-edit"]').trigger('click')
     const trigger = wrapper.find('[data-testid="trigger-form"]')
     await trigger.find('[data-testid="trigger-kind-event"]').setValue(true)
@@ -1704,7 +1738,7 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
 
   it('asks for the PIN before a save, then saves', async () => {
     pin = '4821'
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(DisplaysPage, '/settings/displays')
     await form(wrapper, 'button-form').find('[data-testid="button-single"]').setValue('none')
     await form(wrapper, 'button-form').find('[data-testid="save"]').trigger('click')
     await flushPromises()
@@ -1718,13 +1752,13 @@ describe('the Setup tab\'s Home Assistant and behaviour editors', () => {
   })
 })
 
-describe('the Setup tab\'s photo editors', () => {
+describe('the photo editors', () => {
   const form = (wrapper: Awaited<ReturnType<typeof mountAt>>, id: string) => wrapper.find(`[data-testid="${id}"]`)
   const fieldRefusal = (fields: Record<string, string>, problems: string[] = []) =>
     Object.assign(refusal(400, 'Not saved'), { data: { statusCode: 400, message: 'Not saved', data: { fields, problems } } })
 
   it('shows the frame and the sources, with the Immich host and no key', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
     expect(wrapper.find<HTMLInputElement>('[data-testid="photo-cache-mb"]').element.value).toBe('2048')
     expect(wrapper.find<HTMLInputElement>('[data-testid="photo-video-height"]').element.value).toBe('1080')
@@ -1742,7 +1776,7 @@ describe('the Setup tab\'s photo editors', () => {
   })
 
   it('saves the frame', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     const frame = form(wrapper, 'photo-frame-form')
     await frame.find('[data-testid="photo-match-orientation"]').setValue(true)
     await frame.find('[data-testid="photo-cache-mb"]').setValue('512')
@@ -1756,7 +1790,7 @@ describe('the Setup tab\'s photo editors', () => {
 
   it('offers to turn the photo frame on when there is no photos block', async () => {
     photoSources = { photos: null, share: photoSourceSettings().share }
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
 
     expect(wrapper.find('[data-testid="photo-frame-off"]').exists()).toBe(true)
     expect(form(wrapper, 'photo-frame-form').find('[data-testid="save"]').attributes('disabled')).toBeUndefined()
@@ -1765,7 +1799,7 @@ describe('the Setup tab\'s photo editors', () => {
   })
 
   it('changes Immich to random photos, keeping the address and key', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     const immich = form(wrapper, 'immich-form')
     await immich.find('[data-testid="immich-mode"]').setValue('random')
     await immich.find('[data-testid="immich-people"]').setValue('p1, p2')
@@ -1784,7 +1818,7 @@ describe('the Setup tab\'s photo editors', () => {
     featureWrite = () => {
       throw fieldRefusal({ refresh_minutes: 'must be at least 10' })
     }
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     const unsplash = form(wrapper, 'unsplash-form')
     await unsplash.find('[data-testid="secret-unsplash-key"] input').setValue('typed-key')
     await unsplash.find('[data-testid="unsplash-what"]').setValue('topics')
@@ -1798,7 +1832,7 @@ describe('the Setup tab\'s photo editors', () => {
   })
 
   it('turns the folder off, and shows why a source can\'t be', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     await form(wrapper, 'local-form').find('[data-testid="local-off"]').trigger('click')
     await flushPromises()
     featureWrite = () => {
@@ -1812,7 +1846,7 @@ describe('the Setup tab\'s photo editors', () => {
   })
 
   it('adds a feed from a folder, with an id made from its name', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     await wrapper.find('[data-testid="feed-add-open"]').trigger('click')
     const feed = wrapper.find('[data-testid="feed-form"]')
     // Immich is set up, so a new feed starts from it.
@@ -1830,7 +1864,7 @@ describe('the Setup tab\'s photo editors', () => {
   })
 
   it('edits a feed, keeping what the form doesn\'t show', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     await wrapper.find('[data-testid="feed-edit"]').trigger('click')
     const feed = wrapper.find('[data-testid="feed-form"]')
     await feed.find('[data-testid="feed-albums"]').setValue('c3, d4')
@@ -1844,7 +1878,7 @@ describe('the Setup tab\'s photo editors', () => {
     featureWrite = () => {
       throw fieldRefusal({}, ['The feed family is still shown by the layout Kitchen'])
     }
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     await wrapper.find('[data-testid="feed-edit"]').trigger('click')
     await wrapper.find('[data-testid="feed-remove"]').trigger('click')
     await wrapper.find('[data-testid="confirm-ok"]').trigger('click')
@@ -1855,7 +1889,7 @@ describe('the Setup tab\'s photo editors', () => {
   })
 
   it('turns sharing off', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(PhotosPage, '/settings/photos')
     const share = form(wrapper, 'share-form')
     await share.find('[data-testid="share-enabled"]').setValue(false)
     await share.find('[data-testid="share-keep"]').setValue('0')
@@ -1866,14 +1900,14 @@ describe('the Setup tab\'s photo editors', () => {
   })
 })
 
-describe('the Setup tab\'s backup', () => {
+describe('the backup', () => {
   it('downloads the backup behind the PIN, warning before it holds the secrets', async () => {
     pin = '13572468'
     const created = vi.fn(() => 'blob:backup')
     const revoked = vi.fn()
     Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked })
     const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(SystemPage, '/settings/system')
     const backup = wrapper.find('[data-testid="backup-export"]')
 
     expect(backup.find('[data-testid="backup-secrets-warning"]').exists()).toBe(false)
@@ -1896,7 +1930,7 @@ describe('the Setup tab\'s backup', () => {
     clicked.mockRestore()
   })
   it('checks a file, shows what it would change, asks for a missing secret, then imports and loads the cards again', async () => {
-    const wrapper = await mountAt(SetupPage, '/settings/setup')
+    const wrapper = await mountAt(SystemPage, '/settings/system')
     const box = wrapper.find('[data-testid="backup-import"]')
     expect(box.find('[data-testid="import-check"]').attributes('disabled')).toBeDefined()
 
@@ -1915,7 +1949,7 @@ describe('the Setup tab\'s backup', () => {
 
     await box.find('[data-testid="import-secret-homeassistant_token"]').setValue('typed-token')
     expect(box.find('[data-testid="import-apply"]').attributes('disabled')).toBeUndefined()
-    const loads = gets('/api/settings/setup').length
+    const loads = gets('/api/settings/connection-settings').length
     await box.find('[data-testid="import-apply"]').trigger('click')
     await flushPromises()
 
@@ -1923,6 +1957,6 @@ describe('the Setup tab\'s backup', () => {
     expect(wrapper.find('[data-testid="import-done"]').text()).toContain('Imported')
     expect(wrapper.find('[data-testid="import-pi-done"]').text()).toBe('3 Pi agent settings for hallway: not sent, as the Pi isn\'t connected. Change them on the Displays tab when it is')
     expect(wrapper.find('[data-testid="import-preview"]').exists()).toBe(false)
-    expect(gets('/api/settings/setup').length).toBe(loads + 1)
+    expect(gets('/api/settings/connection-settings').length).toBe(loads + 1)
   })
 })

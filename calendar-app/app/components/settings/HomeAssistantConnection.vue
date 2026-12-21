@@ -6,7 +6,7 @@ import type { SavedHomeAssistant } from '~/utils/connections'
 import '~/assets/special-days-form.css'
 import '~/assets/connections.css'
 
-// Home Assistant on the Setup tab: its address and token. A save is applied at
+// Home Assistant on the Home Assistant tab: its address and token. A save is applied at
 // once (the weather, alarm, timers, triggers and tiles reconnect with no
 // restart); the chip beside the name shows the link coming back. Turning it
 // off is refused while anything still reads Home Assistant.

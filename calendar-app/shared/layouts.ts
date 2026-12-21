@@ -182,10 +182,10 @@ export type PaneStyleOption = { style: PaneStyle }
 
 /**
  * The pane option that chooses tiles: which of the Home Assistant tiles made on
- * Settings > Tiles the `tiles` pane draws, by id. Left out (null once
+ * Settings > Layouts the `tiles` pane draws, by id. Left out (null once
  * resolved), the pane draws every tile of its display. A chosen tile is still
  * drawn only on the displays it is set for, and only while its conditions
- * hold, in the Tiles tab's order.
+ * hold, in the tile list's order.
  */
 export type PaneTilesOption = { tile_ids: string[] }
 

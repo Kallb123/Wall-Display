@@ -4,7 +4,7 @@ import { commandSchema } from './display'
 // A trigger as config.yaml writes it (issue 207): something in Home Assistant
 // that the wall acts on, such as a doorbell ringing. The config's schema reads
 // it with these and turns `when` into the shape the triggers service uses; the
-// Setup tab's editor and `PUT /api/settings/triggers/:id` check a body with the
+// Home Assistant tab's editor and `PUT /api/settings/triggers/:id` check a body with the
 // same ones, so the messages are the config's. Shared, so the page's Code view
 // can check what is typed before it is sent. Pure: no I/O.
 

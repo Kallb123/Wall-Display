@@ -4,7 +4,7 @@ import type { HaStatusCache } from './status'
 // Holds the Home Assistant status cache between the requests that use it. It
 // is made on first use (there is no plugin: nothing runs until the settings
 // page asks), and it remembers which address and token it was made for, so a
-// change of either (the Setup tab saves them while the app runs) starts again.
+// change of either (the Home Assistant tab saves them while the app runs) starts again.
 // Keyed by value, not by the config object, which is a new one after every
 // config write. Not auto-imported.
 let current: { key: string, cache: HaStatusCache } | undefined

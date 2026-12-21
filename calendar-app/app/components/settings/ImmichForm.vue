@@ -6,7 +6,7 @@ import { IMMICH_MODE_CHOICES, immichBody, immichDraftFrom } from '~/utils/photoE
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// Immich on the Setup tab (issue 207): the server's address and API key, and
+// Immich on the Photos tab (issue 207): the server's address and API key, and
 // what it shows (albums, random photos with filters, or memories). The address
 // and key are write-only: blank keeps the saved ones. A save starts the photo
 // service again, which lists it. The feeds from Immich take its address and

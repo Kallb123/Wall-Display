@@ -1,5 +1,5 @@
 /*
- * The Setup tab's Connections card (app/components/settings/ConnectionsEditor):
+ * The connections (app/components/settings/ConnectionsEditor), on the System and Home Assistant tabs:
  * one section each for Home Assistant, MQTT and the PIN. Global, like
  * special-days-form.css, because the three section components share it.
  */

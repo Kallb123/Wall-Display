@@ -2,7 +2,7 @@ import { PIN_PATTERN } from '../../shared/remote'
 import type { ConnectionSettings, HomeAssistantUpdate, MqttUpdate, SecretState } from '../../shared/settings'
 import { requestFailure } from './remote'
 
-// The logic behind the Setup tab's Connections card (issue 207): what each
+// The logic behind the connection forms on the System and Home Assistant tabs (issue 207): what each
 // form holds, the request it sends, and whether it has changed. A secret is
 // write-only, so a form never starts with its value: it holds what the user
 // typed to replace it, or the choice to clear it.

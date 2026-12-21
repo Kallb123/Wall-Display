@@ -2,7 +2,7 @@
 import { Plus } from 'lucide-vue-next'
 import type { GroupSettings, PeopleStatus, PersonPreferencesEntry } from '../../../shared/settings'
 
-// The groups on the Setup tab ("the kids"): an event for a group is for each
+// The groups on the People tab ("the kids"): an event for a group is for each
 // member. Add, edit (name, aliases, members) and remove, each saved at once.
 // Each group's id is chosen when it is added and never changed.
 

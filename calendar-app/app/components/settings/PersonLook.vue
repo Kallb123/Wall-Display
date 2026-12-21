@@ -5,7 +5,7 @@ import { initialFromName } from '~/utils/people'
 import { THEMES, personFill, themeStyle } from '~/utils/themes'
 import '~/assets/special-days-form.css'
 
-// A person's colour and letter, for the Setup tab's person editor and its Add
+// A person's colour and letter, for the People tab's person editor and its Add
 // person form: a palette to pick from (or any colour), and a live preview of
 // how their events and circle look on the wall in the light and dark themes,
 // beside everyone else's.

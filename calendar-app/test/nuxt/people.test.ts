@@ -7,7 +7,7 @@ import AliasInput from '~/components/settings/AliasInput.vue'
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
 import type { GroupBody, GroupCreate, PeopleStatus, PersonCreate, PersonPreferences, PreferencesUpdate } from '../../shared/settings'
 
-// The Setup tab's People and groups card (issue 207) against a pretend server
+// The People tab's People and groups card (issue 207) against a pretend server
 // that answers GET /api/settings/people and the writes as the real routes do
 // (shared/settings.ts): a 400 carries `{ fields, problems }` in `data.data`.
 

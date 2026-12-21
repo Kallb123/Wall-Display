@@ -6,7 +6,7 @@ import { wallTimeOf } from './zoned-time'
 
 // Home Assistant entity tiles (issue 73): small cards on the wall, each showing
 // one entity's state, so the wall is the house's glance screen as well as its
-// calendar. The tiles are set up on the settings page (the Tiles tab) and kept
+// calendar. The tiles are set up on the settings page (the Layouts tab) and kept
 // in the database; the server reads their entities and sends each display its
 // tiles with the latest readings (`tiles.updated`), and the `tiles` layout
 // component draws them.

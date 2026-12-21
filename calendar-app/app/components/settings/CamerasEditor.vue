@@ -4,7 +4,7 @@ import type { HomeAssistantFeatureSettings } from '../../../shared/settings'
 import { cameraKindLabel } from '~/utils/settings'
 import '~/assets/setup-editors.css'
 
-// The cameras on the Setup tab (issue 207): feeds the wall can show over its
+// The cameras on the Home Assistant tab (issue 207): feeds the wall can show over its
 // view, from a trigger or the remote. Add, edit and remove, each saved at once.
 
 defineProps<{

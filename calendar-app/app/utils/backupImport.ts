@@ -1,7 +1,7 @@
 import type { ImportKind, ImportPreview, PiSettingsImport } from '../../shared/backup'
 import { IMPORT_KINDS } from '../../shared/backup'
 
-// What the import's preview says, for the Setup tab's Backup card (issue 207).
+// What the import's preview says, for the System tab's Backup card (issue 207).
 // Pure.
 
 const KIND_LABELS: Record<ImportKind, string> = {

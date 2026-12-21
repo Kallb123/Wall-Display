@@ -28,12 +28,12 @@
 # Unknown keys are errors, so typos are caught when the app starts.
 
 # IANA time zone used to show times (default Europe/London). After the first
-# start it is changed on the settings page (Setup tab), and applies at once.
+# start it is changed on the settings page (System tab), and applies at once.
 timezone: Europe/London
 
 # Who events are shown for. Each person has a name, a colour and a one-letter
 # initial (default: the first letter of the name). After the first start people
-# are added, changed and removed on the settings page (Setup tab), and the
+# are added, changed and removed on the settings page (People tab), and the
 # change applies at once. A person's id is never changed.
 # "aliases" are other names an event may use for the person.
 # Names and aliases must be unique across people, ignoring case.
@@ -50,7 +50,7 @@ people:
 # and share the uniqueness rule with them (no clashes with people or other
 # groups, ignoring case). "people" lists person ids; a group id must differ from
 # every person id. A calendar rule's "people" may list a group id too. Groups
-# are edited on the settings page (Setup tab) as well.
+# are edited on the settings page (People tab) as well.
 groups:
   - { id: kids, name: Kids, aliases: [Children], people: [isla, theo, poppy] }
 
@@ -98,7 +98,7 @@ calendars:
     source: { type: homeassistant, entity_id: calendar.bin_collection } # poll_seconds default 300
 
 # Needed if a calendar uses a homeassistant source, or you set up weather, alarm, timers, tiles or triggers below.
-# After the first start it is changed on the settings page (Setup > Connections),
+# After the first start it is changed on the settings page (Home Assistant tab),
 # and everything that reads Home Assistant reconnects at once.
 homeassistant:
   url: http://homeassistant.local:8123
@@ -107,7 +107,7 @@ homeassistant:
 # The weather on the wall: the current conditions under today's date in the
 # month view, and a forecast for each of the days beside it, and in the agenda.
 # Leave this out and no weather is shown. After the first start it is set up,
-# changed and turned off on the settings page (Setup tab), as are the alarm,
+# changed and turned off on the settings page (Home Assistant tab), as are the alarm,
 # the timers, cameras and triggers below. It reads one Home Assistant weather
 # entity through the homeassistant block above, so that is needed too. The
 # entity's hourly forecast is asked for as well, and is optional: it feeds the
@@ -141,14 +141,14 @@ weather:
 
 # Tiles: small cards that show Home Assistant values on the wall, such as the
 # outside temperature or the washing machine finishing, are set up on the
-# settings page (Settings > Tiles) and read through the homeassistant block
+# settings page (Settings > Layouts) and read through the homeassistant block
 # above. See docs/home-assistant.md. There is nothing to put here.
 
 # Camera feeds the wall can show over its view, such as the front door when the
 # doorbell rings (see triggers below). The wall's browser loads the address
 # itself, so it must be one the Pi can reach. go2rtc gives one for each stream:
 # stream.html (WebRTC or MSE, the smoothest), api/stream.mp4 or api/stream.mjpeg.
-# Leave this out if you have no cameras. On the Setup tab a camera's address
+# Leave this out if you have no cameras. On the Home Assistant tab a camera's address
 # is write-only, as it may carry a token: only its host and path are shown.
 cameras:
   - id: front-door # lowercase letters, digits and hyphens
@@ -156,7 +156,7 @@ cameras:
     url: http://go2rtc.local:1984/stream.html?src=front_door&mode=webrtc,mse
     kind: auto # auto (default: worked out from the address), page, image or video
 
-# Things in Home Assistant the wall acts on (also edited on the Setup tab,
+# Things in Home Assistant the wall acts on (also edited on the Home Assistant tab,
 # with a form for the common actions and a Code view for any). The app keeps a WebSocket open to
 # Home Assistant (through the homeassistant block above) and subscribes to each
 # one. When it happens, each action is applied to each display in displays
@@ -286,7 +286,7 @@ displays:
 #   show_wall      switch the monitor back to the Pi's input, after a cast or one of its own apps
 #   ha             the app does nothing; a Home Assistant automation decides
 #   none           nothing at all
-# Changed on the settings page (Setup tab) after the first start.
+# Changed on the settings page (Displays tab) after the first start.
 button:
   single: next_view
   double: toggle_photo
@@ -300,13 +300,13 @@ button:
 # stay open. Ten wrong PINs in five
 # minutes from one address lock that address out for the rest of the window.
 # Leave out to turn it off. For the local network only. After the first start
-# it is set, changed and turned off on the settings page (Setup > Connections).
+# it is set, changed and turned off on the settings page (System tab).
 remote:
   pin: !secret remote_pin
 
 # Built-in policies. Each can also be switched off from Home Assistant. Their
 # thresholds can also be changed on the /settings Displays tab, like the display
-# settings above, and the brightness curve on the Setup tab.
+# settings above, and the brightness curve on the Displays tab.
 policies:
   # Needs the Pi agent's presence sensor (sensors.presence in the agent's
   # config), which publishes pi/presence. Presence turns the screen on; nobody
@@ -352,7 +352,7 @@ policies:
 # and this many after it (0-60 each, default 12 and 12). The remote's month
 # picker reaches 12 months either side, so smaller values leave the months
 # beyond them empty on the picker. Smaller windows also make each sync cheaper.
-# Changed on the Setup tab after the first start; a change syncs every calendar.
+# Changed on the Calendars tab after the first start; a change syncs every calendar.
 sync:
   months_back: 12
   months_ahead: 12
@@ -366,7 +366,7 @@ sync:
 # wallcal/<display id>/, for example wallcal/hallway/view/state.
 # With discovery on, Home Assistant creates a "Wall Calendar" device for each
 # display by itself, with no YAML. After the first start the broker is changed
-# on the settings page (Setup > Connections), and the displays reconnect at once.
+# on the settings page (System tab), and the displays reconnect at once.
 mqtt:
   url: mqtt://mosquitto:1883 # mqtt:// or mqtts://, port optional; no username or password in it
   username: wallcal # optional
@@ -381,7 +381,7 @@ mqtt:
 # copy of itself. They are kept in photos/ in the data folder, so the wall only
 # decodes one image and keeps rotating if a source is down. After the first
 # start the block (all but google, which is not built) is changed on the
-# settings page (Setup tab), and applies at once.
+# settings page (Photos tab), and applies at once.
 photos:
   interval_seconds: 60 # at least 5; how long each photo stays while a display is on the photo view (also on the /settings Displays tab)
   match_orientation: false # true shows each display only photos of its own shape: no portrait photos on a landscape display, no landscape ones on a portrait display
@@ -476,7 +476,7 @@ photos:
 # defaults below; it needs no photos block. Shared photos are kept on the server
 # as a photo feed of their own, "shared", which a display, layout, schedule or
 # pool can use, and which the settings page's Photos tab lists with a delete button.
-# After the first start it is changed on the settings page (Setup tab).
+# After the first start it is changed on the settings page (Photos tab).
 # share:
 #   enabled: true # false turns the share route and the Shared feed off
 #   hold_minutes: 5 # 1 to 1440; how long a share holds the wall when the upload doesn't say

@@ -8,20 +8,20 @@ import { isRecord, parseSettingsBody, refusalFromProblems } from './refusal'
 import type { SettingsChange } from './refusal'
 
 // The time zone, the events kept, the button and the brightness curve, as the
-// Setup tab edits them (issue 207). Pure, like features.ts: the routes hand in
+// System, Calendars and Displays tabs edit them (issue 207). Pure, like features.ts: the routes hand in
 // the stored config as written and save what comes back.
 
 const DEFAULT_TIMEZONE = 'Europe/London'
 
 // Bodies ----------------------------------------------------------------------
 
-/** `PUT /api/settings/general`. */
+/** `PUT /api/settings/general`: the time zone (System tab), the months kept (Calendars tab), or both. What is left out stays as it is. */
 export const generalBodySchema = z.strictObject({
-  timezone: timezoneSchema,
+  timezone: timezoneSchema.optional(),
   sync: z.strictObject({
     months_back: syncSchema.shape.months_back.unwrap(),
     months_ahead: syncSchema.shape.months_ahead.unwrap(),
-  }),
+  }).optional(),
 })
 
 /** `PUT /api/settings/button`: every gesture. */
@@ -57,7 +57,7 @@ const recordOf = (value: unknown): Record<string, unknown> => isRecord(value) ? 
 export function applyGeneral(raw: RawConfig, input: unknown): SettingsChange {
   const body = parseSettingsBody(generalBodySchema, input)
   return {
-    raw: { ...raw, timezone: body.timezone, sync: { ...recordOf(raw.sync), ...body.sync } },
+    raw: { ...raw, ...(body.timezone !== undefined && { timezone: body.timezone }), ...(body.sync && { sync: { ...recordOf(raw.sync), ...body.sync } }) },
     secrets: {},
     refusal: (problems) => {
       const { fields, problems: rest } = refusalFromProblems(problems, 'sync', { months_back: 'sync.months_back', months_ahead: 'sync.months_ahead' })

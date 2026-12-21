@@ -5,7 +5,7 @@ import { aliasErrors, fieldError, newPersonForm, personCreateBody, personFormPro
 import type { PersonForm } from '~/utils/people'
 import '~/assets/special-days-form.css'
 
-// "Add person" on the Setup tab: name, an id (suggested from the name, and
+// "Add person" on the People tab: name, an id (suggested from the name, and
 // editable until the person is saved: nothing can change it after), their
 // colour and letter, and the other names events use for them. A save is
 // applied at once: the wall, the star chart and the special days all know the

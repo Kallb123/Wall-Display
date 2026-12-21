@@ -6,7 +6,7 @@ import type { SavedMqtt } from '~/utils/connections'
 import '~/assets/special-days-form.css'
 import '~/assets/connections.css'
 
-// The MQTT broker on the Setup tab: its address, sign-in, client id and Home
+// The MQTT broker on the System tab: its address, sign-in, client id and Home
 // Assistant discovery. A save reconnects every display's MQTT link at once, and
 // the chip beside the name shows it coming back. Turning MQTT off disconnects
 // them, and the wall no longer follows the topics.

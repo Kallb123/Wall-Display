@@ -5,7 +5,7 @@ import { polledBody, polledDraftFrom } from '~/utils/setupEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// The weather or the next alarm on the Setup tab (issue 207): the Home
+// The weather or the next alarm on the Home Assistant tab (issue 207): the Home
 // Assistant entity, and how often it is read. A save reads it again at once;
 // Turn off takes it off the wall.
 
@@ -62,7 +62,7 @@ async function turnOff() {
 <template>
   <form class="se-form" :aria-label="copy.label" novalidate :data-testid="`${feature}-form`" @submit.prevent="save">
     <p v-if="!settings.homeassistant" class="se-none" :data-testid="`${feature}-needs-ha`">
-      Needs Home Assistant: set it up under Connections first.
+      Needs Home Assistant: set it up above first.
     </p>
     <template v-else>
       <div class="sd-field">

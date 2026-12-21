@@ -13,7 +13,7 @@ import {
   unsplashDraftFrom,
 } from '../../../app/utils/photoEditors'
 
-// The drafts and bodies of the Setup tab's photo editors.
+// The drafts and bodies of the Photos tab's photo editors.
 
 const FAMILY: PhotoFeedSettings = { id: 'family', name: 'Family', source: 'immich', immich: { album_ids: ['c3'], random: { count: 50 }, videos: true } }
 

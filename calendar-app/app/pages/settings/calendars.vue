@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { House, Pencil, Plus, RefreshCw, Rss, WifiOff } from 'lucide-vue-next'
-import type { CalendarSettingsStatus, CalendarStatus } from '../../../shared/settings'
+import type { BehaviourSettings, CalendarSettingsStatus, CalendarStatus } from '../../../shared/settings'
 import CalendarEditor from '~/components/calendars/CalendarEditor.vue'
 import { requestFailure } from '~/utils/remote'
 import {
@@ -29,6 +29,8 @@ useHead({ title: 'Calendars · Settings' })
 const now = useNow(15_000)
 const timezone = useWallTimezone()
 const { data: calendars, failed, reload } = usePolledFetch<CalendarStatus[]>('/api/settings/calendars', 15_000)
+
+const { data: behaviour } = useSettingsRead<BehaviourSettings>('/api/settings/behaviour-settings')
 
 const pin = usePinRequest(SERVER_UNREACHABLE)
 const refreshing = ref(false)
@@ -199,6 +201,13 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
       </section>
     </SettingsCard>
     </template>
+
+    <SettingsCard v-if="behaviour" data-testid="events-kept-card">
+      <SettingsCardHead title="Events kept">
+        <code>sync</code>
+      </SettingsCardHead>
+      <SettingsEventsKeptForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+    </SettingsCard>
 
     <SettingsPinDialog
       v-if="pin.pinNeeded.value"

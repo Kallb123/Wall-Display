@@ -5,7 +5,7 @@ import ConnectionsEditor from '~/components/settings/ConnectionsEditor.vue'
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
 import type { ConnectionSettings, ConnectionsStatus, HomeAssistantUpdate, MqttUpdate, PinUpdate } from '../../shared/settings'
 
-// The Setup tab's Connections card (issue 207) against a pretend server that
+// The connection forms of the System and Home Assistant tabs (issue 207) against a pretend server that
 // answers GET /api/settings/connection-settings and the writes as the real
 // routes do (shared/settings.ts). Nothing here ever holds a secret's value.
 
@@ -88,7 +88,7 @@ function server(url: string, options: { method?: string, body?: unknown, headers
 const mounted: { unmount: () => void }[] = []
 
 async function mountEditor() {
-  const wrapper = await mountSuspended(ConnectionsEditor)
+  const wrapper = await mountSuspended(ConnectionsEditor, { props: { show: ['pin', 'homeassistant', 'mqtt'] } })
   mounted.push(wrapper)
   await flushPromises()
   return wrapper
@@ -111,7 +111,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('the Connections card', () => {
+describe('the connection forms', () => {
   it('shows each secret as set, not set or from the environment, and never a value', async () => {
     current.homeassistant!.token = 'environment'
     const wrapper = await mountEditor()

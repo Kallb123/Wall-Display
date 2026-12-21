@@ -27,6 +27,7 @@ watch(() => props.settings.photos, (next) => {
 const dirty = computed(() => props.settings.photos === null || !sameJson(photoFrameBody(draft.value), photoFrameBody(photoFrameDraftFrom(props.settings.photos))))
 const ids = { interval: useId(), cache: useId(), seconds: useId(), long: useId(), height: useId() }
 const errors = computed(() => write.fieldErrors.value)
+const advancedProblem = computed(() => ['cache_max_mb', 'video.max_height', 'video.max_seconds'].some(key => errors.value[key] !== undefined))
 
 async function save() {
   await write.run(
@@ -58,43 +59,6 @@ function discard() {
           At least 5. The same on every display.
         </p>
       </div>
-      <div class="sd-field">
-        <label :for="ids.cache" class="sd-label">Cache limit (MB)</label>
-        <input :id="ids.cache" v-model="draft.cacheMaxMb" class="sd-input" type="number" inputmode="numeric" min="1" :aria-invalid="errors.cache_max_mb !== undefined" data-testid="photo-cache-mb">
-        <p v-if="errors.cache_max_mb" class="sd-error" data-testid="field-error">
-          Cache limit {{ errors.cache_max_mb }}
-        </p>
-        <p v-else class="sd-hint">
-          The photos are kept rendered. When the cache is full, the ones shown longest ago go first.
-        </p>
-      </div>
-      <div class="sd-field">
-        <label :for="ids.height" class="sd-label">Video size (pixels high)</label>
-        <input :id="ids.height" v-model="draft.maxHeight" class="sd-input" type="number" inputmode="numeric" min="240" max="2160" step="2" :aria-invalid="errors['video.max_height'] !== undefined" data-testid="photo-video-height">
-        <p v-if="errors['video.max_height']" class="sd-error" data-testid="field-error">
-          Video size {{ errors['video.max_height'] }}
-        </p>
-        <p v-else class="sd-hint">
-          An even number from 240 to 2160. 1080 suits most walls; less is quicker to make.
-        </p>
-      </div>
-      <div class="sd-field">
-        <label :for="ids.seconds" class="sd-label">Longest clip (seconds)</label>
-        <input :id="ids.seconds" v-model="draft.maxSeconds" class="sd-input" type="number" inputmode="numeric" min="1" max="600" :aria-invalid="errors['video.max_seconds'] !== undefined" data-testid="photo-video-seconds">
-        <p v-if="errors['video.max_seconds']" class="sd-error" data-testid="field-error">
-          Longest clip {{ errors['video.max_seconds'] }}
-        </p>
-      </div>
-      <div class="sd-field">
-        <label :for="ids.long" class="sd-label">A longer clip is</label>
-        <span class="sd-select">
-          <select :id="ids.long" v-model="draft.long" class="sd-input" data-testid="photo-video-long">
-            <option value="trim">Trimmed</option>
-            <option value="skip">Left out</option>
-          </select>
-          <AppIcon :icon="ChevronDown" :size="20" />
-        </span>
-      </div>
     </div>
     <label class="se-tick">
       <input v-model="draft.matchOrientation" type="checkbox" data-testid="photo-match-orientation">
@@ -104,6 +68,47 @@ function discard() {
       <input v-model="draft.loopShort" type="checkbox" data-testid="photo-video-loop">
       Loop a short clip until it is time for the next photo
     </label>
+    <SettingsAdvanced about="Cache limit, and the size and length of videos" :problem="advancedProblem">
+      <div class="se-grid">
+        <div class="sd-field">
+          <label :for="ids.cache" class="sd-label">Cache limit (MB)</label>
+          <input :id="ids.cache" v-model="draft.cacheMaxMb" class="sd-input" type="number" inputmode="numeric" min="1" :aria-invalid="errors.cache_max_mb !== undefined" data-testid="photo-cache-mb">
+          <p v-if="errors.cache_max_mb" class="sd-error" data-testid="field-error">
+            Cache limit {{ errors.cache_max_mb }}
+          </p>
+          <p v-else class="sd-hint">
+            The photos are kept rendered. When the cache is full, the ones shown longest ago go first.
+          </p>
+        </div>
+        <div class="sd-field">
+          <label :for="ids.height" class="sd-label">Video size (pixels high)</label>
+          <input :id="ids.height" v-model="draft.maxHeight" class="sd-input" type="number" inputmode="numeric" min="240" max="2160" step="2" :aria-invalid="errors['video.max_height'] !== undefined" data-testid="photo-video-height">
+          <p v-if="errors['video.max_height']" class="sd-error" data-testid="field-error">
+            Video size {{ errors['video.max_height'] }}
+          </p>
+          <p v-else class="sd-hint">
+            An even number from 240 to 2160. 1080 suits most walls; less is quicker to make.
+          </p>
+        </div>
+        <div class="sd-field">
+          <label :for="ids.seconds" class="sd-label">Longest clip (seconds)</label>
+          <input :id="ids.seconds" v-model="draft.maxSeconds" class="sd-input" type="number" inputmode="numeric" min="1" max="600" :aria-invalid="errors['video.max_seconds'] !== undefined" data-testid="photo-video-seconds">
+          <p v-if="errors['video.max_seconds']" class="sd-error" data-testid="field-error">
+            Longest clip {{ errors['video.max_seconds'] }}
+          </p>
+        </div>
+        <div class="sd-field">
+          <label :for="ids.long" class="sd-label">A longer clip is</label>
+          <span class="sd-select">
+            <select :id="ids.long" v-model="draft.long" class="sd-input" data-testid="photo-video-long">
+              <option value="trim">Trimmed</option>
+              <option value="skip">Left out</option>
+            </select>
+            <AppIcon :icon="ChevronDown" :size="20" />
+          </span>
+        </div>
+      </div>
+    </SettingsAdvanced>
     <SettingsNotice v-for="text in write.problems.value" :key="text" tone="error" data-testid="photo-frame-problem">
       {{ text }}
     </SettingsNotice>

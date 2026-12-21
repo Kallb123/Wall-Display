@@ -1863,6 +1863,9 @@ describe('the photo editors', () => {
     }
     const wrapper = await openSource('unsplash')
     const unsplash = form(wrapper, 'unsplash-form')
+    const advanced = unsplash.find<HTMLDetailsElement>('[data-testid="advanced"]')
+    expect(advanced.element.open).toBe(false)
+    expect(advanced.find('[data-testid="unsplash-refresh"]').exists()).toBe(true)
     await unsplash.find('[data-testid="secret-unsplash-key"] input').setValue('typed-key')
     await unsplash.find('[data-testid="unsplash-what"]').setValue('topics')
     await unsplash.find('[data-testid="unsplash-value"]').setValue('nature, travel')
@@ -1872,6 +1875,8 @@ describe('the photo editors', () => {
 
     expect(sent[0]!.body).toEqual({ access_key: 'typed-key', topics: ['nature', 'travel'], content_filter: 'high', count: 60, pick: 'random', refresh_minutes: 5 })
     expect(unsplash.find('[data-testid="field-error"]').text()).toBe('List again every must be at least 10')
+    // The refused field is under Advanced, which opens to show it.
+    expect(advanced.element.open).toBe(true)
   })
 
   it('turns the folder off, and shows why a source can\'t be', async () => {

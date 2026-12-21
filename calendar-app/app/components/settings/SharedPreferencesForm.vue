@@ -243,59 +243,62 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
               @input="setNumber('night_above_lux', $event)"
             >
           </SettingsPreferenceField>
-
-          <SettingsPreferenceField
-            scope="shared"
-            name="min_step"
-            label="Smallest change"
-            label-for="pref-min_step"
-           
-           
-            hint="Brightness moves only when it would change by this many percent, 1 to 50."
-            :error="errors.min_step"
-           
-          >
-            <input
-              id="pref-min_step"
-              class="sd-input"
-              type="number"
-              inputmode="numeric"
-              min="1"
-              max="50"
-              :value="draft.min_step ?? ''"
-              :aria-invalid="invalid('min_step')"
-              :aria-describedby="describedby('min_step', true)"
-              data-testid="min_step"
-              @input="setNumber('min_step', $event)"
-            >
-          </SettingsPreferenceField>
-
-          <SettingsPreferenceField
-            scope="shared"
-            name="smoothing_seconds"
-            label="Smoothing"
-            label-for="pref-smoothing_seconds"
-           
-           
-            hint="Seconds of light readings averaged, 0 to 600."
-            :error="errors.smoothing_seconds"
-           
-          >
-            <input
-              id="pref-smoothing_seconds"
-              class="sd-input"
-              type="number"
-              inputmode="numeric"
-              min="0"
-              max="600"
-              :value="draft.smoothing_seconds ?? ''"
-              :aria-invalid="invalid('smoothing_seconds')"
-              :aria-describedby="describedby('smoothing_seconds', true)"
-              data-testid="smoothing_seconds"
-              @input="setNumber('smoothing_seconds', $event)"
-            >
-          </SettingsPreferenceField>
         </div>
+        <SettingsAdvanced class="more" about="Smoothing, and the smallest change" :problem="invalid('min_step') || invalid('smoothing_seconds')">
+          <div class="grid">
+            <SettingsPreferenceField
+              scope="shared"
+              name="min_step"
+              label="Smallest change"
+              label-for="pref-min_step"
+           
+           
+              hint="Brightness moves only when it would change by this many percent, 1 to 50."
+              :error="errors.min_step"
+           
+            >
+              <input
+                id="pref-min_step"
+                class="sd-input"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                max="50"
+                :value="draft.min_step ?? ''"
+                :aria-invalid="invalid('min_step')"
+                :aria-describedby="describedby('min_step', true)"
+                data-testid="min_step"
+                @input="setNumber('min_step', $event)"
+              >
+            </SettingsPreferenceField>
+
+            <SettingsPreferenceField
+              scope="shared"
+              name="smoothing_seconds"
+              label="Smoothing"
+              label-for="pref-smoothing_seconds"
+           
+           
+              hint="Seconds of light readings averaged, 0 to 600."
+              :error="errors.smoothing_seconds"
+           
+            >
+              <input
+                id="pref-smoothing_seconds"
+                class="sd-input"
+                type="number"
+                inputmode="numeric"
+                min="0"
+                max="600"
+                :value="draft.smoothing_seconds ?? ''"
+                :aria-invalid="invalid('smoothing_seconds')"
+                :aria-describedby="describedby('smoothing_seconds', true)"
+                data-testid="smoothing_seconds"
+                @input="setNumber('smoothing_seconds', $event)"
+              >
+            </SettingsPreferenceField>
+          </div>
+        </SettingsAdvanced>
       </section>
     </template>
 
@@ -333,6 +336,10 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px 32px;
+}
+
+.more {
+  margin-top: 20px;
 }
 
 .note {

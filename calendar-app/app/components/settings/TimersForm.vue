@@ -115,7 +115,14 @@ async function turnOff() {
           Add entity
         </SettingsPillButton>
       </div>
-      <div class="se-grid">
+      <div class="sd-field">
+        <label :for="ids.done" class="sd-label">A finished timer stays up (seconds)</label>
+        <input :id="ids.done" v-model="draft.doneSeconds" class="sd-input" type="number" inputmode="numeric" min="0" max="600" :aria-invalid="errors.done_seconds !== undefined" data-testid="timers-done">
+        <p v-if="errors.done_seconds" class="sd-error" data-testid="field-error">
+          Stays up {{ errors.done_seconds }}
+        </p>
+      </div>
+      <SettingsAdvanced about="How often they are read" :problem="errors.poll_seconds !== undefined">
         <div class="sd-field">
           <label :for="ids.poll" class="sd-label">Read every (seconds)</label>
           <input :id="ids.poll" v-model="draft.pollSeconds" class="sd-input" type="number" inputmode="numeric" min="5" :aria-invalid="errors.poll_seconds !== undefined" data-testid="timers-poll">
@@ -123,14 +130,7 @@ async function turnOff() {
             Read every {{ errors.poll_seconds }}
           </p>
         </div>
-        <div class="sd-field">
-          <label :for="ids.done" class="sd-label">A finished timer stays up (seconds)</label>
-          <input :id="ids.done" v-model="draft.doneSeconds" class="sd-input" type="number" inputmode="numeric" min="0" max="600" :aria-invalid="errors.done_seconds !== undefined" data-testid="timers-done">
-          <p v-if="errors.done_seconds" class="sd-error" data-testid="field-error">
-            Stays up {{ errors.done_seconds }}
-          </p>
-        </div>
-      </div>
+      </SettingsAdvanced>
       <SettingsNotice v-for="text in [...write.problems.value, ...removal.problems.value]" :key="text" tone="error" data-testid="timers-problem">
         {{ text }}
       </SettingsNotice>

@@ -102,16 +102,6 @@ async function turnOff() {
         </span>
       </div>
       <div class="sd-field">
-        <label :for="ids.filter" class="sd-label">Content filter</label>
-        <span class="sd-select">
-          <select :id="ids.filter" v-model="draft.contentFilter" class="sd-input" data-testid="unsplash-filter">
-            <option value="high">High (safest)</option>
-            <option value="low">Low</option>
-          </select>
-          <AppIcon :icon="ChevronDown" :size="20" />
-        </span>
-      </div>
-      <div class="sd-field">
         <label :for="ids.count" class="sd-label">Photos in the pool</label>
         <input :id="ids.count" v-model="draft.count" class="sd-input" type="number" inputmode="numeric" min="1" max="300" :aria-invalid="errors.count !== undefined" data-testid="unsplash-count">
         <p v-if="errors.count" class="sd-error" data-testid="field-error">
@@ -128,17 +118,31 @@ async function turnOff() {
           <AppIcon :icon="ChevronDown" :size="20" />
         </span>
       </div>
-      <div class="sd-field">
-        <label :for="ids.refresh" class="sd-label">List again every (minutes)</label>
-        <input :id="ids.refresh" v-model="draft.refreshMinutes" class="sd-input" type="number" inputmode="numeric" min="10" max="10080" :aria-invalid="errors.refresh_minutes !== undefined" data-testid="unsplash-refresh">
-        <p v-if="errors.refresh_minutes" class="sd-error" data-testid="field-error">
-          List again every {{ errors.refresh_minutes }}
-        </p>
-        <p v-else class="sd-hint">
-          From 10 minutes to a week.
-        </p>
-      </div>
     </div>
+    <SettingsAdvanced about="Content filter, and how often it is listed" :problem="errors.refresh_minutes !== undefined">
+      <div class="se-grid">
+        <div class="sd-field">
+          <label :for="ids.filter" class="sd-label">Content filter</label>
+          <span class="sd-select">
+            <select :id="ids.filter" v-model="draft.contentFilter" class="sd-input" data-testid="unsplash-filter">
+              <option value="high">High (safest)</option>
+              <option value="low">Low</option>
+            </select>
+            <AppIcon :icon="ChevronDown" :size="20" />
+          </span>
+        </div>
+        <div class="sd-field">
+          <label :for="ids.refresh" class="sd-label">List again every (minutes)</label>
+          <input :id="ids.refresh" v-model="draft.refreshMinutes" class="sd-input" type="number" inputmode="numeric" min="10" max="10080" :aria-invalid="errors.refresh_minutes !== undefined" data-testid="unsplash-refresh">
+          <p v-if="errors.refresh_minutes" class="sd-error" data-testid="field-error">
+            List again every {{ errors.refresh_minutes }}
+          </p>
+          <p v-else class="sd-hint">
+            From 10 minutes to a week.
+          </p>
+        </div>
+      </div>
+    </SettingsAdvanced>
     <SettingsNotice v-for="text in [...write.problems.value, ...removal.problems.value]" :key="text" tone="error" data-testid="unsplash-problem">
       {{ text }}
     </SettingsNotice>

@@ -671,9 +671,9 @@ export const viewShowsWeek = (view: View, layout: HasComponents | null | undefin
 export const viewShowsMonth = (view: View, layout: HasComponents | null | undefined): boolean =>
   view === 'month' || (view === 'custom' && !!layout && layoutShowsMonth(layout))
 
-/** Whether `view` shows a day grid, so it follows the pinned day (`state.days`): only a custom layout with a days pane does. */
+/** Whether `view` counts its days from the pinned day (`state.days`): the agenda, or a custom layout with an agenda or a day grid. */
 export const viewShowsDays = (view: View, layout: HasComponents | null | undefined): boolean =>
-  view === 'custom' && !!layout && layoutHas(layout, 'days')
+  view === 'agenda' || (view === 'custom' && !!layout && (layoutHas(layout, 'days') || layoutHas(layout, 'agenda')))
 
 /** A pane carried to the other orientation with a new `size`. A day grid or a star chart turns with it, so its rows and columns swap (a day grid's start is kept). */
 function turnedPane(pane: LayoutPane | LayoutTile, size: number): LayoutPane {

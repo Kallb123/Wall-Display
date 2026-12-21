@@ -79,9 +79,9 @@ describe('set_month', () => {
     expect(next).toMatchObject({ view: 'month', month: '2026-12', month_set_at: NOW.toISOString() })
   })
 
-  it('shows the month view, whatever view it was on', () => {
-    expect(reduceCommand(state({ view: 'agenda' }), setMonth('2026-12'), ctx()).view).toBe('month')
-    expect(reduceCommand(state({ view: 'photo' }), setMonth('next'), ctx()).view).toBe('month')
+  it('shows the month view from a view with no dates', () => {
+    expect(reduceCommand(state({ view: 'night' }), setMonth('2026-12'), ctx())).toMatchObject({ view: 'month', month: '2026-12' })
+    expect(reduceCommand(state({ view: 'photo' }), setMonth('next'), ctx())).toMatchObject({ view: 'month', month: '2026-11' })
   })
 
   it('stores the current month as null, however it is asked for', () => {
@@ -232,26 +232,27 @@ function pinnedWeek(week: string, at: Date | string = NOW, overrides: Partial<Di
 }
 
 const setWeek = (week: string): Command => ({ type: 'set_week', week })
+const onWeek = () => state({ view: 'week' })
 
 // NOW is Wednesday 28 October 2026, so the current week starts on Monday 26 October (Sunday 25 October if weeks start on Sunday).
 describe('set_week', () => {
   it('pins the week that holds a date, as its first day, and starts the return clock', () => {
-    const next = reduceCommand(state(), setWeek('2026-12-09'), ctx())
+    const next = reduceCommand(onWeek(), setWeek('2026-12-09'), ctx())
 
     expect(next).toMatchObject({ view: 'week', week: '2026-12-07', week_set_at: NOW.toISOString() })
   })
 
   it('leaves the month alone', () => {
-    expect(reduceCommand(state(), setWeek('2026-12-09'), ctx())).toMatchObject({ month: null, month_set_at: null })
+    expect(reduceCommand(onWeek(), setWeek('2026-12-09'), ctx())).toMatchObject({ month: null, month_set_at: null })
   })
 
   it('starts weeks on Sunday when the display does', () => {
-    expect(reduceCommand(state(), setWeek('2026-12-09'), ctx(NOW, RETURN_MINUTES, 'sunday')).week).toBe('2026-12-06')
+    expect(reduceCommand(onWeek(), setWeek('2026-12-09'), ctx(NOW, RETURN_MINUTES, 'sunday')).week).toBe('2026-12-06')
   })
 
-  it('shows the week view, whatever view it was on', () => {
-    expect(reduceCommand(state({ view: 'agenda' }), setWeek('2026-12-09'), ctx()).view).toBe('week')
-    expect(reduceCommand(state({ view: 'photo' }), setWeek('next'), ctx()).view).toBe('week')
+  it('shows the week view from a view with no dates', () => {
+    expect(reduceCommand(state({ view: 'night' }), setWeek('2026-12-09'), ctx())).toMatchObject({ view: 'week', week: '2026-12-07' })
+    expect(reduceCommand(state({ view: 'photo' }), setWeek('next'), ctx())).toMatchObject({ view: 'week', week: '2026-11-02' })
   })
 
   it('stores the current week as null, however it is asked for', () => {
@@ -263,8 +264,8 @@ describe('set_week', () => {
   })
 
   it('steps from the current week when none is pinned', () => {
-    expect(reduceCommand(state(), setWeek('next'), ctx()).week).toBe('2026-11-02')
-    expect(reduceCommand(state(), setWeek('prev'), ctx()).week).toBe('2026-10-19')
+    expect(reduceCommand(onWeek(), setWeek('next'), ctx()).week).toBe('2026-11-02')
+    expect(reduceCommand(onWeek(), setWeek('prev'), ctx()).week).toBe('2026-10-19')
   })
 
   it('steps from the week shown', () => {
@@ -277,8 +278,8 @@ describe('set_week', () => {
   })
 
   it('clamps to 52 weeks either side of the current week', () => {
-    expect(reduceCommand(state(), setWeek('2030-01-01'), ctx()).week).toBe('2027-10-25')
-    expect(reduceCommand(state(), setWeek('2020-01-01'), ctx()).week).toBe('2025-10-27')
+    expect(reduceCommand(onWeek(), setWeek('2030-01-01'), ctx()).week).toBe('2027-10-25')
+    expect(reduceCommand(onWeek(), setWeek('2020-01-01'), ctx()).week).toBe('2025-10-27')
     expect(reduceCommand(pinnedWeek('2027-10-25'), setWeek('next'), ctx()).week).toBe('2027-10-25')
     expect(reduceCommand(pinnedWeek('2025-10-27'), setWeek('prev'), ctx()).week).toBe('2025-10-27')
   })
@@ -288,12 +289,12 @@ describe('set_week', () => {
     const sunday = '2026-11-01T23:30:00Z'
     const auckland = { ...ctx(sunday), timeZone: 'Pacific/Auckland' }
 
-    expect(reduceCommand(state(), setWeek('next'), ctx(sunday)).week).toBe('2026-11-02')
-    expect(reduceCommand(state(), setWeek('next'), auckland).week).toBe('2026-11-09')
+    expect(reduceCommand(onWeek(), setWeek('next'), ctx(sunday)).week).toBe('2026-11-02')
+    expect(reduceCommand(onWeek(), setWeek('next'), auckland).week).toBe('2026-11-09')
   })
 
   it('restarts the return clock on every pick', () => {
-    const first = reduceCommand(state(), setWeek('2026-12-07'), ctx(NOW))
+    const first = reduceCommand(onWeek(), setWeek('2026-12-07'), ctx(NOW))
     const later = new Date(NOW.getTime() + 10 * MINUTE)
 
     expect(reduceCommand(first, setWeek('2026-12-07'), ctx(later)).week_set_at).toBe(later.toISOString())
@@ -311,10 +312,6 @@ describe('the week by part of day view', () => {
 
     expect(reduceCommand(start, setWeek('next'), ctx())).toMatchObject({ view: 'week_parts', week: '2026-12-14' })
     expect(reduceCommand(state({ view: 'week_parts' }), setWeek('next'), ctx())).toMatchObject({ view: 'week_parts', week: '2026-11-02' })
-  })
-
-  it('goes to the week view only when the week is set from another view', () => {
-    expect(reduceCommand(state({ view: 'agenda' }), setWeek('next'), ctx()).view).toBe('week')
   })
 
   it('keeps the pinned week while it is shown, and drops it when another view is set', () => {
@@ -347,11 +344,6 @@ describe('when the pinned week goes back to following the current week', () => {
   it('drops it when the view changes away from week, and keeps it for week', () => {
     expect(reduceCommand(pinnedWeek('2026-12-07'), { type: 'set_view', view: 'month' }, ctx())).toMatchObject({ week: null, week_set_at: null })
     expect(reduceCommand(pinnedWeek('2026-12-07'), { type: 'set_view', view: 'week' }, ctx()).week).toBe('2026-12-07')
-  })
-
-  it('drops the month when the week view is asked for, and the week when the month is', () => {
-    expect(reduceCommand(pinned('2026-12'), setWeek('next'), ctx())).toMatchObject({ view: 'week', month: null, week: '2026-11-02' })
-    expect(reduceCommand(pinnedWeek('2026-12-07'), setMonth('next'), ctx())).toMatchObject({ view: 'month', month: '2026-11', week: null })
   })
 
   it('goes back exactly at month_return_minutes, not before', () => {
@@ -857,18 +849,18 @@ describe('custom layouts', () => {
   })
 
   describe('set_month and set_week', () => {
-    it('keep a custom view that shows a month, and switch to the month view when it does not', () => {
+    it('keep a custom view that shows a month or a week, and move what it shows', () => {
       const month = { type: 'set_month', month: '2026-12' } as const
 
       expect(run(state({ view: 'custom', layout: 'board' }), month)).toMatchObject({ view: 'custom', layout: 'board', month: '2026-12' })
-      expect(run(state({ view: 'custom', layout: 'kitchen' }), month)).toMatchObject({ view: 'month', month: '2026-12' })
+      expect(run(state({ view: 'custom', layout: 'kitchen' }), month)).toMatchObject({ view: 'custom', layout: 'kitchen', month: null, week: '2026-11-30' })
     })
 
-    it('keep a custom view that shows a week, and switch to the week view when it does not', () => {
+    it('keep a custom view for a week too, and move its month when it has no week', () => {
       const week = { type: 'set_week', week: '2026-12-07' } as const
 
       expect(run(state({ view: 'custom', layout: 'kitchen' }), week)).toMatchObject({ view: 'custom', layout: 'kitchen', week: '2026-12-07' })
-      expect(run(state({ view: 'custom', layout: 'board' }), week)).toMatchObject({ view: 'week', week: '2026-12-07' })
+      expect(run(state({ view: 'custom', layout: 'board' }), week)).toMatchObject({ view: 'custom', layout: 'board', month: '2026-12', week: null })
     })
 
     it('treat a layout with the week by part of day as showing a week', () => {
@@ -994,10 +986,12 @@ describe('set_days', () => {
     expect(reduceCommand(onGrid(), days('2020-01-01'), context()).days).toBe('2025-10-27')
   })
 
-  it('does nothing on a view without a day grid', () => {
+  it('moves the week or the month on a view without days, and does nothing on one without dates', () => {
     const start = state({ view: 'custom', layout: 'week' })
-    expect(reduceCommand(start, days('next'), context())).toMatchObject({ view: 'custom', layout: 'week', days: null })
-    expect(reduceCommand(state({ view: 'month' }), days('next'), context())).toMatchObject({ view: 'month', days: null })
+    expect(reduceCommand(start, days('next'), context())).toMatchObject({ view: 'custom', layout: 'week', days: null, week: '2026-11-02' })
+    expect(reduceCommand(state({ view: 'month' }), days('next'), context())).toMatchObject({ view: 'month', days: null, month: '2026-11' })
+    const photo = state({ view: 'photo' })
+    expect(reduceCommand(photo, days('next'), context())).toEqual(photo)
   })
 
   it('goes back to today after month_return_minutes, and when the view leaves the grid', () => {
@@ -1006,5 +1000,69 @@ describe('set_days', () => {
     expect(expireState(pinnedGrid, context(new Date(NOW.getTime() + RETURN_MINUTES * MINUTE)))).toMatchObject({ days: null, days_set_at: null })
     expect(reduceCommand(pinnedGrid, { type: 'set_view', view: 'month' }, context())).toMatchObject({ days: null, days_set_at: null })
     expect(nextExpiry(pinnedGrid, context())).toEqual(new Date(NOW.getTime() + RETURN_MINUTES * MINUTE))
+  })
+})
+
+// Issue 241: next, previous and this move whatever dates are up, and never the view.
+describe('moving the dates on any view', () => {
+  const summary = (id: string, ...components: LayoutSummary['components']): LayoutSummary => ({ id, name: id, components })
+  const all = [summary('grid', 'days', 'photo'), summary('week-days', 'week', 'days'), summary('month-days', 'month', 'days'), summary('stars', 'stars', 'photo')]
+  const context = (weekStart: ControlContext['weekStart'] = 'monday') => ctx(NOW, RETURN_MINUTES, weekStart, true, all)
+  const on = (layout: string, overrides: Partial<DisplayState> = {}) => state({ view: 'custom', layout, ...overrides })
+  const after = (start: DisplayState, ...commands: Command[]) => commands.reduce((current, command) => reduceCommand(current, command, context()), start)
+  const pins = ({ view, month, week, days }: DisplayState) => ({ view, month, week, days })
+  const none = { month: null, week: null, days: null }
+
+  it.each<[string, DisplayState, Command, Partial<DisplayState>]>([
+    ['next month on a day grid', on('grid'), setMonth('next'), { days: '2026-11-28' }],
+    ['last month on a day grid', on('grid'), setMonth('prev'), { days: '2026-09-28' }],
+    ['next week on a day grid', on('grid'), setWeek('next'), { days: '2026-11-04' }],
+    ['last week on a day grid', on('grid'), setWeek('prev'), { days: '2026-10-21' }],
+    ['next month on the agenda', state({ view: 'agenda' }), setMonth('next'), { days: '2026-11-28' }],
+    ['next week on the agenda', state({ view: 'agenda' }), setWeek('next'), { days: '2026-11-04' }],
+    ['next month on the week view', state({ view: 'week' }), setMonth('next'), { week: '2026-11-23' }],
+    ['next month on the week and photo view', state({ view: 'week_photo' }), setMonth('next'), { week: '2026-11-23' }],
+    ['next week on the month view, which moves a month', state({ view: 'month' }), setWeek('next'), { month: '2026-11' }],
+    ['last week on the month view', state({ view: 'month' }), setWeek('prev'), { month: '2026-09' }],
+    ['a month on a day grid, from its first day', on('grid'), setMonth('2026-12'), { days: '2026-12-01' }],
+    ['a week on a day grid, from its first day', on('grid'), setWeek('2026-12-09'), { days: '2026-12-07' }],
+    ['a week on the month view, as its month', state({ view: 'month' }), setWeek('2026-12-09'), { month: '2026-12' }],
+    // Exactly one pin moves: the span's own, else the nearest.
+    ['next month beside a day grid', on('month-days'), setMonth('next'), { month: '2026-11' }],
+    ['next week with a month and a day grid', on('month-days'), setWeek('next'), { days: '2026-11-04' }],
+    ['next month with a week and a day grid', on('week-days'), setMonth('next'), { week: '2026-11-23' }],
+  ])('%s', (_name, start, command, moved) => {
+    expect(pins(after(start, command))).toEqual({ view: start.view, ...none, ...moved })
+  })
+
+  it('goes back to now with this month and this week, or by naming the current one', () => {
+    for (const command of [setMonth('current'), setWeek('current'), setMonth('2026-10'), setWeek('2026-10-26')]) {
+      for (const start of [on('grid'), state({ view: 'agenda' }), state({ view: 'week' }), state({ view: 'month' })]) {
+        expect(pins(after(start, setMonth('next'), command))).toEqual({ view: start.view, ...none })
+      }
+    }
+  })
+
+  it('always reaches the next month from a week, and comes back', () => {
+    let current = state({ view: 'week' })
+    const seen: string[] = []
+    for (let i = 0; i < 4; i++) {
+      current = after(current, setMonth('next'))
+      seen.push(current.week!)
+    }
+    expect(seen).toEqual(['2026-11-23', '2026-12-21', '2027-01-25', '2027-02-22'])
+    expect(after(current, setMonth('prev')).week).toBe('2027-01-25')
+  })
+
+  it('switches from a layout with no dates', () => {
+    expect(after(on('stars'), setMonth('next'))).toMatchObject({ view: 'month', month: '2026-11' })
+    expect(after(on('stars'), setWeek('next'))).toMatchObject({ view: 'week', week: '2026-11-02' })
+  })
+
+  it('clamps and returns a pinned agenda day like the others', () => {
+    const agenda = state({ view: 'agenda' })
+    expect(after(agenda, setMonth('2030-01')).days).toBe('2027-10-29')
+    const moved = after(agenda, setMonth('next'))
+    expect(expireState(moved, ctx(new Date(NOW.getTime() + RETURN_MINUTES * MINUTE))).days).toBeNull()
   })
 })

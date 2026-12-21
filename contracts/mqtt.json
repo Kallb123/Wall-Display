@@ -161,7 +161,7 @@
     "month/set": {
       "direction": "to_app",
       "retained": false,
-      "description": "Pins the month view to a month, or steps from the month it shows. \"current\" goes back to following the calendar. A month more than 12 months from today is clamped to 12.",
+      "description": "Moves the dates on the wall to a month, or a month on or back, in whatever view is up: the month, or else the week, or else the days (the agenda and the day grids). A week goes to the same week of the month and a day to the same date. A view with no dates (the photo frame, night) gives way to the month view. \"current\" goes back to following the calendar. A month more than 12 months from today is clamped to 12.",
       "payload": {
         "encoding": "text",
         "schema": {
@@ -188,7 +188,7 @@
     "week/set": {
       "direction": "to_app",
       "retained": false,
-      "description": "Pins the week view to a week, or steps from the week it shows. A date means the week that holds it, whichever day of that week it is. \"current\" goes back to following the calendar. A week more than 52 weeks from this one is clamped to 52.",
+      "description": "Moves the dates on the wall to a week, or a week on or back, in whatever view is up: the week, or else the days (the agenda and the day grids), or else the month, which can't show a week's step and so moves a whole month. A view with no dates (the photo frame, night) gives way to the week view. A date means the week that holds it, whichever day of that week it is. \"current\" goes back to following the calendar. A week more than 52 weeks from this one is clamped to 52.",
       "payload": {
         "encoding": "text",
         "schema": {

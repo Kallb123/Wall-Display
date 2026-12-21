@@ -21,6 +21,8 @@ import { currentWeather, weatherLabel, weatherOn } from '../../../shared/weather
 // today, a plain tile for tomorrow, and the same initial badges. On the
 // portrait stage (PR 5.11) the two cards are stacked, today's the taller, with
 // the same type, rows and marker; only how many rows fit changes.
+// While a day is pinned (`daysFrom`) the cards are that day and the one after it,
+// named by their weekday, and the clock stays on the first.
 // A special day's greeting (architecture §6.3) goes above today's list; the
 // takeover's palette and art are the stage's, not this view's.
 //
@@ -63,7 +65,7 @@ type Row
     | { kind: 'now' }
 
 const portrait = computed(() => props.stage.orientation === 'portrait')
-const days = computed(() => agendaDays(props.events, props.now, props.timezone, portrait.value ? { maxRows: PORTRAIT_MAX_ROWS } : {}).map((day, index) => ({ ...day, weather: weatherLine(day, index === 0) })))
+const days = computed(() => agendaDays(props.events, props.now, props.timezone, { from: props.daysFrom, ...(portrait.value && { maxRows: PORTRAIT_MAX_ROWS }) }).map(day => ({ ...day, weather: weatherLine(day) })))
 const time = computed(() => formatTime(props.now, props.timezone))
 
 /** The day's rows in order. The marker is only worth drawing among timed events. */
@@ -81,10 +83,10 @@ function rowsFor(day: AgendaDay): Row[] {
 const isEmpty = (day: AgendaDay) => day.allDay.length + day.timed.length === 0 && day.more === 0
 
 /** The line under a day's date: an icon, the words and the high / low, any of which can be missing. Null when there is nothing to say. */
-function weatherLine(day: AgendaDay, today: boolean) {
+function weatherLine(day: AgendaDay) {
   if (!showsWeatherOnDates(props, 'agenda')) return null
   const forecast = weatherOn(props.weather, day.date)
-  const current = today ? currentWeather(props.weather, props.now) : null
+  const current = day.isToday ? currentWeather(props.weather, props.now) : null
   const condition = current?.condition ?? forecast?.condition ?? null
   const text = current ? formatCurrent(current) : weatherLabel(forecast?.condition ?? null)
   const range = forecast ? formatHighLow(forecast) : null
@@ -121,7 +123,7 @@ function barColour(event: CalendarEvent): string {
     >
       <header class="head">
         <div class="heading">
-          <h2 class="name">
+          <h2 class="name" :class="{ weekday: day.isWeekday }">
             {{ day.label }}
           </h2>
           <p class="date">
@@ -138,7 +140,7 @@ function barColour(event: CalendarEvent): string {
         </div>
       </header>
 
-      <p v-if="index === 0 && specialDays.takeover?.greeting" class="greeting" data-testid="greeting">
+      <p v-if="index === 0 && day.isToday && specialDays.takeover?.greeting" class="greeting" data-testid="greeting">
         {{ specialDays.takeover.greeting }}
         <SpecialPerson v-if="specialDays.takeover.person" :person="specialDays.takeover.person" variant='badge' size="0.7em" inline />
       </p>
@@ -255,6 +257,12 @@ function barColour(event: CalendarEvent): string {
   font-size: 120px;
   font-weight: 400;
   line-height: 1;
+}
+
+/* A weekday's name is longer than Today's: at this size Wednesday leaves room for the clock in the narrowest pane. The line keeps its height. */
+.name.weekday {
+  font-size: 100px;
+  line-height: 1.2;
 }
 
 .date {

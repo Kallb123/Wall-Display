@@ -107,12 +107,12 @@ describe('custom layout control', async () => {
     expect(await command({ type: 'next_view' })).toMatchObject({ view: 'month' })
   })
 
-  it('keeps a layout with a week for set_week, and switches to the week view for one without', async () => {
+  it('keeps the layout for set_week, and moves whichever dates it shows', async () => {
     await command({ type: 'set_layout', layout: 'kitchen' })
     expect(await command({ type: 'set_week', week: 'next' })).toMatchObject({ view: 'custom', layout: 'kitchen', week: expect.any(String) })
 
     await command({ type: 'set_layout', layout: 'board' })
-    expect(await command({ type: 'set_week', week: 'next' })).toMatchObject({ view: 'week' })
+    expect(await command({ type: 'set_week', week: 'next' })).toMatchObject({ view: 'custom', layout: 'board', week: null })
   })
 
   it('takes the wall off a layout that is deleted, to the month view, and tells the sockets', async () => {

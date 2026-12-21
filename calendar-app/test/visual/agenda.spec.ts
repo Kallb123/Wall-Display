@@ -88,3 +88,19 @@ test('long titles are cut short and the layout holds', async ({ page }) => {
   for (const time of await times.all()) await expect(time).toBeVisible()
   await expect(page).toHaveScreenshot('long-titles.png')
 })
+
+// A pinned day (issue 241): the cards are that day and the next, named by their
+// weekday, with no "now" marker. Wednesday is the longest name beside the clock.
+const later = JSON.parse(JSON.stringify(busy).replaceAll('2026-10-29', '2026-12-03').replaceAll('2026-10-28', '2026-12-02')) as typeof busy
+
+test('another day, pinned by next month or next week', async ({ page }) => {
+  await playServer(page, { view: 'agenda', days: '2026-12-02', days_set_at: '2026-10-28T09:41:00.000Z' }, later)
+  await page.goto('/display?id=hallway')
+  await settle(page)
+
+  await expect(page.getByTestId('day-today')).toContainText('Wednesday')
+  await expect(page.getByTestId('day-today')).toContainText('2 December')
+  await expect(page.getByTestId('event').first()).toBeVisible()
+  await expect(page.getByTestId('now-marker')).toHaveCount(0)
+  await expect(page).toHaveScreenshot('pinned-day.png')
+})

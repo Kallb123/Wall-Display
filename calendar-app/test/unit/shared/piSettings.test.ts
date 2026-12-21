@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parsePiSettingsResult, parsePiSettingsState, piSettingsChangeSchema, readPiCameraLight, writePiCameraLight } from '../../../shared/piSettings'
 import type { PiSettingsState } from '../../../shared/piSettings'
-import { piCameraLightChange, piCameraLightDraft, piCameraLightReset, piFieldProblem, piFieldsChanges, piFieldsDraft, piGroupRemotePaths, piPresenceGroups, piRemoteCount, piResultOutcome, piScaleProblem, piSourceLabel } from '../../../app/utils/piSettings'
+import { piCameraLightChange, piCameraLightDraft, piCameraLightReset, piFieldProblem, piFieldsChanges, piFieldsDraft, piAgentGroups, piGroupRemotePaths, piPresenceGroups, piRemoteCount, piResultOutcome, piScaleProblem, piSourceLabel } from '../../../app/utils/piSettings'
 
 const contract = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../contracts/mqtt.json', import.meta.url)), 'utf8')) as { topics: Record<string, { examples: string[], invalid_examples: string[] }> }
 
@@ -170,5 +170,37 @@ describe('the camera fields', () => {
     expect(piFieldProblem(window, ['22:00', ''])).toBe('Both times, or neither')
     expect(piFieldProblem(window, ['22:00', '22:00'])).toBe('Two different times')
     expect(piFieldProblem(window, ['', ''])).toBeNull()
+  })
+})
+
+describe('the agent\'s other settings', () => {
+  const VALUES = { 'button.bounce_ms': 30, 'button.double_press_ms': 400, 'button.long_press_ms': 1000, 'light.sample_ms': 1000, 'light.change_percent': 10, 'light.change_lux': 0.5, 'light.report_seconds': 30, 'fallback.enabled': true, 'fallback.timeout_minutes': 5, 'fallback.off_after_minutes': 10, 'screen.poll_seconds': 60, 'screen.command_timeout_seconds': 10, 'diagnostics_interval_seconds': 60 }
+  const agent = (sensors: { button: boolean, light: boolean }, light: unknown = false): PiSettingsState => ({
+    ...state(light),
+    available: { sensors: { ...sensors, presence: true }, inputs: [{ id: 'cam', type: 'camera' }] },
+    values: { ...VALUES, 'presence.inputs.cam.light': light },
+    source: {},
+  })
+  const titles = (groups: { title: string, fields: { path: string }[] }[]) => groups.map(group => [group.title, group.fields.map(field => field.path)])
+
+  it('shows the button and the light sensor only when they are on', () => {
+    expect(titles(piAgentGroups(agent({ button: false, light: false })))).toEqual([
+      ['Without the app', ['fallback.enabled', 'fallback.timeout_minutes', 'fallback.off_after_minutes']],
+      ['Screen and diagnostics', ['screen.poll_seconds', 'screen.command_timeout_seconds', 'diagnostics_interval_seconds']],
+    ])
+    expect(titles(piAgentGroups(agent({ button: true, light: true }))).slice(0, 2)).toEqual([
+      ['Button', ['button.bounce_ms', 'button.double_press_ms', 'button.long_press_ms']],
+      ['Light', ['light.sample_ms', 'light.change_percent', 'light.change_lux', 'light.report_seconds']],
+    ])
+  })
+
+  it('shows the light\'s reporting, but not its sampling, when the camera estimates the light', () => {
+    expect(titles(piAgentGroups(agent({ button: false, light: false }, { scale: 1, gain_unity: null })))[0]).toEqual(['Light', ['light.change_percent', 'light.change_lux', 'light.report_seconds']])
+  })
+
+  it('sends the fallback switch and a number like the presence fields', () => {
+    const now = agent({ button: false, light: false })
+    const draft = piFieldsDraft(now)
+    expect(piFieldsChanges(now, { ...draft, 'fallback.enabled': 'false', 'screen.poll_seconds': '0' })).toEqual({ 'fallback.enabled': false, 'screen.poll_seconds': 0 })
   })
 })

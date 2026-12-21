@@ -197,18 +197,67 @@ export function piPresenceGroups(state: PiSettingsState, draft: PiDraft): PiGrou
   return groups
 }
 
+const BUTTON_FIELDS: PiField[] = [
+  { kind: 'number', key: 'button.bounce_ms', label: 'Bounce', hint: 'Milliseconds a change has to last to count, 0 to 200. Empty for 30.', integer: true, min: 0, max: 200 },
+  { kind: 'number', key: 'button.double_press_ms', label: 'Double press gap', hint: 'The longest gap in milliseconds from letting go to pressing again, 100 to 2000. Empty for 400.', integer: true, min: 100, max: 2000 },
+  { kind: 'number', key: 'button.long_press_ms', label: 'Long press', hint: 'Milliseconds held for a long press, 300 to 10000. Empty for 1000.', integer: true, min: 300, max: 10_000 },
+]
+
+const LIGHT_SAMPLE: PiField = { kind: 'number', key: 'light.sample_ms', label: 'Read every', hint: 'Milliseconds between readings of the sensor, 200 to 60000. Empty for 1000.', integer: true, min: 200, max: 60_000 }
+const LIGHT_FIELDS: PiField[] = [
+  { kind: 'number', key: 'light.change_percent', label: 'Send on a change of', hint: 'Percent different from the last one sent, 1 to 100. Empty for 10.', min: 1, max: 100 },
+  { kind: 'number', key: 'light.change_lux', label: 'And at least', hint: 'Lux different, so flicker in the dark is not a change, 0 to 1000. Empty for 0.5.', min: 0, max: 1000 },
+  { kind: 'number', key: 'light.report_seconds', label: 'Send at least every', hint: 'Seconds, even when nothing changes, 5 to 3600. Empty for 30.', integer: true, min: 5, max: 3600 },
+]
+
+const FALLBACK_FIELDS: PiField[] = [
+  { kind: 'boolean', key: 'fallback.enabled', label: 'When the app is away', hint: 'Turns the screen off when nobody has been there a while, and on when someone comes, while the app or the broker can\'t be reached.', text: 'Look after the screen' },
+  { kind: 'number', key: 'fallback.timeout_minutes', label: 'Take over after', hint: 'Minutes the app has to be away first, 1 to 1440. Empty for 5.', integer: true, min: 1, max: 1440 },
+  { kind: 'number', key: 'fallback.off_after_minutes', label: 'Screen off after', hint: 'Minutes with nobody there, 1 to 1440. Empty for 10.', integer: true, min: 1, max: 1440 },
+]
+
+const SCREEN_FIELDS: PiField[] = [
+  { kind: 'number', key: 'screen.poll_seconds', label: 'Check the panel every', hint: 'Seconds between reads of whether the panel is on, 0 for never or at least 5. Empty for 60.', integer: true, min: 0, max: 86_400 },
+  { kind: 'number', key: 'screen.command_timeout_seconds', label: 'Command time limit', hint: 'Seconds a screen command may take, 1 to 60. Empty for 10.', integer: true, min: 1, max: 60 },
+  { kind: 'number', key: 'diagnostics_interval_seconds', label: 'Diagnostics every', hint: 'Seconds between the CPU temperature, uptime and Wi-Fi readings, at least 5. Empty for 60.', integer: true, min: 5, max: 86_400 },
+]
+
+/** The agent's other groups: the button and the light sensor (when they are on, or the camera estimates the light), the offline fallback, and the screen and diagnostics. */
+export function piAgentGroups(state: PiSettingsState): PiGroup[] {
+  const has = (path: string) => path in state.values
+  const keep = (fields: PiField[]) => fields.map(field => ({ ...field, path: field.key })).filter(field => has(field.path))
+  const { sensors } = state.available
+  const camera = piCameraInput(state)
+  const cameraLight = camera !== null && readPiCameraLight(state.values[piInputPath(camera.id, 'light')]).on
+  const groups: PiGroup[] = []
+  const add = (id: string, title: string, fields: PiField[]) => {
+    const kept = keep(fields)
+    if (kept.length > 0) groups.push({ id, title, fields: kept })
+  }
+  if (sensors.button) add('button', 'Button', BUTTON_FIELDS)
+  if (sensors.light || cameraLight) add('light', 'Light', [...(sensors.light ? [LIGHT_SAMPLE] : []), ...LIGHT_FIELDS])
+  add('fallback', 'Without the app', FALLBACK_FIELDS)
+  add('screen', 'Screen and diagnostics', SCREEN_FIELDS)
+  return groups
+}
+
+/** Every group the form shows, presence first. */
+export function piGroups(state: PiSettingsState, draft: PiDraft): PiGroup[] {
+  return [...piPresenceGroups(state, draft), ...piAgentGroups(state)]
+}
+
 /** Every field's path the form may show for this agent, whatever the mode, so the draft holds them all. */
 function allFieldPaths(state: PiSettingsState): string[] {
   const paths = new Set<string>()
   for (const mode of ['any', 'confirm', 'score']) {
-    for (const group of piPresenceGroups(state, { 'presence.fusion.mode': mode })) for (const field of group.fields) paths.add(field.path)
+    for (const group of piGroups(state, { 'presence.fusion.mode': mode })) for (const field of group.fields) paths.add(field.path)
   }
   return [...paths]
 }
 
 function fieldOf(state: PiSettingsState, path: string): PiField | undefined {
   for (const mode of ['any', 'confirm', 'score']) {
-    for (const group of piPresenceGroups(state, { 'presence.fusion.mode': mode })) {
+    for (const group of piGroups(state, { 'presence.fusion.mode': mode })) {
       const field = group.fields.find(candidate => candidate.path === path)
       if (field) return field
     }

@@ -78,6 +78,12 @@ KIOSK_SET = "pi/kiosk/set"
 SETTINGS_STATE = "pi/settings/state"
 SETTINGS_SET = "pi/settings/set"
 SETTINGS_RESULT = "pi/settings/result"
+# Three of those settings as Home Assistant entities (settings_entities.py): the camera's light switch and its scale,
+# and the offline fallback switch. Each takes Home Assistant's bare payload and is handled like a pi/settings/set
+# change. Not retained, for the same reason.
+SETTINGS_CAMERA_LIGHT_SET = "pi/settings/camera_light/set"
+SETTINGS_CAMERA_LIGHT_SCALE_SET = "pi/settings/camera_light_scale/set"
+SETTINGS_FALLBACK_SET = "pi/settings/fallback/set"
 AGENT_RESTART = "pi/agent/restart"
 KIOSK_CONSOLE = "console"
 KIOSK_KIOSK = "kiosk"
@@ -168,6 +174,9 @@ SUBSCRIBED: tuple[str, ...] = (
     SCREEN_SCHEDULE,
     SETTINGS_SET,
     AGENT_RESTART,
+    SETTINGS_CAMERA_LIGHT_SET,
+    SETTINGS_CAMERA_LIGHT_SCALE_SET,
+    SETTINGS_FALLBACK_SET,
 )
 
 # Each topic from the app that the agent listens to. Unlike SUBSCRIBED (requests to the Pi), these are the app's own

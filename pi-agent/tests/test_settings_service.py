@@ -227,3 +227,100 @@ def test_the_file_source_reads_the_file_again_each_time(tmp_path: Any) -> None:
     path.write_text("display_id: [\n", encoding="utf-8")
     with pytest.raises(ConfigError):
         source.file_data()
+
+
+# --- Home Assistant's settings entities (settings_entities.py) ---
+
+LIGHT_SET = "wallcal/hallway/pi/settings/camera_light/set"
+SCALE_SET = "wallcal/hallway/pi/settings/camera_light_scale/set"
+FALLBACK_SET = "wallcal/hallway/pi/settings/fallback/set"
+
+
+def discovery(rig: Rig, kind: str, name: str) -> dict[str, Any] | None:
+    topic = f"homeassistant/{kind}/wallcal_pi_hallway/{name}/config"
+    published = [p for p in rig.client.publishes if p.topic == topic]
+    assert published
+    return json.loads(published[-1].payload) if published[-1].payload else None
+
+
+def test_the_entities_are_announced_when_the_settings_can_be_changed(
+    rig: Rig, state_file: str, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    assert discovery(rig, "switch", "camera_light") is not None
+    assert discovery(rig, "number", "camera_light_scale") is not None
+    assert discovery(rig, "switch", "fallback") is not None
+
+    fixed = Rig(state_file, system, screen, editable=False)
+    assert discovery(fixed, "switch", "camera_light") is None
+    assert discovery(fixed, "switch", "fallback") is None
+
+
+def test_the_light_switch_turns_the_light_on_like_a_change_from_the_app(rig: Rig, state_file: str) -> None:
+    rig.send("ON", topic=LIGHT_SET)
+
+    (result,) = rig.results()
+    assert result["request_id"].startswith("ha-")
+    assert (result["ok"], result["applied"]) == (True, "reloading")
+    assert load_settings(state_file) == ({"presence.inputs.camera.light": True}, 1)
+    assert rig.reloads == 1
+
+
+def test_a_scale_turns_the_light_on_with_it_and_keeps_its_gain_unity(
+    state_file: str, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    save_settings(state_file, {"presence.inputs.camera.light": {"scale": 1.0, "gain_unity": 32}}, 3)
+    rig = Rig(state_file, system, screen)
+
+    rig.send("1.35", topic=SCALE_SET)
+
+    assert rig.results()[-1]["ok"] is True
+    assert load_settings(state_file) == ({"presence.inputs.camera.light": {"scale": 1.35, "gain_unity": 32}}, 4)
+
+
+def test_the_fallback_switch_changes_fallback_enabled(rig: Rig, state_file: str) -> None:
+    rig.send("OFF", topic=FALLBACK_SET)
+
+    assert rig.results()[-1]["ok"] is True
+    assert load_settings(state_file) == ({"fallback.enabled": False}, 1)
+
+
+def test_a_switch_already_in_place_changes_nothing_but_says_its_state_again(rig: Rig, state_file: str) -> None:
+    states = len([p for p in rig.client.publishes if p.topic == STATE])
+
+    rig.send("OFF", topic=LIGHT_SET)  # the light is off already
+
+    assert rig.results() == []
+    assert rig.reloads == 0
+    assert load_settings(state_file) == ({}, 0)
+    assert len([p for p in rig.client.publishes if p.topic == STATE]) == states + 1
+
+
+@pytest.mark.parametrize(
+    ("topic", "payload"), [(LIGHT_SET, "on"), (SCALE_SET, "abc"), (SCALE_SET, "0"), (FALLBACK_SET, "1")]
+)
+def test_a_bad_command_is_refused_and_nothing_is_saved(rig: Rig, state_file: str, topic: str, payload: str) -> None:
+    rig.send(payload, topic=topic)
+
+    assert rig.results()[-1]["ok"] is False
+    assert load_settings(state_file) == ({}, 0)
+    assert rig.reloads == 0
+
+
+def test_a_retained_or_empty_command_is_ignored(rig: Rig) -> None:
+    rig.send("ON", topic=LIGHT_SET, retain=True)
+    rig.send("", topic=FALLBACK_SET)
+
+    assert rig.results() == []
+    assert rig.reloads == 0
+
+
+def test_an_agent_without_its_config_file_refuses_a_command_and_says_its_state_again(
+    state_file: str, system: FakeSystemInfo, screen: FakeScreen
+) -> None:
+    rig = Rig(state_file, system, screen, editable=False)
+    states = len([p for p in rig.client.publishes if p.topic == STATE])
+
+    rig.send("OFF", topic=FALLBACK_SET)
+
+    assert rig.results()[-1]["ok"] is False
+    assert len([p for p in rig.client.publishes if p.topic == STATE]) == states + 1

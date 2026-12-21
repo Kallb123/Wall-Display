@@ -113,7 +113,7 @@ from paho.mqtt.client import CallbackAPIVersion, ConnectFlags, DisconnectFlags, 
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
-from . import __version__, discovery, topics
+from . import __version__, discovery, settings_entities, topics
 from .button import GestureDetector
 from .config import Config, PresenceInputConfig
 from .fallback import HAND_BACK, SCREEN_OFF, SCREEN_ON, TAKE_OVER, WINDOW_OFF, WINDOW_ON, FallbackPolicy, Window
@@ -526,6 +526,8 @@ class Agent:
             presence_distance=sensors.presence and any(item.type in DISTANCE_TYPES for item in inputs),
             camera=self._camera_configured,
             people=self._people_configured,
+            settings_editable=self._settings.editable,
+            settings_camera=self._settings.camera_id(),
         )
         for message in messages:
             client.publish(message.topic, message.payload, qos=1, retain=True)
@@ -573,6 +575,10 @@ class Agent:
         # Not retained either: a request is answered once, by the agent that is there when it is sent.
         client.subscribe(self._topic(topics.SETTINGS_SET), qos=1)
         client.subscribe(self._topic(topics.AGENT_RESTART), qos=1)
+        # Home Assistant's settings entities (settings_entities.py), subscribed to on every Pi like the requests above:
+        # one that can't change its settings says why on pi/settings/result.
+        for name in settings_entities.ENTITIES:
+            client.subscribe(self._topic(name.topic), qos=1)
         # Each topic once, even when two inputs read different fields of it. The inputs are failed until a message
         # arrives, and a retained one arrives at once.
         for topic in dict.fromkeys(source.topic for source in self._mqtt_inputs.values()):
@@ -657,6 +663,11 @@ class Agent:
             self._on_settings_message(self._settings.handle_set, message)
         elif message.topic == self._topic(topics.AGENT_RESTART):
             self._on_settings_message(self._settings.handle_restart, message)
+        elif message.topic in {self._topic(entity.topic) for entity in settings_entities.ENTITIES}:
+            short = message.topic.removeprefix(self._topic(""))
+            self._on_settings_message(
+                lambda payload: self._settings.handle_entity(short, payload.decode("utf-8", errors="replace")), message
+            )
         elif self._fallback is not None and message.topic == self._topic(topics.SCREEN_SCHEDULE):
             self._on_screen_schedule(message.topic, text)
         elif message.topic in {self._topic(name) for name in topics.WATCHED}:

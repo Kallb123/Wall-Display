@@ -13,6 +13,9 @@ DETAIL_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_detail/config"
 DISTANCE_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_distance/config"
 CAMERA_TOPIC = "homeassistant/switch/wallcal_pi_hallway/camera/config"
 PEOPLE_TOPIC = "homeassistant/sensor/wallcal_pi_hallway/presence_people/config"
+CAMERA_LIGHT_TOPIC = "homeassistant/switch/wallcal_pi_hallway/camera_light/config"
+SCALE_TOPIC = "homeassistant/number/wallcal_pi_hallway/camera_light_scale/config"
+FALLBACK_TOPIC = "homeassistant/switch/wallcal_pi_hallway/fallback/config"
 RADAR_TOPIC = "homeassistant/binary_sensor/wallcal_pi_hallway/presence_input_radar/config"
 PIN_TOPIC = "homeassistant/binary_sensor/wallcal_pi_hallway/presence_input_pin/config"
 # What the entities that do not depend on the extra presence parameters are, in order, when presence is on.
@@ -24,6 +27,9 @@ BASE_TOPICS = [
     DISTANCE_TOPIC,
     CAMERA_TOPIC,
     PEOPLE_TOPIC,
+    CAMERA_LIGHT_TOPIC,
+    SCALE_TOPIC,
+    FALLBACK_TOPIC,
 ]
 DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/cpu_temperature/config",
@@ -268,12 +274,12 @@ def test_without_presence_the_entity_is_removed_with_an_empty_retained_message()
     assert sent[: D + 1] == messages()[: D + 1]
     assert sent[D + 2 : D + 3] == messages()[D + 2 : D + 3]
     # The detail, the distance, the camera's switch and its people go with presence, and so does every input's entity.
-    assert [m.payload for m in sent[D + 3 :]] == ["", "", "", ""]
+    assert [m.payload for m in sent[D + 3 :]] == ["", "", "", "", "", "", ""]
     with_inputs = messages(
         presence=False, presence_inputs=["radar", "pin"], presence_distance=True, camera=True, people=True
     )
-    assert [m.topic for m in with_inputs[D + 7 :]] == []
-    assert [m.payload for m in with_inputs[D + 3 :]] == ["", "", "", ""]
+    assert [m.topic for m in with_inputs[D + 10 :]] == []
+    assert [m.payload for m in with_inputs[D + 3 :]] == ["", "", "", "", "", "", ""]
 
 
 def test_without_a_light_sensor_the_entity_is_removed_with_an_empty_retained_message() -> None:
@@ -288,14 +294,14 @@ def test_without_a_light_sensor_the_entity_is_removed_with_an_empty_retained_mes
 def test_without_any_sensor_all_three_are_removed_and_the_diagnostics_stay() -> None:
     sent = messages(button=False, presence=False, light=False)
 
-    assert [m.payload for m in sent[D:]] == ["", "", "", "", "", "", ""]
+    assert [m.payload for m in sent[D:]] == [""] * 10
     assert sent[:D] == messages()[:D]
 
 
 def test_the_entities_are_removed_from_the_right_place_for_the_prefix_and_display() -> None:
     sent = messages(prefix="ha/custom", display_id="den", button=False, presence=False, light=False)
 
-    assert sent[-7:] == [
+    assert sent[-10:] == [
         DiscoveryMessage("ha/custom/event/wallcal_pi_den/button/config", ""),
         DiscoveryMessage("ha/custom/binary_sensor/wallcal_pi_den/presence/config", ""),
         DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/illuminance/config", ""),
@@ -303,6 +309,9 @@ def test_the_entities_are_removed_from_the_right_place_for_the_prefix_and_displa
         DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/presence_distance/config", ""),
         DiscoveryMessage("ha/custom/switch/wallcal_pi_den/camera/config", ""),
         DiscoveryMessage("ha/custom/sensor/wallcal_pi_den/presence_people/config", ""),
+        DiscoveryMessage("ha/custom/switch/wallcal_pi_den/camera_light/config", ""),
+        DiscoveryMessage("ha/custom/number/wallcal_pi_den/camera_light_scale/config", ""),
+        DiscoveryMessage("ha/custom/switch/wallcal_pi_den/fallback/config", ""),
     ]
 
 
@@ -511,7 +520,7 @@ def test_people_in_view_is_a_sensor_after_the_camera_switch_and_before_the_input
     topics_in_order = [m.topic for m in sent]
 
     assert topics_in_order.index(CAMERA_TOPIC) + 1 == topics_in_order.index(PEOPLE_TOPIC)
-    assert topics_in_order.index(PEOPLE_TOPIC) + 1 == topics_in_order.index(RADAR_TOPIC)
+    assert topics_in_order.index(PEOPLE_TOPIC) + 4 == topics_in_order.index(RADAR_TOPIC)
 
 
 def test_without_person_detection_the_people_sensor_is_removed_with_an_empty_retained_message() -> None:
@@ -524,3 +533,47 @@ def test_without_person_detection_the_people_sensor_is_removed_with_an_empty_ret
 
 def test_without_presence_the_people_sensor_is_removed_even_with_person_detection() -> None:
     assert DiscoveryMessage(PEOPLE_TOPIC, "") in messages(presence=False, camera=True, people=True)
+
+
+# --- The settings entities (issue 219) ---
+
+
+def test_the_settings_entities_are_only_there_when_the_settings_can_be_changed() -> None:
+    assert {CAMERA_LIGHT_TOPIC, SCALE_TOPIC, FALLBACK_TOPIC}.isdisjoint(configs(camera=True))
+    editable = configs(settings_editable=True)
+    assert FALLBACK_TOPIC in editable
+    assert {CAMERA_LIGHT_TOPIC, SCALE_TOPIC}.isdisjoint(editable)  # no camera input
+    assert {CAMERA_LIGHT_TOPIC, SCALE_TOPIC, FALLBACK_TOPIC} <= set(
+        configs(settings_editable=True, settings_camera="cam")
+    )
+
+
+def test_the_settings_entities_are_controls_that_read_the_settings_state() -> None:
+    full = configs(settings_editable=True, settings_camera="cam")
+    light, scale, fallback = full[CAMERA_LIGHT_TOPIC], full[SCALE_TOPIC], full[FALLBACK_TOPIC]
+    for config in (light, scale, fallback):
+        assert config["state_topic"] == "wallcal/hallway/pi/settings/state"
+        assert config["entity_category"] == "config"
+        assert "expire_after" not in config
+    assert light["command_topic"] == "wallcal/hallway/pi/settings/camera_light/set"
+    assert scale["command_topic"] == "wallcal/hallway/pi/settings/camera_light_scale/set"
+    assert fallback["command_topic"] == "wallcal/hallway/pi/settings/fallback/set"
+    assert (scale["min"], scale["max"], scale["step"], scale["mode"]) == (0.001, 1000.0, 0.01, "box")
+    assert "presence.inputs.cam.light" in light["value_template"]
+    assert "fallback.enabled" in fallback["value_template"]
+
+
+def render(template: str, values: dict[str, Any]) -> str:
+    """Renders a value template the way Home Assistant does (Jinja, with `value_json`)."""
+    jinja2 = pytest.importorskip("jinja2")
+    environment = jinja2.Environment()
+    return environment.from_string(template).render(value_json={"values": values}).strip()
+
+
+def test_the_templates_read_the_state_as_home_assistant_would() -> None:
+    full = configs(settings_editable=True, settings_camera="cam")
+    light, scale, fallback = (full[t]["value_template"] for t in (CAMERA_LIGHT_TOPIC, SCALE_TOPIC, FALLBACK_TOPIC))
+    on = {"presence.inputs.cam.light": {"scale": 1.35, "gain_unity": None}, "fallback.enabled": True}
+    off = {"presence.inputs.cam.light": False, "fallback.enabled": False}
+    assert (render(light, on), render(scale, on), render(fallback, on)) == ("ON", "1.35", "ON")
+    assert (render(light, off), render(scale, off), render(fallback, off)) == ("OFF", "None", "OFF")

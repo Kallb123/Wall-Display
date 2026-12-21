@@ -57,6 +57,9 @@ def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
         "pi/screen/schedule",
         "pi/settings/set",
         "pi/agent/restart",
+        "pi/settings/camera_light/set",
+        "pi/settings/camera_light_scale/set",
+        "pi/settings/fallback/set",
     )
 
 
@@ -118,6 +121,9 @@ def test_the_agent_listens_for_screen_requests() -> None:
         "pi/screen/schedule",
         "pi/settings/set",
         "pi/agent/restart",
+        "pi/settings/camera_light/set",
+        "pi/settings/camera_light_scale/set",
+        "pi/settings/fallback/set",
     )
     assert topics.topic_for("hallway", topics.SCREEN_SET) == "wallcal/hallway/pi/screen/set"
     assert topics.topic_for("hallway", topics.SCREEN_STATE) == "wallcal/hallway/pi/screen/state"

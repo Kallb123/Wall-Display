@@ -59,6 +59,9 @@ SETTINGS_SET = "wallcal/hallway/pi/settings/set"
 SETTINGS_STATE = "wallcal/hallway/pi/settings/state"
 SETTINGS_RESULT = "wallcal/hallway/pi/settings/result"
 AGENT_RESTART = "wallcal/hallway/pi/agent/restart"
+CAMERA_LIGHT_SET = "wallcal/hallway/pi/settings/camera_light/set"
+CAMERA_LIGHT_SCALE_SET = "wallcal/hallway/pi/settings/camera_light_scale/set"
+FALLBACK_SET = "wallcal/hallway/pi/settings/fallback/set"
 SCREEN_SCHEDULE = "wallcal/hallway/pi/screen/schedule"
 SCREEN_BACKEND = "wallcal/hallway/pi/screen/backend"
 SCREEN_STATE = "wallcal/hallway/pi/screen/state"
@@ -126,6 +129,9 @@ def test_connecting_says_online_and_publishes_discovery_and_diagnostics(rig: Age
         (KIOSK_SET, 1),
         (SETTINGS_SET, 1),
         (AGENT_RESTART, 1),
+        (CAMERA_LIGHT_SET, 1),
+        (CAMERA_LIGHT_SCALE_SET, 1),
+        (FALLBACK_SET, 1),
     ]
 
 
@@ -153,6 +159,9 @@ def test_discovery_off_publishes_no_configs_and_does_not_subscribe(
         (KIOSK_SET, 1),
         (SETTINGS_SET, 1),
         (AGENT_RESTART, 1),
+        (CAMERA_LIGHT_SET, 1),
+        (CAMERA_LIGHT_SCALE_SET, 1),
+        (FALLBACK_SET, 1),
     ]
 
 
@@ -171,6 +180,9 @@ def test_a_custom_discovery_prefix_is_used(make_agent: Callable[[Config], AgentR
         (KIOSK_SET, 1),
         (SETTINGS_SET, 1),
         (AGENT_RESTART, 1),
+        (CAMERA_LIGHT_SET, 1),
+        (CAMERA_LIGHT_SCALE_SET, 1),
+        (FALLBACK_SET, 1),
     ]
 
 
@@ -5071,6 +5083,9 @@ def test_no_new_subscription_without_an_mqtt_input(
             topics.SCREEN_SCHEDULE,
             topics.SETTINGS_SET,
             topics.AGENT_RESTART,
+            topics.SETTINGS_CAMERA_LIGHT_SET,
+            topics.SETTINGS_CAMERA_LIGHT_SCALE_SET,
+            topics.SETTINGS_FALLBACK_SET,
             *topics.WATCHED,
         )
     }

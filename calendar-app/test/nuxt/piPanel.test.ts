@@ -136,4 +136,23 @@ describe('the Pi agent panel', () => {
 
     expect(sent).toEqual([{ base_revision: 2, changes: { 'presence.hold_ms': null, 'presence.fusion.mode': 'score', 'presence.fusion.on_score': 1.5, 'presence.inputs.radar.roles': ['confirm'] }, reset: [] }])
   })
+
+  it('sets the camera\'s off hours and switches person detection off', async () => {
+    status = {
+      connected: true,
+      state: settings({
+        values: { 'presence.inputs.cam.hold_ms': 500, 'presence.inputs.cam.off_hours': null, 'presence.inputs.cam.person.enabled': true, 'presence.inputs.cam.light': false },
+        source: {},
+      }),
+    }
+    const wrapper = await mountPanel()
+
+    await find(wrapper, 'pi-window-presence.inputs.cam.off_hours-from').setValue('23:00')
+    await find(wrapper, 'pi-window-presence.inputs.cam.off_hours-to').setValue('06:30')
+    await find(wrapper, 'pi-field-presence.inputs.cam.person.enabled').setValue(false)
+    await find(wrapper, 'save').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ base_revision: 2, changes: { 'presence.inputs.cam.off_hours': { from: '23:00', to: '06:30' }, 'presence.inputs.cam.person.enabled': false }, reset: [] }])
+  })
 })

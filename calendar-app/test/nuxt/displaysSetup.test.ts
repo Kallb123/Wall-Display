@@ -120,13 +120,15 @@ afterEach(() => {
 })
 
 describe('the Setup panel', () => {
-  it('shows a summary before Preferences, and no form until Edit is pressed', async () => {
+  it('shows a summary after Look and Schedule and timing, and no form until Edit is pressed', async () => {
     const wrapper = await open()
     const panel = hallway(wrapper).find('[data-testid="display-setup"]')
     expect(panel.find('[data-testid="setup-summary"]').text()).toBe('Starts on Week. No monitor.')
     expect(hallway(wrapper).find('[data-testid="setup-form"]').exists()).toBe(false)
     const html = hallway(wrapper).html()
-    expect(html.indexOf('data-testid="display-setup"')).toBeLessThan(html.indexOf('data-testid="display-preferences"'))
+    const at = ['display-look', 'display-timing', 'display-setup'].map(id => html.indexOf(`data-testid="${id}"`))
+    expect(at).not.toContain(-1)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
   })
 
   it('saves a new name, initial state and monitor, then shows the new summary', async () => {
@@ -138,7 +140,7 @@ describe('the Setup panel', () => {
     await hallway(wrapper).find('[data-testid="setup-monitor"]').trigger('click')
     await hallway(wrapper).find('[data-testid="setup-entity"]').setValue('media_player.hall')
     await hallway(wrapper).find('[data-testid="setup-wall-source"]').setValue('HDMI 1')
-    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await hallway(wrapper).find('[data-testid="display-setup"] [data-testid="save"]').trigger('click')
     await flushPromises()
 
     expect(writes()).toEqual([{
@@ -155,7 +157,7 @@ describe('the Setup panel', () => {
     await editHallway(wrapper)
     await find(wrapper, 'setup-name').setValue(' ')
     await hallway(wrapper).find('[data-testid="setup-monitor"]').trigger('click')
-    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await hallway(wrapper).find('[data-testid="display-setup"] [data-testid="save"]').trigger('click')
     await flushPromises()
 
     expect(writes()).toEqual([])
@@ -170,7 +172,7 @@ describe('the Setup panel', () => {
     const wrapper = await open()
     await editHallway(wrapper)
     await hallway(wrapper).find('[data-testid="setup-source"]').setValue('immich')
-    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await hallway(wrapper).find('[data-testid="display-setup"] [data-testid="save"]').trigger('click')
     await flushPromises()
 
     const errors = hallway(wrapper).findAll('[data-testid="field-error"]').map(error => error.text())

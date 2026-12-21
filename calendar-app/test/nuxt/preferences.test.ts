@@ -295,16 +295,45 @@ describe('the display preferences', () => {
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { orientation: 'portrait' } }, pin: null }])
   })
 
-  it('sends a changed week hours and minutes as numbers', async () => {
+  it('sends a changed week hours and minutes as numbers, each from its own section', async () => {
     const wrapper = await open()
-    const card = hallway(wrapper)
+    const look = hallway(wrapper).find('[data-testid="display-look"]')
+    const timing = hallway(wrapper).find('[data-testid="display-timing"]')
 
-    await card.find('[data-testid="week_hours-to"]').setValue('22')
-    await card.find('[data-testid="month_return_minutes"]').setValue('12')
-    await card.find('[data-testid="save"]').trigger('click')
+    await look.find('[data-testid="week_hours-to"]').setValue('22')
+    await timing.find('[data-testid="month_return_minutes"]').setValue('12')
+    await look.find('[data-testid="save"]').trigger('click')
     await flushPromises()
 
-    expect(puts()[0]!.body).toEqual({ set: { week_hours: { from: 7, to: 22 }, month_return_minutes: 12 } })
+    expect(puts()[0]!.body).toEqual({ set: { week_hours: { from: 7, to: 22 } } })
+    // The other section keeps what was typed into it, for its own Save.
+    expect(look.find('[data-testid="unsaved"]').exists()).toBe(false)
+    expect(timing.find('[data-testid="unsaved"]').exists()).toBe(true)
+    expect(timing.find('[data-testid="preferences-outcome"]').exists()).toBe(false)
+    await timing.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts()[1]!.body).toEqual({ set: { month_return_minutes: 12 } })
+  })
+
+  it('starts with its sections closed, each saying what is set, and marks one closed with unsaved changes', async () => {
+    current = status({ displays: [entry('hallway', { schedule: 'holiday' }), entry('kitchen')] })
+    const wrapper = await open()
+    const look = hallway(wrapper).find('[data-testid="display-look"]')
+    const edit = look.find('[data-testid="look-edit"]')
+
+    expect(edit.attributes('aria-expanded')).toBe('false')
+    expect((look.find('.fold-body').element as HTMLElement).style.display).toBe('none')
+    expect(look.find('[data-testid="look-summary"]').text()).toBe('Auto orientation · Week starts on Monday · 07:00 to 21:00')
+    expect(hallway(wrapper).find('[data-testid="timing-summary"]').text()).toBe('Holiday · Resumes after 30 minutes · Month returns after 5 minutes')
+
+    await edit.trigger('click')
+    expect(edit.attributes('aria-expanded')).toBe('true')
+    expect((look.find('.fold-body').element as HTMLElement).style.display).toBe('')
+    await look.find('[data-testid="theme-dark"]').setValue(true)
+    expect(look.find('[data-testid="look-unsaved"]').exists()).toBe(false)
+    await edit.trigger('click')
+    expect(look.find('[data-testid="look-unsaved"]').exists()).toBe(true)
   })
 
   it('sends changed parts of the day as whole hours', async () => {
@@ -443,8 +472,8 @@ describe('the schedule preferences', () => {
     const wrapper = await open()
 
     await select(wrapper).setValue('holiday')
-    expect(hallway(wrapper).find('[data-testid="save"]').attributes('disabled')).toBeUndefined()
-    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    expect(hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').attributes('disabled')).toBeUndefined()
+    await hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').trigger('click')
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { schedule: 'holiday' } }, pin: null }])
@@ -457,7 +486,7 @@ describe('the schedule preferences', () => {
     const wrapper = await open()
 
     await select(wrapper).setValue('')
-    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').trigger('click')
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { schedule: null } }, pin: null }])
@@ -469,7 +498,7 @@ describe('the schedule preferences', () => {
     await select(wrapper).setValue('holiday')
     await select(wrapper).setValue('')
 
-    expect(hallway(wrapper).find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+    expect(hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').attributes('disabled')).toBeDefined()
   })
 
   it('keeps a schedule that has left the library as a (deleted) choice, so the form does not hide what is saved', async () => {
@@ -486,7 +515,7 @@ describe('the schedule preferences', () => {
     const wrapper = await open()
 
     expect(options(wrapper)).toEqual([['', 'None'], ['holiday', 'holiday']])
-    expect(hallway(wrapper).find('[data-testid="save"]').attributes('disabled')).toBeDefined()
+    expect(hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').attributes('disabled')).toBeDefined()
   })
 
   it('says a refused schedule under its field', async () => {
@@ -496,7 +525,7 @@ describe('the schedule preferences', () => {
     }
 
     await select(wrapper).setValue('holiday')
-    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').trigger('click')
     await flushPromises()
 
     expect(hallway(wrapper).find('[data-pref="schedule"] [data-testid="field-error"]').text()).toBe('is not a schedule in the library')
@@ -518,7 +547,7 @@ describe('the schedule preferences', () => {
       const wrapper = await open()
 
       await box(wrapper).setValue('45')
-      await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+      await hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').trigger('click')
       await flushPromises()
 
       expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { resume_after_minutes: 45 } }, pin: null }])
@@ -529,7 +558,7 @@ describe('the schedule preferences', () => {
 
       await select(wrapper).setValue('kitchen-week')
       await box(wrapper).setValue('10')
-      await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+      await hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').trigger('click')
       await flushPromises()
 
       expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { schedule: 'kitchen-week', resume_after_minutes: 10 } }, pin: null }])
@@ -542,7 +571,7 @@ describe('the schedule preferences', () => {
       }
 
       await box(wrapper).setValue('')
-      await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+      await hallway(wrapper).find('[data-testid="display-timing"] [data-testid="save"]').trigger('click')
       await flushPromises()
 
       expect(puts()[0]!.body).toEqual({ set: { resume_after_minutes: null } })

@@ -3,7 +3,7 @@ import { ClipboardPaste, Copy, Sparkles } from 'lucide-vue-next'
 import type { z } from 'zod'
 import type { ConfigKind } from '../../../shared/config-kinds'
 import { sameJson } from '../../../shared/same-json'
-import { CODE_FORMATS, CODE_FORMAT_LABELS, configAiPrompt, configCodeIssues, formatConfigCode, readConfigCode } from '~/utils/codeEditor'
+import { CODE_FORMATS, CODE_FORMAT_LABELS, configAiPrompt, configCodeIssues, formatConfigCode, readConfigCode, schemaWithKeys } from '~/utils/codeEditor'
 import type { CodeFormat, CodeProblem } from '~/utils/codeEditor'
 
 // The Code view of a settings editor (issue 202): the body its form would
@@ -27,9 +27,11 @@ const props = withDefaults(defineProps<{
   schema: z.ZodType
   /** The editor's own checks of the draft, beyond the schema (a name in use, two entries that overlap), shown once the code passes. */
   checks?: readonly string[]
+  /** The settings edited here, when they are only some of the kind's: the schema copied for an AI has these alone. */
+  keys?: readonly string[]
   /** Visible label of the text box. */
   label?: string
-}>(), { checks: () => [], label: 'Settings' })
+}>(), { checks: () => [], keys: undefined, label: 'Settings' })
 
 const emit = defineEmits<{
   /** The text passes: this is the body it says, as the schema read it. */
@@ -136,7 +138,8 @@ async function paste() {
 // The schema, for the prompt. Asked for once a page, before the button is pressed, because a browser may only let the page copy straight after a click.
 const jsonSchema = ref<unknown>(null)
 onMounted(async () => {
-  jsonSchema.value = await configJsonSchema(props.kind)
+  const whole = await configJsonSchema(props.kind)
+  jsonSchema.value = props.keys ? schemaWithKeys(whole, props.keys) : whole
 })
 
 async function copyForAi() {

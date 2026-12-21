@@ -47,6 +47,12 @@ const lightPath = computed(() => camera.value ? piInputPath(camera.value.id, 'li
 const lightSource = computed(() => state.value && lightPath.value ? state.value.source[lightPath.value] : undefined)
 const remoteCount = computed(() => state.value ? piRemoteCount(state.value) : 0)
 
+const summary = computed(() => [
+  ...(state.value ? [`Version ${state.value.agent_version}`] : []),
+  ...(data.value?.connected === false ? ['Not connected'] : []),
+  ...(remoteCount.value > 0 ? [`${remoteCount.value} ${remoteCount.value === 1 ? 'setting' : 'settings'} changed here`] : []),
+].join(' · '))
+
 const draft = ref<PiCameraLightDraft | null>(null)
 const fields = ref<PiDraft>({})
 // The form follows the agent until someone edits it; a new revision (a change from another page, or the agent back after a restart) starts it again.
@@ -178,16 +184,7 @@ function setScale(event: Event) {
 </script>
 
 <template>
-  <section v-if="data && state" class="panel" aria-label="Pi agent" data-testid="display-pi">
-    <h3 class="subhead">
-      Pi agent
-    </h3>
-    <p class="line" data-testid="pi-summary">
-      Version {{ state.agent_version }}<template v-if="remoteCount > 0">
-        · {{ remoteCount }} {{ remoteCount === 1 ? 'setting' : 'settings' }} changed here
-      </template>
-    </p>
-
+  <SettingsFold v-if="data && state" title="Pi agent" name="pi" :summary="summary" :unsaved="dirty" data-testid="display-pi">
     <div class="restart">
       <SettingsPillButton :disabled="!data.connected || restart.saving.value" data-testid="pi-restart" @click="restartAgent">
         {{ restart.saving.value ? 'Restarting…' : 'Restart the agent' }}
@@ -371,24 +368,10 @@ function setScale(event: Event) {
       {{ write.outcome.value.text }}
     </SettingsNotice>
     <SettingsPreferenceActions v-if="camera || groups.length > 0" :dirty="dirty" :saving="write.saving.value" class="actions" @save="save" @discard="discard" />
-  </section>
+  </SettingsFold>
 </template>
 
 <style scoped>
-/* The same panel as Presence and the others beside it. */
-.panel {
-  padding: 20px 24px;
-  border-radius: 24px;
-  background: var(--bg);
-}
-
-.subhead {
-  margin: 0 0 8px;
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 400;
-}
-
 .line {
   margin: 0 0 8px;
 }

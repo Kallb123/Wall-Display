@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { configAiPrompt, configCodeIssues, formatConfigCode, preferenceKeysSchema, readConfigCode, stripCodeFence } from '../../../app/utils/codeEditor'
+import { configAiPrompt, configCodeIssues, formatConfigCode, preferenceKeysSchema, readConfigCode, schemaWithKeys, stripCodeFence } from '../../../app/utils/codeEditor'
+import { configSchema } from '../../../server/schemas/catalogue'
 import { tileBodySchema } from '../../../shared/tiles'
 
 // The Code view's pure half (issue 202): writing a body as YAML or JSON,
@@ -110,5 +111,15 @@ describe('configAiPrompt', () => {
 
   it('leaves the schema out when the server could not give it', () => {
     expect(configAiPrompt('schedule', '{}', 'json', null)).not.toContain('JSON Schema')
+  })
+})
+
+describe('schemaWithKeys', () => {
+  it('keeps only the properties named, and leaves anything else as it is', () => {
+    const whole = configSchema('display_preferences')
+    const some = schemaWithKeys(whole, ['schedule', 'month_return_minutes']) as { properties: object }
+    expect(Object.keys(some.properties).sort()).toEqual(['month_return_minutes', 'schedule'])
+    expect(schemaWithKeys({ properties: { a: {}, b: {} }, required: ['a', 'b'] }, ['b'])).toEqual({ properties: { b: {} }, required: ['b'] })
+    expect(schemaWithKeys(null, ['a'])).toBeNull()
   })
 })

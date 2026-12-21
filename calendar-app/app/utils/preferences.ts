@@ -1,5 +1,6 @@
 import type { Motion, NightText, Orientation, TakeoverArtPlace, Theme } from '../../shared/display'
-import type { NightAction, PreferencesUpdate } from '../../shared/settings'
+import { DISPLAY_PREFERENCE_KEYS } from '../../shared/settings'
+import type { DisplayPreferenceKey, DisplayPreferences, NightAction, PreferencesUpdate } from '../../shared/settings'
 import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS } from '../../shared/styles'
 import type { Style, StyleOverrides, StyledComponent, ViewStyles } from '../../shared/styles'
 import { sameJson } from '../../shared/same-json'
@@ -17,6 +18,14 @@ export const ORIENTATION_LABELS: Record<Orientation, string> = { auto: 'Auto', l
 export const MOTION_LABELS: Record<Motion, string> = { off: 'Off', subtle: 'Subtle' }
 export const TAKEOVER_ART_LABELS: Record<TakeoverArtPlace, string> = { behind: 'Behind', over_in_portrait: 'Over in portrait', over: 'Over' }
 export const NIGHT_ACTION_LABELS: Record<NightAction, string> = { none: 'Nothing', night_view: 'Night view', screen_off: 'Screen off' }
+
+/** The two sections a display's preferences are split into on its card (issue 236), and the keys each edits. */
+export type DisplayPreferencePart = 'look' | 'timing'
+const TIMING_KEYS: readonly DisplayPreferenceKey[] = ['schedule', 'resume_after_minutes', 'month_return_minutes']
+export const DISPLAY_PART_KEYS: Record<DisplayPreferencePart, readonly DisplayPreferenceKey[]> = {
+  look: DISPLAY_PREFERENCE_KEYS.filter(key => !TIMING_KEYS.includes(key)),
+  timing: TIMING_KEYS,
+}
 
 /** The views with a weather-on-dates switch, in the order the form lists them, and what each is called there. */
 export const WEATHER_ON_DATES_KEYS = ['month', 'week', 'week_parts', 'agenda'] as const
@@ -41,6 +50,25 @@ export function styleSummary(style: Style, styles: ViewStyles): string {
 /** `07:00`, for a whole hour of the day (24 is the end of it). */
 export function hourLabel(hour: number): string {
   return `${String(hour).padStart(2, '0')}:00`
+}
+
+const minutes = (count: number): string => `${count} ${count === 1 ? 'minute' : 'minutes'}`
+
+/** What a display's closed Look section says. The theme and style are in the card's heading already. */
+export function lookSummary(values: Pick<DisplayPreferences, 'orientation' | 'week_start' | 'week_hours'>): string {
+  return [
+    `${ORIENTATION_LABELS[values.orientation]} orientation`,
+    `Week starts on ${WEEK_START_LABELS[values.week_start]}`,
+    `${hourLabel(values.week_hours.from)} to ${hourLabel(values.week_hours.to)}`,
+  ].join(' · ')
+}
+
+/** What a display's closed Schedule and timing section says. `name` is the schedule's, when the library is known. */
+export function timingSummary(values: Pick<DisplayPreferences, 'schedule' | 'resume_after_minutes' | 'month_return_minutes'>, name?: string): string {
+  return [
+    ...(values.schedule === null ? ['No schedule'] : [name ?? values.schedule, `Resumes after ${minutes(values.resume_after_minutes)}`]),
+    `Month returns after ${minutes(values.month_return_minutes)}`,
+  ].join(' · ')
 }
 
 /** Whether two preference values are the same, looking inside week hours and quiet hours, whatever order their keys are in. */

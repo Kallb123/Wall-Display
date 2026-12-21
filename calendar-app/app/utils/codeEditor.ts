@@ -153,3 +153,15 @@ export function configAiPrompt(kind: ConfigKind, code: string, format: CodeForma
 export function preferenceKeysSchema(keys: readonly string[]): z.ZodType {
   return z.strictObject(Object.fromEntries(keys.map(key => [key, z.unknown().optional()])))
 }
+
+/** A JSON Schema of an object with only these of its properties, for an editor of some of a kind's settings. Anything else is left as it is. */
+export function schemaWithKeys(schema: unknown, keys: readonly string[]): unknown {
+  if (typeof schema !== 'object' || schema === null) return schema
+  const { properties, required } = schema as { properties?: unknown, required?: unknown }
+  if (typeof properties !== 'object' || properties === null) return schema
+  return {
+    ...schema,
+    properties: Object.fromEntries(Object.entries(properties).filter(([key]) => keys.includes(key))),
+    ...(Array.isArray(required) ? { required: required.filter(key => keys.includes(key)) } : {}),
+  }
+}

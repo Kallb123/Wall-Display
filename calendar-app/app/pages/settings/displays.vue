@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Plus, WifiOff } from 'lucide-vue-next'
+import type { DisplayPreferencePart } from '~/utils/preferences'
 import type { BehaviourSettings, DisplayPreferences, DisplayPreferencesEntry, DisplaySetupStatus, DisplayStatus, PreferencesStatus, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
 import { isOverlayShowing, overlayIcon } from '~/utils/overlay'
 import { preferenceFailure, styleSummary } from '~/utils/preferences'
@@ -15,15 +16,16 @@ import {
   viewLabel,
   wallPageChip,
 } from '~/utils/settings'
-import '~/assets/settings-cards.css'
 
 // The Displays tab (architecture §7.6): what each display is showing and
-// whether it is connected, read live from the server every 5 seconds. Since PR 5.6
-// each display card also has its Preferences, and an "Every display" card has
-// the shared ones, and (issue 207) a Setup panel with its name, where it starts
-// and its monitor, "Add display" and "Remove display". The button and the
-// brightness curve, which every display shares, come last. Those are read once (not polled, so a form being edited is
-// never pulled from under the person) and each Save answers with the new status.
+// whether it is connected, read live from the server every 5 seconds. Under
+// that status each card has its settings in sections that start closed (issue
+// 236): Look, Schedule and timing (both its preferences, PR 5.6), Setup (its
+// name, where it starts and its monitor, issue 207) and Pi agent. The "Every
+// display" card has what they all share: the presence and brightness
+// policies, the brightness curve and the button. The settings are read once
+// (not polled, so a form being edited is never pulled from under the person)
+// and each Save answers with the new status.
 
 useHead({ title: 'Displays · Settings' })
 
@@ -57,6 +59,9 @@ async function loadPreferences() {
 }
 
 onMounted(loadPreferences)
+
+/** The preferences, for the Every display card, which needs a display to be about. */
+const sharedPreferences = computed(() => preferences.value && preferences.value.displays.length > 0 ? preferences.value : null)
 
 /** The displays' setup as the server has it (read once, like the preferences), or null until it has been read. */
 const setup = ref<DisplaySetupStatus | null>(null)
@@ -92,9 +97,10 @@ function startAdding() {
 
 const entryFor = (id: string): DisplayPreferencesEntry | undefined => preferences.value?.displays.find(entry => entry.id === id)
 
-// Each form is its own scope: `shared`, or `display:<id>`.
+// Each form is its own scope: `shared`, or `<part>:<display id>`.
 const SHARED = 'shared'
-const displayScope = (id: string) => `display:${id}`
+const DISPLAY_PARTS: readonly DisplayPreferencePart[] = ['look', 'timing']
+const displayScope = (part: DisplayPreferencePart, id: string) => `${part}:${id}`
 const savingScopes = ref<Record<string, boolean>>({})
 /** What the server refused, key by key, until the next save of that form. `_` is a problem with the whole request. */
 const refusals = ref<Record<string, Record<string, string>>>({})
@@ -104,7 +110,7 @@ const NO_ERRORS: Record<string, string> = {}
 /** Sends one form's update (a save or a reset) and takes the status the server answers with. */
 async function savePreferences(scope: string, update: PreferencesUpdate<DisplayPreferences> | PreferencesUpdate<SharedPreferences>) {
   if (savingScopes.value[scope]) return
-  const url = scope === SHARED ? '/api/settings/preferences/shared' : `/api/settings/preferences/displays/${encodeURIComponent(scope.slice('display:'.length))}`
+  const url = scope === SHARED ? '/api/settings/preferences/shared' : `/api/settings/preferences/displays/${encodeURIComponent(scope.slice(scope.indexOf(':') + 1))}`
   savingScopes.value[scope] = true
   refusals.value = { ...refusals.value, [scope]: NO_ERRORS }
   saveOutcomes.value = Object.fromEntries(Object.entries(saveOutcomes.value).filter(([key]) => key !== scope))
@@ -257,6 +263,16 @@ function overlayOf(display: DisplayStatus) {
         </section>
       </div>
 
+      <div v-if="overlayOf(display)" class="message" data-testid="display-overlay">
+        <span class="message-icon">
+          <AppIcon :icon="overlayIcon(overlayOf(display)!.icon)" :size="24" />
+        </span>
+        <p class="message-text">
+          <span class="message-label">Message on the wall</span>
+          {{ overlayOf(display)!.text }}
+        </p>
+      </div>
+
       <section v-if="display.monitor" class="panel" aria-label="Monitor" data-testid="display-monitor">
         <h3 class="subhead">
           Monitor
@@ -274,78 +290,77 @@ function overlayOf(display: DisplayStatus) {
 
       <SettingsPresencePanel :display-id="display.id" />
 
-      <SettingsPiPanel :display-id="display.id" :pin="pin" />
-
       <SettingsOpenOnDevice :id="display.id" :name="display.name" />
 
-      <SettingsDisplaySetupPanel v-if="setupEntry(display.id)" :setup="setupEntry(display.id)!" :status="setup!" :pin="pin" @saved="onSetupSaved" />
-
-      <section v-if="entryFor(display.id)" class="panel" aria-label="Preferences" data-testid="display-preferences">
-        <h3 class="subhead">
-          Preferences
-        </h3>
+      <template v-if="entryFor(display.id)">
         <SettingsDisplayPreferencesForm
+          v-for="part in DISPLAY_PARTS"
+          :key="part"
+          :part="part"
           :entry="entryFor(display.id)!"
           :alarm-configured="preferences!.alarm_configured"
           :schedules="schedules"
-          :saving="savingScopes[displayScope(display.id)] ?? false"
-          :errors="refusals[displayScope(display.id)] ?? NO_ERRORS"
-          @submit="savePreferences(displayScope(display.id), $event)"
-        />
-        <SettingsNotice v-if="saveOutcomes[displayScope(display.id)]" class="outcome" :tone="saveOutcomes[displayScope(display.id)]!.tone" data-testid="preferences-outcome">
-          {{ saveOutcomes[displayScope(display.id)]!.text }}
-        </SettingsNotice>
-      </section>
+          :saving="savingScopes[displayScope(part, display.id)] ?? false"
+          :errors="refusals[displayScope(part, display.id)] ?? NO_ERRORS"
+          @submit="savePreferences(displayScope(part, display.id), $event)"
+        >
+          <SettingsNotice v-if="saveOutcomes[displayScope(part, display.id)]" :tone="saveOutcomes[displayScope(part, display.id)]!.tone" data-testid="preferences-outcome">
+            {{ saveOutcomes[displayScope(part, display.id)]!.text }}
+          </SettingsNotice>
+        </SettingsDisplayPreferencesForm>
+      </template>
 
-      <div v-if="overlayOf(display)" class="message" data-testid="display-overlay">
-        <span class="message-icon">
-          <AppIcon :icon="overlayIcon(overlayOf(display)!.icon)" :size="24" />
-        </span>
-        <p class="message-text">
-          <span class="message-label">Message on the wall</span>
-          {{ overlayOf(display)!.text }}
-        </p>
-      </div>
+      <SettingsDisplaySetupPanel v-if="setupEntry(display.id)" :setup="setupEntry(display.id)!" :status="setup!" :pin="pin" @saved="onSetupSaved" />
+
+      <SettingsPiPanel :display-id="display.id" :pin="pin" />
     </SettingsCard>
 
-    <SettingsCard v-if="preferences && preferences.displays.length > 0" data-testid="shared-card">
+    <SettingsCard v-if="sharedPreferences || behaviour" data-testid="shared-card">
       <header class="head">
         <div class="titles">
           <h2 class="name">
             Every display
           </h2>
           <p class="meta">
-            Preferences all the displays share
+            What all the displays share
           </p>
         </div>
       </header>
-      <SettingsSharedPreferencesForm
-        :entry="preferences.shared"
-        :mqtt-configured="preferences.mqtt_configured"
-        :saving="savingScopes[SHARED] ?? false"
-        :errors="refusals[SHARED] ?? NO_ERRORS"
-        @submit="savePreferences(SHARED, $event)"
-      />
-      <SettingsNotice v-if="saveOutcomes[SHARED]" :tone="saveOutcomes[SHARED]!.tone" data-testid="preferences-outcome">
-        {{ saveOutcomes[SHARED]!.text }}
-      </SettingsNotice>
+      <template v-if="sharedPreferences">
+        <SettingsSharedPreferencesForm
+          :entry="sharedPreferences.shared"
+          :mqtt-configured="sharedPreferences.mqtt_configured"
+          :saving="savingScopes[SHARED] ?? false"
+          :errors="refusals[SHARED] ?? NO_ERRORS"
+          @submit="savePreferences(SHARED, $event)"
+        />
+        <SettingsNotice v-if="saveOutcomes[SHARED]" :tone="saveOutcomes[SHARED]!.tone" data-testid="preferences-outcome">
+          {{ saveOutcomes[SHARED]!.text }}
+        </SettingsNotice>
+      </template>
+
+      <template v-if="behaviour">
+        <section class="panel" aria-label="Brightness curve" data-testid="curve-card">
+          <h3 class="subhead">
+            Brightness curve
+          </h3>
+          <p class="panel-hint">
+            How bright auto brightness makes the screen in each light.
+          </p>
+          <SettingsCurveForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+        </section>
+
+        <section class="panel" aria-label="Button" data-testid="button-card">
+          <h3 class="subhead">
+            Button
+          </h3>
+          <p class="panel-hint">
+            What each press of the button on the Pi does.
+          </p>
+          <SettingsButtonForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+        </section>
+      </template>
     </SettingsCard>
-
-    <div v-if="behaviour" class="sc-pair">
-      <SettingsCard data-testid="button-card">
-        <SettingsCardHead title="Button">
-          <code>button</code>, the same for every display
-        </SettingsCardHead>
-        <SettingsButtonForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
-      </SettingsCard>
-
-      <SettingsCard data-testid="curve-card">
-        <SettingsCardHead title="Brightness curve">
-          <code>policies.auto_brightness.curve</code>, for auto brightness on every display
-        </SettingsCardHead>
-        <SettingsCurveForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
-      </SettingsCard>
-    </div>
 
     <SettingsNotice v-if="preferencesFailed && !preferences" tone="error" data-testid="preferences-failed">
       The preferences couldn't be read from the server.
@@ -458,6 +473,13 @@ function overlayOf(display: DisplayStatus) {
   font-family: var(--font-display);
   font-size: 22px;
   font-weight: 400;
+}
+
+.panel-hint {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .monitor-line,

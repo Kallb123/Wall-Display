@@ -78,7 +78,7 @@ describe('the Pi agent panel', () => {
     status = { connected: false, state: settings() }
     const wrapper = await mountPanel()
 
-    expect(find(wrapper, 'pi-summary').text()).toBe('Version 0.9.0')
+    expect(find(wrapper, 'pi-summary').text()).toBe('Version 0.9.0 · Not connected')
     expect(find(wrapper, 'pi-offline').exists()).toBe(true)
     expect(find(wrapper, 'pi-light-on').attributes('disabled')).toBeDefined()
   })

@@ -458,6 +458,25 @@ test.describe('on a tablet held upright', () => {
   })
 })
 
+test('a display\'s sections open under their summaries', async ({ page }) => {
+  await openDisplays(page)
+  const look = page.getByTestId('display-look').first()
+  await look.getByTestId('look-edit').click()
+
+  await expect(look.getByTestId('theme-light')).toBeChecked()
+  await expect(look).toHaveScreenshot('display-look-open.png')
+})
+
+test('a display\'s sections open under their summaries, on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openDisplays(page)
+  const timing = page.getByTestId('display-timing').nth(1)
+  await timing.getByTestId('timing-edit').click()
+
+  await expect(timing.getByTestId('schedule')).toHaveValue('kitchen-week')
+  await expect(timing).toHaveScreenshot('display-timing-open-phone.png')
+})
+
 test('a photo source opens its settings under its status, on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openPhotos(page)

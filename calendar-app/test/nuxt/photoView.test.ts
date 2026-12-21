@@ -961,7 +961,7 @@ describe('today\'s forecast', () => {
     expect(noon!.find('[data-testid="photo-forecast-rain"]').classes()).toContain('dry')
     // Nothing known about the rain: no rain line at all.
     expect(afternoon!.find('[data-testid="photo-forecast-rain"]').exists()).toBe(false)
-    expect(evening!.find('[data-testid="photo-forecast-rain"]').text()).toBe('0.4 mm')
+    expect(evening!.find('[data-testid="photo-forecast-rain"]').text()).toBe('Light')
   })
 
   it('leaves out the parts that are over', async () => {

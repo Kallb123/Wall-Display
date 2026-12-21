@@ -37,12 +37,14 @@ nano .env             # the display id, the broker, which sensors, the screen ba
 docker compose up -d
 ```
 
+The `.env` is only what the agent needs to start: the display's id (as on the app's Displays tab), the broker and its login, which sensors are wired, and the screen back end. Once it is running, its tuning is changed from the app: see [Settings from the app](#settings-from-the-app).
+
 Use the broker's IP address in `.env`. A name that ends in `.local` doesn't resolve inside a container. Docker starts the agent again after a reboot (`restart: unless-stopped`). If something doesn't work, start with [Troubleshooting](#troubleshooting).
 
 - **Logs:** `docker compose logs -f agent`. They are kept in three files of 10 MB at most, so they can't fill or wear out the SD card.
 - **Health:** `docker compose ps` shows `healthy` or `unhealthy`. A config that is wrong keeps the agent up and unhealthy, and says what is wrong once in the log. It reads the config again every 30 seconds, so fixing the file is enough.
 - **Update:** `git pull && docker compose pull && docker compose up -d`. `latest` follows the main branch. Set `WALLCAL_TAG` in `.env` to a release such as `1.2.3` to hold still.
-- **More settings:** the `.env` covers the display id, the broker and its login, the sensors and the screen back end. For anything else (pins, presence inputs, the LD2420's zones, the light sensor's chip) put an `agent.yaml` in `pi/config/`, in the format of [`config.example.yaml`](config.example.yaml). A variable in `.env` wins over the file. [`pi/config/README.md`](../pi/config/README.md) says how to give the container's user, uid 10001, access to it. Restart the agent after a change: `docker compose restart agent`.
+- **More settings:** the `.env` covers the display id, the broker and its login, the sensors and the screen back end. The tuning (timings, ranges, the camera's settings and mask, the fallback) is changed in the app's **Pi agent** panel ([Settings from the app](#settings-from-the-app)). For the wiring and hardware (pins, presence inputs, the LD2420's zones, the light sensor's chip) put an `agent.yaml` in `pi/config/`, in the format of [`config.example.yaml`](config.example.yaml). A variable in `.env` wins over the file. [`pi/config/README.md`](../pi/config/README.md) says how to give the container's user, uid 10001, access to it. Restart the agent after a change: `docker compose restart agent`.
 - **Screen power with `output`:** the agent has to reach the kiosk's Wayland socket. The Compose file shows the host's `/run/user` to the container, read-only, and the kiosk launcher (`kiosk/bin/wallcal-kiosk`) gives uid 10001 access to the socket with `setfacl`, as it does the `wallcal-agent` user. `WALLCAL_KIOSK_AGENT_UID` in the kiosk's environment changes the uid, and empty turns it off. Restart the kiosk once after updating it, so the launcher runs again. See [Screen power](#screen-power).
 - **Calibrate the LD2420:** the command needs the serial port, so stop the agent first.
 
@@ -179,6 +181,8 @@ The first run does not start the service, because the example config doesn't poi
 The service has `Restart=always`, so systemd brings it back (after 5 seconds) if it exits. Even when the broker is down it keeps running and reconnects in the background.
 
 ## Config
+
+Most of what is below can be changed from the app instead: open the settings page's **Displays** tab, and the display's **Pi agent** panel edits the tuning settings (about 45 of them: the presence timings and fusion, each input's range, weight and roles, the camera's motion detection, mask, person detection, off hours and light, the button's timings, the light sensor's reporting, the offline fallback, and the screen's polling and the diagnostics' interval) and restarts the agent to use them. See [Settings from the app](#settings-from-the-app). The file is for what the agent needs to start and what is wired to it: the display id, the broker, which sensors there are, pins, devices, the presence inputs themselves, and the screen back end. A value changed in the app overrides the file's, and the panel shows where each value comes from.
 
 Under Docker the file is `pi/config/agent.yaml`, mounted at `/config/agent.yaml` (see [Run with Docker](#run-with-docker)), and under systemd it is `/etc/wallcal-agent/config.yaml`. Both have the same format. [`config.example.yaml`](config.example.yaml) is the starting point. A key that isn't listed here is an error, so a typo doesn't go unnoticed.
 

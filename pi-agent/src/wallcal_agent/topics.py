@@ -68,6 +68,12 @@ CAMERA_STATE = "pi/camera/state"
 # and Back to the kiosk). The agent subscribes to it and hands the request to the kiosk's control on the host, which
 # does the switching: the agent's container can't restart a getty.
 KIOSK_SET = "pi/kiosk/set"
+# The settings the app may change on this Pi (issue 219, remote_settings.py). The state is retained, so the settings
+# page has it at once; the request, its result and the restart are not, because a replayed one would act again.
+SETTINGS_STATE = "pi/settings/state"
+SETTINGS_SET = "pi/settings/set"
+SETTINGS_RESULT = "pi/settings/result"
+AGENT_RESTART = "pi/agent/restart"
 KIOSK_CONSOLE = "console"
 KIOSK_KIOSK = "kiosk"
 KIOSK_MODES = (KIOSK_CONSOLE, KIOSK_KIOSK)
@@ -139,12 +145,22 @@ PUBLISHED: dict[str, bool] = {
     PRESENCE_DISTANCE: False,
     PRESENCE_PEOPLE: False,
     PRESENCE_INPUT: True,
+    SETTINGS_STATE: True,
+    SETTINGS_RESULT: False,
 }
 
 # Each topic the agent listens to. The contract's `to_pi` topics are exactly these. The agent only subscribes to
 # CAMERA_SET when a camera is configured. SCREEN_ROUTE is the app's retained word on who switches the monitor's power.
 # SCREEN_SCHEDULE only while the offline fallback is in use, as only it reads the timetable.
-SUBSCRIBED: tuple[str, ...] = (SCREEN_SET, SCREEN_ROUTE, CAMERA_SET, KIOSK_SET, SCREEN_SCHEDULE)
+SUBSCRIBED: tuple[str, ...] = (
+    SCREEN_SET,
+    SCREEN_ROUTE,
+    CAMERA_SET,
+    KIOSK_SET,
+    SCREEN_SCHEDULE,
+    SETTINGS_SET,
+    AGENT_RESTART,
+)
 
 # Each topic from the app that the agent listens to. Unlike SUBSCRIBED (requests to the Pi), these are the app's own
 # state, read only by the offline fallback to tell whether the app is there.

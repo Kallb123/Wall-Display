@@ -861,6 +861,21 @@ Things to know:
 - **Point it into the room.** The screen lights the room at night, and the camera sees that, like a sensor would.
 - **One source.** The camera's estimate is not used to decide whether the camera itself is blind (`dark_lux` needs a real sensor), and `light` on a camera with `sensors.light` on is a config error.
 
+## Settings from the app
+
+About 45 tuning settings can be changed from the app's settings page as well as in `agent.yaml`: the presence timings and fusion, each input's ranges, weights and roles, the camera's motion, person detection, light and mask, the button's timings, the light sensor's reporting, the offline fallback, the screen's polling and the diagnostics' interval. The pins, devices, model paths, MQTT and kiosk settings stay in the file only: a wrong one there could leave the wall unable to hear the app to undo it.
+
+The app's changes are kept as overrides in the state file (`/var/lib/wallcal-agent/state.json`), never written into `agent.yaml`. The agent starts from its defaults, then the file, then the overrides, then the `WALLCAL_*` environment variables. Every change is checked the same way the file is, and refused with a reason if it doesn't fit. A change the agent can't apply on the spot makes it exit with code 75 after it answers; Docker (`restart: unless-stopped`) and systemd (`Restart=always`) start it again, with the change, in a few seconds.
+
+If saved overrides no longer fit the file (an input was renamed, say), the agent warns and starts with the file alone. To see or drop them by hand:
+
+```sh
+docker compose exec agent wallcal-agent settings show
+docker compose exec agent wallcal-agent settings reset   # then: docker compose restart agent
+```
+
+Without Docker, run `sudo wallcal-agent settings show|reset` and `sudo systemctl restart wallcal-agent`. An agent started without its config file (it waits for one) can't be changed from the app, and says so.
+
 ## Offline fallback
 
 The app's presence policy turns the screen on and off, but it runs on the home server. If the server is down, the wall would stay as it was, lit all night. So the agent has a small rule of its own for that case: it goes by the presence sensor (`sensors.presence`), and by the screen-off times of the schedule the display runs (see [The screen timetable](#the-screen-timetable)). Without a presence sensor it follows the screen-off times alone. With `fallback.enabled: false` the agent never does this.
@@ -945,6 +960,10 @@ Everything is under `wallcal/<display id>/`, as text. The contract has the schem
 | `pi/camera/state` | yes | `ON` or `OFF`: the camera switch (the saved choice, not `off_hours`), only when `sensors.presence` is on and there is a camera input. Published on every connect and every request. See [The camera and privacy](#the-camera-and-privacy). |
 | `pi/presence/people` | no | The number of people a camera input sees, a whole number such as `2`. Only with a `camera` input that has person detection on, and only once it has counted. Sent when it changes, at most once a second, and again on every connect. See [Distance and detail](#distance-and-detail). |
 | `pi/illuminance` | no | The room's light in lux, at most two decimal places such as `12.5`, only when `sensors.light` is on, or a camera input estimates it (its `light`, see [Light from the camera](#light-from-the-camera)). Published when it changes meaningfully and at least every `light.report_seconds`. Not retained: a stale reading is worse than none. |
+| `pi/settings/state` | yes | JSON: the settings the app can change, each one's value and where it came from (`default`, `file` or `remote`), the overrides' `revision`, whether the agent can be changed (`editable`) and which sensors and inputs it has. Published on every connect and after every change. See [Settings from the app](#settings-from-the-app). |
+| `pi/settings/result` | no | JSON: the answer to a `pi/settings/set` or `pi/agent/restart`, with its `request_id`, `ok`, the new `revision`, `applied` (`unchanged` or `reloading`) and any `errors` by setting. |
+
+It subscribes to `pi/settings/set` and `pi/agent/restart` (QoS 1, not retained), the app's requests to change its settings and to restart it, and answers each on `pi/settings/result`. A retained one is ignored, and one that names a stale `base_revision` is refused, so two people changing settings at once can't undo each other. See [Settings from the app](#settings-from-the-app).
 
 It subscribes to `pi/kiosk/set` (QoS 1), `console` or `kiosk` (not retained), and writes the request to `/run/wallcal-kiosk-control/request` for the kiosk's control on the host, which switches the Pi's own screen between a command-line login and the kiosk (see "Getting a console" in [`kiosk/README.md`](../kiosk/README.md#getting-a-console)). `WALLCAL_KIOSK_CONTROL_PATH` moves the file; the Compose file points it at the host's folder, mounted in. A retained or empty message is ignored, and a request with nowhere to go (the control isn't installed) is a warning.
 

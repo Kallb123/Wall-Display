@@ -639,6 +639,10 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     rig.client.connection_drops()
     rig.client.broker_accepts()
     rig.client.message_arrives("homeassistant/status", "online")
+    # Settings requests: this agent can't change its settings, so each is answered with a refusal.
+    for name in (topics.SETTINGS_SET, topics.AGENT_RESTART):
+        for payload in [*contract["topics"][name]["examples"], "not json"]:
+            rig.client.message_arrives(f"wallcal/hallway/{name}", payload)
     rig.agent.stop()
 
     # Several inputs, one of them an LD2420: the inputs' own states and the distance (the detail is in both runs).

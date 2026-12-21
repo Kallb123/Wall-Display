@@ -397,7 +397,7 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'set_week': return command.week === 'current' ? 'Show this week' : command.week === 'next' ? 'Show next week' : command.week === 'prev' ? 'Show last week' : `Show the week of ${command.week}`
     case 'set_days': {
       const by = command.by ?? 'day'
-      return command.days === 'current' ? 'Show the day grids from today' : command.days === 'next' ? `Move the day grids a ${by} on` : command.days === 'prev' ? `Move the day grids a ${by} back` : `Show the day grids from ${command.days}`
+      return command.days === 'current' ? 'Show the days from today' : command.days === 'next' ? `Move the days shown a ${by} on` : command.days === 'prev' ? `Move the days shown a ${by} back` : `Show the days from ${command.days}`
     }
     case 'set_screen': return command.screen === 'on' ? 'Turn the screen on' : 'Turn the screen off'
     case 'set_brightness': return `Set the brightness to ${command.brightness}%`

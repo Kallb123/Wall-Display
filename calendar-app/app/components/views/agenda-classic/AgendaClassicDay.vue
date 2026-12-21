@@ -21,7 +21,8 @@ import { eventLabel } from '~/utils/eventLabel'
 // lines and an event its location where there is room.
 const props = defineProps<{
   day: AgendaDay
-  today: boolean
+  /** The first of the two lists, today's unless another day is pinned: the one on the tint. */
+  first: boolean
   /** Stacked on the portrait stage: the list's padding and name are a step smaller. */
   portrait: boolean
   /** The icon and high beside the date, or null for none. */
@@ -61,8 +62,8 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
 <template>
   <article
     class="day"
-    :class="[today ? 'today' : 'tomorrow', { portrait }]"
-    :data-testid="today ? 'day-today' : 'day-tomorrow'"
+    :class="[first ? 'today' : 'tomorrow', { portrait }]"
+    :data-testid="first ? 'day-today' : 'day-tomorrow'"
     :data-date="day.date"
   >
     <div class="tint" />

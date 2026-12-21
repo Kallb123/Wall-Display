@@ -48,9 +48,9 @@ const maxRows = computed(() => agendaClassicMaxRows(props.stage, {
   greeting: portrait.value ? agendaGreetingLines(greeting.value, props.stage.width - 128) : 0,
 }))
 
-const days = computed(() => agendaDays(props.events, props.now, props.timezone, { maxRows: maxRows.value }).map((day, index) => ({
+const days = computed(() => agendaDays(props.events, props.now, props.timezone, { maxRows: maxRows.value, from: props.daysFrom }).map((day, index) => ({
   day,
-  today: index === 0,
+  first: index === 0,
   weather: showsWeatherOnDates(props, 'agenda') ? agendaDateWeather(props.weather, day.date, props.now, props.timezone) : null,
 })))
 
@@ -78,7 +78,7 @@ const locations = computed(() => showsLocations(props))
         v-for="entry in days"
         :key="entry.day.date"
         :day="entry.day"
-        :today="entry.today"
+        :first="entry.first"
         :portrait="portrait"
         :weather="entry.weather"
         :fill="options.fill_events"

@@ -1,4 +1,4 @@
-import { addMonths, addMonthsToDate, addWeeks, currentMonth, currentWeek, dayDiff, DAYS_RANGE, DEFAULT_SHARE_MINUTES, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff } from '../../shared/display'
+import { addMonths, addMonthsToDate, addMonthsToWeek, addWeeks, currentMonth, currentWeek, dayDiff, DAYS_RANGE, DEFAULT_SHARE_MINUTES, displayStateSchema, firstDayOfWeek, MONTH_RANGE, monthDiff, NEXT_VIEW_ORDER, RETURN_VIEWS, showsPhotos, WEEK_RANGE, weekDiff, weekOfMonth } from '../../shared/display'
 import type { CameraSummary, Command, DaysStep, DisplayState, MonitorInput, MonthKey, ScheduleRun, View, WeekKey } from '../../shared/display'
 import { layoutShowsPhotos, viewShowsDays, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
@@ -143,49 +143,117 @@ function setView(state: DisplayState, view: View, ctx: ControlContext): DisplayS
   return layout ? { ...state, view, layout: layout.id } : state
 }
 
-/** Where a `set_month` command points, before the clamp. */
-function targetMonth(state: DisplayState, month: Extract<Command, { type: 'set_month' }>['month'], current: MonthKey): MonthKey {
-  switch (month) {
-    case 'current': return current
-    case 'prev': return addMonths(state.month ?? current, -1)
-    case 'next': return addMonths(state.month ?? current, 1)
-    default: return month
-  }
+/** What a view shows that a pin can move: `month`, `week` and `days`, each with a pin of its own in the state. */
+type Span = DaysStep
+
+/** A move of the dates on the wall: back to now, one step of `by` back or forward, or to the span that holds `date`. */
+type Move = { by: Span, to: 'current' | 'prev' | 'next' } | { by: Span, to: 'date', date: string }
+
+/**
+ * Which pin a move by each span goes to, the best first. A view that shows the
+ * span itself moves that; otherwise the nearest thing it does show moves, so
+ * "next month" on a day grid is the same grid a month on. Exactly one pin moves,
+ * so a layout with a month and a week keeps the two apart, as the remote does.
+ */
+const PIN_ORDER: Record<Span, readonly Span[]> = {
+  month: ['month', 'week', 'day'],
+  week: ['week', 'day', 'month'],
+  day: ['day', 'week', 'month'],
 }
 
-function setMonth(state: DisplayState, month: Extract<Command, { type: 'set_month' }>['month'], ctx: ControlContext): DisplayState {
-  // A custom layout with a month in it follows the pinned month, so it stays up; any other view gives way to the month view.
-  const view = viewShowsMonth(state.view, layoutOf(state, ctx)) ? state.view : 'month'
+function spanFor(by: Span, state: DisplayState, ctx: ControlContext): Span | undefined {
+  const layout = layoutOf(state, ctx)
+  const shows: Record<Span, boolean> = {
+    month: viewShowsMonth(state.view, layout),
+    week: viewShowsWeek(state.view, layout),
+    day: viewShowsDays(state.view, layout),
+  }
+  return PIN_ORDER[by].find(span => shows[span])
+}
+
+const clamp = (value: number, range: number): number => Math.max(-range, Math.min(range, value))
+
+/** Each of these pins one span, clamped to its range. The current one is stored as null. Every pick of another restarts the return clock, even the same one again: someone is browsing. */
+function pinMonth(state: DisplayState, target: MonthKey, ctx: ControlContext): DisplayState {
   const current = currentMonth(ctx.now, ctx.timeZone)
-  const target = targetMonth(state, month, current)
-  const clamped = addMonths(current, Math.max(-MONTH_RANGE, Math.min(MONTH_RANGE, monthDiff(current, target))))
-  // A month only means something in a view that shows one, so asking for one shows it.
-  // Every pick of another month restarts the return clock, even the same one again: someone is browsing.
-  return clamped === current
-    ? { ...state, view, month: null, month_set_at: null }
-    : { ...state, view, month: clamped, month_set_at: ctx.now.toISOString() }
+  const month = addMonths(current, clamp(monthDiff(current, target), MONTH_RANGE))
+  return month === current ? { ...state, month: null, month_set_at: null } : { ...state, month, month_set_at: ctx.now.toISOString() }
 }
 
-/** Where a `set_week` command points, before the clamp. */
-function targetWeek(state: DisplayState, week: Extract<Command, { type: 'set_week' }>['week'], current: WeekKey, ctx: ControlContext): WeekKey {
-  switch (week) {
-    case 'current': return current
-    case 'prev': return addWeeks(state.week ?? current, -1)
-    case 'next': return addWeeks(state.week ?? current, 1)
-    default: return firstDayOfWeek(week, ctx.weekStart)
+function pinWeek(state: DisplayState, target: WeekKey, ctx: ControlContext): DisplayState {
+  const current = currentWeek(ctx.now, ctx.timeZone, ctx.weekStart)
+  const week = addWeeks(current, clamp(weekDiff(current, target), WEEK_RANGE))
+  return week === current ? { ...state, week: null, week_set_at: null } : { ...state, week, week_set_at: ctx.now.toISOString() }
+}
+
+function pinDay(state: DisplayState, target: string, ctx: ControlContext): DisplayState {
+  const today = todayIn(ctx.now, ctx.timeZone)
+  const days = addDays(today, clamp(dayDiff(today, target), DAYS_RANGE))
+  return days === today ? { ...state, days: null, days_set_at: null } : { ...state, days, days_set_at: ctx.now.toISOString() }
+}
+
+/**
+ * Moves the pin of the `span` on show. A step smaller than the span moves it by
+ * one of its own (a month can't show "a week on", so "next week" is the next
+ * month), so a press always changes the wall. A date in the current month or
+ * week, asked for as that month or week, is the current one: a day grid then
+ * goes to today and not to the 1st.
+ */
+function movePin(state: DisplayState, span: Span, move: Move, ctx: ControlContext): DisplayState {
+  const today = todayIn(ctx.now, ctx.timeZone)
+  const thisWeek = firstDayOfWeek(today, ctx.weekStart)
+  const count = move.to === 'prev' ? -1 : 1
+
+  switch (span) {
+    case 'month': {
+      const current = today.slice(0, 7)
+      if (move.to === 'current') return pinMonth(state, current, ctx)
+      if (move.to === 'date') return pinMonth(state, move.date.slice(0, 7), ctx)
+      return pinMonth(state, addMonths(state.month ?? current, count), ctx)
+    }
+    case 'week': {
+      if (move.to === 'current') return pinWeek(state, thisWeek, ctx)
+      if (move.to === 'date') {
+        if (move.by !== 'month') return pinWeek(state, firstDayOfWeek(move.date, ctx.weekStart), ctx)
+        const month = move.date.slice(0, 7)
+        return pinWeek(state, month === today.slice(0, 7) ? thisWeek : weekOfMonth(month, 1, ctx.weekStart), ctx)
+      }
+      const from = state.week ?? thisWeek
+      return pinWeek(state, move.by === 'month' ? addMonthsToWeek(from, count, ctx.weekStart) : addWeeks(from, count), ctx)
+    }
+    case 'day': {
+      if (move.to === 'current') return pinDay(state, today, ctx)
+      if (move.to === 'date') {
+        if (move.by === 'day') return pinDay(state, move.date, ctx)
+        if (move.by === 'week') {
+          const week = firstDayOfWeek(move.date, ctx.weekStart)
+          return pinDay(state, week === thisWeek ? today : week, ctx)
+        }
+        const month = move.date.slice(0, 7)
+        return pinDay(state, month === today.slice(0, 7) ? today : `${month}-01`, ctx)
+      }
+      return pinDay(state, stepDay(state.days ?? today, move.by, count), ctx)
+    }
   }
+}
+
+const isStep = (value: string): value is 'current' | 'prev' | 'next' => value === 'current' || value === 'prev' || value === 'next'
+
+/**
+ * `set_month` and `set_week`. They move the dates of whatever view is up and
+ * leave the view alone (`movePin`). Only a view with no dates to move (the photo
+ * frame, night, a layout of photos or stars) gives way to the month or week view.
+ */
+function setMonth(state: DisplayState, month: Extract<Command, { type: 'set_month' }>['month'], ctx: ControlContext): DisplayState {
+  const move: Move = isStep(month) ? { by: 'month', to: month } : { by: 'month', to: 'date', date: `${month}-01` }
+  const span = spanFor('month', state, ctx)
+  return span ? movePin(state, span, move, ctx) : movePin({ ...state, view: 'month' }, 'month', move, ctx)
 }
 
 function setWeek(state: DisplayState, week: Extract<Command, { type: 'set_week' }>['week'], ctx: ControlContext): DisplayState {
-  const current = currentWeek(ctx.now, ctx.timeZone, ctx.weekStart)
-  const target = targetWeek(state, week, current, ctx)
-  const clamped = addWeeks(current, Math.max(-WEEK_RANGE, Math.min(WEEK_RANGE, weekDiff(current, target))))
-  // A week only means something in a week view, so asking for one shows it, unless a view that follows it is already up (a custom layout with a week counts).
-  // Every pick restarts the return clock, even the same week again: someone is browsing.
-  const view = viewShowsWeek(state.view, layoutOf(state, ctx)) ? state.view : 'week'
-  return clamped === current
-    ? { ...state, view, week: null, week_set_at: null }
-    : { ...state, view, week: clamped, week_set_at: ctx.now.toISOString() }
+  const move: Move = isStep(week) ? { by: 'week', to: week } : { by: 'week', to: 'date', date: week }
+  const span = spanFor('week', state, ctx)
+  return span ? movePin(state, span, move, ctx) : movePin({ ...state, view: 'week' }, 'week', move, ctx)
 }
 
 /** `date` moved one step of `by` forward (`count` 1) or back (-1). */
@@ -197,20 +265,12 @@ function stepDay(date: string, by: DaysStep, count: number): string {
   }
 }
 
+/** `set_days`, which moves the dates on show like the two above. There is no view of days to switch to, so on a view with no dates it does nothing. */
 function setDays(state: DisplayState, command: Extract<Command, { type: 'set_days' }>, ctx: ControlContext): DisplayState {
-  // Only a custom layout with a day grid follows the pinned day, and there is no view of its own to switch to, so anywhere else it does nothing.
-  if (!viewShowsDays(state.view, layoutOf(state, ctx))) return state
-  const today = todayIn(ctx.now, ctx.timeZone)
-  const from = state.days ?? today
-  const by = command.by ?? 'day'
-  const target = command.days === 'current'
-    ? today
-    : command.days === 'prev' ? stepDay(from, by, -1) : command.days === 'next' ? stepDay(from, by, 1) : command.days
-  const clamped = addDays(today, Math.max(-DAYS_RANGE, Math.min(DAYS_RANGE, dayDiff(today, target))))
-  // Every pick restarts the return clock, even the same day again: someone is browsing.
-  return clamped === today
-    ? { ...state, days: null, days_set_at: null }
-    : { ...state, days: clamped, days_set_at: ctx.now.toISOString() }
+  // `by` is what a step moves by: a picked date is always that day.
+  const move: Move = isStep(command.days) ? { by: command.by ?? 'day', to: command.days } : { by: 'day', to: 'date', date: command.days }
+  const span = spanFor('day', state, ctx)
+  return span ? movePin(state, span, move, ctx) : state
 }
 
 /**
@@ -502,7 +562,7 @@ function daysReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
  *   `month_return_minutes` (one setting for months and weeks), when it has
  *   become the current week and when it is more than 52 weeks out; if the
  *   display's week start changed, it is moved to the first day of its week;
- * - a pinned day goes when the view has no day grid, after `month_return_minutes`,
+ * - a pinned day goes when the view has no day grid and no agenda, after `month_return_minutes`,
  *   when it has become today and when it is more than a year out;
  * - an overlay goes at its `until`;
  * - a special day preview goes at its `until`;

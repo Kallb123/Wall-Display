@@ -4,14 +4,14 @@ import { DAYS_STEPS } from '../../../shared/display'
 import type { DaysStep } from '../../../shared/display'
 import { daysShownLabel } from '~/utils/remote'
 
-// The "Days shown" section, for a layout with a day grid: step the day the grids
-// count from back or forward by a day, a week or a month, pick one from a date
-// picker, or go back to today. The grid's own start (today, or the start of the
+// The "Days shown" section, for the agenda or a layout with an agenda or a day
+// grid: step the day they count from back or forward by a day, a week or a month, pick one from a date
+// picker, or go back to today. A grid's own start (today, or the start of the
 // week) still applies to the day picked. A tap is only a request (`step`, `pick`);
 // the page sends the command.
 
 const props = defineProps<{
-  /** The day the grids count from: the pinned one, else today. */
+  /** The day on the wall counts from: the pinned one, else today. */
   value: string
   today: string
   /** The earliest and the latest day the wall may count from. */

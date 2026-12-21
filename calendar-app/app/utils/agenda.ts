@@ -1,11 +1,12 @@
 import { addDays, todayIn } from '../../shared/dates'
 import { entriesOn } from '../../shared/event-days'
 import type { DayEntry } from '../../shared/event-days'
-import { formatLongDate } from '../../shared/format'
+import { formatFullDate, formatLongDate, formatWeekday } from '../../shared/format'
 import type { CalendarEvent } from '../../shared/types/events'
 
 // What the agenda view shows: today and tomorrow, each as all-day items then
-// timed ones, with a "now" marker in today's. Days are `YYYY-MM-DD` strings in
+// timed ones, with a "now" marker in today's (or a browsed day and the one
+// after it). Days are `YYYY-MM-DD` strings in
 // the display's time zone and the arithmetic is on UTC dates, never the
 // process's local time, so a day is 23 or 25 hours long on a clock change
 // without anything special happening here. Pure: no Nuxt or Vue imports.
@@ -24,8 +25,13 @@ export interface AgendaItem {
 export interface AgendaDay {
   /** `YYYY-MM-DD`. */
   date: string
-  label: 'Today' | 'Tomorrow'
-  /** `Wednesday 28 October`. */
+  /** `Today`, `Tomorrow` or `Yesterday`, else the weekday. */
+  label: string
+  /** Whether the label is the weekday, as it is for a pinned day that isn't near today. */
+  isWeekday: boolean
+  /** Whether it is today, the only day with a marker, past and ongoing events, and the current weather. */
+  isToday: boolean
+  /** `Wednesday 28 October`, or without the weekday (and with the year when it isn't this one) when that is the label. */
   longDate: string
   /** Shown first. Includes a timed event that covers the whole day. */
   allDay: AgendaItem[]
@@ -37,8 +43,10 @@ export interface AgendaDay {
 }
 
 export interface AgendaOptions {
-  /** The most rows a day can hold, counting the "+N more" row but not the marker: one number for both days, or today's and then tomorrow's. */
-  maxRows?: number | readonly [today: number, tomorrow: number]
+  /** The most rows a day can hold, counting the "+N more" row but not the marker: one number for both days, or the first's and then the second's. */
+  maxRows?: number | readonly [first: number, second: number]
+  /** The first of the two days, `YYYY-MM-DD`. Today when left out. */
+  from?: string
 }
 
 /** What fits in a column at the size the wall draws it. */
@@ -103,16 +111,26 @@ function fit(allDay: Entry[], timed: Entry[], isToday: boolean, maxRows: number)
   return { allDay: allDay.slice(0, allDay.length - (more - cutTimed)), timed: keptTimed, more }
 }
 
-/** Today and tomorrow in the display's zone, ready to draw. Always two days, whatever the events. */
+/** A day's name and date: both in words near today, else the weekday as its name. */
+function dayNames(date: string, today: string): Pick<AgendaDay, 'label' | 'isWeekday' | 'longDate'> {
+  // Noon UTC is on `date` whatever the zone, so the formatters read the right day.
+  const noon = new Date(`${date}T12:00:00Z`)
+  const near = date === today ? 'Today' : date === addDays(today, 1) ? 'Tomorrow' : date === addDays(today, -1) ? 'Yesterday' : null
+  if (near) return { label: near, isWeekday: false, longDate: formatLongDate(noon, 'UTC') }
+  const full = formatFullDate(noon, 'UTC')
+  return { label: formatWeekday(noon, 'UTC'), isWeekday: true, longDate: date.slice(0, 4) === today.slice(0, 4) ? full.replace(/ \d{4}$/, '') : full }
+}
+
+/** Today and tomorrow in the display's zone (or `from` and the day after it), ready to draw. Always two days, whatever the events. */
 export function agendaDays(events: CalendarEvent[], now: Date, timeZone: string, options: AgendaOptions = {}): [AgendaDay, AgendaDay] {
   const limits = options.maxRows ?? DEFAULT_MAX_ROWS
-  const [todayRows, tomorrowRows] = (typeof limits === 'number' ? [limits, limits] : limits).map(rows => Math.max(1, Math.floor(rows))) as [number, number]
+  const [firstRows, secondRows] = (typeof limits === 'number' ? [limits, limits] : limits).map(rows => Math.max(1, Math.floor(rows))) as [number, number]
   const today = todayIn(now, timeZone)
 
-  const build = (date: string, label: AgendaDay['label']): AgendaDay => {
-    const isToday = label === 'Today'
+  const build = (date: string, maxRows: number): AgendaDay => {
+    const isToday = date === today
     const found = agendaEntriesOn(events, date, isToday, now, timeZone)
-    const shown = fit(found.allDay, found.timed, isToday, isToday ? todayRows : tomorrowRows)
+    const shown = fit(found.allDay, found.timed, isToday, maxRows)
 
     // The entries are in start order, so the ones that have begun come first.
     let marker: number | null = null
@@ -123,9 +141,8 @@ export function agendaDays(events: CalendarEvent[], now: Date, timeZone: string,
 
     return {
       date,
-      label,
-      // Noon UTC is on `date` whatever the zone, so the formatter reads the right day.
-      longDate: formatLongDate(new Date(`${date}T12:00:00Z`), 'UTC'),
+      ...dayNames(date, today),
+      isToday,
       allDay: shown.allDay.map(entry => entry.item),
       timed: shown.timed.map(entry => entry.item),
       marker,
@@ -133,5 +150,6 @@ export function agendaDays(events: CalendarEvent[], now: Date, timeZone: string,
     }
   }
 
-  return [build(today, 'Today'), build(addDays(today, 1), 'Tomorrow')]
+  const from = options.from ?? today
+  return [build(from, firstRows), build(addDays(from, 1), secondRows)]
 }

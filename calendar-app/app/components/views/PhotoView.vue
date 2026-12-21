@@ -91,8 +91,9 @@ import type { ViewProps } from '../../utils/views'
 // day (morning, noon, afternoon, evening: `dayForecast`, from the hourly
 // forecast the server polls). A column holds the part's name in small muted
 // type, the condition's icon, the expected temperature and the rain, a drop
-// with the chance of rain in per cent, or the amount in millimetres where there
-// is no chance to give; a dry part's rain is dimmed. Parts that are over are
+// with the chance of rain in per cent, or, where there is no chance to give, one
+// word for how hard it rains in the wettest hour (`rainIntensity`: Dry, Light,
+// Moderate, Heavy, Torrential); a dry part's rain is dimmed. Parts that are over are
 // left out, so the row shrinks through the day, and once the evening is over it
 // shows tomorrow's parts under a small "Tomorrow" heading. With no hourly
 // forecast there is nothing to show, and a pill that would hold only that is
@@ -653,7 +654,7 @@ const forecastParts = computed(() => (forecast.value?.parts ?? []).map(part => (
   temperature: part.temperature === null ? null : formatTemperature(part.temperature),
   rain: formatRain(part),
   // Nothing to carry: no chance, or no rain either.
-  dry: part.precipitation_probability === 0 || (part.precipitation_probability === null && part.precipitation === 0),
+  dry: part.precipitation_probability === 0 || (part.precipitation_probability === null && part.wettest_hour === 0),
 })))
 
 /** The day the photo on show was taken, or null when it is off or not known. */

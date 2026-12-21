@@ -160,6 +160,8 @@ export interface ForecastPart {
   temperature: number | null
   /** Sum of the hours' precipitation in mm, or null when none has one. */
   precipitation: number | null
+  /** The most precipitation in any one of the hours, mm, or null when none has one: how hard it comes down at its worst. */
+  wettest_hour: number | null
   /** Highest chance of rain among the hours, %, or null when none has one. */
   precipitation_probability: number | null
 }
@@ -233,6 +235,7 @@ function summarise(id: ForecastPartId, label: string, hours: WeatherHour[]): For
     condition: commonCondition(hours),
     temperature: temperatures.length > 0 ? temperatures.reduce((sum, value) => sum + value, 0) / temperatures.length : null,
     precipitation: rain.length > 0 ? rain.reduce((sum, value) => sum + value, 0) : null,
+    wettest_hour: rain.length > 0 ? Math.max(...rain) : null,
     precipitation_probability: chances.length > 0 ? Math.max(...chances) : null,
   }
 }
@@ -251,10 +254,28 @@ function commonCondition(hours: WeatherHour[]): WeatherCondition | null {
   return best
 }
 
-/** How much rain a part expects: `40%` when a chance is known, else `1.2 mm` (`0 mm` for none), else null. */
-export function formatRain(part: Pick<ForecastPart, 'precipitation' | 'precipitation_probability'>): string | null {
+/**
+ * How hard rain comes down, by the most that falls in any one hour, in the Met
+ * Office's bands: slight under 0.5 mm, moderate to 4 mm, heavy above that.
+ * Heavy is split at 16 mm an hour, where radar maps turn to "very heavy", so a
+ * cloudburst reads differently from a wet afternoon.
+ */
+export const RAIN_INTENSITIES = [
+  { below: 0.5, word: 'Light' },
+  { below: 4, word: 'Moderate' },
+  { below: 16, word: 'Heavy' },
+  { below: Infinity, word: 'Torrential' },
+] as const
+
+/** One word for an hour's rain in mm: `Dry` for none, else `Light`, `Moderate`, `Heavy` or `Torrential`. */
+export function rainIntensity(mmPerHour: number): string {
+  if (mmPerHour <= 0) return 'Dry'
+  return RAIN_INTENSITIES.find(band => mmPerHour < band.below)!.word
+}
+
+/** How much rain a part expects: `40%` when a chance is known, else one word for its wettest hour (`Dry`, `Light`, `Moderate`, `Heavy`, `Torrential`), else null. */
+export function formatRain(part: Pick<ForecastPart, 'wettest_hour' | 'precipitation_probability'>): string | null {
   if (part.precipitation_probability !== null) return `${Math.round(part.precipitation_probability)}%`
-  if (part.precipitation === null) return null
-  const mm = Math.round(part.precipitation * 10) / 10
-  return mm === 0 ? '0 mm' : `${mm.toFixed(1)} mm`
+  if (part.wettest_hour === null) return null
+  return rainIntensity(part.wettest_hour)
 }

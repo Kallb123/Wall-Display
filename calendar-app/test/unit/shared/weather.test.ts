@@ -8,6 +8,7 @@ import {
   dayForecast,
   forecastOn,
   formatRain,
+  rainIntensity,
   formatTemperature,
   weatherLabel,
   weatherOn,
@@ -162,7 +163,7 @@ describe('dayForecast', () => {
     const forecast = dayForecast(whole(hour => ({ temperature: hour, precipitation: 0.5, precipitation_probability: hour * 2 })), new Date('2026-10-28T05:00:00Z'), LONDON)
 
     // Morning is 6 to 10, noon 11 to 13.
-    expect(forecast?.parts[0]).toMatchObject({ id: 'morning', temperature: 8, precipitation: 2.5, precipitation_probability: 20 })
+    expect(forecast?.parts[0]).toMatchObject({ id: 'morning', temperature: 8, precipitation: 2.5, wettest_hour: 0.5, precipitation_probability: 20 })
     expect(forecast?.parts[1]).toMatchObject({ id: 'noon', temperature: 12, precipitation: 1.5, precipitation_probability: 26 })
   })
 
@@ -226,7 +227,7 @@ describe('dayForecast', () => {
   it('has no condition when none of the hours has one, and ignores nulls in the means', () => {
     const forecast = dayForecast(snapshot({ hourly: hoursOn('2026-10-28', 6, 8, hour => ({ condition: null, temperature: hour === 6 ? null : 7 })) }), new Date('2026-10-28T05:00:00Z'), LONDON)
 
-    expect(forecast?.parts[0]).toMatchObject({ condition: null, temperature: 7, precipitation: null, precipitation_probability: null })
+    expect(forecast?.parts[0]).toMatchObject({ condition: null, temperature: 7, precipitation: null, wettest_hour: null, precipitation_probability: null })
   })
 
   it('reads the hours as the wall does across the end of summer time', () => {
@@ -240,8 +241,22 @@ describe('dayForecast', () => {
   })
 })
 
+describe('rainIntensity', () => {
+  it('names an hour of rain by the Met Office bands, with torrential from 16 mm', () => {
+    expect(rainIntensity(0)).toBe('Dry')
+    expect(rainIntensity(0.1)).toBe('Light')
+    expect(rainIntensity(0.49)).toBe('Light')
+    expect(rainIntensity(0.5)).toBe('Moderate')
+    expect(rainIntensity(3.9)).toBe('Moderate')
+    expect(rainIntensity(4)).toBe('Heavy')
+    expect(rainIntensity(15.9)).toBe('Heavy')
+    expect(rainIntensity(16)).toBe('Torrential')
+    expect(rainIntensity(60)).toBe('Torrential')
+  })
+})
+
 describe('formatRain', () => {
-  const rain = (precipitation: number | null, precipitation_probability: number | null) => formatRain({ precipitation, precipitation_probability })
+  const rain = (wettest_hour: number | null, precipitation_probability: number | null) => formatRain({ wettest_hour, precipitation_probability })
 
   it('gives the chance when one is known, rounded', () => {
     expect(rain(1.2, 40)).toBe('40%')
@@ -249,10 +264,12 @@ describe('formatRain', () => {
     expect(rain(0, 0)).toBe('0%')
   })
 
-  it('gives the amount to one decimal otherwise, and 0 mm for none', () => {
-    expect(rain(1.24, null)).toBe('1.2 mm')
-    expect(rain(3, null)).toBe('3.0 mm')
-    expect(rain(0, null)).toBe('0 mm')
+  it('gives one word for the wettest hour otherwise', () => {
+    expect(rain(0, null)).toBe('Dry')
+    expect(rain(0.3, null)).toBe('Light')
+    expect(rain(1.24, null)).toBe('Moderate')
+    expect(rain(8, null)).toBe('Heavy')
+    expect(rain(25, null)).toBe('Torrential')
   })
 
   it('is null when neither is known', () => {

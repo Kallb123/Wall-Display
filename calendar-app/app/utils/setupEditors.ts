@@ -46,6 +46,12 @@ export function eventsKeptDraftFrom(settings: Pick<BehaviourSettings, 'sync'>): 
   return { monthsBack: numberText(settings.sync.months_back), monthsAhead: numberText(settings.sync.months_ahead) }
 }
 
+/** What the Events kept card says while its settings are folded away. */
+export function eventsKeptSummary(settings: Pick<BehaviourSettings, 'sync'>): string {
+  const months = (count: number) => `${count} ${count === 1 ? 'month' : 'months'}`
+  return `This month, ${months(settings.sync.months_back)} back and ${months(settings.sync.months_ahead)} ahead.`
+}
+
 export function eventsKeptBody(draft: EventsKeptDraft): GeneralUpdate {
   return {
     sync: { months_back: typedNumber(draft.monthsBack) as number, months_ahead: typedNumber(draft.monthsAhead) as number },

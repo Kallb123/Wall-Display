@@ -7,6 +7,7 @@ import {
   curveBody,
   eventDataReads,
   eventsKeptBody,
+  eventsKeptSummary,
   moved,
   nextCurvePoint,
   timersBody,
@@ -51,6 +52,7 @@ describe('toggleDisplay', () => {
 describe('the behaviour bodies', () => {
   it('sends the time zone trimmed, and the months as numbers', () => {
     expect(eventsKeptBody({ monthsBack: '3', monthsAhead: '24' })).toEqual({ sync: { months_back: 3, months_ahead: 24 } })
+    expect(eventsKeptSummary({ sync: { months_back: 1, months_ahead: 24 } })).toBe('This month, 1 month back and 24 months ahead.')
   })
 
   it('sends the curve as numbers, and adds a point ten times further on', () => {

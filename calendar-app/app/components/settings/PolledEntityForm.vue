@@ -75,16 +75,18 @@ async function turnOff() {
           {{ copy.hint }}
         </p>
       </div>
-      <div class="sd-field">
-        <label :for="ids.poll" class="sd-label">Read every (seconds)</label>
-        <input :id="ids.poll" v-model="draft.pollSeconds" class="sd-input" type="number" inputmode="numeric" :min="copy.minPoll" :aria-invalid="errors.poll_seconds !== undefined" :data-testid="`${feature}-poll`">
-        <p v-if="errors.poll_seconds" class="sd-error" data-testid="field-error">
-          Read every {{ errors.poll_seconds }}
-        </p>
-        <p v-else class="sd-hint">
-          At least {{ copy.minPoll }}. Changes Home Assistant reports come sooner where the token allows it.
-        </p>
-      </div>
+      <SettingsAdvanced about="How often it is read" :problem="errors.poll_seconds !== undefined">
+        <div class="sd-field">
+          <label :for="ids.poll" class="sd-label">Read every (seconds)</label>
+          <input :id="ids.poll" v-model="draft.pollSeconds" class="sd-input" type="number" inputmode="numeric" :min="copy.minPoll" :aria-invalid="errors.poll_seconds !== undefined" :data-testid="`${feature}-poll`">
+          <p v-if="errors.poll_seconds" class="sd-error" data-testid="field-error">
+            Read every {{ errors.poll_seconds }}
+          </p>
+          <p v-else class="sd-hint">
+            At least {{ copy.minPoll }}. Changes Home Assistant reports come sooner where the token allows it.
+          </p>
+        </div>
+      </SettingsAdvanced>
       <SettingsNotice v-for="text in [...write.problems.value, ...removal.problems.value]" :key="text" tone="error" :data-testid="`${feature}-problem`">
         {{ text }}
       </SettingsNotice>

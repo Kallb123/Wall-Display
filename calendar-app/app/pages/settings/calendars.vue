@@ -206,7 +206,12 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
       <SettingsCardHead title="Events kept">
         <code>sync</code>
       </SettingsCardHead>
-      <SettingsEventsKeptForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+      <p class="kept" data-testid="events-kept-summary">
+        {{ eventsKeptSummary(behaviour) }}
+      </p>
+      <SettingsAdvanced about="How many months are kept">
+        <SettingsEventsKeptForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+      </SettingsAdvanced>
     </SettingsCard>
 
     <SettingsPinDialog
@@ -220,6 +225,12 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
 </template>
 
 <style scoped>
+.kept {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
 .calendars {
   display: flex;
   flex-direction: column;

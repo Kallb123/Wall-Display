@@ -477,6 +477,16 @@ test('a display\'s sections open under their summaries, on a phone', async ({ pa
   await expect(timing).toHaveScreenshot('display-timing-open-phone.png')
 })
 
+test('Advanced opens to the rarely changed settings of a form', async ({ page }) => {
+  await openPhotos(page)
+  const card = page.getByTestId('photo-frame-card')
+  await expect(card.getByTestId('photo-cache-mb')).toBeHidden()
+  await card.getByTestId('advanced-toggle').click()
+
+  await expect(card.getByTestId('photo-cache-mb')).toHaveValue('2048')
+  await expect(card).toHaveScreenshot('photo-frame-advanced-open.png')
+})
+
 test('a photo source opens its settings under its status, on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openPhotos(page)

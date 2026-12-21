@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { Pencil, Trash2 } from 'lucide-vue-next'
+import { Trash2 } from 'lucide-vue-next'
 import type { DisplaySetup, DisplaySetupStatus } from '../../../shared/settings'
 import { displayBodyFrom, displayDraftDirty, displayDraftFrom, displayProblems, displaySetupSummary } from '~/utils/displayEditor'
 
-// A display's Setup panel on the Displays tab: a summary line, and an Edit
-// button that opens the form (name, where it starts, its monitor), as the
-// calendar cards do. Remove display asks first, and says what still uses the
+// A display's Setup panel on the Displays tab: a section that starts
+// closed, with a summary line, and opens the form (name, where it starts, its
+// monitor). Remove display asks first, and says what still uses the
 // display if the server refuses. A save is applied at once, with no restart.
 
 const props = defineProps<{
@@ -25,17 +25,16 @@ const open = ref(false)
 const draft = ref(displayDraftFrom(props.setup))
 const attempted = ref(false)
 const confirmRemove = ref(false)
-const bodyId = useId()
 
 const dirty = computed(() => displayDraftDirty(props.setup, draft.value))
 const missing = computed(() => attempted.value ? displayProblems(draft.value, null) : {})
 const errors = computed(() => ({ ...write.fieldErrors.value, ...missing.value }))
 const summary = computed(() => displaySetupSummary(props.setup))
 
-function toggle() {
-  open.value = !open.value
-  if (open.value) discard()
-}
+// The form starts again from what is saved each time it is opened.
+watch(open, (now) => {
+  if (now) discard()
+})
 
 function discard() {
   draft.value = displayDraftFrom(props.setup)
@@ -73,21 +72,8 @@ async function remove() {
 </script>
 
 <template>
-  <section class="panel" aria-label="Setup" data-testid="display-setup">
-    <div class="head">
-      <h3 class="subhead">
-        Setup
-      </h3>
-      <button type="button" class="edit" :aria-expanded="open" :aria-controls="bodyId" data-testid="setup-edit" @click="toggle">
-        <AppIcon :icon="Pencil" :size="18" />
-        {{ open ? 'Close' : 'Edit' }}
-      </button>
-    </div>
-    <p class="summary" data-testid="setup-summary">
-      {{ summary }}
-    </p>
-
-    <form v-if="open" :id="bodyId" class="form" :aria-label="`${setup.name} setup`" novalidate data-testid="setup-form" @submit.prevent="save">
+  <SettingsFold v-model:open="open" title="Setup" name="setup" :summary="summary" data-testid="display-setup">
+    <form v-if="open" class="form" :aria-label="`${setup.name} setup`" novalidate data-testid="setup-form" @submit.prevent="save">
       <SettingsDisplaySetupForm
         v-model="draft"
         :status="status"
@@ -130,73 +116,14 @@ async function remove() {
       @confirm="remove"
       @cancel="confirmRemove = false"
     />
-  </section>
+  </SettingsFold>
 </template>
 
 <style scoped>
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 20px 24px;
-  border-radius: 24px;
-  background: var(--bg);
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.subhead {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 400;
-}
-
-.summary {
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.edit {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 18px;
-  border: 2px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 700;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.edit[aria-expanded='true'] {
-  border-color: var(--accent);
-}
-
-.edit:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .form {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  margin-top: 8px;
 }
 
 .foot {
@@ -211,16 +138,10 @@ async function remove() {
 }
 
 .remove {
-  margin-top: 4px;
+  margin-top: 12px;
 }
 
 .removal {
   background: var(--surface);
-}
-
-@media (max-width: 520px) {
-  .panel {
-    padding: 16px;
-  }
 }
 </style>

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { DisplayPreferences } from '../../../shared/settings'
 import { DISPLAY_PREFERENCE_KEYS } from '../../../shared/settings'
 import {
+  DISPLAY_PART_KEYS,
   draftOf,
   editedKeys,
   hourLabel,
+  lookSummary,
   numberOrNull,
   preferenceFailure,
   refreshedDraft,
@@ -12,6 +14,7 @@ import {
   saveUpdate,
   styleSummary,
   stylesText,
+  timingSummary,
 } from '../../../app/utils/preferences'
 
 const values: DisplayPreferences = {
@@ -152,5 +155,19 @@ describe('per-view styles in words', () => {
     expect(styleSummary('classic', classic)).toBe('Classic style')
     expect(styleSummary('classic', { ...classic, month: 'soft' })).toBe('Classic style, Soft month')
     expect(styleSummary('soft', { ...soft, week: 'classic', agenda: 'classic' })).toBe('Soft style, 2 views differ')
+  })
+})
+
+describe('the sections of a display\'s preferences', () => {
+  it('has every key in one section, and only one', () => {
+    expect([...DISPLAY_PART_KEYS.look, ...DISPLAY_PART_KEYS.timing].sort()).toEqual([...DISPLAY_PREFERENCE_KEYS].sort())
+  })
+
+  it('says what is set', () => {
+    expect(lookSummary(values)).toBe('Auto orientation · Week starts on Monday · 07:00 to 21:00')
+    expect(timingSummary({ schedule: null, resume_after_minutes: 30, month_return_minutes: 1 })).toBe('No schedule · Month returns after 1 minute')
+    expect(timingSummary({ schedule: 'holiday', resume_after_minutes: 1, month_return_minutes: 5 }, 'Holiday')).toBe('Holiday · Resumes after 1 minute · Month returns after 5 minutes')
+    // The library couldn't be read, or the schedule has gone from it.
+    expect(timingSummary({ schedule: 'holiday', resume_after_minutes: 30, month_return_minutes: 5 })).toContain('holiday · ')
   })
 })

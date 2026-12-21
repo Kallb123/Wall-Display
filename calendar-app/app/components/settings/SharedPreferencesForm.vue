@@ -45,6 +45,7 @@ const dirty = computed(() => editedKeys(draft.value, props.entry.values, KEYS).l
 // The code (issue 202): every key as YAML or JSON. Once what is typed passes, it is the draft; the server checks the values when it is saved.
 const { mode } = useEditorMode()
 const codeInvalid = ref(false)
+const codeValue = computed(() => Object.fromEntries(KEYS.map(key => [key, draft.value[key]])))
 const codeSchema = preferenceKeysSchema(KEYS)
 /** What the server refused at the last save, by key, for the code to show. */
 const codeProblems = computed(() => Object.entries(props.errors).filter(([key]) => key !== '_').map(([key, message]) => `${key}: ${message}`))
@@ -99,7 +100,8 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
       <SettingsCodeView
         kind="shared_preferences"
         label="The shared preferences"
-        :value="draft"
+        :value="codeValue"
+        :keys="KEYS"
         :schema="codeSchema"
         :checks="codeProblems"
         @update="draft = { ...draft, ...($event as Partial<SharedPreferences>) }"

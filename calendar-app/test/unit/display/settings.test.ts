@@ -414,7 +414,7 @@ describe('canOfferInstall', () => {
   })
 })
 
-describe('the Setup tab\'s labels', () => {
+describe('the setup labels', () => {
   it('words a length of time in its largest whole unit', () => {
     expect(lengthLabel(1)).toBe('1 second')
     expect(lengthLabel(90)).toBe('90 seconds')

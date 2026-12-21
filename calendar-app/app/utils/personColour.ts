@@ -3,7 +3,7 @@ import type { PersonPreferences, PersonPreferencesEntry, PreferencesUpdate } fro
 import { LARGE_TEXT_CONTRAST, contrastRatio } from './contrast'
 import type { Rgb } from './contrast'
 
-// Picking a person's colour on the Setup tab: the palette to choose from, and
+// Picking a person's colour on the People tab: the palette to choose from, and
 // the checks the editor shows beside it (is the letter in their circle still
 // readable, and is the colour too close to someone else's). Pure: no Nuxt or
 // Vue imports.

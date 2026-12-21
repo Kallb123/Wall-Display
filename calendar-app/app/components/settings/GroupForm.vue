@@ -16,7 +16,7 @@ import {
 } from '~/utils/people'
 import '~/assets/special-days-form.css'
 
-// One group on the Setup tab, to add or to edit: its name, the other names an
+// One group on the People tab, to add or to edit: its name, the other names an
 // event may use for it, and who is in it (at least one). The id is chosen when
 // the group is added (suggested from the name) and never changed after. A save
 // is applied at once.

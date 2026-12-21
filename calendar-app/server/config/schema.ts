@@ -286,7 +286,7 @@ function triggerWhenOf(value: TriggerWhenInput): TriggerWhen {
 // Something in Home Assistant that the wall acts on (a doorbell ringing): when
 // it happens, each of `actions`, which are the commands `POST /api/displays/:id/commands`
 // takes, is applied to each display in `displays` (every display if left out).
-// Its shape as written is shared (shared/triggers.ts), as the Setup tab checks it too.
+// Its shape as written is shared (shared/triggers.ts), as the Home Assistant tab checks it too.
 const trigger = triggerSchema.transform(value => ({ ...value, when: triggerWhenOf(value.when) }))
 
 // The fields of a display that can also be changed on the settings page (PR 5.6),

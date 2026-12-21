@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { Plus, Radio, WifiOff } from 'lucide-vue-next'
-import type { ConnectionsStatus, DiscoveryResult, DisplayPreferences, DisplayPreferencesEntry, DisplaySetupStatus, DisplayStatus, PreferencesStatus, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
+import { Plus, WifiOff } from 'lucide-vue-next'
+import type { BehaviourSettings, DisplayPreferences, DisplayPreferencesEntry, DisplaySetupStatus, DisplayStatus, PreferencesStatus, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
 import { isOverlayShowing, overlayIcon } from '~/utils/overlay'
 import { preferenceFailure, styleSummary } from '~/utils/preferences'
-import { requestFailure } from '~/utils/remote'
 import {
   SERVER_UNREACHABLE,
-  discoveryBlockedReason,
-  listNames,
   monitorPowerWarning,
   monitorSummary,
   mqttLinkChip,
@@ -18,56 +15,23 @@ import {
   viewLabel,
   wallPageChip,
 } from '~/utils/settings'
+import '~/assets/settings-cards.css'
 
 // The Displays tab (architecture §7.6): what each display is showing and
-// whether it is connected, read live from the server every 5 seconds, and
-// "Republish discovery", which sends Home Assistant its discovery messages
-// again (for when it has been reset or restarted without them). Since PR 5.6
+// whether it is connected, read live from the server every 5 seconds. Since PR 5.6
 // each display card also has its Preferences, and an "Every display" card has
 // the shared ones, and (issue 207) a Setup panel with its name, where it starts
-// and its monitor, "Add display" and "Remove display". Those are read once (not polled, so a form being edited is
+// and its monitor, "Add display" and "Remove display". The button and the
+// brightness curve, which every display shares, come last. Those are read once (not polled, so a form being edited is
 // never pulled from under the person) and each Save answers with the new status.
 
 useHead({ title: 'Displays · Settings' })
 
 const now = useNow(30_000)
 const { data: displays, failed } = usePolledFetch<DisplayStatus[]>('/api/settings/displays', 5_000)
-// The header's chips have this too, but on a slower beat; the button needs it as fresh as the cards.
-const { data: connections } = usePolledFetch<ConnectionsStatus>('/api/settings/connections', 5_000)
-
-const blocked = computed(() => discoveryBlockedReason(connections.value))
+const { data: behaviour } = useSettingsRead<BehaviourSettings>('/api/settings/behaviour-settings')
 
 const pin = usePinRequest(SERVER_UNREACHABLE)
-const republishing = ref(false)
-/** What the last try came to, shown under the toolbar until the next. */
-const outcome = ref<{ tone: 'note' | 'error', text: string } | null>(null)
-
-/** Asks for the discovery messages to be published again, and says for which displays. */
-async function republish() {
-  if (republishing.value || blocked.value) return
-  republishing.value = true
-  outcome.value = null
-  try {
-    // Refused for want of a PIN: the dialog is open, and this runs again once a PIN is accepted.
-    const done = await pin.guard(headers => $fetch<DiscoveryResult>('/api/settings/discovery', { method: 'POST', headers }), republish)
-    if (done) {
-      const names = done.value.republished.map(id => displays.value?.find(display => display.id === id)?.name ?? id)
-      outcome.value = {
-        tone: 'note',
-        text: names.length ? `Discovery published for ${listNames(names)}.` : 'Discovery was not published for any display.',
-      }
-    }
-  } catch (caught) {
-    const { status, message } = requestFailure(caught)
-    // A 409 says why in the server's own words (MQTT or discovery is off).
-    outcome.value = {
-      tone: 'error',
-      text: status === null ? SERVER_UNREACHABLE : status === 409 && message ? message : 'The server couldn\'t publish discovery',
-    }
-  } finally {
-    republishing.value = false
-  }
-}
 
 /** The schedule library, by name, for each display's Schedule choice. Read once, with the preferences. */
 const schedules = ref<{ id: string, name: string }[] | null>(null)
@@ -186,27 +150,8 @@ function overlayOf(display: DisplayStatus) {
           <AppIcon :icon="Plus" :size="20" />
           Add display
         </SettingsPillButton>
-        <div class="republish">
-          <SettingsPillButton
-            :disabled="republishing || blocked !== null"
-            :title="blocked ?? undefined"
-            :aria-describedby="blocked ? 'republish-reason' : undefined"
-            data-testid="republish"
-            @click="republish"
-          >
-            <AppIcon :icon="Radio" :size="20" />
-            {{ republishing ? 'Republishing…' : 'Republish discovery' }}
-          </SettingsPillButton>
-          <p v-if="blocked" id="republish-reason" class="reason" data-testid="republish-reason">
-            {{ blocked }}
-          </p>
-        </div>
       </div>
     </div>
-
-    <SettingsNotice v-if="outcome" :tone="outcome.tone" data-testid="republish-outcome">
-      {{ outcome.text }}
-    </SettingsNotice>
 
     <SettingsNotice v-if="setupNote" data-testid="display-setup-note">
       {{ setupNote }}
@@ -387,6 +332,22 @@ function overlayOf(display: DisplayStatus) {
       </SettingsNotice>
     </SettingsCard>
 
+    <div v-if="behaviour" class="sc-pair">
+      <SettingsCard data-testid="button-card">
+        <SettingsCardHead title="Button">
+          <code>button</code>, the same for every display
+        </SettingsCardHead>
+        <SettingsButtonForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+      </SettingsCard>
+
+      <SettingsCard data-testid="curve-card">
+        <SettingsCardHead title="Brightness curve">
+          <code>policies.auto_brightness.curve</code>, for auto brightness on every display
+        </SettingsCardHead>
+        <SettingsCurveForm :settings="behaviour" :pin="pin" @saved="behaviour = $event" />
+      </SettingsCard>
+    </div>
+
     <SettingsNotice v-if="preferencesFailed && !preferences" tone="error" data-testid="preferences-failed">
       The preferences couldn't be read from the server.
     </SettingsNotice>
@@ -442,22 +403,6 @@ function overlayOf(display: DisplayStatus) {
   align-items: flex-start;
   justify-content: flex-end;
   gap: 12px;
-}
-
-.republish {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.reason {
-  max-width: 300px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-  text-align: right;
 }
 
 .empty {

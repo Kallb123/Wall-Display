@@ -1,7 +1,7 @@
 import type { GroupBody, GroupCreate, GroupSettings, PersonCreate } from '../../shared/settings'
 import { firstFreeColour, isOneCharacter, normaliseHex } from './personColour'
 
-// The logic behind the Setup tab's People and groups card (issue 207): what the
+// The logic behind the People tab's People and groups card (issue 207): what the
 // add and edit forms hold, the bodies they send, the checks that can be made
 // before sending, and reading the server's refusals back onto the fields.
 // Pure: no Nuxt or Vue imports.

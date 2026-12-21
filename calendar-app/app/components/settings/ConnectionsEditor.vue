@@ -2,11 +2,16 @@
 import type { ConnectionSettings, ConnectionsStatus } from '../../../shared/settings'
 import { SERVER_UNREACHABLE, homeAssistantChip, mqttChip } from '~/utils/settings'
 
-// The Setup tab's Connections card: Home Assistant, MQTT and the PIN, loaded
+// Home Assistant (on its own tab), MQTT and the PIN (on the System tab): the
+// ones in `show`, in this order: the PIN, Home Assistant, MQTT. Loaded
 // from GET /api/settings/connection-settings (which never holds a secret) and
 // saved by their own routes. A save is applied at once by the server, so the
 // links beside the names are polled often, to show them reconnect. One PIN
-// dialog serves all three.
+// dialog serves them all.
+
+defineProps<{ show: ('homeassistant' | 'mqtt' | 'pin')[] }>()
+
+const emit = defineEmits<{ saved: [] }>()
 
 const settings = ref<ConnectionSettings | null>(null)
 const failed = ref(false)
@@ -24,6 +29,7 @@ onMounted(async () => {
 
 function saved(next: ConnectionSettings) {
   settings.value = next
+  emit('saved')
   void reloadStatus()
   // The link takes a moment to come up: look again as it does.
   setTimeout(reloadStatus, 1500)
@@ -42,9 +48,9 @@ const brokerChip = computed(() => status.value ? mqttChip(status.value.mqtt) : n
       Loading&hellip;
     </p>
     <template v-else>
-      <SettingsHomeAssistantConnection :saved="settings.homeassistant" :chip="haChip" :pin="pin" @saved="saved" />
-      <SettingsMqttConnection :saved="settings.mqtt" :chip="brokerChip" :pin="pin" @saved="saved" />
-      <SettingsPinConnection :state="settings.pin" :pin="pin" @saved="saved" />
+      <SettingsPinConnection v-if="show.includes('pin')" :state="settings.pin" :pin="pin" @saved="saved" />
+      <SettingsHomeAssistantConnection v-if="show.includes('homeassistant')" :saved="settings.homeassistant" :chip="haChip" :pin="pin" @saved="saved" />
+      <SettingsMqttConnection v-if="show.includes('mqtt')" :saved="settings.mqtt" :chip="brokerChip" :pin="pin" @saved="saved" />
     </template>
 
     <SettingsPinDialog

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
-import StarsPage from '~/pages/settings/stars.vue'
+import StarsManager from '~/components/stars/StarsManager.vue'
 import { PIN_ERRORS, PIN_HEADER } from '../../shared/remote'
 import type { StarChart, StarSettingsBody, StarSettingsEntry } from '../../shared/stars'
 
-// The settings Stars tab against a pretend server: `$fetch` answers as the real
+// The star charts on the People tab against a pretend server: `$fetch` answers as the real
 // routes do (shared/stars.ts, server/api/stars and settings/stars) and every
 // request is recorded. The tab's looks are in test/visual/settings.spec.ts.
 
@@ -69,7 +69,7 @@ async function server(url: string, options: { method?: string, body?: unknown, h
 
 const mounted: { unmount: () => void }[] = []
 async function mountPage() {
-  const wrapper = await mountSuspended(StarsPage, { route: '/settings/stars' })
+  const wrapper = await mountSuspended(StarsManager, { route: '/settings/people' })
   mounted.push(wrapper)
   await flushPromises()
   return wrapper
@@ -96,7 +96,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('the Stars tab', () => {
+describe('the star charts', () => {
   it('lists every person with their switch, period and goal', async () => {
     const wrapper = await mountPage()
     const isla = wrapper.find('[data-testid="star-person-isla"]')

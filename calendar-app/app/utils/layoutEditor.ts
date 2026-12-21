@@ -436,7 +436,7 @@ export function setPaneStyle(input: CustomLayoutInput, component: LayoutComponen
 
 /**
  * Chooses which tiles the Tiles pane draws, in no particular order (the wall
- * draws them in the Tiles tab's), or null for every tile, which is the default
+ * draws them in the tile list's), or null for every tile, which is the default
  * and is not kept. An empty list is kept, so the editor can say a choice needs
  * at least one tile. A layout with no Tiles pane changes nothing.
  */
@@ -511,7 +511,7 @@ export function tileSizeNote(size: OverlaySize): string {
   return `${Math.round(scale * 100)}% of the middle size.`
 }
 
-/** Ticks a tile in the Tiles pane's choice, or unticks it, keeping the choice in the order of `order` (the Tiles tab's). */
+/** Ticks a tile in the Tiles pane's choice, or unticks it, keeping the choice in the order of `order` (the tile list's). */
 export function togglePaneTile(input: CustomLayoutInput, tileId: string, order: readonly string[]): CustomLayoutInput {
   const current = input.options.tiles?.tile_ids ?? []
   const next = current.includes(tileId) ? current.filter(id => id !== tileId) : [...current, tileId]

@@ -7,7 +7,7 @@ const MQTT_PASSWORD = 'mqtt-secret-password'
 const PIN = '4821'
 const CAMERA_TOKEN = 'camera-secret-token'
 
-/** A config with every block the Setup tab shows, each holding a secret that must not come out. */
+/** A config with every block the setup summary shows, each holding a secret that must not come out. */
 const full = () => parsedConfig({
   timezone: 'Europe/Paris',
   sync: { months_back: 3, months_ahead: 6 },

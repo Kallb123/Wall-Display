@@ -20,7 +20,7 @@ import { keptSecret, secretChange } from './connections'
 import type { SecretDraft } from './connections'
 import { typedNumber } from './setupEditors'
 
-// The drafts of the Setup tab's photo editors (issue 207): the frame, Immich,
+// The drafts of the Photos tab's photo editors (issue 207): the frame, Immich,
 // Unsplash, the local folder, the feeds and sharing, and the bodies they send.
 // Pure, like setupEditors.ts: a component keeps a draft, compares the body it
 // makes with the one the saved settings make to know whether there is anything

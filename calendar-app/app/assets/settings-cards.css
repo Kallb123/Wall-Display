@@ -1,0 +1,49 @@
+/*
+ * What the settings tabs made of setting cards share (Home Assistant, System,
+ * and the setting cards on Photos, Displays and Calendars): the stack, the
+ * line at the top and two small cards side by side. Global, like
+ * setup-editors.css, because several pages and components use it.
+ */
+.sc-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.sc-intro {
+  margin: 0;
+  color: var(--muted);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.sc-unreachable {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sc-loading {
+  margin: 0;
+  padding: 48px 0;
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 28px;
+  text-align: center;
+}
+
+.sc-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+@media (max-width: 760px) {
+  .sc-pair {
+    grid-template-columns: 1fr;
+  }
+}

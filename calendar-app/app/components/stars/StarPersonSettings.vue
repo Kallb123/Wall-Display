@@ -4,7 +4,7 @@ import type { StarPeriod, StarSettingsBody, StarSettingsEntry } from '../../../s
 import PersonBadge from '~/components/settings/PersonBadge.vue'
 import '~/assets/special-days-form.css'
 
-// One person's line on the Stars tab: whether they have a star chart, whether
+// One person's line in the star charts on the People tab: whether they have a star chart, whether
 // it counts over a day or a week, and an optional goal. The switch and the
 // period save as soon as they are chosen; the goal saves when its field is
 // left or Enter is pressed, so a half-typed number is never sent. The page owns

@@ -7,7 +7,7 @@ import { SETUP_BUTTON_ACTIONS, SETUP_GESTURES } from '~/utils/setupEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// What each press of the Pi's button does, on the Setup tab (issue 207). The
+// What each press of the Pi's button does, on the Displays tab (issue 207). The
 // presses reach the app over MQTT, which picks up a save at once.
 
 const props = defineProps<{

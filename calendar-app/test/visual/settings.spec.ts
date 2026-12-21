@@ -2,15 +2,16 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { displayStateSchema } from '../../shared/display'
-import type { CalendarStatus, ConnectionsStatus, DisplayPreferences, DisplaySetupStatus, DisplayStatus, PhotosSettingsStatus, PreferencesStatus, SharedPreferences } from '../../shared/settings'
+import type { CalendarStatus, ConnectionSettings, ConnectionsStatus, DisplayPreferences, DisplaySetupStatus, DisplayStatus, PhotoSourceSettings, PhotosSettingsStatus, PreferencesStatus, SharedPreferences } from '../../shared/settings'
 import type { SharedPhotosStatus } from '../../shared/sharing'
 import type { StarChart, StarSettingsEntry } from '../../shared/stars'
 import { NOW, fontsReady } from './helpers'
 
 // The settings pages (architecture §7.6) at a laptop's size, in both of the
 // device's colour schemes. The server's /api/displays is the real one (the
-// pages read the wall's time zone from it); everything under /api/settings and
-// /api/remote is played by the test, with the clock frozen at the same moment
+// pages read the wall's time zone from it), as are the people, the button, the
+// time zone and the Home Assistant features; the rest of /api/settings and
+// /api/remote are played by the test, with the clock frozen at the same moment
 // as the other specs so "2 minutes ago", "Today" and "Tomorrow" stay put.
 
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
@@ -238,6 +239,26 @@ const sharedPhotos: SharedPhotosStatus = {
 
 const SHARED_PICTURES: Record<string, string> = { [SHARED_A]: 'sunset-landscape.jpg', [SHARED_B]: 'tall-portrait.jpg' }
 
+/** The photo sources as the Photos tab edits them. Played, as the real folder's path is the machine's own. */
+const photoSources: PhotoSourceSettings = {
+  photos: {
+    match_orientation: true,
+    cache_max_mb: 2048,
+    video: { max_seconds: 60, long: 'trim', loop_short: false, max_height: 1080 },
+    immich: { where: 'immich.local:2283', api_key: 'saved', mode: null, album_ids: ['b1f2'], random: { count: 200, person_ids: [], taken_after: null, taken_before: null }, videos: true, live_photos: 'still', animations: true },
+    unsplash: null,
+    local: { path: '/photos', videos: false, animations: true },
+    feeds: [{ id: 'family', name: 'Family', source: 'immich', immich: { album_ids: ['c3'], random: { count: 50 } } }],
+  },
+  share: { enabled: true, hold_minutes: 5, keep_days: 90, max_mb: 2000, max_video_seconds: 120 },
+}
+
+const connectionSettings: ConnectionSettings = {
+  homeassistant: { url: 'http://homeassistant.local:8123', token: 'saved' },
+  mqtt: { url: 'mqtt://mosquitto:1883', username: 'saved', password: 'saved', client_id: 'wallcal', discovery: true, discovery_prefix: 'homeassistant' },
+  pin: 'not_set',
+}
+
 async function playSettings(page: Page, status: ConnectionsStatus = connections, pinRequired = false, photosStatus: PhotosSettingsStatus = photos, sharedStatus: SharedPhotosStatus | null = sharedPhotos) {
   await page.clock.setFixedTime(NOW)
   // The built app is served on its own here, so GET /api/shared is played too. `null` is a server without the route.
@@ -252,6 +273,8 @@ async function playSettings(page: Page, status: ConnectionsStatus = connections,
   await page.route('**/api/settings/display-settings', route => route.fulfill({ json: displaySetup }))
   await page.route('**/api/settings/connections', route => route.fulfill({ json: status }))
   await page.route('**/api/settings/photos', route => route.fulfill({ json: photosStatus }))
+  await page.route('**/api/settings/photo-settings', route => route.fulfill({ json: photosStatus.configured ? photoSources : { ...photoSources, photos: null } }))
+  await page.route('**/api/settings/connection-settings', route => route.fulfill({ json: connectionSettings }))
   await page.route('**/api/photo-pools', route => route.fulfill({ json: photoPools }))
   await page.route('**/api/settings/preferences', route => route.fulfill({ json: preferences }))
   await page.route('**/api/schedules', route => route.fulfill({ json: [{ id: 'kitchen-week', name: 'Kitchen week', entries: [] }, { id: 'holiday', name: 'Holiday', entries: [] }] }))
@@ -272,12 +295,12 @@ const starChart: StarChart = {
   },
 }
 
-async function openStars(page: Page) {
+async function openPeople(page: Page) {
   await playSettings(page)
   await page.route('**/api/settings/stars', route => route.fulfill({ json: starPeople }))
   await page.route('**/api/stars', route => route.fulfill({ json: starChart }))
-  await page.goto('/settings/stars')
-  await expect(page.getByTestId('tab-stars')).toHaveAttribute('aria-current', 'page')
+  await page.goto('/settings/people')
+  await expect(page.getByTestId('tab-people')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('star-people')).toBeVisible()
   await expect(page.getByTestId('chip-mqtt')).toContainText('1 of 2 connected')
   await fontsReady(page)
@@ -385,23 +408,37 @@ test.describe('dark', () => {
   })
 })
 
-test.describe('Stars', () => {
+test.describe('People, with the star charts', () => {
   test('looks right on a laptop', async ({ page }) => {
-    await openStars(page)
+    await openPeople(page)
 
-    await expect(page).toHaveScreenshot('stars-light.png', { fullPage: true })
+    await expect(page).toHaveScreenshot('people-light.png', { fullPage: true })
   })
 
   test.describe('on a phone, dark', () => {
     test.use({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' })
 
     test('looks right', async ({ page }) => {
-      await openStars(page)
+      await openPeople(page)
 
-      await expect(page).toHaveScreenshot('stars-phone-dark.png', { fullPage: true })
+      await expect(page).toHaveScreenshot('people-phone-dark.png', { fullPage: true })
     })
   })
 })
+
+// The connections are played; the other settings are the real server's, from the visual config.
+for (const [tab, name, card] of [['home-assistant', 'Home Assistant', 'triggers-card'], ['system', 'System', 'time-zone-card']] as const) {
+  test(`${name} looks right`, async ({ page }) => {
+    await playSettings(page)
+    await page.goto(`/settings/${tab}`)
+    await expect(page.getByTestId(card)).toBeVisible()
+    await expect(page.getByTestId('connections-editor').locator('.cx-section').first()).toBeVisible()
+    await expect(page.getByTestId('chip-mqtt')).toContainText('1 of 2 connected')
+    await fontsReady(page)
+
+    await expect(page).toHaveScreenshot(`${tab}.png`, { fullPage: true })
+  })
+}
 
 test.describe('on a tablet held upright', () => {
   test.use({ viewport: { width: 768, height: 1024 } })

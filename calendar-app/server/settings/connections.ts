@@ -4,7 +4,7 @@ import { isSecretRef, secretEnvName, secretRef } from '../config/load'
 import { secretNamesIn } from '../config/stored'
 import type { RawConfig } from '../config/stored'
 
-// Home Assistant, MQTT and the PIN, as the Setup tab edits them (issue 207).
+// Home Assistant, MQTT and the PIN, as the System and Home Assistant tabs edit them (issue 207).
 // Pure: nothing here reads the environment or the database. The routes hand in
 // the stored config as written (`ConfigStore.raw()`) and the environment, and
 // pass what comes back to `ConfigStore.write`, which checks the whole config.

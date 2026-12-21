@@ -8,7 +8,7 @@ import type { DisplaySettings, ServerMessage } from '../../shared/display'
 import type { BehaviourSettings, HomeAssistantFeatureSettings, SettingsRefusal } from '../../shared/settings'
 import { builtApp } from '../helpers/builtApp'
 
-// The Setup tab's Home Assistant features and behaviour settings (issue 207):
+// The settings tabs' Home Assistant features and behaviour settings (issue 207):
 // the weather, the next alarm, timers, cameras and triggers, the time zone and
 // events kept, the button and the brightness curve, saved into the config in
 // the database and followed with no restart. Home Assistant is in the config

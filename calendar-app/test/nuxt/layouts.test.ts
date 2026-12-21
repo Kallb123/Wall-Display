@@ -516,7 +516,7 @@ describe('the layouts editor', () => {
     expect(wrapper.find('[data-testid="tile-choice-outside"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.find('[data-testid="tile-choice-washing"]').attributes('aria-pressed')).toBe('false')
     await submit(wrapper)
-    // In the Tiles tab's order, whatever order they were ticked in.
+    // In the tile list's order, whatever order they were ticked in.
     expect((writes[0]!.body as { options: unknown }).options).toEqual({ tiles: { tile_ids: ['outside', 'bins'] } })
 
     await click(wrapper, 'tiles-every')

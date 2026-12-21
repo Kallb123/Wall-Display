@@ -8,7 +8,7 @@ import type { RawConfig } from '../config/stored'
 import { isRecord, parseSettingsBody, refusalFromProblems, SettingsRefusedError, UnknownItemError } from './refusal'
 import type { SettingsChange } from './refusal'
 
-// The Home Assistant features, as the Setup tab edits them (issue 207): the
+// The Home Assistant features, as the Home Assistant tab edits them (issue 207): the
 // weather, the next alarm, kitchen timers, cameras and triggers. Pure, like
 // people.ts: the routes hand in the stored config as written
 // (`ConfigStore.raw()`) and save what comes back, and the store checks the

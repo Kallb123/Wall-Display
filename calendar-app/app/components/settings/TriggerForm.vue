@@ -22,7 +22,7 @@ import type { TriggerActionChoice } from '~/utils/setupEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// One trigger on the Setup tab (issue 207), to add or to edit: what in Home
+// One trigger on the Home Assistant tab (issue 207), to add or to edit: what in Home
 // Assistant it waits for (an entity changing state, or an event), the displays
 // it acts on, and its actions in order. The form adds the common actions; the
 // Code view writes any command, as YAML or JSON. A save listens at once.

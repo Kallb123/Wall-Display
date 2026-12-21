@@ -61,7 +61,7 @@ export interface StarChart {
   counts: Record<string, Record<string, number>>
 }
 
-/** A person as the settings Stars tab lists them: every person in the config, in config order, with their settings. */
+/** A person as the People tab's star charts list them: every person in the config, in config order, with their settings. */
 export interface StarSettingsEntry extends StarSettings {
   id: string
   name: string

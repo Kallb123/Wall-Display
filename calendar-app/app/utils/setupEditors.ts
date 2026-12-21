@@ -17,7 +17,7 @@ import type {
 } from '../../shared/settings'
 import type { TriggerBody, TriggerSettings } from '../../shared/triggers'
 
-// The drafts of the Setup tab's editors for the Home Assistant features and the
+// The drafts of the settings tabs' editors for the Home Assistant features and the
 // behaviour settings (issue 207), and the bodies they send. Pure: the
 // components keep a draft, compare it with what is saved to know whether there
 // is anything to save, and turn it into the body. Numbers are drafted as the
@@ -37,19 +37,17 @@ const numberText = (value: number | null | undefined): string => value === null 
 
 // The time zone and the events kept --------------------------------------------
 
-export interface GeneralDraft {
-  timezone: string
+export interface EventsKeptDraft {
   monthsBack: string
   monthsAhead: string
 }
 
-export function generalDraftFrom(settings: Pick<BehaviourSettings, 'timezone' | 'sync'>): GeneralDraft {
-  return { timezone: settings.timezone, monthsBack: numberText(settings.sync.months_back), monthsAhead: numberText(settings.sync.months_ahead) }
+export function eventsKeptDraftFrom(settings: Pick<BehaviourSettings, 'sync'>): EventsKeptDraft {
+  return { monthsBack: numberText(settings.sync.months_back), monthsAhead: numberText(settings.sync.months_ahead) }
 }
 
-export function generalBody(draft: GeneralDraft): GeneralUpdate {
+export function eventsKeptBody(draft: EventsKeptDraft): GeneralUpdate {
   return {
-    timezone: draft.timezone.trim(),
     sync: { months_back: typedNumber(draft.monthsBack) as number, months_ahead: typedNumber(draft.monthsAhead) as number },
   }
 }

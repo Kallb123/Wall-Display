@@ -90,7 +90,7 @@ describe('layouts and tiles on the server', () => {
 describe('the editor\'s choice of tiles', () => {
   const order = ['outside', 'washing', 'bins']
 
-  it('keeps a choice in the Tiles tab\'s order, and drops it for every tile', () => {
+  it('keeps a choice in the tile list\'s order, and drops it for every tile', () => {
     let input = setPaneTiles(body(), [])
     expect(input.options).toEqual({ tiles: { tile_ids: [] } })
     input = togglePaneTile(input, 'bins', order)

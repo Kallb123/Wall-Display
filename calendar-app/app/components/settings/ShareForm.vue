@@ -5,7 +5,7 @@ import { shareBody, shareDraftFrom } from '~/utils/photoEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// Sharing to the wall on the Setup tab (issue 207): photos and videos sent from
+// Sharing to the wall on the Photos tab (issue 207): photos and videos sent from
 // a phone. On or off, how long a share holds the wall, and how much is kept.
 // Turning it off is refused while a layout, schedule or pool shows the Shared
 // feed; the server says which.

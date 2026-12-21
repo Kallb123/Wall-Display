@@ -167,7 +167,7 @@ const ON_OFF: { value: OnOffChoice, label: string }[] = [
         Monitor
       </legend>
       <p v-if="!status.homeassistant" class="sd-hint" data-testid="setup-monitor-note">
-        A monitor needs Home Assistant. Set it up on the Setup tab.
+        A monitor needs Home Assistant. Set it up on the Home Assistant tab.
       </p>
       <template v-else>
         <p class="sd-hint">

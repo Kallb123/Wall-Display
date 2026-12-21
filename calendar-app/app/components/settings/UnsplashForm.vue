@@ -6,7 +6,7 @@ import { UNSPLASH_ORIENTATION_CHOICES, UNSPLASH_WHAT_CHOICES, unsplashBody, unsp
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// Unsplash on the Setup tab (issue 207): the access key (write-only), and what
+// Unsplash on the Photos tab (issue 207): the access key (write-only), and what
 // it shows: a search, some collections or some topics, how many, and how often
 // they are listed again. A save starts the photo service again, which lists
 // it. The feeds from Unsplash take its key, so it can't be turned off while

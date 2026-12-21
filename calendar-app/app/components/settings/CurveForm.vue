@@ -6,7 +6,7 @@ import { curveBody, curveDraftFrom, nextCurvePoint } from '~/utils/setupEditors'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// The auto brightness curve on the Setup tab (issue 207): lux to brightness, at
+// The auto brightness curve on the Displays tab (issue 207): lux to brightness, at
 // least two points, lux going up. Between points it is read on a log scale,
 // and flat beyond the ends. A save applies from the next light reading.
 

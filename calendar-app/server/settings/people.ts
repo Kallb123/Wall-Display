@@ -6,7 +6,7 @@ import type { RawConfig } from '../config/stored'
 import { isRecord, parseSettingsBody, refusalFromProblems, SettingsRefusedError, sharedTerms, UnknownItemError } from './refusal'
 import type { SettingsChange, Terms } from './refusal'
 
-// People and groups, as the Setup tab edits them (issue 207). Pure: nothing
+// People and groups, as the People tab edits them (issue 207). Pure: nothing
 // here reads the environment or the database. The routes hand in the stored
 // config as written (`ConfigStore.raw()`) and pass what comes back to
 // `ConfigStore.write`, which checks the whole config. Their ids are chosen when

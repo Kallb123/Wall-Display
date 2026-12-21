@@ -2,7 +2,7 @@ import type { SetupStatus } from '../../shared/settings'
 import type { AppConfig } from '../config/schema'
 import { brokerName } from '../mqtt/client'
 
-// Shapes the Setup tab (GET /api/settings/setup): the parts of config.yaml that
+// Shapes the setup summary (GET /api/settings/setup): the parts of config.yaml that
 // no other settings tab shows, so the page lists every option even where it
 // can only be changed in the YAML. Like status.ts, only fields chosen by name
 // are copied out: the Home Assistant URL's path and its token, the MQTT

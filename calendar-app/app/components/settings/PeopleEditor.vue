@@ -6,11 +6,13 @@ import { personUpdate } from '~/utils/personColour'
 import { SERVER_UNREACHABLE } from '~/utils/settings'
 import '~/assets/special-days-form.css'
 
-// The people and groups on the Setup tab (issue 207): add, edit (name,
+// The people and groups on the People tab (issue 207): add, edit (name,
 // aliases, colour and letter, with a live preview of how they look on the wall
 // in both themes) and remove people, and the same for groups. A save is
 // applied at once: the wall, the star chart and the special days pick it up
 // straight away. A person's id is chosen when they are added and never changes.
+
+const emit = defineEmits<{ changed: [] }>()
 
 const people = ref<PersonPreferencesEntry[] | null>(null)
 const groups = ref<GroupSettings[]>([])
@@ -19,6 +21,12 @@ const failed = ref(false)
 function apply(status: PeopleStatus) {
   people.value = status.people
   groups.value = status.groups
+}
+
+/** A write answered: shows the list as it is now, and tells the page. */
+function wrote(status: PeopleStatus) {
+  apply(status)
+  emit('changed')
 }
 
 onMounted(async () => {
@@ -88,7 +96,7 @@ async function save() {
   await edit.run(
     headers => $fetch<PeopleStatus>(url, { method: 'PUT', body, headers }),
     (status) => {
-      apply(status)
+      wrote(status)
       const saved = status.people.find(entry => entry.id === person.id)
       if (saved) resetDraft(saved)
     },
@@ -109,7 +117,7 @@ async function remove() {
   await removal.run(
     headers => $fetch<PeopleStatus>(`/api/settings/people/${encodeURIComponent(person.id)}`, { method: 'DELETE', headers }),
     (status) => {
-      apply(status)
+      wrote(status)
       openId.value = null
       note.value = `Removed ${person.values.name}. The wall picks it up straight away.`
     },
@@ -213,14 +221,14 @@ async function remove() {
           {{ note }}
         </SettingsNotice>
 
-        <SettingsPersonAdd :people="people" :pin="pin" @saved="apply" />
+        <SettingsPersonAdd :people="people" :pin="pin" @saved="wrote" />
       </section>
 
       <section class="section" aria-label="Groups">
         <h3 class="subhead">
           Groups
         </h3>
-        <SettingsGroupsEditor :groups="groups" :people="people" :pin="pin" @saved="apply" />
+        <SettingsGroupsEditor :groups="groups" :people="people" :pin="pin" @saved="wrote" />
       </section>
     </template>
 

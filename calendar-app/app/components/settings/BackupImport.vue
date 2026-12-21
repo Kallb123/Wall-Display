@@ -7,7 +7,7 @@ import { SERVER_UNREACHABLE } from '~/utils/settings'
 import '~/assets/setup-editors.css'
 import '~/assets/special-days-form.css'
 
-// The import on the Setup tab's Backup card (issue 207): a backup from the
+// The import on the System tab's Backup card (issue 207): a backup from the
 // export, or a config.yaml (alone, or zipped with its secrets.yaml). The file
 // is checked first, and the card shows what it would add, change and take
 // away, any problems and the secrets it needs a value for. Nothing is saved

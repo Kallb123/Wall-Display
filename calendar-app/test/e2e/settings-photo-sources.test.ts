@@ -8,7 +8,7 @@ import type { DisplaySettings, ServerMessage } from '../../shared/display'
 import type { PhotoSourceSettings, PhotosSettingsStatus, SettingsRefusal } from '../../shared/settings'
 import { builtApp } from '../helpers/builtApp'
 
-// The Setup tab's photo sources and sharing (issue 207): the frame, Immich,
+// The Photos tab's photo sources and sharing (issue 207): the frame, Immich,
 // Unsplash, the local folder, the feeds and `share`, saved into the config in
 // the database and followed with no restart: each save starts the photo
 // service again, and the walls are sent the sources they may choose from.

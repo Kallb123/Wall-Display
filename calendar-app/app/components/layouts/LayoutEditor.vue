@@ -130,7 +130,7 @@ function toggleEveryTile() {
 const toggleTile = (tileId: string) => {
   draft.value = togglePaneTile(draft.value, tileId, tileOrder.value)
 }
-/** Chosen tiles that are no longer in the Tiles tab (deleted since), so they can be taken out. */
+/** Chosen tiles that are no longer in the tile list (deleted since), so they can be taken out. */
 const missingTiles = computed(() => (chosenTiles.value ?? []).filter(id => !tileOrder.value.includes(id)))
 // How the Tiles pane draws its tiles: one size for all, how opaque its own ground (only seen when it floats on a layer) and everything on it are, and each tile's own size and opacities.
 const tilesLook = computed(() => paneOptions(draft.value, 'tiles'))
@@ -629,7 +629,7 @@ function confirmDelete() {
             There are no tiles yet. Make them on Settings › Tiles.
           </p>
           <p v-else class="sd-hint option-hint">
-            {{ chosenTiles === null ? 'The pane draws every tile set up for the display.' : 'The pane draws only the tiles picked here.' }} Each tile still shows only on the displays it is set for and while its conditions hold, in the order of the Tiles tab.
+            {{ chosenTiles === null ? 'The pane draws every tile set up for the display.' : 'The pane draws only the tiles picked here.' }} Each tile still shows only on the displays it is set for and while its conditions hold, in the order of your tiles below.
           </p>
         </div>
 

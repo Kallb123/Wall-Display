@@ -8,7 +8,7 @@ import { PIN_HEADER } from '../../shared/remote'
 import type { ConnectionSettings, ConnectionsRefusal } from '../../shared/settings'
 import { builtApp } from '../helpers/builtApp'
 
-// The Setup tab's connection settings (issue 207): Home Assistant, MQTT and the
+// The System and Home Assistant tabs' connection settings (issue 207): Home Assistant, MQTT and the
 // PIN, saved into the config in the database. Home Assistant and the broker
 // here are not there: the saves only need to be checked and kept.
 const appDir = fileURLToPath(new URL('../..', import.meta.url))

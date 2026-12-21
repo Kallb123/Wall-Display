@@ -4,7 +4,7 @@ import { requestFailure } from '~/utils/remote'
 import { SERVER_UNREACHABLE } from '~/utils/settings'
 import '~/assets/setup-editors.css'
 
-// The backup's download on the Setup tab (issue 207): one zip of the config,
+// The backup's download on the System tab (issue 207): one zip of the config,
 // the layouts, tiles, schedules, special days and scenes with their art, photo
 // pools and star chart settings, to bring to another install or to this one
 // after a rebuild. The secrets are left out unless asked for, with a warning:

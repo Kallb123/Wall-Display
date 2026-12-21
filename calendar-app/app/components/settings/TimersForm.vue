@@ -6,7 +6,7 @@ import { timersBody, timersDraftFrom, toggleDisplay } from '~/utils/setupEditors
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
-// Kitchen timers on the Setup tab (issue 207): the Home Assistant entities that
+// Kitchen timers on the Home Assistant tab (issue 207): the Home Assistant entities that
 // hold them (a speaker's timers sensor or a timer helper), the displays each
 // shows on, how often they are read and how long a finished one stays up.
 
@@ -75,7 +75,7 @@ async function turnOff() {
 <template>
   <form class="se-form" aria-label="Kitchen timers" novalidate data-testid="timers-form" @submit.prevent="save">
     <p v-if="!settings.homeassistant" class="se-none" data-testid="timers-needs-ha">
-      Needs Home Assistant: set it up under Connections first.
+      Needs Home Assistant: set it up above first.
     </p>
     <template v-else>
       <p v-if="draft.entities.length === 0" class="se-none" data-testid="timers-none">

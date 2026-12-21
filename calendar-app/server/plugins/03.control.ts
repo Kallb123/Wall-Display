@@ -29,7 +29,7 @@ export default defineNitroPlugin((nitroApp) => {
   const control = createDisplayControl({
     db: useDb(),
     displays: config.displays,
-    // Read at every command, so a time zone saved on the Setup tab applies at once.
+    // Read at every command, so a time zone saved on the System tab applies at once.
     timeZone: () => settings.config().timezone,
     bus,
     // The layouts plugin (02) has started already.
@@ -97,7 +97,7 @@ export default defineNitroPlugin((nitroApp) => {
     }),
     // A display added, removed or edited on the settings page: the control follows the config, and a new one gets its first tick.
     bus.on('config.updated', ({ sections }) => {
-      // A camera added, removed or renamed on the Setup tab: `set_camera` takes the new list.
+      // A camera added, removed or renamed on the Home Assistant tab: `set_camera` takes the new list.
       if (sections.includes('cameras')) control.setCameras(settings.config().cameras)
       // A new time zone can start or end a schedule's entry.
       if (sections.includes('timezone')) runner.tickAll()

@@ -44,7 +44,7 @@ export default defineNitroPlugin((nitroApp) => {
     calendars: config.calendars,
     canSync: canSyncCalendar,
     // The database is looked up per sync, so a poll after the close hook has cleared it fails (and is ignored) instead of using a closed handle.
-    // The config is read per sync, so a Home Assistant address or token saved on the Setup tab is used by the next one.
+    // The config is read per sync, so a Home Assistant address or token saved on the Home Assistant tab is used by the next one.
     sync: async (calendar) => {
       // A calendar that was removed while it waited for its turn is not synced: that would make its row and events again.
       if (!useConfig().calendars.some(item => item.id === calendar.id)) throw new Error('the calendar is no longer in the config')

@@ -13,7 +13,7 @@ import type { WeatherResponse } from '../../shared/weather'
 import type { EventsResponse } from '../../shared/types/events'
 import { builtApp } from '../helpers/builtApp'
 
-// Issue 207: the services follow the config. A save on the Setup tab changes
+// Issue 207: the services follow the config. A save on the System or Home Assistant tab changes
 // the connection a service is using, and the service moves to the new one with
 // no restart. Two fake Home Assistants and two fake brokers stand in for the
 // old and the new.

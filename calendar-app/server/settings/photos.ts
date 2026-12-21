@@ -15,7 +15,7 @@ import type { Environment } from './connections'
 import { isRecord, parseSettingsBody, refusalFromProblems, SettingsRefusedError, UnknownItemError } from './refusal'
 import type { SettingsChange } from './refusal'
 
-// The photo sources and sharing, as the Setup tab edits them (issue 207): the
+// The photo sources and sharing, as the Photos tab edits them (issue 207): the
 // frame (`photos.match_orientation`, `cache_max_mb`, `video`), Immich, Unsplash,
 // the local folder, `photos.feeds` and `share`. Pure, like features.ts: the
 // routes hand in the stored config as written (`ConfigStore.raw()`) and save

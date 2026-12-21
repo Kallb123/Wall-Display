@@ -6,7 +6,7 @@ import { clearPin, savePin } from '~/utils/remote'
 import '~/assets/special-days-form.css'
 import '~/assets/connections.css'
 
-// The PIN for changes on the Setup tab: set, change or turn off. The same PIN
+// The PIN for changes on the System tab: set, change or turn off. The same PIN
 // guards the remote and every settings page, and this browser keeps the one the
 // server accepted, so the save that changes it is sent with the old PIN and the
 // new one is remembered after. Turning it off forgets it here.

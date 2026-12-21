@@ -8,7 +8,7 @@ import TileCard from './TileCard.vue'
 // Home Assistant entity tiles (issue 73): a layout component, drawn in a pane
 // of a custom layout or on the whole stage. Small cards, one for each tile that
 // shows now (every one of its conditions holds, against the readings and the
-// wall's clock), in the order of the Tiles tab, wrapping onto as many lines as they need and
+// wall's clock), in the order of the tile list, wrapping onto as many lines as they need and
 // centred in the pane. A tile that does not show takes no room, so the others
 // close up; with none to show the pane is empty.
 //

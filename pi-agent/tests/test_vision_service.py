@@ -3,6 +3,7 @@ agent sends settings and says the camera is enabled, closes it the moment it is 
 once a second, slows down when nothing moves, reports a camera that fails and recovers, and lets go of the camera when
 the agent goes. No real time passes and no frame is ever sent."""
 
+import base64
 import itertools
 import json
 import logging
@@ -21,14 +22,18 @@ from wallcal_agent.vision.capture import CameraError  # noqa: E402
 from wallcal_agent.vision.detector import ModelError, PersonResult  # noqa: E402
 from wallcal_agent.vision.motion import MotionResult  # noqa: E402
 from wallcal_agent.vision.protocol import (  # noqa: E402
+    MAX_SERVICE_LINE_BYTES,
     CameraMotion,
     CameraPerson,
     CameraSettings,
+    Snapshot,
     VisionReport,
+    decode_from_service,
     decode_report,
     encode_enabled,
     encode_presence,
     encode_settings,
+    encode_snapshot_request,
 )
 from wallcal_agent.vision.service import (  # noqa: E402
     CONNECT_RETRY_S,
@@ -38,6 +43,7 @@ from wallcal_agent.vision.service import (  # noqa: E402
     OPEN_RETRY_S,
     SETTINGS_TIMEOUT_S,
     VisionService,
+    encode_snapshot_jpeg,
     main,
 )
 
@@ -1125,3 +1131,72 @@ def test_main_runs_until_stopped_and_exits_zero(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(service_module, "VisionService", Quick)
     assert main(["--socket", "/nonexistent/vision.sock", "--verbose"]) == 0
     assert len(built) == 1
+
+
+# --- Snapshots (issue 219: a picture to draw the motion mask on, only when asked) ---
+
+
+def snapshots(h: Harness) -> list[Snapshot]:
+    """The snapshot messages among what the service sent, leaving out the reports."""
+    return [message for message in map(decode_from_service, h.lines()) if isinstance(message, Snapshot)]
+
+
+def test_no_picture_is_ever_sent_unless_one_is_asked_for(h: Harness):
+    h.start()
+    h.detector.moving = True
+    h.run(3.0)
+    assert snapshots(h) == []
+
+
+def test_a_snapshot_is_taken_from_the_next_frame_as_a_small_jpeg(h: Harness):
+    h.start()
+    h.run(0.5)
+    h.lines()
+    h.send(encode_snapshot_request("s1"))
+    h.run(0.5)
+    [snapshot] = snapshots(h)
+    assert snapshot.id == "s1"
+    assert snapshot.error is None
+    assert (snapshot.width, snapshot.height) == (320, 240)
+    picture = cv2.imdecode(np.frombuffer(base64.b64decode(snapshot.jpeg or ""), np.uint8), cv2.IMREAD_COLOR)
+    assert picture.shape == (240, 320, 3)
+    h.run(2.0)
+    assert snapshots(h) == []  # one picture per request
+
+
+def test_a_snapshot_while_switched_off_is_refused_and_opens_nothing(h: Harness):
+    h.start(enabled=False)
+    h.send(encode_snapshot_request("s1"))
+    h.run(0.5)
+    assert snapshots(h) == [Snapshot("s1", None, None, None, "the camera is switched off")]
+    assert h.cameras == []
+
+
+def test_a_waiting_snapshot_is_refused_when_the_camera_is_switched_off(h: Harness):
+    h.start()
+    h.camera.ok = False  # no frame comes, so the request waits
+    h.send(encode_snapshot_request("s1"))
+    h.tick()
+    h.send(encode_enabled(False))
+    h.tick()
+    assert snapshots(h) == [Snapshot("s1", None, None, None, "the camera is switched off")]
+
+
+def test_a_snapshot_that_cannot_be_made_says_why(h: Harness):
+    def broken(frame_bgr: Any) -> tuple[str, int, int]:
+        raise ValueError("the picture is too big to send")
+
+    h.service._encode_snapshot = broken
+    h.start()
+    h.send(encode_snapshot_request("s1"))
+    h.run(0.5)
+    [snapshot] = snapshots(h)
+    assert snapshot.jpeg is None
+    assert snapshot.error is not None and "too big" in snapshot.error
+
+
+def test_a_big_frame_is_made_at_most_480_wide():
+    frame = np.random.default_rng(1).integers(0, 255, (1080, 1920, 3), dtype=np.uint8)
+    text, width, height = encode_snapshot_jpeg(frame)
+    assert (width, height) == (480, 270)
+    assert len(text) < MAX_SERVICE_LINE_BYTES

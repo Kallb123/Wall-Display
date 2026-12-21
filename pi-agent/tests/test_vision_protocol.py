@@ -12,6 +12,7 @@ from wallcal_agent.vision.protocol import (
     MAX_ERROR_LENGTH,
     MAX_LINE_BYTES,
     MAX_PEOPLE,
+    MAX_SERVICE_LINE_BYTES,
     PROTOCOL_VERSION,
     CameraMotion,
     CameraPerson,
@@ -20,12 +21,15 @@ from wallcal_agent.vision.protocol import (
     FusedPresence,
     LineReader,
     ProtocolError,
+    Snapshot,
+    SnapshotRequest,
     VisionReport,
     check_person,
     check_polygon,
     check_settings,
     decode_enabled,
     decode_from_agent,
+    decode_from_service,
     decode_presence,
     decode_report,
     decode_settings,
@@ -34,6 +38,8 @@ from wallcal_agent.vision.protocol import (
     encode_presence,
     encode_report,
     encode_settings,
+    encode_snapshot,
+    encode_snapshot_request,
 )
 
 SQUARE = ((0.7, 0.0), (1.0, 0.0), (1.0, 0.45), (0.7, 0.45))
@@ -193,8 +199,8 @@ def test_overlong_lines_are_refused():
 # --- The enabled message ---
 
 
-def test_the_protocol_version_is_three():
-    assert PROTOCOL_VERSION == 3
+def test_the_protocol_version_is_four():
+    assert PROTOCOL_VERSION == 4
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -619,3 +625,39 @@ def test_settings_survive_the_line_reader_at_full_size():
     assert len(data) < MAX_LINE_BYTES
     (received,) = LineReader().feed(data)
     assert decode_settings(received) == settings
+
+
+# --- Snapshots (issue 219) ---
+
+
+def test_a_snapshot_request_goes_both_ways() -> None:
+    line = encode_snapshot_request("a1b2")
+    assert decode_from_agent(line) == SnapshotRequest("a1b2")
+    with pytest.raises(ProtocolError):
+        encode_snapshot_request("")
+    with pytest.raises(ProtocolError):
+        encode_snapshot_request("x" * 65)
+    for bad in (b'{"type":"snapshot_request"}\n', b'{"type":"snapshot_request","id":"a","more":1}\n'):
+        with pytest.raises(ProtocolError):
+            decode_from_agent(bad)
+
+
+def test_a_snapshot_goes_both_ways_with_its_picture_or_its_reason() -> None:
+    picture = Snapshot("a1", "/9j/AAAA", 480, 270, None)
+    refused = Snapshot("a1", None, None, None, "the camera is switched off")
+    assert decode_from_service(encode_snapshot(picture)) == picture
+    assert decode_from_service(encode_snapshot(refused)) == refused
+
+
+def test_a_snapshot_with_neither_a_picture_nor_a_reason_is_refused() -> None:
+    with pytest.raises(ProtocolError):
+        decode_from_service(b'{"type":"snapshot","id":"a","jpeg":null,"width":null,"height":null,"error":null}\n')
+    with pytest.raises(ProtocolError):
+        decode_from_service(b'{"type":"snapshot","id":"a","jpeg":"x","width":0,"height":9,"error":null}\n')
+
+
+def test_a_snapshot_may_be_bigger_than_an_agent_line_but_not_without_limit() -> None:
+    big = Snapshot("a1", "A" * (MAX_LINE_BYTES + 1000), 480, 270, None)
+    assert len(encode_snapshot(big)) > MAX_LINE_BYTES
+    with pytest.raises(ProtocolError):
+        encode_snapshot(Snapshot("a1", "A" * MAX_SERVICE_LINE_BYTES, 480, 270, None))

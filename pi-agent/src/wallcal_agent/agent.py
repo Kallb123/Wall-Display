@@ -229,6 +229,8 @@ class Agent:
         self._kiosk_control_path = default_request_path() if kiosk_control_path is None else kiosk_control_path
         # The inputs that take the switch (the camera's `set_switch`), found when presence starts.
         self._switch_listeners: list[Any] = []
+        # The camera inputs that take a picture for the motion mask (`request_snapshot`), by input id.
+        self._snapshot_sources: dict[str, Any] = {}
         # The inputs that are told the fused presence (the camera's `note_presence`), found when presence starts.
         self._presence_listeners: list[Any] = []
         # A camera input with person detection on: only then is there a people count to publish and a sensor for it.
@@ -563,6 +565,8 @@ class Agent:
         if self._camera_configured:
             # Not retained, so nothing arrives at once: the saved choice is the agent's own, and it publishes it below.
             client.subscribe(self._topic(topics.CAMERA_SET), qos=1)
+            # Not retained: a request takes one picture, for the app that asked, while it waits.
+            client.subscribe(self._topic(topics.CAMERA_SNAPSHOT_GET), qos=1)
         # Not retained, so nothing arrives at once. Subscribed to on every Pi: one without the kiosk's control logs why
         # a request did nothing, which says more than silence would.
         client.subscribe(self._topic(topics.KIOSK_SET), qos=1)
@@ -645,6 +649,8 @@ class Agent:
             self._on_screen_route(message.topic, text)
         elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SET):
             self._on_camera_request(message.topic, text, message.retain)
+        elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SNAPSHOT_GET):
+            self._on_snapshot_request(message.topic, text, message.retain)
         elif message.topic == self._topic(topics.KIOSK_SET):
             self._on_kiosk_request(message.topic, text, message.retain)
         elif message.topic == self._topic(topics.SETTINGS_SET):
@@ -832,6 +838,50 @@ class Agent:
                     logger.exception("Camera input failed to take the switch")
         # Always, so a switch in Home Assistant that was already in this position is confirmed all the same.
         self._publish_camera_state()
+
+    def _on_snapshot_request(self, topic: str, text: str, retained: bool) -> None:
+        """Runs on paho's thread. Asks a camera input for one picture for the motion mask, and publishes the answer
+        when it comes (on the input's thread). The picture goes out once, not retained, and is kept nowhere."""
+        if text == "" or retained:
+            # A retained request is an old one replayed: taking a picture for it would be one nobody asked for now.
+            if retained:
+                logger.info("Ignoring the retained pi/camera/snapshot/get")
+            return
+        request = topics.parse_snapshot_request(text)
+        if request is None:
+            shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
+            logger.warning('Ignoring %s: expected {"request_id": ...}, got %r', topic, shown)
+            return
+        sources = self._snapshot_sources
+        input_id = request.input if request.input is not None else next(iter(sources), None)
+        source = sources.get(input_id) if input_id is not None else None
+        if source is None:
+            why = "no camera input is running" if not sources else f"there is no camera input {request.input!r}"
+            self._publish_snapshot(topics.snapshot_payload(request.request_id, request.input, None, None, None, why))
+            return
+        logger.info("Taking a snapshot on camera input %s for the settings page", input_id)
+
+        def done(snapshot: Any) -> None:
+            self._publish_snapshot(
+                topics.snapshot_payload(
+                    request.request_id, input_id, snapshot.jpeg, snapshot.width, snapshot.height, snapshot.error
+                )
+            )
+
+        try:
+            source.request_snapshot(done)
+        except Exception:
+            logger.exception("Camera input failed to take the snapshot request")
+            self._publish_snapshot(
+                topics.snapshot_payload(request.request_id, input_id, None, None, None, "the camera input failed")
+            )
+
+    def _publish_snapshot(self, payload: str) -> None:
+        """Publishes a snapshot answer, not retained, when the broker is there. Never logged: it is a picture."""
+        client = self._client
+        if client is None or not self._connected.is_set():
+            return
+        client.publish(self._topic(topics.CAMERA_SNAPSHOT), payload, qos=1, retain=False)
 
     def _publish_camera_state(self) -> None:
         """Publishes the camera switch, retained, when there is a camera and the broker is there."""
@@ -1218,6 +1268,9 @@ class Agent:
         self._lux_listeners = [source for _, source in opened if callable(getattr(source, "note_lux", None))]
         self._switch_listeners = [source for _, source in opened if callable(getattr(source, "set_switch", None))]
         self._presence_listeners = [source for _, source in opened if callable(getattr(source, "note_presence", None))]
+        self._snapshot_sources = {
+            item.id: source for item, source in opened if callable(getattr(source, "request_snapshot", None))
+        }
         self._mqtt_inputs = {item.id: source for item, source in opened if isinstance(source, MqttPresenceInput)}
         if len(opened) > 1:
             joined = {"any": "any of", "confirm": "confirm with", "score": "score of"}[fusion.mode]

@@ -64,6 +64,11 @@ SCREEN_SCHEDULE = "pi/screen/schedule"
 # open at this moment: during the camera's `off_hours` the switch stays ON and the input's detail says `off`.
 CAMERA_SET = "pi/camera/set"
 CAMERA_STATE = "pi/camera/state"
+# One small picture from the camera, to draw the motion mask on in the settings page (issue 219). The app asks with
+# SNAPSHOT_GET and the agent answers on SNAPSHOT. Neither is retained: the picture is never kept on the broker, and a
+# replayed request would take another picture nobody asked for.
+CAMERA_SNAPSHOT_GET = "pi/camera/snapshot/get"
+CAMERA_SNAPSHOT = "pi/camera/snapshot"
 # The request to switch the Pi's own screen between the kiosk and a command-line login (the remote's Console on the Pi
 # and Back to the kiosk). The agent subscribes to it and hands the request to the kiosk's control on the host, which
 # does the switching: the agent's container can't restart a getty.
@@ -138,6 +143,7 @@ PUBLISHED: dict[str, bool] = {
     SCREEN_STATE: True,
     SCREEN_BACKEND: True,
     CAMERA_STATE: True,
+    CAMERA_SNAPSHOT: False,
     BUTTON: False,
     PRESENCE: True,
     ILLUMINANCE: False,
@@ -150,12 +156,14 @@ PUBLISHED: dict[str, bool] = {
 }
 
 # Each topic the agent listens to. The contract's `to_pi` topics are exactly these. The agent only subscribes to
-# CAMERA_SET when a camera is configured. SCREEN_ROUTE is the app's retained word on who switches the monitor's power.
+# CAMERA_SET and CAMERA_SNAPSHOT_GET when a camera is configured. SCREEN_ROUTE is the app's retained word on who
+# switches the monitor's power.
 # SCREEN_SCHEDULE only while the offline fallback is in use, as only it reads the timetable.
 SUBSCRIBED: tuple[str, ...] = (
     SCREEN_SET,
     SCREEN_ROUTE,
     CAMERA_SET,
+    CAMERA_SNAPSHOT_GET,
     KIOSK_SET,
     SCREEN_SCHEDULE,
     SETTINGS_SET,
@@ -319,6 +327,52 @@ def parse_camera_payload(text: str) -> bool | None:
     if text == CAMERA_OFF:
         return False
     return None
+
+
+SNAPSHOT_REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+@dataclass(frozen=True)
+class CameraSnapshotRequest:
+    """A request on `pi/camera/snapshot/get`: the app's id for it, echoed in the answer, and which camera input (None
+    means the only one, or the first)."""
+
+    request_id: str
+    input: str | None
+
+
+def parse_snapshot_request(text: str) -> CameraSnapshotRequest | None:
+    """`{"request_id": "...", "input": "..."}` (input optional), or None when it is not that."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    request_id = value.get("request_id")
+    if not isinstance(request_id, str) or not SNAPSHOT_REQUEST_ID.fullmatch(request_id):
+        return None
+    wanted = value.get("input")
+    if wanted is not None and (not isinstance(wanted, str) or not 0 < len(wanted) <= 64):
+        return None
+    return CameraSnapshotRequest(request_id, wanted)
+
+
+def snapshot_payload(
+    request_id: str,
+    input_id: str | None,
+    jpeg: str | None,
+    width: int | None,
+    height: int | None,
+    error: str | None,
+) -> str:
+    """The answer on `pi/camera/snapshot`: the picture as base64 JPEG with its size, or why there is none."""
+    if jpeg is not None and width is not None and height is not None:
+        body: dict[str, Any] = {"request_id": request_id, "input": input_id, "ok": True}
+        body.update(jpeg=jpeg, width=width, height=height)
+    else:
+        body = {"request_id": request_id, "input": input_id, "ok": False, "error": error or "no picture"}
+    return json.dumps(body, separators=(",", ":"))
 
 
 def parse_kiosk_payload(text: str) -> str | None:

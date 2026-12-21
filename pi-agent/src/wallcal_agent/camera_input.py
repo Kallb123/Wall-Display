@@ -55,6 +55,7 @@ warning.
 import contextlib
 import logging
 import os
+import secrets
 import select
 import socket
 import stat
@@ -67,6 +68,7 @@ from .fusion import Evidence
 from .hardware import PresenceError
 from .off_hours import OffHours
 from .vision.protocol import (
+    MAX_SERVICE_LINE_BYTES,
     SILENCE_SECONDS,
     SOCKET_GROUP,
     SOCKET_PATH,
@@ -74,11 +76,13 @@ from .vision.protocol import (
     CameraSettings,
     LineReader,
     ProtocolError,
+    Snapshot,
     VisionReport,
-    decode_report,
+    decode_from_service,
     encode_enabled,
     encode_presence,
     encode_settings,
+    encode_snapshot_request,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,6 +103,8 @@ STOP_TIMEOUT = 2.0
 READ_SIZE = 4096
 # How long sending the settings may take before the connection is dropped. They are a few kilobytes at most. Seconds.
 SEND_TIMEOUT_S = 2.0
+# How long a snapshot may take, from the request to the picture. The next frame is at most a second or so away.
+SNAPSHOT_TIMEOUT_S = 6.0
 
 
 class CameraEvidence:
@@ -346,13 +352,17 @@ class CameraInput:
         # evidence is handed in outside the lock.
         self._lock = threading.Lock()
         self._evidence = CameraEvidence(settings.dark_lux, person=settings.person)
+        # Snapshot requests (issue 219): queued by `request_snapshot` under the lock, then sent and waited for by the
+        # thread alone.
+        self._snapshot_queue: list[tuple[str, Callable[[Snapshot], None]]] = []
+        self._snapshot_waiting: dict[str, tuple[Callable[[Snapshot], None], float]] = {}
         self._on_evidence: Callable[[Evidence], None] = lambda evidence: None
         self._thread: threading.Thread | None = None
         self._stopping = threading.Event()
         self._listener: socket.socket | None = None
         # Used by the thread only, once it runs.
         self._conn: socket.socket | None = None
-        self._reader = LineReader()
+        self._reader = LineReader(MAX_SERVICE_LINE_BYTES)
         self._started_at = 0.0
         self._last_report_at = 0.0
         # What is wrong, as it was last warned about, so it is a warning once and not every second. None: nothing.
@@ -514,7 +524,7 @@ class CameraInput:
         self._conn = conn
         self._sent = allowed
         self._sent_presence = (presence,)
-        self._reader = LineReader()
+        self._reader = LineReader(MAX_SERVICE_LINE_BYTES)
         now = self._clock()
         self._last_report_at = now
         self._evidence_allowed = allowed
@@ -527,6 +537,52 @@ class CameraInput:
         logger.debug("Camera input %s: the vision service connected", self._id)
         if evidence is not None:
             self._report(evidence)
+
+    def request_snapshot(self, done: Callable[[Snapshot], None]) -> None:
+        """Asks the vision service for one picture, to draw the motion mask on (issue 219). `done` is called once, on
+        this input's thread or at once on the caller's, with the picture or why there is none. Refused while the
+        camera is switched off or in its off hours: then it is closed, and stays closed for this."""
+        if not self._allowed():
+            with self._lock:
+                switch = self._switch
+            reason = "the camera is switched off" if not switch else "the camera is in its off hours"
+            done(Snapshot("", None, None, None, reason))
+            return
+        request_id = secrets.token_hex(8)
+        with self._lock:
+            self._snapshot_queue.append((request_id, done))
+
+    def _serve_snapshots(self, now: float) -> None:
+        """Sends the queued snapshot requests, and gives up on any that waited too long. Only the thread calls it."""
+        with self._lock:
+            queued, self._snapshot_queue = self._snapshot_queue, []
+        for request_id, done in queued:
+            conn = self._conn
+            if conn is None:
+                done(Snapshot(request_id, None, None, None, "the camera's vision service isn't connected"))
+                continue
+            # Waiting before the send, so that a send that fails answers it through `_lost` like the others.
+            self._snapshot_waiting[request_id] = (done, now + SNAPSHOT_TIMEOUT_S)
+            try:
+                conn.settimeout(SEND_TIMEOUT_S)
+                conn.sendall(encode_snapshot_request(request_id))
+                conn.settimeout(None)
+            except OSError as error:
+                self._lost(f"the vision service went away: {error}")
+        for request_id, (done, deadline) in list(self._snapshot_waiting.items()):
+            if now >= deadline:
+                del self._snapshot_waiting[request_id]
+                done(Snapshot(request_id, None, None, None, "the camera didn't send a picture in time"))
+
+    def _snapshot_arrived(self, snapshot: Snapshot) -> None:
+        waiting = self._snapshot_waiting.pop(snapshot.id, None)
+        if waiting is not None:
+            waiting[0](snapshot)
+
+    def _fail_snapshots(self, reason: str) -> None:
+        waiting, self._snapshot_waiting = self._snapshot_waiting, {}
+        for request_id, (done, _) in waiting.items():
+            done(Snapshot(request_id, None, None, None, reason))
 
     def _allowed(self) -> bool:
         """Whether the camera may be on now: the switch is on and the time is not in the off hours."""
@@ -595,12 +651,15 @@ class CameraInput:
             return
         try:
             lines = self._reader.feed(data)
-            reports = [decode_report(line) for line in lines]
+            messages = [decode_from_service(line) for line in lines]
         except ProtocolError as error:
             self._lost(f"the vision service sent something that is not a report ({error}); closing the connection")
             return
-        for report in reports:
-            self._handle(report)
+        for message in messages:
+            if isinstance(message, Snapshot):
+                self._snapshot_arrived(message)
+            else:
+                self._handle(message)
 
     def _handle(self, report: VisionReport) -> None:
         now = self._clock()
@@ -659,6 +718,7 @@ class CameraInput:
     def _lost(self, text: str) -> None:
         """The connection is over (or never worked). Unhealthy at once, with one warning."""
         self._close_connection()
+        self._fail_snapshots("the camera's vision service went away")
         self._complain(text)
         with self._lock:
             evidence = self._evidence.unhealthy(self._clock())
@@ -718,6 +778,7 @@ class CameraInput:
                     elif sock is self._conn:
                         self._read(sock)
                 self._sync()
+                self._serve_snapshots(self._clock())
                 self._check_silence(self._clock())
         except Exception:
             logger.exception("The camera input stopped unexpectedly")

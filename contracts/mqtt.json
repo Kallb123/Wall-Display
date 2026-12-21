@@ -1226,6 +1226,163 @@
         ""
       ]
     },
+    "pi/camera/snapshot/get": {
+      "direction": "to_pi",
+      "retained": false,
+      "description": "Asks the Pi agent for one small picture from a camera input, to draw the motion mask on in the app's settings page (issue 219), as JSON: request_id (1 to 64 letters, digits, - or _, echoed in pi/camera/snapshot) and input (the camera input's id; left out, the first camera input). Sent only when someone presses the settings page's snapshot button. The agent refuses while the camera is switched off or in its off hours. Not retained, because a replayed request would take a picture nobody asked for; the agent ignores a retained one. Only acted on when a camera input is configured.",
+      "payload": {
+        "encoding": "json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "input": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "request_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "examples": [
+        "{\"request_id\":\"a1\"}",
+        "{\"request_id\":\"b2\",\"input\":\"camera\"}"
+      ],
+      "invalid_examples": [
+        "not json",
+        "",
+        "{}",
+        "{\"request_id\":\"\"}",
+        "{\"request_id\":\"a b\"}",
+        "{\"request_id\":\"a\",\"input\":\"\"}",
+        "{\"request_id\":\"a\",\"colour\":\"red\"}"
+      ]
+    },
+    "pi/camera/snapshot": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "The Pi agent's answer to pi/camera/snapshot/get, as JSON: request_id, input (the camera input it came from, or null when none was named and none runs), ok, and either jpeg (the picture as base64 JPEG, at most 480 pixels wide), width and height, or error (why there is no picture, in plain English). Not retained, so the picture is never kept on the broker; the app shows it once and stores it nowhere.",
+      "payload": {
+        "encoding": "json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "input": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "jpeg": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9+/=]+$"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "error": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "request_id",
+            "input",
+            "ok"
+          ],
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true
+                }
+              },
+              "required": [
+                "jpeg",
+                "width",
+                "height"
+              ],
+              "not": {
+                "required": [
+                  "error"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "ok": {
+                  "const": false
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "jpeg"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "width"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "height"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "examples": [
+        "{\"request_id\":\"a1\",\"input\":\"camera\",\"ok\":true,\"jpeg\":\"/9j/4AAQSkZJRg==\",\"width\":480,\"height\":270}",
+        "{\"request_id\":\"b2\",\"input\":\"camera\",\"ok\":false,\"error\":\"the camera is switched off\"}"
+      ],
+      "invalid_examples": [
+        "not json",
+        "",
+        "{}",
+        "{\"request_id\":\"a1\",\"input\":\"camera\",\"ok\":true}",
+        "{\"request_id\":\"a1\",\"input\":\"camera\",\"ok\":false}",
+        "{\"request_id\":\"a1\",\"input\":\"camera\",\"ok\":true,\"jpeg\":\"/9j/\",\"width\":0,\"height\":270}",
+        "{\"request_id\":\"a1\",\"input\":\"camera\",\"ok\":false,\"error\":\"x\",\"jpeg\":\"/9j/\"}"
+      ]
+    },
     "pi/kiosk/set": {
       "direction": "to_pi",
       "retained": false,

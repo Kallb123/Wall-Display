@@ -61,16 +61,21 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from .gate import DetectorGate
 from .protocol import (
+    MAX_SERVICE_LINE_BYTES,
     REPORT_INTERVAL_S,
+    SNAPSHOT_MAX_WIDTH,
     SOCKET_PATH,
     CameraSettings,
     Enabled,
     FusedPresence,
     LineReader,
     ProtocolError,
+    Snapshot,
+    SnapshotRequest,
     VisionReport,
     decode_from_agent,
     encode_report,
+    encode_snapshot,
 )
 
 if TYPE_CHECKING:
@@ -94,6 +99,30 @@ NO_FRAMES_S = 3.0
 POLL_S = 0.1
 # What one read from the socket takes at most. The agent sends one short line and then nothing.
 RECV_BYTES = 4096
+# JPEG qualities a snapshot is tried at, best first, until it fits in a line.
+SNAPSHOT_QUALITIES = (70, 55, 40, 25)
+
+
+def encode_snapshot_jpeg(frame_bgr: Any) -> tuple[str, int, int]:
+    """A frame as base64 JPEG text, at most `SNAPSHOT_MAX_WIDTH` wide and small enough for a protocol line, with its
+    width and height. Raises ValueError if even the lowest quality is too big."""
+    import base64
+
+    import cv2
+
+    height, width = frame_bgr.shape[:2]
+    if width > SNAPSHOT_MAX_WIDTH:
+        height = max(1, round(height * SNAPSHOT_MAX_WIDTH / width))
+        width = SNAPSHOT_MAX_WIDTH
+        frame_bgr = cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_AREA)
+    for quality in SNAPSHOT_QUALITIES:
+        ok, buffer = cv2.imencode(".jpg", frame_bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            raise ValueError("the frame couldn't be made into a JPEG")
+        text = base64.b64encode(buffer.tobytes()).decode("ascii")
+        if len(text) < MAX_SERVICE_LINE_BYTES - 1024:
+            return text, width, height
+    raise ValueError("the picture is too big to send")
 
 
 class Connection(Protocol):
@@ -177,6 +206,7 @@ class VisionService:
         person_detector_factory: PersonDetectorFactory = _person_detector,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        snapshot_encoder: Callable[[Any], tuple[str, int, int]] = encode_snapshot_jpeg,
     ) -> None:
         self._socket_path = socket_path
         self._connect = connect
@@ -186,6 +216,9 @@ class VisionService:
         self._clock = clock
         self._sleep = sleep
         self._stopping = False
+        self._encode_snapshot = snapshot_encoder
+        # The snapshot requests waiting for the next frame, by id. Never more than a few, and dropped on a disconnect.
+        self._snapshots_wanted: list[str] = []
 
         self._connection: Connection | None = None
         self._reader = LineReader()
@@ -307,6 +340,7 @@ class VisionService:
         self._error = None
         self._open_note = None
         self._presence = None
+        self._snapshots_wanted.clear()
         self._unload_person()
         self._outbox.clear()
         self._next_connect = (self._clock() if now is None else now) + CONNECT_RETRY_S
@@ -332,6 +366,8 @@ class VisionService:
                     self._apply_enabled(message.enabled, now)
                 elif isinstance(message, FusedPresence):
                     self._presence = message.present
+                elif isinstance(message, SnapshotRequest):
+                    self._want_snapshot(message.id)
                 else:
                     self._apply_settings(message, now)
         except ProtocolError as error:
@@ -368,10 +404,51 @@ class VisionService:
         # Closed here and now, not at the next step: this is what puts a webcam's activity light out. What the camera
         # said before is forgotten, so it doesn't come back stale when it is switched on again.
         self._close_camera("switched off")
+        self._refuse_snapshots("the camera is switched off")
         self._result = None
         self._error = None
         self._open_note = None
         self._failures = 0
+
+    # --- Snapshots ---
+
+    def _want_snapshot(self, request_id: str) -> None:
+        """A picture asked for from the app's settings page, to draw the motion mask on: made from the next frame, and
+        refused at once while the camera is switched off (it is closed, and stays closed for this)."""
+        if not self._enabled or self._settings is None:
+            self._send_snapshot(Snapshot(request_id, None, None, None, "the camera is switched off"))
+            return
+        if len(self._snapshots_wanted) >= 4:
+            self._send_snapshot(Snapshot(request_id, None, None, None, "too many pictures asked for at once"))
+            return
+        logger.info("A snapshot was asked for, to draw the motion mask on")
+        self._snapshots_wanted.append(request_id)
+
+    def _refuse_snapshots(self, reason: str) -> None:
+        wanted, self._snapshots_wanted = self._snapshots_wanted, []
+        for request_id in wanted:
+            self._send_snapshot(Snapshot(request_id, None, None, None, reason))
+
+    def _take_snapshots(self, frame: "Frame") -> None:
+        wanted, self._snapshots_wanted = self._snapshots_wanted, []
+        if not wanted:
+            return
+        try:
+            jpeg, width, height = self._encode_snapshot(frame.bgr())
+            answer = Snapshot("", jpeg, width, height, None)
+        except Exception as error:
+            answer = Snapshot("", None, None, None, f"the picture couldn't be made: {_error_text(error)}")
+        for request_id in wanted:
+            self._send_snapshot(Snapshot(request_id, answer.jpeg, answer.width, answer.height, answer.error))
+
+    def _send_snapshot(self, snapshot: Snapshot) -> None:
+        if self._connection is None:
+            return
+        try:
+            line = encode_snapshot(snapshot)
+        except ProtocolError:
+            line = encode_snapshot(Snapshot(snapshot.id, None, None, None, "the picture is too big to send"))
+        self._send(line)
 
     # --- The person detector ---
 
@@ -477,6 +554,7 @@ class VisionService:
             self._failures += 1
             return self._check_failures(now, 0.0)
         self._failures = 0
+        self._take_snapshots(frame)
         result = self._detector.process(frame.luma, now)
         self._result = result
         self._exposure = camera.exposure()
@@ -502,6 +580,7 @@ class VisionService:
         self._error = error
         self._result = None
         self._forget_person()
+        self._refuse_snapshots(f"the camera isn't working: {error}")
         self._next_open = now + OPEN_RETRY_S
 
     def _try_open(self, now: float) -> float:

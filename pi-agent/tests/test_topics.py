@@ -30,6 +30,7 @@ def test_published_retains_the_states_and_the_connection_only() -> None:
         "pi/screen/state": True,
         "pi/screen/backend": True,
         "pi/camera/state": True,
+        "pi/camera/snapshot": False,
         "pi/button": False,
         "pi/presence": True,
         "pi/illuminance": False,
@@ -51,6 +52,7 @@ def test_the_apps_availability_is_watched_and_is_not_the_pis_own() -> None:
         "pi/screen/set",
         "pi/screen/route",
         "pi/camera/set",
+        "pi/camera/snapshot/get",
         "pi/kiosk/set",
         "pi/screen/schedule",
         "pi/settings/set",
@@ -111,6 +113,7 @@ def test_the_agent_listens_for_screen_requests() -> None:
         "pi/screen/set",
         "pi/screen/route",
         "pi/camera/set",
+        "pi/camera/snapshot/get",
         "pi/kiosk/set",
         "pi/screen/schedule",
         "pi/settings/set",
@@ -658,3 +661,28 @@ def test_one_bad_window_makes_the_whole_timetable_none() -> None:
     )
 
     assert topics.parse_screen_schedule_payload(text) is None
+
+
+def test_a_snapshot_request_needs_an_id_and_may_name_an_input() -> None:
+    assert topics.parse_snapshot_request('{"request_id":"a-1_B"}') == topics.CameraSnapshotRequest("a-1_B", None)
+    assert topics.parse_snapshot_request('{"request_id":"a","input":"cam"}') == topics.CameraSnapshotRequest("a", "cam")
+    for bad in ("", "x", "[]", "{}", '{"request_id":""}', '{"request_id":"a b"}', '{"request_id":"a","input":""}'):
+        assert topics.parse_snapshot_request(bad) is None, bad
+    assert topics.parse_snapshot_request('{"request_id":"' + "a" * 65 + '"}') is None
+
+
+def test_a_snapshot_answer_has_the_picture_or_the_reason() -> None:
+    assert json.loads(topics.snapshot_payload("a", "cam", "/9j/", 480, 270, None)) == {
+        "request_id": "a",
+        "input": "cam",
+        "ok": True,
+        "jpeg": "/9j/",
+        "width": 480,
+        "height": 270,
+    }
+    assert json.loads(topics.snapshot_payload("a", None, None, None, None, "no camera input is running")) == {
+        "request_id": "a",
+        "input": None,
+        "ok": False,
+        "error": "no camera input is running",
+    }

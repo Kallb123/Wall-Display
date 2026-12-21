@@ -16,6 +16,7 @@ from datetime import datetime
 
 import pytest
 
+from wallcal_agent import camera_input as camera_input_module
 from wallcal_agent.camera_input import QUIET_S, CameraEvidence, CameraInput
 from wallcal_agent.camera_light import CameraLight, estimate_lux
 from wallcal_agent.fusion import Evidence
@@ -26,11 +27,14 @@ from wallcal_agent.vision.protocol import (
     CameraPerson,
     CameraSettings,
     LineReader,
+    Snapshot,
     VisionReport,
     decode_enabled,
     decode_presence,
     decode_settings,
+    decode_snapshot_request,
     encode_report,
+    encode_snapshot,
 )
 
 # --- CameraEvidence ---
@@ -396,7 +400,7 @@ class Service:
         self.sock.settimeout(5.0)
         self.sock.connect(path)
         self._reader = LineReader()
-        self._lines: dict[str, list[bytes]] = {"settings": [], "enabled": [], "presence": []}
+        self._lines: dict[str, list[bytes]] = {"settings": [], "enabled": [], "presence": [], "snapshot_request": []}
 
     def line(self, kind: str) -> bytes:
         while not self._lines[kind]:
@@ -430,6 +434,10 @@ class Service:
         finally:
             self.sock.settimeout(5.0)
         return False
+
+    def snapshot_request(self) -> str:
+        """The id of the next snapshot request."""
+        return decode_snapshot_request(self.line("snapshot_request")).id
 
     def send(self, data: VisionReport | bytes) -> None:
         self.sock.sendall(encode_report(data) if isinstance(data, VisionReport) else data)
@@ -1265,3 +1273,112 @@ def test_a_camera_without_light_estimates_nothing(make_input: Callable[..., tupl
     evidences.wait_for(1)
     time.sleep(0.1)
     assert luxes.items == []
+
+
+# --- Snapshots (issue 219) ---
+
+
+class Answers:
+    """The snapshot answers handed to `done`, with a way to wait for the next."""
+
+    def __init__(self) -> None:
+        self.items: list[Snapshot] = []
+        self._ready = threading.Event()
+
+    def __call__(self, snapshot: Snapshot) -> None:
+        self.items.append(snapshot)
+        self._ready.set()
+
+    def wait(self, timeout: float = 5.0) -> Snapshot:
+        assert self._ready.wait(timeout), "no answer came"
+        return self.items[-1]
+
+
+def test_a_snapshot_is_asked_of_the_service_and_its_answer_handed_back(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    answers = Answers()
+
+    camera.request_snapshot(answers)
+    request_id = service.snapshot_request()
+    service.send(encode_snapshot(Snapshot("someone-elses", None, None, None, "x")))  # not ours: ignored
+    service.send(encode_snapshot(Snapshot(request_id, "/9j/AAAA", 480, 270, None)))
+
+    assert answers.wait() == Snapshot(request_id, "/9j/AAAA", 480, 270, None)
+    assert len(answers.items) == 1
+
+
+def test_a_snapshot_is_refused_at_once_while_switched_off(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    camera.set_switch(False)
+    answers = Answers()
+
+    camera.request_snapshot(answers)
+
+    assert answers.items == [Snapshot("", None, None, None, "the camera is switched off")]
+    assert service.nothing_more("snapshot_request")
+
+
+def test_a_snapshot_is_refused_in_the_off_hours(sock_dir: str) -> None:
+    camera = CameraInput(
+        "camera",
+        SETTINGS,
+        time.monotonic,
+        os.path.join(sock_dir, "v.sock"),
+        "no-such-group-wallcal",
+        silence=10,
+        poll=0.02,
+        off_hours=OffHours(23 * 60, 6 * 60),
+        wall_clock=lambda: datetime(2026, 1, 5, 23, 30),
+    )
+    answers = Answers()
+    camera.request_snapshot(answers)
+    assert answers.items == [Snapshot("", None, None, None, "the camera is in its off hours")]
+
+
+def test_a_snapshot_without_the_service_says_it_isnt_connected(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    answers = Answers()
+
+    camera.request_snapshot(answers)
+
+    assert answers.wait().error == "the camera's vision service isn't connected"
+
+
+def test_a_snapshot_that_never_comes_times_out(
+    make_input: Callable[..., tuple[CameraInput, Evidences]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(camera_input_module, "SNAPSHOT_TIMEOUT_S", 0.2)
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    answers = Answers()
+
+    camera.request_snapshot(answers)
+    service.snapshot_request()
+
+    assert answers.wait().error == "the camera didn't send a picture in time"
+
+
+def test_a_waiting_snapshot_fails_when_the_service_goes(
+    make_input: Callable[..., tuple[CameraInput, Evidences]],
+) -> None:
+    camera, _ = make_input()
+    service = Service(camera.socket_path)
+    service.settings()
+    answers = Answers()
+
+    camera.request_snapshot(answers)
+    service.snapshot_request()
+    service.hang_up()
+
+    assert answers.wait().error == "the camera's vision service went away"

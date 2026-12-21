@@ -5,15 +5,17 @@ The app talks to Home Assistant (HA) over MQTT. It publishes MQTT discovery conf
 You need:
 
 - An MQTT broker that both the app and HA connect to (see Broker setup below).
-- The broker set in the app: on the settings page under **Settings > Setup > Connections > MQTT**, or with an `mqtt` block in `config/config.yaml` before the app's first start (the YAML is only read then; see the README).
+- The broker set in the app: on the settings page under **Settings > Setup > Connections > MQTT**.
 
 The connections on the Setup tab (Home Assistant, MQTT and the PIN) take effect when you save them, with no restart: the MQTT connections, and everything that reads Home Assistant (weather, the next alarm, kitchen timers, tiles, triggers, the monitor and Home Assistant calendars), connect again with the new settings. Tokens and passwords are write-only there: the page says whether one is set, never what it is. A `WALLCAL_SECRET_<NAME>` variable still overrides what the page saves, and the page says so.
 
-Optional: a `homeassistant` block with a long-lived access token lets the app read calendars from HA (`homeassistant` calendar sources) a weather entity ([Weather](#weather) below) and the next alarm for the night view ([Next alarm](#next-alarm) below), and values for the wall's tiles ([Tiles](#tiles) below). That uses HA's REST API and has nothing to do with MQTT. The same block lets the wall listen for things happening in HA, such as the doorbell ringing, and show a camera when they do ([Doorbell camera](#doorbell-camera) below), over HA's WebSocket API. It is described in the README and in [`config.example.yaml`](../config.example.yaml).
+Optional: the Home Assistant connection (**Settings > Setup > Connections > Home Assistant**: HA's address and a long-lived access token, made under your profile in HA, Security, Long-lived access tokens) lets the app read calendars from HA (`homeassistant` calendar sources) a weather entity ([Weather](#weather) below) and the next alarm for the night view ([Next alarm](#next-alarm) below), and values for the wall's tiles ([Tiles](#tiles) below). That uses HA's REST API and has nothing to do with MQTT. The same block lets the wall listen for things happening in HA, such as the doorbell ringing, and show a camera when they do ([Doorbell camera](#doorbell-camera) below), over HA's WebSocket API.
+
+Each feature below is set up on the settings page. The YAML beside each is the same settings as the config names them (the `homeassistant` block is the connection), for a `config.yaml` written before the first start or imported on the Backup card; [`config.example.yaml`](../config.example.yaml) has them all.
 
 ## Broker setup
 
-Pick one broker. Both options use the same `mqtt` block in the app's config. Only the URL and login differ.
+Pick one broker. Both are set the same way in the app, on **Settings > Setup > Connections > MQTT**: only the address and the login differ.
 
 | | Mosquitto from this repo | HA Mosquitto add-on |
 |---|---|---|
@@ -32,27 +34,11 @@ Start the broker with the compose `mqtt` profile:
 docker compose --profile mqtt up -d
 ```
 
-In `config/config.yaml`:
-
-```yaml
-mqtt:
-  url: mqtt://mosquitto:1883   # the compose service name
-```
-
-Or, on an app that has already started, set the address on the Setup tab (Settings > Setup > Connections > MQTT). The app connects at once.
+In the app, on **Settings > Setup > Connections > MQTT**, set the address to `mqtt://mosquitto:1883` (the compose service's name) and save. The app connects at once.
 
 In HA, go to Settings → Devices & services → Add integration → MQTT. Set the broker to the server's IP address and the port to 1883. Leave the username and password empty.
 
-The broker allows anonymous connections, so keep port 1883 on your home network. [`mosquitto/config/mosquitto.conf`](../mosquitto/config/mosquitto.conf) explains how to switch to a password file. If you do, the app, HA and the Pi agent all need the login. Add it to the app's config:
-
-```yaml
-mqtt:
-  url: mqtt://mosquitto:1883
-  username: wallcal
-  password: !secret mqtt_password
-```
-
-and put `mqtt_password` in `config/secrets.yaml`.
+The broker allows anonymous connections, so keep port 1883 on your home network. [`mosquitto/config/mosquitto.conf`](../mosquitto/config/mosquitto.conf) explains how to switch to a password file. If you do, the app, HA and the Pi agent all need the login. In the app, add the username and password on the same MQTT card. The password is write-only there: the page says whether one is set, never what it is.
 
 ### Option B: the HA Mosquitto add-on
 
@@ -63,22 +49,9 @@ The add-on refuses anonymous logins, so the app needs an account:
 - Either create an HA user (Settings → People → Users), for example `wallcal`. It can be a local-only, non-admin user. The add-on accepts HA users.
 - Or add a login in the add-on's `logins` option.
 
-In `config/config.yaml`:
+In the app, on **Settings > Setup > Connections > MQTT**, set the address to `mqtt://homeassistant.local:1883` (or HA's IP address), the username and the password, and save. The app connects at once.
 
-```yaml
-mqtt:
-  url: mqtt://homeassistant.local:1883   # or HA's IP address
-  username: wallcal
-  password: !secret mqtt_password
-```
-
-and in `config/secrets.yaml`:
-
-```yaml
-mqtt_password: the-password-you-set
-```
-
-Leave the compose `mqtt` profile off. Restart the app.
+Leave the compose `mqtt` profile off.
 
 ### Check it works
 
@@ -177,7 +150,9 @@ To turn the screen on or off, use the app's `switch.wall_calendar_screen`, not t
 
 ## Weather
 
-The wall can show the weather from one of HA's `weather` entities: the current conditions under today's date in the month view, the forecast for each day in the side panel, and a line for today and tomorrow in the agenda. Leave the `weather` block out and none of that is drawn.
+The wall can show the weather from one of HA's `weather` entities: the current conditions under today's date in the month view, the forecast for each day in the side panel, and a line for today and tomorrow in the agenda. Turn it on under **Settings > Setup > Weather**: pick the entity and how often to read it. Leave it off and none of that is drawn. Which views draw the forecast beside their dates is a display preference (**Weather on dates**, on the Displays tab).
+
+In the config:
 
 ```yaml
 homeassistant:
@@ -189,7 +164,7 @@ weather:
   poll_seconds: 600   # default 600; at least 60
 ```
 
-- **Which entity.** Any `weather.*` entity from a weather integration, such as Met Office, Met.no, OpenWeatherMap or Pirate Weather. Settings → Devices & services → Entities lists them. The `homeassistant` block must be there too, with a long-lived access token (profile → Security), or the config is refused at start-up.
+- **Which entity.** Any `weather.*` entity from a weather integration, such as Met Office, Met.no, OpenWeatherMap or Pirate Weather. Settings → Devices & services → Entities lists them. The Home Assistant connection must be set up too.
 - **It needs daily forecasts.** The app asks the entity for its daily forecast with the `weather.get_forecasts` action, which HA 2023.12 and later has. An entity that only offers hourly or twice-daily forecasts is refused by HA (HTTP 400), and the app logs `Home Assistant could not give a daily forecast for "weather.home" (HTTP 400)`. Try the action under Developer tools → Actions to see what your entity gives.
 - **The hourly forecast is optional.** The app also asks for the entity's hourly forecast (`type: hourly`), up to the next 48 hours, and the photo frame's **Today's forecast** (a pane option of the photo frame, off by default) is built from it: a condition icon, a temperature and the rain for the morning, noon, afternoon and evening still to come. An entity with no hourly forecast answers HTTP 400, which is not an error: everything else works and that strip is left out. Any other failure of the hourly request fails the poll like the daily one does.
 - **How often.** Every `poll_seconds`, 10 minutes by default; the first poll comes a few seconds after the app starts. A failing HA is retried after twice the interval, then four times, up to an hour, and the last good weather is kept meanwhile. A failure is logged once, not at every poll, and never contains the URL or the token. The **Refresh calendars** button, the `refresh` command and `POST /api/refresh` fetch the weather again too.
@@ -199,7 +174,9 @@ weather:
 
 ## Next alarm
 
-The night view (the very dim clock) can show the time of your next alarm under the clock, so you can see from bed that it is set. It is a per-display choice, `night_text`, and it needs an `alarm` block that says which HA entity holds the alarm. Leave the block out, or leave `night_text` at `none` or `first_event`, and no alarm is read.
+The night view (the very dim clock) can show the time of your next alarm under the clock, so you can see from bed that it is set. Two settings do it: the entity that holds the alarm, under **Settings > Setup > Next alarm**, and the display's **Night view text** set to the next alarm, in its preferences on the Displays tab (`night_text`). Leave the alarm off, or the night view's text at none or the first event, and no alarm is read.
+
+In the config:
 
 ```yaml
 homeassistant:
@@ -219,13 +196,15 @@ displays:
 - **Which entity.** Either of these:
   - The phone's **next alarm sensor** from the HA companion app (Settings → Companion app → Manage sensors → Next alarm). It is a sensor called something like `sensor.pixel_8_next_alarm` whose state is the alarm's time, with a timestamp device class. On Android it is enabled in the app's sensor settings; the state is `unknown` or `unavailable` when no alarm is set.
   - An **`input_datetime`** helper that has both a date and a time, such as `input_datetime.next_alarm`, if an automation of yours keeps it up to date. One with only a time has no day, so it counts as no alarm.
-- **Only these two kinds.** The entity id must start with `sensor.` or `input_datetime.`, and the `homeassistant` block must be there too, or the config is refused at start-up. So is a display with `night_text: next_alarm` and no `alarm` block.
+- **Only these two kinds.** The entity id must start with `sensor.` or `input_datetime.`, and the Home Assistant connection must be set up, or the settings are refused. So is a display showing the next alarm with no alarm entity set.
 - **What shows.** The wall shows an alarm that is still to come and within the next 24 hours, with "Today" or "Tomorrow" in front of the time. An alarm that has passed, or is further away, is left out. With no alarm the line is left out.
 - **How often.** Every `poll_seconds`, 5 minutes by default, so an alarm you set on your phone appears on the wall within about that long. A failing HA is retried after twice the interval, then four times, up to an hour, and the last good answer is kept meanwhile. A failure is logged once, with a `[alarm]` prefix, and never contains the URL or the token. The **Refresh calendars** button, the `refresh` command and `POST /api/refresh` read the alarm again too.
 
 ## Kitchen timers
 
-The wall can show the countdown timers you have running in Home Assistant, such as "set a timer for ten minutes" said to a Nest speaker. The timers count down on the wall itself, so nothing is sent each second. They are read from HA entities you list in a `timers` block, from either of two sources below.
+The wall can show the countdown timers you have running in Home Assistant, such as "set a timer for ten minutes" said to a Nest speaker. The timers count down on the wall itself, so nothing is sent each second. They are read from HA entities you list under **Settings > Setup > Kitchen timers**, from either of two sources below, each for every display or only some.
+
+In the config:
 
 ```yaml
 homeassistant:
@@ -241,7 +220,7 @@ timers:
   done_seconds: 60   # default 60; 0 to 600
 ```
 
-- **Which entities.** `entities` lists at least one, each a `sensor.<speaker>_timers` entity from the Google Home integration or a `timer.*` helper (anything else that has a `timers` list in its attributes in the same format is read too). `displays` limits an entity to some displays; left out, every display shows it. The config is refused at start-up if the `homeassistant` block is missing, an entity id is listed twice or isn't written `domain.object_id`, or a display id is unknown.
+- **Which entities.** `entities` lists at least one, each a `sensor.<speaker>_timers` entity from the Google Home integration or a `timer.*` helper (anything else that has a `timers` list in its attributes in the same format is read too). `displays` limits an entity to some displays; left out, every display shows it. The settings are refused if the Home Assistant connection isn't set up, an entity id is listed twice or isn't written `domain.object_id`, or a display is unknown.
 - **How they get to the wall.** The app logs in to HA's WebSocket and subscribes to the state of the listed entities, so a timer appears as soon as HA has it. HA only allows that to an administrator's token, as for [triggers](#doorbell-camera); with another user's token the log says `[timers] Home Assistant refused trigger "timers": Unauthorized` and the timers are still read, but only every `poll_seconds`. Either way the app also polls each entity with `GET /api/states/<entity_id>` every `poll_seconds` (30 by default, so a timer can take up to that long to show), starting a few seconds after the app does. A failing HA is retried after twice the interval, then four times, up to an hour, and the last good timers are kept meanwhile. Problems are logged once, with a `[timers]` prefix, and never contain the URL or the token. The **Refresh calendars** button, the `refresh` command and `POST /api/refresh` read the timers again too.
 - **What shows.** Each timer is shown as running (counting down), paused (held at the time left) or ringing (a speaker is going off now). Ringing timers come first, then ones that have finished, then running ones by how soon they end, then paused ones.
 - **Done.** A source drops a timer as soon as it is over, so the app can't see it end. If a running timer disappears at its end time (or within 3 seconds before it), the app knows it ran out, and keeps it on the wall as **Done** for `done_seconds` after the end time, then takes it down. One that disappears earlier was cancelled and goes at once, and so does one that was ringing: it was dismissed. `done_seconds: 0` shows no Done at all.
@@ -301,7 +280,7 @@ The wall can show a few values from HA as small cards, so it is the house's glan
 
 Make them on the settings page, under **Settings > Tiles**, then add a **Tiles** pane to a custom layout (Settings > Layouts). The pane draws the tiles that show now, in the order of the Tiles tab, wrapping onto as many lines as they need and centred. A tile that doesn't show takes no room.
 
-By default the pane draws every tile set up for its display. To show only some, select the Tiles pane in the layout editor, switch off **Every tile** under **Tiles to show**, and tick the ones you want. So a kitchen layout can show the appliances and the hallway's layout the weather and the bins, on the same display. The choice is the layout's, for both orientations. A chosen tile still shows only on the displays it is set for and while its conditions hold, and in the Tiles tab's order, not the order you ticked them. The Tiles tab says which layouts picked each tile. Deleting a tile takes it out of the layouts that picked it. If it is the only tile a layout picked, the delete is refused and names the layout, so choose other tiles for that layout first. The tiles need the `homeassistant` block in the config; without it they are kept, but nothing reads them and the tab says so.
+By default the pane draws every tile set up for its display. To show only some, select the Tiles pane in the layout editor, switch off **Every tile** under **Tiles to show**, and tick the ones you want. So a kitchen layout can show the appliances and the hallway's layout the weather and the bins, on the same display. The choice is the layout's, for both orientations. A chosen tile still shows only on the displays it is set for and while its conditions hold, and in the Tiles tab's order, not the order you ticked them. The Tiles tab says which layouts picked each tile. Deleting a tile takes it out of the layouts that picked it. If it is the only tile a layout picked, the delete is refused and names the layout, so choose other tiles for that layout first. The tiles need the Home Assistant connection (Settings > Setup > Connections); without it they are kept, but nothing reads them and the tab says so.
 
 Each layout also sets how its Tiles pane draws the tiles, under **How the tiles look** in the layout editor, for both orientations:
 
@@ -331,7 +310,9 @@ There can be up to 48 tiles, each with up to 8 conditions.
 
 ## Doorbell camera
 
-The wall can show a camera's live feed over whatever it is showing when something happens in HA, such as the doorbell ringing, then put the view back by itself. The app listens to HA directly, so there is no automation to write in HA and MQTT is not needed. Two blocks in the config do it: `cameras`, the feeds, and `triggers`, what to listen for and what to do.
+The wall can show a camera's live feed over whatever it is showing when something happens in HA, such as the doorbell ringing, then put the view back by itself. The app listens to HA directly, so there is no automation to write in HA and MQTT is not needed. Two cards on **Settings > Setup** do it: **Cameras**, the feeds, and **Triggers**, what to listen for and what to do. A camera's address is write-only there, as it may hold a token.
+
+In the config, the same is two blocks, `cameras` and `triggers`:
 
 ```yaml
 homeassistant:

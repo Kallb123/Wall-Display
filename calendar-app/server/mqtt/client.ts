@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { connect as mqttConnect } from 'mqtt'
 import type { IClientOptions } from 'mqtt'
 import type { DisplayState } from '../../shared/display'
@@ -15,7 +16,9 @@ import type { DisplayControl } from '../control/service'
 import type { EventBus } from '../events/bus'
 import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
 import type { ScreenBackend } from './topics'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePausedPayload, parseSchedulePayload, parseScreenInputPayload, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_KIOSK_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, PI_SCREEN_SCHEDULE_TOPIC, piScreenSchedulePayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, scheduleStatePayload, SCHEDULE_STEP_TOPIC, scheduleStepPayload, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
+import { NO_PI_SETTINGS, parsePiSettingsResult, parsePiSettingsState } from '../../shared/piSettings'
+import type { PiSettingsChange, PiSettingsResult, PiSettingsState, PiSettingsStatus } from '../../shared/piSettings'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePausedPayload, parseSchedulePayload, parseScreenInputPayload, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_KIOSK_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_AGENT_RESTART_TOPIC, PI_SETTINGS_RESULT_TOPIC, PI_SETTINGS_SET_TOPIC, PI_SETTINGS_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, PI_SCREEN_SCHEDULE_TOPIC, piScreenSchedulePayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, scheduleStatePayload, SCHEDULE_STEP_TOPIC, scheduleStepPayload, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -134,6 +137,12 @@ export interface MqttBridge {
   showWall: (displayId: string) => boolean
   /** Asks the Pi agent to switch the Pi's own screen to a command-line login (`console`) or back to the kiosk (`kiosk`), on `pi/kiosk/set` (not retained). Returns false, and sends nothing, when the display's connection is not up or the bridge has stopped. True means it was handed to the broker, not that the screen switched. */
   setKiosk: (displayId: string, mode: 'console' | 'kiosk') => boolean
+  /** What the Pi agent last published about its settings on `pi/settings/state`, and whether the display's connection is up. `NO_PI_SETTINGS` for a display that is not one of the bridge's. */
+  piSettings: (displayId: string) => PiSettingsStatus
+  /** Asks the Pi agent to change its settings, on `pi/settings/set` (not retained), and waits up to `PI_SETTINGS_WAIT_MS` for its answer on `pi/settings/result`. */
+  changePiSettings: (displayId: string, change: PiSettingsChange) => Promise<PiSettingsOutcome>
+  /** Asks the Pi agent to restart itself, on `pi/agent/restart` (not retained), and waits for its answer like `changePiSettings`. */
+  restartPiAgent: (displayId: string) => Promise<PiSettingsOutcome>
   /** Publishes `offline`, ends every connection and cancels the timers. Resolves within a few seconds even if the broker is gone. */
   stop: () => Promise<void>
 }
@@ -148,6 +157,15 @@ export const RECHECK_MS = 60_000
 export const STABLE_MS = 30_000
 /** `stop()` waits this long for the broker to take `offline`, and again for it to close the connection. */
 export const STOP_WAIT_MS = 1500
+
+/** How long the bridge waits for the Pi agent to answer a settings request. The agent answers before it restarts, so this is only the round trip. */
+export const PI_SETTINGS_WAIT_MS = 10_000
+
+/** How a request to the Pi agent's settings went: not sent (the display's connection is down), sent with no answer in time, or answered. */
+export type PiSettingsOutcome =
+  | { kind: 'offline' }
+  | { kind: 'timeout' }
+  | { kind: 'answer', result: PiSettingsResult }
 
 /** How many days ahead `pi/screen/schedule` looks (docs/schedules-plan.md §4.3). */
 const TIMETABLE_DAYS = 8
@@ -209,6 +227,10 @@ interface Link {
   ignoredScreenInput: boolean
   /** The last valid `pi/screen/backend`, or null when it has not been said or was cleared. Kept across reconnects, as the retained value arrives again on connect anyway. */
   screenBackend: ScreenBackend | null
+  /** The last valid `pi/settings/state`, or null when it has not been said or was cleared. Kept across reconnects, as the retained value arrives again on connect anyway. */
+  piSettings: PiSettingsState | null
+  /** The settings requests waiting for the agent's answer, by request id. */
+  pending: Map<string, (outcome: PiSettingsOutcome) => void>
 }
 
 export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
@@ -245,6 +267,8 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     camera: null,
     ignoredScreenInput: false,
     screenBackend: null,
+    piSettings: null,
+    pending: new Map(),
   }))
 
   /** Publishes at QoS 1 on `topic`, which is the whole topic, retained unless `retain` says not. `name` is what a warning calls it. */
@@ -417,12 +441,12 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
     publish(link, AVAILABILITY_TOPIC, ONLINE)
     if (config.discovery) publishDiscovery(link)
-    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC, SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC].map(suffix => topicFor(link.displayId, suffix))
+    const topics = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, SCHEDULE_SET_TOPIC, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC, SHARED_SET_TOPIC, PI_BUTTON_TOPIC, PI_PRESENCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_CAMERA_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SETTINGS_STATE_TOPIC, PI_SETTINGS_RESULT_TOPIC].map(suffix => topicFor(link.displayId, suffix))
     // Home Assistant's birth message is how it asks for the configs again after a restart.
     if (config.discovery) topics.push(birthTopic(config.discovery_prefix))
     client.subscribe(topics, { qos: 1 }, (error, granted) => {
       if (error) {
-        if (!stopped) log.warn(`[mqtt] ${link.displayId}: could not subscribe to the command, button, presence, camera, illuminance, monitor input and screen back end topics: ${describe(error)}`)
+        if (!stopped) log.warn(`[mqtt] ${link.displayId}: could not subscribe to the command, button, presence, camera, illuminance, monitor input, screen back end and Pi settings topics: ${describe(error)}`)
         return
       }
       // A broker that refuses a topic (its access rules) grants QoS 128 for it.
@@ -551,6 +575,37 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     link.screenBackend = backend
   }
 
+  /** The Pi agent's settings. Retained, so a retained message is the current one and is taken. An empty one is the retained message being cleared. One that is not valid (an agent with a newer schema, say) is warned about and ignored, and the last good one stays. */
+  function onPiSettingsState(link: Link, payload: string): void {
+    if (payload === '') {
+      link.piSettings = null
+      return
+    }
+    const state = parsePiSettingsState(payload)
+    if (!state) {
+      log.warn(`[mqtt] ${link.displayId}: ignored a message on ${PI_SETTINGS_STATE_TOPIC}: not the settings this app understands (is the agent newer than the app?)`)
+      return
+    }
+    link.piSettings = state
+  }
+
+  /** The Pi agent's answer to a settings request. Only for whoever asked, so the agent never retains one: a retained one is someone else's and is ignored, like a retained reading. An answer nobody here is waiting for (another app's, or one too late) is dropped quietly. */
+  function onPiSettingsResult(link: Link, topic: string, payload: string, retained: boolean): void {
+    if (retained) {
+      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
+      return
+    }
+    const result = parsePiSettingsResult(payload)
+    if (!result) {
+      log.warn(`[mqtt] ${link.displayId}: ignored a message on ${PI_SETTINGS_RESULT_TOPIC}: not a settings answer`)
+      return
+    }
+    const resolve = result.request_id === null ? undefined : link.pending.get(result.request_id)
+    if (!resolve) return
+    link.pending.delete(result.request_id!)
+    resolve({ kind: 'answer', result })
+  }
+
   /** What the Pi agent's light sensor reads. A reading is a measurement and the agent never retains one, so a retained message is someone else's and old news, which must not be taken for the light now. It is ignored with a warning, as a retained press is. An empty message says nothing, and is ignored without a warning. */
   function onIlluminance(link: Link, topic: string, payload: string, retained: boolean): void {
     if (retained) {
@@ -676,6 +731,14 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
     if (topic === topicFor(link.displayId, PI_SCREEN_BACKEND_TOPIC)) {
       onScreenBackend(link, payload.toString('utf8'))
+      return
+    }
+    if (topic === topicFor(link.displayId, PI_SETTINGS_STATE_TOPIC)) {
+      onPiSettingsState(link, payload.toString('utf8'))
+      return
+    }
+    if (topic === topicFor(link.displayId, PI_SETTINGS_RESULT_TOPIC)) {
+      onPiSettingsResult(link, topic, payload.toString('utf8'), retained)
       return
     }
     if (topic === topicFor(link.displayId, LAYOUT_SET_TOPIC)) {
@@ -858,6 +921,36 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     return true
   }
 
+  /** Sends a request to the Pi agent (not retained: a replayed change would undo a later one, a replayed restart would restart it again) and waits for the answer with its request id. */
+  function askPi(displayId: string, suffix: string, body: Record<string, unknown>, what: string): Promise<PiSettingsOutcome> {
+    const link = links.find(candidate => candidate.displayId === displayId)
+    if (!link || !isConnected(displayId)) return Promise.resolve({ kind: 'offline' })
+    const requestId = randomUUID()
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        link.pending.delete(requestId)
+        log.warn(`[mqtt] ${displayId}: the Pi agent did not answer the request to ${what} within ${PI_SETTINGS_WAIT_MS / 1000} s`)
+        resolve({ kind: 'timeout' })
+      }, PI_SETTINGS_WAIT_MS)
+      timer.unref?.()
+      link.pending.set(requestId, (outcome) => {
+        clearTimeout(timer)
+        resolve(outcome)
+      })
+      send(link, topicFor(displayId, suffix), suffix, JSON.stringify({ request_id: requestId, ...body }), undefined, false)
+      log.info(`[mqtt] ${displayId}: asked the Pi agent to ${what}`)
+    })
+  }
+
+  function changePiSettings(displayId: string, change: PiSettingsChange): Promise<PiSettingsOutcome> {
+    const paths = [...Object.keys(change.changes), ...change.reset]
+    return askPi(displayId, PI_SETTINGS_SET_TOPIC, { base_revision: change.base_revision, changes: change.changes, reset: change.reset }, `change ${paths.join(', ')}`)
+  }
+
+  function restartPiAgent(displayId: string): Promise<PiSettingsOutcome> {
+    return askPi(displayId, PI_AGENT_RESTART_TOPIC, {}, 'restart')
+  }
+
   /** Resolves when `start`'s callback is called, or after `STOP_WAIT_MS`, whichever is first. */
   function within(start: (done: () => void) => void): Promise<void> {
     return new Promise((resolve) => {
@@ -919,6 +1012,16 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
 
     setKiosk,
 
+    piSettings(displayId) {
+      const link = links.find(candidate => candidate.displayId === displayId)
+      if (!link) return NO_PI_SETTINGS
+      return { connected: isConnected(displayId), state: link.piSettings }
+    },
+
+    changePiSettings,
+
+    restartPiAgent,
+
     stop() {
       stopping ??= (async () => {
         // Before anything is awaited, so nothing new is published or retried.
@@ -935,6 +1038,10 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
         unsubscribeKiosk()
         unsubscribeWall()
         clearInterval(recheck)
+        for (const link of links) {
+          for (const resolve of link.pending.values()) resolve({ kind: 'offline' })
+          link.pending.clear()
+        }
         await Promise.all(links.map(close))
       })()
       return stopping

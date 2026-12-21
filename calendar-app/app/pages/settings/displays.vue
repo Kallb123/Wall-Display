@@ -329,6 +329,8 @@ function overlayOf(display: DisplayStatus) {
 
       <SettingsPresencePanel :display-id="display.id" />
 
+      <SettingsPiPanel :display-id="display.id" :pin="pin" />
+
       <SettingsOpenOnDevice :id="display.id" :name="display.name" />
 
       <SettingsDisplaySetupPanel v-if="setupEntry(display.id)" :setup="setupEntry(display.id)!" :status="setup!" :pin="pin" @saved="onSetupSaved" />

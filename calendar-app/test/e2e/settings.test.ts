@@ -127,7 +127,7 @@ describe('the settings API, with nothing else set up', async () => {
   })
 
   it('includes no feed address in any response', async () => {
-    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/display-settings', '/api/settings/home-assistant-settings', '/api/settings/behaviour-settings', '/api/settings/setup', '/api/settings/people', '/api/shared', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences']) {
+    for (const path of ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/display-settings', '/api/settings/home-assistant-settings', '/api/settings/behaviour-settings', '/api/settings/setup', '/api/settings/people', '/api/settings/displays/hallway/pi', '/api/shared', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences']) {
       const text = await (await fetch(path)).text()
       expect(text, path).not.toContain('file:')
       expect(text, path).not.toContain('.ics')
@@ -203,12 +203,23 @@ describe('the settings API, with Home Assistant and a broker that are not there,
     await expect($fetch('/api/settings/discovery', { method: 'POST', headers: wrong })).rejects.toMatchObject(reason(401, 'Wrong PIN'))
   })
 
+  it('the Pi settings routes say nothing is known, and refuse to send while the display is not connected', async () => {
+    expect(await $fetch('/api/settings/displays/hallway/pi')).toEqual({ connected: false, state: null })
+    const body = { base_revision: 0, changes: { 'light.report_seconds': 60 } }
+    expect((await fetch('/api/settings/displays/hallway/pi', { method: 'PUT', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })).status).toBe(401)
+    const refused = await fetch('/api/settings/displays/hallway/pi', { method: 'PUT', body: JSON.stringify(body), headers: { ...right, 'content-type': 'application/json' } })
+    expect(refused.status).toBe(409)
+    expect((await fetch('/api/settings/displays/hallway/pi', { method: 'PUT', body: JSON.stringify({ base_revision: 0 }), headers: { ...right, 'content-type': 'application/json' } })).status).toBe(400)
+    expect((await fetch('/api/settings/displays/nowhere/pi', { method: 'PUT', body: JSON.stringify(body), headers: { ...right, 'content-type': 'application/json' } })).status).toBe(404)
+    expect((await fetch('/api/settings/displays/hallway/pi/restart', { method: 'POST', headers: right })).status).toBe(409)
+  })
+
   it('POST /api/settings/discovery publishes for no one when no display is connected to the broker', async () => {
     expect(await $fetch<DiscoveryResult>('/api/settings/discovery', { method: 'POST', headers: right })).toEqual({ republished: [] })
   })
 
   it('includes no token, password, PIN or feed address in any GET response', async () => {
-    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/display-settings', '/api/settings/home-assistant-settings', '/api/settings/behaviour-settings', '/api/settings/setup', '/api/settings/people', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/remote', '/api/health', '/api/shared', '/api/schedules', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences', '/api/schemas/shared_preferences', '/api/schemas/person', '/api/schemas/group', '/api/schemas/calendar', '/api/schemas/display', '/api/schemas/camera', '/api/schemas/trigger', '/api/events?from=2026-10-01&to=2026-11-30']
+    const paths = ['/api/settings/calendars', '/api/settings/displays', '/api/settings/connections', '/api/settings/connection-settings', '/api/settings/calendar-settings', '/api/settings/display-settings', '/api/settings/home-assistant-settings', '/api/settings/behaviour-settings', '/api/settings/setup', '/api/settings/people', '/api/displays', '/api/displays/hallway/state', '/api/displays/hallway/presence', '/api/settings/displays/hallway/pi', '/api/remote', '/api/health', '/api/shared', '/api/schedules', '/api/tiles', '/api/schemas', '/api/schemas/display_preferences', '/api/schemas/shared_preferences', '/api/schemas/person', '/api/schemas/group', '/api/schemas/calendar', '/api/schemas/display', '/api/schemas/camera', '/api/schemas/trigger', '/api/events?from=2026-10-01&to=2026-11-30']
     for (const path of paths) {
       const response = await fetch(path)
       expect(response.status, path).toBe(200)

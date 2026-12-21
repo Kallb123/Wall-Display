@@ -1,0 +1,113 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import PiPanel from '~/components/settings/PiPanel.vue'
+import type { PiSettingsResult, PiSettingsState, PiSettingsStatus } from '../../shared/piSettings'
+
+// The Pi agent's section on a display's card (issue 219), against a pretend
+// `/api/settings/displays/hallway/pi`. The logic is in
+// test/unit/shared/piSettings.test.ts.
+
+const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }))
+mockNuxtImport('$fetch', () => fetchMock)
+
+const URL = '/api/settings/displays/hallway/pi'
+
+function settings(changes: Partial<PiSettingsState> = {}): PiSettingsState {
+  return {
+    schema: 1,
+    revision: 2,
+    agent_version: '0.9.0',
+    editable: true,
+    available: { sensors: { button: false, presence: true, light: false }, inputs: [{ id: 'cam', type: 'camera' }] },
+    values: { 'presence.inputs.cam.light': false },
+    source: { 'presence.inputs.cam.light': 'file' },
+    ...changes,
+  }
+}
+
+let status: PiSettingsStatus = { connected: false, state: null }
+let answer: PiSettingsResult = { request_id: 'x', ok: true, revision: 3, applied: 'reloading', errors: [] }
+const sent: unknown[] = []
+
+beforeEach(() => {
+  status = { connected: false, state: null }
+  answer = { request_id: 'x', ok: true, revision: 3, applied: 'reloading', errors: [] }
+  sent.length = 0
+  fetchMock.mockImplementation(async (url: string, options?: { method?: string, body?: unknown }) => {
+    if (url === '/api/remote') return { pin_required: false }
+    if (url !== URL) throw new Error(`Not found: ${url}`)
+    if (options?.method === 'PUT') {
+      sent.push(options.body)
+      return structuredClone(answer)
+    }
+    return structuredClone(status)
+  })
+})
+
+const mounted: { unmount: () => void }[] = []
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+})
+
+async function mountPanel() {
+  const wrapper = await mountSuspended(PiPanel, { props: { displayId: 'hallway', pin: usePinRequest('unreachable') } })
+  mounted.push(wrapper)
+  await flushPromises()
+  return wrapper
+}
+
+const find = (wrapper: Awaited<ReturnType<typeof mountPanel>>, id: string) => wrapper.find(`[data-testid="${id}"]`)
+
+describe('the Pi agent panel', () => {
+  it('says nothing until the agent has published its settings', async () => {
+    const wrapper = await mountPanel()
+    expect(find(wrapper, 'display-pi').exists()).toBe(false)
+  })
+
+  it('shows the settings as last said, and can\'t send while the Pi is not connected', async () => {
+    status = { connected: false, state: settings() }
+    const wrapper = await mountPanel()
+
+    expect(find(wrapper, 'pi-summary').text()).toBe('Version 0.9.0')
+    expect(find(wrapper, 'pi-offline').exists()).toBe(true)
+    expect(find(wrapper, 'pi-light-on').attributes('disabled')).toBeDefined()
+  })
+
+  it('turns the camera light on with a scale, and says the agent is restarting', async () => {
+    status = { connected: true, state: settings() }
+    const wrapper = await mountPanel()
+
+    await find(wrapper, 'pi-light-on').setValue(true)
+    await find(wrapper, 'pi-light-scale').setValue('1.3')
+    await find(wrapper, 'save').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ base_revision: 2, changes: { 'presence.inputs.cam.light': { scale: 1.3 } }, reset: [] }])
+    expect(find(wrapper, 'pi-outcome').text()).toBe('Saved. The agent is restarting to use it, which takes a few seconds.')
+  })
+
+  it('shows what the agent refused', async () => {
+    status = { connected: true, state: settings() }
+    answer = { request_id: 'x', ok: false, revision: 2, applied: null, errors: [{ path: 'presence.inputs.cam.light', message: 'scale must be 0.01 to 100' }] }
+    const wrapper = await mountPanel()
+
+    await find(wrapper, 'pi-light-on').setValue(true)
+    await find(wrapper, 'save').trigger('click')
+    await flushPromises()
+
+    expect(find(wrapper, 'pi-outcome').text()).toBe('The Pi agent didn\'t take that')
+    expect(find(wrapper, 'pi-problem').text()).toBe('presence.inputs.cam.light: scale must be 0.01 to 100')
+  })
+
+  it('puts a light changed here back to the config file\'s', async () => {
+    status = { connected: true, state: settings({ values: { 'presence.inputs.cam.light': { scale: 1, gain_unity: null } }, source: { 'presence.inputs.cam.light': 'remote' } }) }
+    const wrapper = await mountPanel()
+
+    expect(find(wrapper, 'pi-summary').text()).toBe('Version 0.9.0 · 1 setting changed here')
+    await find(wrapper, 'pi-light-reset').trigger('click')
+    await flushPromises()
+
+    expect(sent).toEqual([{ base_revision: 2, changes: {}, reset: ['presence.inputs.cam.light'] }])
+  })
+})

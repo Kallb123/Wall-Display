@@ -1,4 +1,4 @@
-import type { ImportKind, ImportPreview } from '../../shared/backup'
+import type { ImportKind, ImportPreview, PiSettingsImport } from '../../shared/backup'
 import { IMPORT_KINDS } from '../../shared/backup'
 
 // What the import's preview says, for the Setup tab's Backup card (issue 207).
@@ -43,7 +43,7 @@ export function importChangeLines(preview: ImportPreview): ImportChangeLine[] {
 
 /** Whether applying the preview would save nothing. */
 export function importChangesNothing(preview: ImportPreview): boolean {
-  return importChangeLines(preview).length === 0
+  return importChangeLines(preview).length === 0 && (preview.pi_settings ?? []).length === 0
 }
 
 /** The preview a refused apply sent back, if that is what `data` is. */
@@ -52,4 +52,16 @@ export function refusedImportPreview(data: unknown): ImportPreview | null {
   if (typeof inner !== 'object' || inner === null) return null
   const preview = inner as Partial<ImportPreview>
   return Array.isArray(preview.problems) && Array.isArray(preview.missing_secrets) && typeof preview.changes === 'object' ? preview as ImportPreview : null
+}
+
+/** What the import says about a display's Pi agent settings (issue 219): before it is applied, what it will send; after, how it went. */
+export function piImportLine(entry: PiSettingsImport): { tone: 'note' | 'error', text: string } {
+  const settings = `${entry.count} Pi agent ${entry.count === 1 ? 'setting' : 'settings'} for ${entry.display_id}`
+  switch (entry.outcome) {
+    case null: return { tone: 'note', text: `${settings}: sent to its agent once the rest is saved` }
+    case 'sent': return { tone: 'note', text: `${settings}: the agent took them and is restarting` }
+    case 'refused': return { tone: 'error', text: `${settings}: the agent refused them${entry.message ? ` (${entry.message})` : ''}` }
+    case 'offline': return { tone: 'error', text: `${settings}: not sent, as the Pi isn't connected. Change them on the Displays tab when it is` }
+    case 'timeout': return { tone: 'error', text: `${settings}: the agent didn't answer. Check them on the Displays tab` }
+  }
 }

@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { IMPORT_MODES } from '../../../shared/backup'
 import type { ImportPreview } from '../../../shared/backup'
+import { sendPiSettings } from '../../backup/piSettings'
+import { getMqttBridge } from '../../mqtt/state'
 import { applyImport, ImportRefusedError, listArtFiles, planImport, readImportFile, readSettingsState, savedSecrets } from '../../backup/import'
 
 // Imports a backup from the export, or a config.yaml (alone, or zipped with its
@@ -13,7 +15,8 @@ import { applyImport, ImportRefusedError, listArtFiles, planImport, readImportFi
 //
 // It answers the `ImportPreview`. Nothing is saved while the file has problems
 // or a secret it needs has no value: asked to apply then, it answers 400 with
-// the preview. A POST, so the PIN guards it like any write.
+// the preview. A POST, so the PIN guards it like any write. Once it is saved,
+// the Pi agents' settings in a backup are sent to each agent (issue 219).
 
 const fieldsSchema = z.strictObject({
   mode: z.enum(IMPORT_MODES).default('replace'),
@@ -48,6 +51,7 @@ export default defineEventHandler(async (event): Promise<ImportPreview> => {
   const store = useConfigStore()
   const env = process.env
   let preview: ImportPreview
+  let pi: Parameters<typeof sendPiSettings>[1] | undefined
   try {
     const incoming = readImportFile(new Uint8Array(file.data))
     const current = readSettingsState(db, store.raw())
@@ -66,6 +70,7 @@ export default defineEventHandler(async (event): Promise<ImportPreview> => {
     if (preview.problems.length > 0 || preview.missing_secrets.length > 0) {
       throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: 'The import has problems to fix first', data: preview })
     }
+    pi = plan.pi
     const { removedDisplays } = applyImport(db, store, current, plan, useSpecialDayArtDir(), new Date())
     if (removedDisplays.length > 0) console.info(`[backup] the import removed the displays ${removedDisplays.join(', ')}`)
   } catch (error) {
@@ -80,5 +85,7 @@ export default defineEventHandler(async (event): Promise<ImportPreview> => {
   usePhotoPools().changed()
   await useSpecialDays()?.refresh()
   useStars().changed()
-  return { ...preview, applied: true }
+  // Last, once the rest is saved: each agent may refuse, or be away, which the answer says but doesn't undo the import.
+  const piResults = await sendPiSettings(getMqttBridge(), pi ?? [], mode)
+  return { ...preview, applied: true, pi_settings: piResults }
 })

@@ -52,6 +52,8 @@ export const backupManifestSchema = z.strictObject({
   star_counts: z.array(backupStarCountSchema).nullable(),
   /** The art files in `art/`. */
   art: z.array(z.string().regex(ART_NAME, 'must be an art file name: 64 hex digits and .webp or .svg')),
+  /** The Pi agents' settings changed from the app (issue 219), by display id and setting path: what each agent that had said had in force at the export. Only the agents keep them, so a backup made while an agent was away leaves its out. Missing from backups made before. */
+  pi_settings: z.record(z.string(), z.record(z.string().regex(/^[\w.-]{1,128}$/), z.unknown())).optional(),
 })
 export type BackupManifest = z.output<typeof backupManifestSchema>
 
@@ -97,4 +99,16 @@ export interface ImportPreview {
   /** What is wrong with the file, or with the settings it would make. */
   problems: string[]
   applied: boolean
+  /** The Pi agents' settings in the backup (issue 219), for each display the imported config has. They are sent to each agent once the rest is saved, as a request it may refuse: `outcome` is null until then. */
+  pi_settings: PiSettingsImport[]
+}
+
+/** How a display's Pi agent settings fared in an import. */
+export interface PiSettingsImport {
+  display_id: string
+  /** How many settings the backup has for it. */
+  count: number
+  /** sent: the agent took them; refused: it said why not (`message`); offline: its connection was down; timeout: it didn't answer. */
+  outcome: 'sent' | 'refused' | 'offline' | 'timeout' | null
+  message: string | null
 }

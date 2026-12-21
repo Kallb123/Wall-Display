@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Upload } from 'lucide-vue-next'
-import type { ImportMode, ImportPreview } from '../../../shared/backup'
-import { importChangeLines, importChangesNothing, refusedImportPreview } from '~/utils/backupImport'
+import type { ImportMode, ImportPreview, PiSettingsImport } from '../../../shared/backup'
+import { importChangeLines, importChangesNothing, piImportLine, refusedImportPreview } from '~/utils/backupImport'
 import { requestFailure } from '~/utils/remote'
 import { SERVER_UNREACHABLE } from '~/utils/settings'
 import '~/assets/setup-editors.css'
@@ -25,6 +25,8 @@ const busy = ref(false)
 const failure = ref<string | null>(null)
 const failures = ref<string[]>([])
 const done = ref<string | null>(null)
+/** How each display's Pi agent settings fared, once applied. */
+const piDone = ref<PiSettingsImport[]>([])
 const ids = { file: useId(), replace: useId(), merge: useId() }
 
 const lines = computed(() => preview.value ? importChangeLines(preview.value) : [])
@@ -37,6 +39,7 @@ function reset() {
   failure.value = null
   failures.value = []
   done.value = null
+  piDone.value = []
 }
 
 function choose(event: Event) {
@@ -54,6 +57,7 @@ async function send(apply: boolean): Promise<void> {
   failure.value = null
   failures.value = []
   done.value = null
+  piDone.value = []
   const form = new FormData()
   form.append('file', file.value)
   form.append('mode', mode.value)
@@ -69,6 +73,7 @@ async function send(apply: boolean): Promise<void> {
     preview.value = answer.value
     if (answer.value.applied) {
       done.value = 'Imported. Everything on the wall now comes from the file.'
+      piDone.value = answer.value.pi_settings ?? []
       preview.value = null
       file.value = null
       secrets.value = {}
@@ -131,6 +136,9 @@ async function send(apply: boolean): Promise<void> {
           <strong>{{ line.label }}:</strong> {{ [line.added && `adds ${line.added}`, line.changed && `changes ${line.changed}`].filter(Boolean).join('; ') }}<span v-if="line.removed" class="removed">{{ line.added || line.changed ? '; ' : '' }}removes {{ line.removed }}</span>
         </li>
       </ul>
+      <p v-for="entry in preview.pi_settings ?? []" :key="entry.display_id" class="se-sub" data-testid="import-pi">
+        {{ piImportLine(entry).text }}
+      </p>
       <SettingsNotice v-if="preview.problems.length > 0" tone="error" data-testid="import-problems">
         Fix these in the file first:
         <ul class="problems">
@@ -160,6 +168,9 @@ async function send(apply: boolean): Promise<void> {
     </SettingsNotice>
     <SettingsNotice v-if="done" data-testid="import-done">
       {{ done }}
+    </SettingsNotice>
+    <SettingsNotice v-for="entry in piDone" :key="entry.display_id" :tone="piImportLine(entry).tone" data-testid="import-pi-done">
+      {{ piImportLine(entry).text }}
     </SettingsNotice>
     <div class="se-row">
       <SettingsPillButton :disabled="!file || busy" data-testid="import-check" @click="send(false)">

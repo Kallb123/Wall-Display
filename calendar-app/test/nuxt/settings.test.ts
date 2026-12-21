@@ -276,6 +276,7 @@ async function server(url: string, options: Options = {}) {
       missing_secrets: given.homeassistant_token ? [] : ['homeassistant_token'],
       problems: [],
       applied: fields.apply === 'true',
+      pi_settings: [{ display_id: 'hallway', count: 3, outcome: fields.apply === 'true' ? 'offline' : null, message: null }],
     }
     preview.changes.layouts = { added: ['Kitchen'], changed: [], removed: ['Study'] }
     preview.changes.art = { added: ['a.webp', 'b.svg'], changed: [], removed: [] }
@@ -1920,6 +1921,7 @@ describe('the Setup tab\'s backup', () => {
 
     expect(sent[1]).toEqual({ method: 'POST', url: '/api/settings/import', body: { file: 'file:wallcal-backup.zip', mode: 'merge', apply: 'true', secrets: '{"homeassistant_token":"typed-token"}' } })
     expect(wrapper.find('[data-testid="import-done"]').text()).toContain('Imported')
+    expect(wrapper.find('[data-testid="import-pi-done"]').text()).toBe('3 Pi agent settings for hallway: not sent, as the Pi isn\'t connected. Change them on the Displays tab when it is')
     expect(wrapper.find('[data-testid="import-preview"]').exists()).toBe(false)
     expect(gets('/api/settings/setup').length).toBe(loads + 1)
   })

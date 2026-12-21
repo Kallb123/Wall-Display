@@ -20,7 +20,7 @@ import { listTiles } from '../tiles/store'
 // shared/backup.ts for what is in it and what is left out.
 
 /** Everything the manifest is made of, read from the database. Secrets only when asked for. */
-export function readBackup(db: Db, raw: RawConfig, options: BackupOptions, now: Date): BackupManifest {
+export function readBackup(db: Db, raw: RawConfig, options: BackupOptions, now: Date, piSettings: Record<string, Record<string, unknown>> = {}): BackupManifest {
   const secretNames = [...secretNamesIn(raw)].sort()
   let secrets: Record<string, string> | null = null
   if (options.secrets) {
@@ -50,6 +50,7 @@ export function readBackup(db: Db, raw: RawConfig, options: BackupOptions, now: 
           .sort((a, b) => a.person_id.localeCompare(b.person_id) || a.date.localeCompare(b.date))
       : null,
     art: [...referencedArt(db)].sort(),
+    ...(Object.keys(piSettings).length > 0 ? { pi_settings: piSettings } : {}),
   }
 }
 

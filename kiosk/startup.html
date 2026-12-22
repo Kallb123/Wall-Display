@@ -1,0 +1,139 @@
+<!doctype html>
+<!--
+  The page the kiosk shows while it waits for the wall display's server. wallcal-kiosk opens it from disk, with the path
+  of the status file it keeps up to date after the #. A page opened from disk can't fetch() a file, but it can load one
+  as a script, so the status file is a call to wallcalStatus() and this page loads it again every second. When the
+  status says the server is ready, the page opens the display.
+
+  It has to work with no network at all, so everything it needs is in this file.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Starting the wall display</title>
+<style>
+  :root { --bg: #201e1d; --text: #f5ead8; --muted: #a19786; --line: #474238; --accent: #f6a06b; --done: #a3b684; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); }
+  body { color: var(--text); font-family: system-ui, 'Noto Sans', 'DejaVu Sans', sans-serif; cursor: none; }
+  /* The stage is turned like the display page's (?rotate= in its URL), for a panel hung on its side. */
+  #stage {
+    position: absolute; top: 50%; left: 50%; width: 100vw; height: 100vh; padding: 6vmin;
+    transform: translate(-50%, -50%) rotate(var(--turn, 0deg));
+    display: flex; align-items: center; justify-content: center; font-size: 2.4vmin;
+  }
+  #stage.side { width: 100vh; height: 100vw; }
+  main { width: 100%; max-width: 88vmin; }
+  .kicker { color: var(--muted); }
+  h1 { margin: 0.2em 0 1em; font-size: 2.2em; font-weight: 600; line-height: 1.2; }
+  ol { padding: 0; list-style: none; border-top: 1px solid var(--line); }
+  li { display: flex; gap: 1.1em; padding: 1em 0; border-bottom: 1px solid var(--line); }
+  li > div { min-width: 0; }
+  .title { font-size: 1.15em; font-weight: 600; }
+  .detail { margin-top: 0.2em; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+  .waiting .detail { color: var(--text); }
+  .todo .title { color: var(--muted); }
+  .mark { flex: none; width: 1.5em; height: 1.5em; border: 0.18em solid var(--line); border-radius: 50%; }
+  .done .mark { border-color: var(--done); background: var(--done); position: relative; }
+  .done .mark::after {
+    content: ''; position: absolute; left: 0.36em; top: 0.1em; width: 0.32em; height: 0.62em;
+    border: solid var(--bg); border-width: 0 0.16em 0.16em 0; transform: rotate(45deg);
+  }
+  .warn .mark { border-color: var(--accent); }
+  .waiting .mark { border-color: var(--accent); border-right-color: transparent; animation: turn 1.2s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  footer { margin-top: 1.4em; color: var(--muted); font-size: 0.85em; line-height: 1.6; overflow-wrap: anywhere; }
+  #stalled { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <main>
+    <p class="kicker">Starting the wall display</p>
+    <h1 id="headline">Checking the network</h1>
+    <ol id="steps"></ol>
+    <footer>
+      <p id="note"></p>
+      <p id="error"></p>
+      <p id="times"></p>
+      <p id="stalled" hidden>The startup check has stopped updating. Restart the Pi if this doesn't change.</p>
+    </footer>
+  </main>
+</div>
+<script>
+  const POLL_MS = 1000
+  const STALLED_MS = 40000
+  const REOPEN_MS = 15000
+  const byId = id => document.getElementById(id)
+  const file = 'file://' + encodeURI(decodeURI(location.hash.slice(1)))
+
+  let status = null
+  let changedAt = performance.now()
+  let openedAt = -Infinity
+  let polls = 0
+
+  function text(tag, className, value) {
+    const el = document.createElement(tag)
+    el.className = className
+    el.textContent = value
+    return el
+  }
+
+  function turnStage(url) {
+    const turn = Number(new URL(url).searchParams.get('rotate'))
+    if (![90, 180, 270].includes(turn)) return
+    byId('stage').style.setProperty('--turn', turn + 'deg')
+    byId('stage').classList.toggle('side', turn !== 180)
+  }
+
+  function duration(seconds) {
+    const s = Math.max(0, Math.floor(seconds))
+    if (s < 60) return s + ' s'
+    if (s < 3600) return Math.floor(s / 60) + ' min ' + (s % 60) + ' s'
+    return Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min'
+  }
+
+  // The seconds come from the Pi's uptime and count on from there, as its clock can jump when it is set.
+  function tick() {
+    if (!status) return
+    const since = (performance.now() - changedAt) / 1000
+    byId('times').textContent = 'The Pi started ' + duration(status.up + since) + ' ago. Waiting for '
+      + duration(status.waited + since) + '.'
+    byId('stalled').hidden = status.ready || since * 1000 < STALLED_MS
+  }
+
+  window.wallcalStatus = (next) => {
+    if (!status || next.seq !== status.seq) {
+      status = next
+      changedAt = performance.now()
+      turnStage(next.url)
+      byId('headline').textContent = next.headline
+      byId('note').textContent = next.note
+      byId('error').textContent = next.error
+      byId('steps').replaceChildren(...next.steps.map((step) => {
+        const li = text('li', step.state, '')
+        const words = document.createElement('div')
+        words.append(text('div', 'title', step.title), text('div', 'detail', step.detail))
+        li.append(text('span', 'mark', ''), words)
+        return li
+      }))
+      tick()
+    }
+    if (next.ready && performance.now() - openedAt > REOPEN_MS) {
+      openedAt = performance.now()
+      location.replace(next.url)
+    }
+  }
+
+  function poll() {
+    const script = document.createElement('script')
+    script.src = file + '?' + polls++
+    script.onload = script.onerror = () => script.remove()
+    document.head.append(script)
+    tick()
+  }
+  poll()
+  setInterval(poll, POLL_MS)
+</script>
+</body>
+</html>

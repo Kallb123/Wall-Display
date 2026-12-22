@@ -7,14 +7,19 @@ CONF=${WALLCAL_KIOSK_CONF:-/etc/wallcal-kiosk/kiosk.conf}
 FLAGS_FILE=${WALLCAL_KIOSK_FLAGS:-/etc/wallcal-kiosk/chromium-flags.conf}
 LOCAL_FLAGS_FILE=${WALLCAL_KIOSK_LOCAL_FLAGS:-/etc/wallcal-kiosk/chromium-flags.local.conf}
 
+# The page shown while waiting for the server. Without it the screen stays black until the server answers.
+STARTUP_PAGE=${WALLCAL_KIOSK_STARTUP_PAGE:-/usr/local/share/wallcal-kiosk/startup.html}
+WATCHDOG_STATUS=${WALLCAL_KIOSK_WATCHDOG_STATUS:-/run/wallcal-wifi-watchdog/status}
+
 # Timing knobs. The defaults are the real behaviour; the tests shorten them.
 BACKOFF_START=${WALLCAL_KIOSK_BACKOFF_START:-2}
 BACKOFF_MAX=${WALLCAL_KIOSK_BACKOFF_MAX:-60}
 STABLE_AFTER=${WALLCAL_KIOSK_STABLE_AFTER:-60}
-WAIT_INTERVAL=${WALLCAL_KIOSK_WAIT_INTERVAL:-5}
+WAIT_INTERVAL=${WALLCAL_KIOSK_WAIT_INTERVAL:-2}
 
 print_only=0
 BG_PID=0
+MONITOR_PID=0
 FLAGS=()
 
 usage() {
@@ -31,6 +36,8 @@ Environment overrides (for tests and debugging):
   WALLCAL_KIOSK_CONF         kiosk config (default /etc/wallcal-kiosk/kiosk.conf)
   WALLCAL_KIOSK_FLAGS        Chromium flags (default /etc/wallcal-kiosk/chromium-flags.conf)
   WALLCAL_KIOSK_LOCAL_FLAGS  extra flags (default /etc/wallcal-kiosk/chromium-flags.local.conf)
+  WALLCAL_KIOSK_STARTUP_PAGE the page shown while waiting for the server
+                             (default /usr/local/share/wallcal-kiosk/startup.html)
   WALLCAL_CHROMIUM           path to the browser
   WALLCAL_KIOSK_AGENT_USER   Pi agent account to give access to the Wayland socket
                              (default wallcal-agent; skipped if it does not exist)
@@ -85,9 +92,18 @@ bg() {
 
 nap() { bg sleep "$1" || true; }
 
+stop_monitor() {
+  if ((MONITOR_PID > 0)); then
+    kill "$MONITOR_PID" 2>/dev/null || true
+    wait "$MONITOR_PID" 2>/dev/null || true
+    MONITOR_PID=0
+  fi
+}
+
 stop() {
   trap - TERM INT HUP
   log "stop signal received; shutting down"
+  stop_monitor
   if ((BG_PID > 0)); then
     kill "$BG_PID" 2>/dev/null || true
     wait "$BG_PID" 2>/dev/null || true
@@ -233,25 +249,290 @@ stop_if_compositor_gone() {
   fi
 }
 
-# Don't start Chromium until the server answers: on a cold boot with the server
-# down this shows black rather than Chromium's error page. Any HTTP response counts.
+# Ask the server for the display page once. Any HTTP response counts, except the ones a reverse proxy gives while the
+# app behind it is down: Chromium would only show its empty page. Sets PROBE_RC (curl's exit status), PROBE_HTTP (the
+# HTTP status, or nothing) and PROBE_ERROR (curl's message).
+PROBE_RC=0 PROBE_HTTP='' PROBE_ERROR=''
+probe_server() { # max-seconds
+  local errfile=$STATE_DIR/curl.err outfile=$STATE_DIR/curl.out
+  PROBE_RC=0 PROBE_HTTP='' PROBE_ERROR=''
+  bg curl -sS -o /dev/null -w '%{http_code}\n' --max-time "$1" "$WALLCAL_URL" >"$outfile" 2>"$errfile" || PROBE_RC=$?
+  if ((PROBE_RC)); then
+    read -r PROBE_ERROR <"$errfile" || true
+    return 1
+  fi
+  read -r PROBE_HTTP <"$outfile" || true
+  if [[ $PROBE_HTTP == 50[234] ]]; then
+    PROBE_ERROR="HTTP $PROBE_HTTP"
+    return 1
+  fi
+}
+
+# Log the first failed probe, then one a minute.
+WAIT_LOGGED=''
+log_waiting() {
+  if [[ -z $WAIT_LOGGED ]] || ((SECONDS - WAIT_LOGGED >= 60)); then
+    log "server not reachable yet (${PROBE_ERROR:-no detail}); waiting"
+    WAIT_LOGGED=$SECONDS
+  fi
+}
+
+# Wait for the server with nothing on the screen: only for when the startup page is missing.
 wait_for_server() {
-  local errfile=$STATE_DIR/curl.err reason=
-  local failing=0 last_logged=0
-  until bg curl -sS -o /dev/null --max-time 5 "$WALLCAL_URL" 2>"$errfile"; do
-    if ((!failing || SECONDS - last_logged >= 60)); then
-      reason=
-      read -r reason <"$errfile" || true
-      log "server not reachable yet (${reason:-no detail}); waiting"
-      failing=1
-      last_logged=$SECONDS
-    fi
+  until probe_server 5; do
+    log_waiting
     nap "$WAIT_INTERVAL"
     stop_if_compositor_gone
   done
-  if ((failing)); then
+  if [[ -n $WAIT_LOGGED ]]; then
     log "server reachable"
   fi
+}
+
+# --- The startup page's status ------------------------------------------------
+# What the kiosk is waiting for, in words, for startup.html to show. Everything here only looks: a tool that is missing
+# or fails makes the page say less and never stops the kiosk.
+
+uptime_seconds() {
+  local up=0
+  read -r up _ 2>/dev/null </proc/uptime || true
+  printf '%s' "${up%%.*}"
+}
+
+# A value as a JSON string. A Wi-Fi network's name can hold anything, so control characters become spaces.
+json_string() {
+  local s=$1 bs=\\ q='"'
+  s=${s//[[:cntrl:]]/ }
+  s=${s//"$bs"/"$bs$bs"}
+  s=${s//"$q"/"$bs$q"}
+  printf '"%s"' "$s"
+}
+
+# nmcli's terse output puts a backslash before a : or a \ in a value.
+nm() { LC_ALL=C timeout 5 nmcli -t "$@" 2>/dev/null || true; }
+# shellcheck disable=SC2001 # needs the capture group
+nm_unescape() { sed 's/\\\(.\)/\1/g' <<<"$1"; }
+
+# The server's name and port as they are in the URL, without any user name and password.
+server_name() {
+  local host=${WALLCAL_URL#*://}
+  host=${host%%[/?#]*}
+  printf '%s' "${host##*@}"
+}
+
+server_is_local() {
+  local host
+  host=$(server_name)
+  [[ $host =~ ^(localhost|127\.[0-9.]+|\[::1\])(:[0-9]+)?$ ]]
+}
+
+STEPS='' HEADLINE=''
+# The first step that is waiting gives the page its headline.
+add_step() { # state title detail [headline]
+  STEPS+="${STEPS:+,}{\"state\":\"$1\",\"title\":$(json_string "$2"),\"detail\":$(json_string "$3")}"
+  if [[ $1 == waiting && -z $HEADLINE ]]; then
+    HEADLINE=${4:-$2}
+  fi
+}
+
+# The names of the Wi-Fi connections the Pi has saved, as "A, B".
+saved_wifi() {
+  local type name names=''
+  while IFS=: read -r type name; do
+    if [[ $type == 802-11-wireless ]]; then
+      names+="${names:+, }$(nm_unescape "$name")"
+    fi
+  done < <(nm -f TYPE,NAME connection show)
+  printf '%s' "$names"
+}
+
+# Adds the network's steps. Sets NETWORK_UP to 1 once there is a way to the router.
+NETWORK_UP=0
+network_steps() {
+  local waiting=waiting gateway='' iface='' word prev='' dev type state conn detail
+  local wifi='' wifi_state='' wifi_conn='' active signal ssid address saved
+  NETWORK_UP=0
+  # A server on the Pi itself doesn't need the network, so it isn't what the kiosk is waiting for.
+  if server_is_local; then waiting=warn; fi
+
+  for word in $(ip -4 route show default 2>/dev/null | head -n 1); do
+    case $prev in
+      via) gateway=$word ;;
+      dev) iface=$word ;;
+    esac
+    prev=$word
+  done
+  while IFS=: read -r dev type state conn; do
+    if [[ $type == wifi && ( -z $wifi || $dev == "$iface" ) ]]; then
+      wifi=$dev wifi_state=$state wifi_conn=$(nm_unescape "$conn")
+    fi
+  done < <(nm -f DEVICE,TYPE,STATE,CONNECTION device)
+
+  if [[ -n $iface ]]; then
+    NETWORK_UP=1
+    if [[ $iface == "$wifi" ]]; then
+      detail="Connected to ${wifi_conn:-Wi-Fi}"
+      while IFS=: read -r active signal ssid; do
+        if [[ $active == yes ]]; then
+          detail="Connected to $(nm_unescape "$ssid"), signal $signal%"
+          break
+        fi
+      done < <(nm -f ACTIVE,SIGNAL,SSID device wifi list ifname "$wifi" --rescan no)
+      add_step 'done' Wi-Fi "$detail"
+    else
+      add_step 'done' Network "Connected on $iface"
+    fi
+    address=$(ip -4 -o addr show dev "$iface" scope global 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }') || address=''
+    detail=${address:+"This Pi is $address. "}
+    if [[ -z $gateway ]] || ! have ping; then
+      add_step 'done' Router "$detail${gateway:+The router is $gateway.}"
+    elif ping -n -q -c 1 -W 1 "$gateway" >/dev/null 2>&1; then
+      add_step 'done' Router "${detail}The router at $gateway answers."
+    else
+      # Some routers never answer a ping, so this is a hint and not what the kiosk waits for.
+      add_step warn Router "${detail}The router at $gateway isn't answering."
+    fi
+    return 0
+  fi
+
+  if [[ -z $wifi ]]; then
+    add_step "$waiting" Network 'Not connected. No Wi-Fi found on the Pi yet, and no cable.' 'Waiting for the network'
+  else
+    case $wifi_state in
+      unavailable) detail="The Pi's Wi-Fi isn't ready yet, or is switched off." ;;
+      disconnected)
+        saved=$(saved_wifi)
+        detail=${saved:+"Looking for a network it knows: $saved."}
+        detail=${detail:-'No Wi-Fi network is set up on this Pi.'} ;;
+      *'need authentication'*) detail="${wifi_conn:-The network} wants a password. The saved one may be wrong." ;;
+      *'getting IP'* | *'checking IP'* | connected*) detail="Joined ${wifi_conn:-the network}. Waiting for the router to give the Pi an address." ;;
+      connecting*) detail="Connecting to ${wifi_conn:-the network}." ;;
+      *) detail="${wifi} is ${wifi_state:-not ready}." ;;
+    esac
+    add_step "$waiting" Wi-Fi "$detail" 'Waiting for Wi-Fi'
+  fi
+  add_step todo Router 'Not checked yet.'
+}
+
+# The Pi has no battery for its clock, so it can start with an old date, and a certificate then looks invalid. Only
+# matters for https.
+clock_step() {
+  local now
+  [[ $WALLCAL_URL == https://* ]] && have timedatectl || return 0
+  printf -v now '%(%-d %B %Y, %H:%M)T' -1
+  if [[ $(timeout 5 timedatectl show -p NTPSynchronized --value 2>/dev/null || true) == yes ]]; then
+    add_step 'done' Clock "Set: $now."
+  elif ((PROBE_RC == 60)); then
+    add_step waiting Clock "Not set yet. The Pi thinks it is $now, so it can't check the server's certificate." \
+      'Waiting for the clock to be set'
+  else
+    add_step warn Clock "Not set yet. The Pi thinks it is $now."
+  fi
+}
+
+server_step() { # ready
+  local host detail
+  host=$(server_name)
+  if (($1)); then
+    add_step 'done' Server "$host answers. Opening the display."
+    return 0
+  fi
+  if ((!NETWORK_UP)) && ! server_is_local; then
+    add_step todo Server "$host. Needs the network first."
+    return 0
+  fi
+  case $PROBE_RC in
+    0) detail="$host answers, but the app behind it isn't running yet ($PROBE_ERROR)." ;;
+    6) detail="Can't find $host: nothing on the network knows that name." ;;
+    7) detail="Can't connect to $host. The server may be off, or the app isn't running on it yet." ;;
+    28) detail="$host isn't replying." ;;
+    60) detail="$host answers, but its certificate isn't accepted." ;;
+    *) detail="$host can't be reached." ;;
+  esac
+  add_step waiting Server "$detail" 'Waiting for the server'
+}
+
+# What the Wi-Fi watchdog last tried in this outage, if it has stepped in.
+watchdog_note() {
+  local key value offline='' stepped='' action=''
+  [[ -r $WATCHDOG_STATUS ]] || return 0
+  while IFS='=' read -r key value; do
+    case $key in
+      offline_since) offline=$value ;;
+      last_step_at) stepped=$value ;;
+      last_action) action=$value ;;
+    esac
+  done <"$WATCHDOG_STATUS"
+  [[ -n $offline && -n $stepped ]] || return 0
+  case $action in
+    reconnect) printf 'The Wi-Fi watchdog has tried connecting again.' ;;
+    restart_networkmanager) printf 'The Wi-Fi watchdog has restarted the network service.' ;;
+    reload_driver) printf "The Wi-Fi watchdog has restarted the Pi's Wi-Fi chip." ;;
+  esac
+}
+
+# Write the status from the last probe. Renamed into place, so the page never loads half of it. The URL is in it, so
+# only the kiosk user can read it.
+STATUS_SEQ=0
+write_status() { # ready since
+  local up tmp=$STATUS_FILE.tmp ready=false
+  up=$(uptime_seconds)
+  STEPS='' HEADLINE=''
+  STATUS_SEQ=$((STATUS_SEQ + 1))
+  add_step 'done' 'Raspberry Pi' "Started, and the kiosk is running${HOSTNAME:+ on $HOSTNAME}."
+  network_steps
+  clock_step
+  server_step "$1"
+  if (($1)); then
+    ready=true
+    HEADLINE='Opening the display'
+  fi
+  (
+    umask 077
+    printf 'wallcalStatus({"seq":%d,"ready":%s,"up":%d,"waited":%d,"url":%s,"headline":%s,"note":%s,"error":%s,"steps":[%s]})\n' \
+      "$STATUS_SEQ" "$ready" "$up" "$((up - $2))" "$(json_string "$WALLCAL_URL")" "$(json_string "$HEADLINE")" \
+      "$(json_string "$(watchdog_note)")" "$(json_string "$PROBE_ERROR")" "$STEPS" >"$tmp"
+  ) && mv -f "$tmp" "$STATUS_FILE"
+}
+
+# Runs beside Chromium while it shows the startup page: keep the status fresh until the server answers, at which point
+# the page opens the display itself. Ends with the launcher, however that ends.
+monitor_server() { # since
+  while kill -0 $$ 2>/dev/null; do
+    if probe_server 5; then
+      log "server reachable"
+      write_status 1 "$1" || true
+      return 0
+    fi
+    log_waiting
+    write_status 0 "$1" || log "could not write $STATUS_FILE"
+    sleep "$WAIT_INTERVAL"
+  done
+}
+
+# Decide what Chromium opens: the display if the server answers at once, else the startup page, with the monitor
+# running beside it. Sets START_URL.
+choose_start_url() {
+  local since
+  START_URL=$WALLCAL_URL
+  if [[ ! -r $STARTUP_PAGE ]]; then
+    wait_for_server
+    return 0
+  fi
+  since=$(uptime_seconds)
+  # A short wait, as the screen is black until this is done.
+  if probe_server 2; then
+    return 0
+  fi
+  log_waiting
+  if ! write_status 0 "$since"; then
+    log "could not write $STATUS_FILE; waiting without the startup page"
+    wait_for_server
+    return 0
+  fi
+  monitor_server "$since" &
+  MONITOR_PID=$!
+  START_URL="file://$STARTUP_PAGE#$STATUS_FILE"
 }
 
 while (($#)); do
@@ -290,10 +571,10 @@ if [[ -r $LOCAL_FLAGS_FILE ]]; then
 fi
 
 PROFILE_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/wallcal-kiosk/chromium
-cmd=("$BROWSER" "${FLAGS[@]}" "--user-data-dir=$PROFILE_DIR" "$WALLCAL_URL")
+cmd=("$BROWSER" "${FLAGS[@]}" "--user-data-dir=$PROFILE_DIR")
 
 if ((print_only)); then
-  printf '%s\n' "${cmd[@]}"
+  printf '%s\n' "${cmd[@]}" "$WALLCAL_URL"
   exit 0
 fi
 
@@ -301,6 +582,13 @@ STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/wallcal-kiosk
 mkdir -p "$STATE_DIR"
 CHROMIUM_LOG=$STATE_DIR/chromium.log
 rotate_log "$CHROMIUM_LOG"
+# In RAM where there is a runtime directory, as it is rewritten every few seconds.
+STATUS_DIR=$STATE_DIR
+if [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
+  STATUS_DIR=$XDG_RUNTIME_DIR/wallcal-kiosk
+  mkdir -p "$STATUS_DIR" 2>/dev/null || STATUS_DIR=$STATE_DIR
+fi
+STATUS_FILE=$STATUS_DIR/startup-status.js
 
 trap stop TERM INT HUP
 
@@ -317,12 +605,18 @@ set_mode
 backoff=$BACKOFF_START
 while true; do
   stop_if_compositor_gone
-  wait_for_server
+  WAIT_LOGGED=''
+  choose_start_url
   clear_crash_flags
   started=$SECONDS
-  log "starting $BROWSER"
+  if ((MONITOR_PID > 0)); then
+    log "starting $BROWSER on the startup page"
+  else
+    log "starting $BROWSER"
+  fi
   status=0
-  bg "${cmd[@]}" >>"$CHROMIUM_LOG" 2>&1 || status=$?
+  bg "${cmd[@]}" "$START_URL" >>"$CHROMIUM_LOG" 2>&1 || status=$?
+  stop_monitor
   ran=$((SECONDS - started))
   log "chromium exited with status $status after ${ran}s"
   stop_if_compositor_gone

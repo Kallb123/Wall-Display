@@ -38,7 +38,7 @@ make_kiosk_copy() {
   cp -rp "$REAL_KIOSK/../pi/wifi-watchdog" "$WORK/pi/wifi-watchdog"
   cp -rp "$REAL_KIOSK/systemd" "$K/systemd"
   cp "$REAL_KIOSK/setup.sh" "$K/setup.sh"
-  for f in bin/wallcal-kiosk bin/wallcal-kiosk-session bin/wallcal-kiosk-control chromium-flags.conf chromium-policy.json; do
+  for f in bin/wallcal-kiosk bin/wallcal-kiosk-session bin/wallcal-kiosk-control startup.html chromium-flags.conf chromium-policy.json; do
     if [[ -f $REAL_KIOSK/$f ]]; then
       cp -p "$REAL_KIOSK/$f" "$K/$f"
     elif [[ $f == *.json ]]; then
@@ -135,6 +135,7 @@ assert_eq "kiosk.conf mode defaults to 2560x1440" 2560x1440 "$(conf_value "$T" W
 assert_eq "kiosk.conf rotate defaults to 0" 0 "$(conf_value "$T" WALLCAL_ROTATE)"
 assert_true "launcher installed and executable" test -x "$T/usr/local/bin/wallcal-kiosk"
 assert_true "session script installed and executable" test -x "$T/usr/local/bin/wallcal-kiosk-session"
+assert_true "startup page installed" cmp "$K/startup.html" "$T/usr/local/share/wallcal-kiosk/startup.html"
 assert_true "flags file installed" cmp "$K/chromium-flags.conf" "$T/etc/wallcal-kiosk/chromium-flags.conf"
 for dir in chromium chromium-browser; do
   pol=$T/etc/$dir/policies/managed/wallcal-kiosk.json

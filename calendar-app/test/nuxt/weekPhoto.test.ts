@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
-import WeekPhotoView from '~/components/views/WeekPhotoView.vue'
+import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
+import { premadeLayoutFor } from '../../shared/premade-layouts'
 import { fixtureEvents } from '../helpers/fixtureEvents'
 import { NO_SPECIAL_DAYS, stageFor } from '~/utils/views'
 import type { ViewProps } from '~/utils/views'
 import type { WeatherSnapshot } from '../../shared/weather'
 
-// The week and photo hybrid on both stages, with the server pretended as in
-// photoView.test.ts. The panes' sizes are tested in
-// test/unit/display/views.test.ts; this is that each is drawn in the right box
+// The pre-made week and photo layout on both stages, with the server pretended as in
+// photoView.test.ts. This is that each is drawn in the right box
 // and told what it is. The looks are in test/visual.
 
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }))
@@ -40,8 +40,9 @@ const props = (device: 'portrait' | 'landscape', overrides: Partial<ViewProps> =
 let requests: { url: string, query: unknown }[]
 const mounted: { unmount: () => void }[] = []
 
-async function open(device: 'portrait' | 'landscape', overrides: Partial<ViewProps> = {}) {
-  const wrapper = await mountSuspended(WeekPhotoView, { props: props(device, overrides) })
+async function open(device: 'portrait' | 'landscape', overrides: Partial<ViewProps> = {}, weatherOnWeek = true) {
+  const layout = premadeLayoutFor('week_photo', { weather_on_dates: { month: true, week: weatherOnWeek, week_parts: true, agenda: true } })
+  const wrapper = await mountSuspended(CustomLayoutView, { props: props(device, { layout, ...overrides }) })
   mounted.push(wrapper)
   await flushPromises()
   return wrapper
@@ -62,14 +63,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('WeekPhotoView on the portrait stage', () => {
-  it('stacks a 1440 by 1000 photo pane over the week', async () => {
+describe('the week and photo layout on the portrait stage', () => {
+  it('stacks a 1440 by 1024 photo pane over the week', async () => {
     const wrapper = await open('portrait')
 
-    expect(wrapper.find('[data-testid="week-photo-view"]').classes()).toContain('portrait')
-    expect(wrapper.find('[data-testid="week-photo-photo-pane"]').attributes('style')).toContain('width: 1440px; height: 1000px')
-    expect(wrapper.find('[data-testid="week-photo-photo-pane"] [data-testid="photo-view"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="week-photo-week-pane"] [data-testid="week-view"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="layout-pane-photo"]').attributes('style')).toContain('width: 1440px; height: 1024px')
+    expect(wrapper.find('[data-testid="layout-pane-photo"] [data-testid="photo-view"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="layout-pane-week"] [data-testid="week-view"]').exists()).toBe(true)
   })
 
   it('asks for the landscape rendition', async () => {
@@ -79,12 +79,11 @@ describe('WeekPhotoView on the portrait stage', () => {
   })
 })
 
-describe('WeekPhotoView on the landscape stage', () => {
-  it('puts a 1100 by 1440 photo pane left of the week', async () => {
+describe('the week and photo layout on the landscape stage', () => {
+  it('puts a 1097 by 1440 photo pane left of the week', async () => {
     const wrapper = await open('landscape')
 
-    expect(wrapper.find('[data-testid="week-photo-view"]').classes()).toContain('landscape')
-    expect(wrapper.find('[data-testid="week-photo-photo-pane"]').attributes('style')).toContain('width: 1100px; height: 1440px')
+    expect(wrapper.find('[data-testid="layout-pane-photo"]').attributes('style')).toContain('width: 1097px; height: 1440px')
   })
 
   it('asks for the portrait rendition', async () => {
@@ -109,15 +108,15 @@ describe.each(['portrait', 'landscape'] as const)('the panes on the %s stage', (
 
   it('draw the week\'s forecast, unless the display\'s week preference is off', async () => {
     const on = await open(device)
-    expect(on.find('[data-testid="week-photo-week-pane"] [data-testid="day-weather"]').exists()).toBe(true)
+    expect(on.find('[data-testid="layout-pane-week"] [data-testid="day-weather"]').exists()).toBe(true)
 
-    const off = await open(device, { weatherOnDates: { month: true, week: false, week_parts: true, agenda: true } })
-    expect(off.find('[data-testid="week-photo-week-pane"] [data-testid="day-weather"]').exists()).toBe(false)
+    const off = await open(device, {}, false)
+    expect(off.find('[data-testid="layout-pane-week"] [data-testid="day-weather"]').exists()).toBe(false)
   })
 
   it('follow the corner the page gives the pill, within the photo pane', async () => {
     const wrapper = await open(device, { photoCorner: 'bottom-right' })
 
-    expect(wrapper.find('[data-testid="week-photo-photo-pane"] [data-testid="photo-pill"]').attributes('data-corner')).toBe('bottom-right')
+    expect(wrapper.find('[data-testid="layout-pane-photo"] [data-testid="photo-pill"]').attributes('data-corner')).toBe('bottom-right')
   })
 })

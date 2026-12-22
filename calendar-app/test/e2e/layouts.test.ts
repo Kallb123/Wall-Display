@@ -208,6 +208,13 @@ describe('custom layouts', async () => {
     expect(copy.landscape).toEqual((await $fetch<CustomLayout[]>('/api/layouts')).find(layout => layout.id === 'kitchen')!.landscape)
   })
 
+  it('copies a pre-made layout, and keeps its name from being taken', async () => {
+    const copy = await send<CustomLayout>('POST', '/api/layouts/premade%3Aweek_photo/duplicate')
+    expect(copy).toMatchObject({ id: 'copy-of-week-and-photo', name: 'Copy of Week and photo' })
+    expect((await raw('DELETE', `/api/layouts/${copy.id}`)).status).toBeLessThan(300)
+    await expect(create({ ...kitchen, name: 'Month' })).rejects.toMatchObject({ statusCode: 409 })
+  })
+
   it('lists by name', async () => {
     const names = (await $fetch<CustomLayout[]>('/api/layouts')).map(layout => layout.name)
 

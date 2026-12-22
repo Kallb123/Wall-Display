@@ -3,11 +3,12 @@ import type { CustomLayout } from '../../shared/layouts'
 import { entryAt, entryOverlaps, MAX_ENTRIES, MAX_SCHEDULE_NAME, MAX_STEP_SECONDS, MAX_STEPS, MIN_STEP_SECONDS, scheduleAt, scheduleInputSchema } from '../../shared/schedules'
 import type { OverrideDays, Schedule, ScheduleEntry, ScheduleInput, ScheduleStep, StepView } from '../../shared/schedules'
 import type { SpecialDayScene } from '../../shared/special-days'
+import { choiceIdOf, layoutChoices } from '../../shared/premade-layouts'
 import { sameJson } from '../../shared/same-json'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import type { Weekday } from '../../shared/schedule-windows'
 import { wallTimeOf } from '../../shared/zoned-time'
-import { daysLabel, viewLabel } from './settings'
+import { daysLabel } from './settings'
 
 // The Schedules tab's editor (docs/schedules-plan.md §1, PR P.4), as pure
 // functions: a new schedule and its parts, the words for days, times and
@@ -115,14 +116,14 @@ export function stepDurationLabel(seconds: number): string {
 /** The scenes a scene step can show (PR P.10), by id and name. */
 export type ScheduleSceneNames = readonly Pick<SpecialDayScene, 'id' | 'name'>[]
 
-/** What a step shows, in words: the view, a custom layout by its name, or a scene as `Christmas scene` (just `Scene` where the scenes aren't known, or it has gone). */
+/** What a step shows, in words: a layout by its name, or a scene as `Christmas scene` (just `Scene` where the scenes aren't known, or it has gone). */
 export function scheduleStepLabel(step: Pick<ScheduleStep, 'view' | 'layout' | 'scene'>, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], scenes: ScheduleSceneNames = []): string {
   if (step.view === 'scene') {
     const scene = scenes.find(candidate => candidate.id === step.scene)
     return scene ? `${scene.name} scene` : 'Scene'
   }
-  if (step.view !== 'custom') return viewLabel(step.view)
-  return layouts.find(layout => layout.id === step.layout)?.name ?? 'Custom layout'
+  const id = choiceIdOf({ view: step.view, layout: step.layout })
+  return layoutChoices(layouts).find(choice => choice.id === id)?.name ?? 'Deleted layout'
 }
 
 /** What an entry does, in a line: `Agenda 2 min → Month 3 min`, or `Screen off`. */
@@ -201,13 +202,13 @@ export function scheduleStepErrors(step: ScheduleStep, context: Pick<ScheduleEdi
   if (!Number.isInteger(step.seconds) || step.seconds < MIN_STEP_SECONDS) errors.push(`A step lasts at least ${MIN_STEP_SECONDS} seconds.`)
   else if (step.seconds > MAX_STEP_SECONDS) errors.push('A step lasts at most a day (1440 minutes).')
   if (step.view === 'custom' && (!step.layout || !context.layouts.some(layout => layout.id === step.layout))) {
-    errors.push(step.layout ? 'That layout no longer exists. Pick another.' : 'Pick a layout. There are none yet: add one on the Layouts tab.')
+    errors.push(step.layout ? 'That layout no longer exists. Pick another.' : 'Pick a layout.')
   }
   if (step.view === 'scene') {
     if (!step.scene) errors.push('Pick a scene. There are none yet: add one on the Special days tab.')
     else if (context.scenes && !context.scenes.some(scene => scene.id === step.scene)) errors.push('That scene no longer exists. Pick another.')
   }
-  if (stepNeedsPhotos(step.view) && !context.photosConfigured) errors.push('No photo source is set up, so this view would have nothing to show.')
+  if (stepNeedsPhotos(step.view) && !context.photosConfigured) errors.push('No photo source is set up, so this layout would have nothing to show.')
   return errors
 }
 

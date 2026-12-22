@@ -328,7 +328,7 @@ describe('the remote page', () => {
     const { wrapper } = await mountRemote({ view: 'month' })
     const pressed = () => wrapper.findAll('.tile').filter(tile => tile.attributes('aria-pressed') === 'true').map(tile => tile.text())
 
-    expect(wrapper.findAll('.tile').map(tile => tile.text())).toEqual(['Agenda', 'Month', 'Week', 'Day parts', 'Night'])
+    expect(wrapper.findAll('.tile').map(tile => tile.text())).toEqual(['Month', 'Agenda', 'Week', 'Day parts', 'Night'])
     expect(pressed()).toEqual(['Month'])
 
     await wrapper.find('[data-testid="tile-agenda"]').trigger('click')
@@ -602,13 +602,11 @@ describe('the remote page', () => {
       expect(wrapper.find('[data-testid="photos-from"]').exists()).toBe(false)
     })
 
-    it('has half-width Photo frame and Week + photo tiles after Night, which send set_view', async () => {
+    it('has Photo frame and Week and photo tiles, which send set_view', async () => {
       photoSources = ['local']
       const { wrapper } = await mountRemote({ view: 'month' })
 
-      expect(wrapper.findAll('.tile').map(tile => tile.text())).toEqual(['Agenda', 'Month', 'Week', 'Day parts', 'Night', 'Photo frame', 'Week + photo'])
-      expect(photoTile(wrapper).classes()).not.toContain('wide')
-      expect(weekPhotoTile(wrapper).classes()).not.toContain('wide')
+      expect(wrapper.findAll('.tile').map(tile => tile.text())).toEqual(['Month', 'Agenda', 'Week', 'Day parts', 'Week and photo', 'Photo frame', 'Night'])
       expect(photoTile(wrapper).attributes('aria-pressed')).toBe('false')
 
       await photoTile(wrapper).trigger('click')
@@ -619,7 +617,7 @@ describe('the remote page', () => {
       expect(wrapper.find('[data-testid="tile-month"]').attributes('aria-pressed')).toBe('false')
     })
 
-    it('sends set_view week_photo from the Week + photo tile, which is the only one pressed then', async () => {
+    it('sends set_view week_photo from the Week and photo tile, which is the only one pressed then', async () => {
       photoSources = ['local']
       const { wrapper } = await mountRemote({ view: 'month' })
 
@@ -631,13 +629,13 @@ describe('the remote page', () => {
       expect(photoTile(wrapper).attributes('aria-pressed')).toBe('false')
     })
 
-    it('leaves out the Week + photo tile with no photo source, unless the wall is on it', async () => {
+    it('leaves out the Week and photo tile with no photo source, unless the wall is on it', async () => {
       const off = await mountRemote({ view: 'month' })
       expect(weekPhotoTile(off.wrapper).exists()).toBe(false)
 
       const on = await mountRemote({ view: 'week_photo' })
       expect(weekPhotoTile(on.wrapper).attributes('aria-pressed')).toBe('true')
-      expect(photoTile(on.wrapper).attributes('aria-pressed')).toBe('false')
+      expect(photoTile(on.wrapper).exists()).toBe(false)
     })
 
     it('enables Next photo on the week and photo view too', async () => {
@@ -736,7 +734,7 @@ describe('the remote page', () => {
 
       expect(nextButton(wrapper).attributes('disabled')).toBeDefined()
       expect(nextButton(wrapper).attributes('aria-describedby')).toBe('next-photo-reason')
-      expect(wrapper.find('[data-testid="photo-next-reason"]').text()).toBe('Turn on the photo frame or the week and photo view to skip photos.')
+      expect(wrapper.find('[data-testid="photo-next-reason"]').text()).toBe('Show a layout with photos to skip them.')
       // The source can be picked ahead of switching.
       expect(segment(wrapper, 'local').attributes('disabled')).toBeUndefined()
 

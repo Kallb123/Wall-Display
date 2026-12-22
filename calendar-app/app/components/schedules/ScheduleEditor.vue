@@ -345,7 +345,7 @@ const deleteMessage = computed(() => {
       </SettingsCard>
 
       <p v-if="entries.length === 0" class="empty" data-testid="entries-empty">
-        No entries yet, so this schedule leaves the wall as it is. Add one to put views on it at set times.
+        No entries yet, so this schedule leaves the wall as it is. Add one to put layouts on it at set times.
       </p>
 
       <SettingsPillButton class="add-entry" :disabled="entries.length >= MAX_ENTRIES" data-testid="add-entry" @click="addEntry">

@@ -1,5 +1,6 @@
 import type { DayParts, MonthKey, NextAlarm, NightText, View, WeatherOnDates, WeatherOnDatesView, WeekHours } from '../../shared/display'
-import type { CustomLayout, DayGrid, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
+import type { DayGrid, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
+import type { WallLayout } from '../../shared/premade-layouts'
 import type { SpecialDaysResolution, Takeover } from '../../shared/special-days'
 import type { StarChart } from '../../shared/stars'
 import type { WallTiles } from '../../shared/tiles'
@@ -43,42 +44,15 @@ export function stageFor(view: View, device: StageOrientation): Stage {
   return { ...stageSize(orientation), orientation }
 }
 
-/** The height of the photo pane on the portrait stage, above the week (px). */
-export const PORTRAIT_PHOTO_PANE_HEIGHT = 1000
-/** The width of the photo pane on the landscape stage, left of the week (px). */
-export const LANDSCAPE_PHOTO_PANE_WIDTH = 1100
-
-/**
- * The two boxes of the week and photo view (PR 5.14, architecture §4.6): the
- * photo on top of the week on the portrait stage, and to its left on the
- * landscape one. Each is a `Stage` for the view that fills it. The photo pane's
- * orientation follows its shape, so the portrait stage (a wide pane) asks the
- * server for the landscape rendition and the landscape stage (a tall one) for
- * the portrait rendition. The week pane is always the narrow seven-column
- * layout, so it asks for `portrait` on both.
- */
-export function weekPhotoPanes(stage: Stage): { photo: Stage, week: Stage } {
-  const photo = stage.orientation === 'portrait'
-    ? { width: stage.width, height: PORTRAIT_PHOTO_PANE_HEIGHT }
-    : { width: LANDSCAPE_PHOTO_PANE_WIDTH, height: stage.height }
-  const week = stage.orientation === 'portrait'
-    ? { width: stage.width, height: stage.height - photo.height }
-    : { width: stage.width - photo.width, height: stage.height }
-  return {
-    photo: { ...photo, orientation: photo.height > photo.width ? 'portrait' : 'landscape' },
-    week: { ...week, orientation: 'portrait' },
-  }
-}
-
 export interface ViewProps {
   /** The view being shown. */
   view: View
-  /** The box the view draws into: the whole stage for an ordinary view, or one pane of it for a hybrid (`weekPhotoPanes`). */
+  /** The box the view draws into: the whole stage for an ordinary view, or one pane of it. */
   stage: Stage
-  /** Drawn as a pane of a hybrid view (PR 5.14): the photo frame is a compact pill with no next event, the week has the short title. */
+  /** Drawn as one pane of several: the photo frame's pill is compact, and the week has the short title. */
   pane?: boolean
-  /** The custom view only: the layout to draw, or null when there is none (not chosen, deleted, or not heard yet). */
-  layout?: CustomLayout | null
+  /** The layout to draw, pre-made or the user's own, or null when there is none (deleted, or not heard yet). Only `CustomLayoutView` reads it. */
+  layout?: WallLayout | null
   /** The day grid pane only: its rows, columns and first tile, from the layout's `days` pane. */
   dayGrid?: DayGrid
   /** The star chart pane only: its rows and columns of person cards, from the layout's `stars` pane. */

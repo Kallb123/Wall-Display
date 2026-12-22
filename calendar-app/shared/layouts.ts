@@ -21,7 +21,7 @@ export { LAYOUT_ID_PATTERN, layoutIdSchema } from './display'
  * components only: they have no view to choose, and exist only inside a custom
  * layout.
  */
-export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo'] as const
+export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo', 'night'] as const
 export type LayoutComponent = (typeof LAYOUT_COMPONENTS)[number]
 
 /** The first tile of a day grid: today, or the first day of the week that today is in (the display's `week_start`). */
@@ -306,6 +306,7 @@ export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   stars: ['show_title'],
   tiles: [],
   photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners'],
+  night: [],
 }
 
 /** Which corner options apply to which component: only the photo frame has overlays to place. */
@@ -318,6 +319,7 @@ export const PANE_CORNERS: Record<LayoutComponent, readonly PaneCornerKey[]> = {
   stars: [],
   tiles: [],
   photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'],
+  night: [],
 }
 
 /** Which size options apply to which component: only the photo frame has overlays to size. */
@@ -330,6 +332,7 @@ export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
   stars: [],
   tiles: [],
   photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size', 'next_event_size'],
+  night: [],
 }
 
 /** The options of a layout, by component. They are shared by both arrangements: they are style, where a day grid's shape is geometry. */
@@ -519,6 +522,7 @@ const optionsSchema = z.strictObject({
   stars: paneOptionsSchema.optional(),
   tiles: paneOptionsSchema.optional(),
   photo: paneOptionsSchema.optional(),
+  night: paneOptionsSchema.optional(),
 })
 
 const inputShape = {
@@ -689,9 +693,9 @@ export const layoutHas = (layout: HasComponents, component: LayoutComponent): bo
 export const layoutShowsWeek = (layout: HasComponents): boolean => layoutHas(layout, 'week') || layoutHas(layout, 'week_parts')
 export const layoutShowsMonth = (layout: HasComponents): boolean => layoutHas(layout, 'month')
 export const layoutShowsPhotos = (layout: HasComponents): boolean => layoutHas(layout, 'photo')
-/** The components that are not calendars: the photo frame, the star chart and the tiles. */
-const NOT_CALENDARS: readonly LayoutComponent[] = ['photo', 'stars', 'tiles']
-/** Whether the layout shows any calendar component, which is what a special day's takeover changes. The photo frame, the star chart and the tiles are not calendars. */
+/** The components that are not calendars: the photo frame, the star chart, the tiles and the night clock. */
+const NOT_CALENDARS: readonly LayoutComponent[] = ['photo', 'stars', 'tiles', 'night']
+/** Whether the layout shows any calendar component, which is what a special day's takeover changes. The photo frame, the star chart, the tiles and the night clock are not calendars. */
 export const layoutShowsCalendar = (layout: HasComponents): boolean => LAYOUT_COMPONENTS.some(component => !NOT_CALENDARS.includes(component) && layoutHas(layout, component))
 /** Whether the layout shows the star chart. */
 export const layoutShowsStars = (layout: HasComponents): boolean => layoutHas(layout, 'stars')

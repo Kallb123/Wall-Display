@@ -1,6 +1,7 @@
 import { asc, eq, sql } from 'drizzle-orm'
 import { customLayoutSchema, layoutPhotoFeed, MAX_LAYOUT_NAME } from '../../shared/layouts'
 import type { CustomLayout, CustomLayoutInput } from '../../shared/layouts'
+import { isPremadeName, premadeById } from '../../shared/premade-layouts'
 import type { Db } from '../db/client'
 import { customLayouts } from '../db/schema'
 import type { CustomLayoutRow } from '../db/schema'
@@ -44,10 +45,11 @@ export function getLayout(db: Db, id: string): CustomLayout | undefined {
   return (row && toLayout(row)) ?? undefined
 }
 
-/** Refuses a name that another layout already has, ignoring case, because Home Assistant's select uses the names as its options. */
+/** Refuses a name that another layout already has, or a pre-made one, ignoring case, because Home Assistant's select uses the names as its options. A layout that had a pre-made one's name before there were any keeps it. */
 function checkNameFree(db: Pick<Db, 'select'>, name: string, exceptId: string | null): void {
   const clash = db.select({ id: customLayouts.id }).from(customLayouts).where(sql`lower(${customLayouts.name}) = ${name.toLowerCase()}`).all()
-  if (clash.some(row => row.id !== exceptId)) throw new LayoutError(`There is already a layout called "${name}"`)
+  const kept = clash.some(row => row.id === exceptId)
+  if (clash.some(row => row.id !== exceptId) || (isPremadeName(name) && !kept)) throw new LayoutError(`There is already a layout called "${name}"`)
 }
 
 /** Stores a new layout under a slug of its name, and returns it. Throws `LayoutError` (409) if the name is taken. */
@@ -95,10 +97,13 @@ function copyName(name: string, taken: ReadonlySet<string>): string {
   }
 }
 
-/** An independent copy under the name "Copy of …". Null if there is no such layout. */
+/** An independent copy under the name "Copy of …", of a stored layout or a pre-made one (`premade:month`). Null if there is no such layout. */
 export function duplicateLayout(db: Db, id: string, now: Date): CustomLayout | null {
   return db.transaction((tx) => {
-    const row = tx.select().from(customLayouts).where(eq(customLayouts.id, id)).get()
+    const premade = premadeById(id)
+    const row = premade
+      ? { name: premade.name, landscape: JSON.stringify(premade.landscape), portrait: JSON.stringify(premade.portrait), options: JSON.stringify(premade.options), photoFeed: null }
+      : tx.select().from(customLayouts).where(eq(customLayouts.id, id)).get()
     if (!row) return null
     const all = tx.select({ id: customLayouts.id, name: customLayouts.name }).from(customLayouts).all()
     const name = copyName(row.name, new Set(all.map(other => other.name.toLowerCase())))

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { CalendarDays, CalendarRange, Gauge, Images, LayoutGrid, ListTodo, Rows3, Star } from 'lucide-vue-next'
+import { CalendarDays, CalendarRange, Gauge, Images, LayoutGrid, ListTodo, Moon, Rows3, Star } from 'lucide-vue-next'
 import { LAYER_COLUMNS, LAYER_ROWS } from '../../../shared/layouts'
 import type { LayoutArrangement, LayoutComponent, LayoutPane, LayoutTile } from '../../../shared/layouts'
 import { COMPONENT_LABELS } from '~/utils/layoutEditor'
@@ -37,6 +37,7 @@ const ICONS: Record<LayoutComponent, Component> = {
   stars: Star,
   tiles: Gauge,
   photo: Images,
+  night: Moon,
 }
 
 /** The rows and columns of tiles a pane's sketch draws faintly: the day grid's, or the star chart's cards. */

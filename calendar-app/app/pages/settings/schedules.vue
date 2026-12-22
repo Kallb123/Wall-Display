@@ -51,7 +51,7 @@ onMounted(() => {
 <template>
   <div class="schedules-page" data-testid="schedules-page">
     <p class="intro">
-      A schedule puts views on the wall at set times: a playlist of views that take turns, or the screen off. Choose which schedule a display runs on the Displays tab.
+      A schedule puts layouts on the wall at set times: a playlist of layouts that take turns, or the screen off. Choose which schedule a display runs on the Displays tab.
     </p>
     <SchedulesManager :displays="displays" :layouts="layouts" :photos-configured="photosConfigured" :photo-feeds="photoFeeds" :special-days="specialDays" :scenes="scenes" :time-zone="timeZone" />
   </div>

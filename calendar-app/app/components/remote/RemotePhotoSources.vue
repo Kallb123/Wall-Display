@@ -98,7 +98,7 @@ async function nextPhoto() {
         {{ skipped ? 'Skipped' : 'Next photo' }}
       </button>
       <p v-if="hasSources && !photosShown" id="next-photo-reason" class="hint reason" data-testid="photo-next-reason">
-        Turn on the photo frame or the week and photo view to skip photos.
+        Show a layout with photos to skip them.
       </p>
       <template v-if="sharing">
         <button type="button" class="button next-photo" data-testid="share-photo" @click="picker?.click()">

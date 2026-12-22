@@ -367,12 +367,12 @@ test('the week and photo view plays the clip in its photo pane', async ({ page, 
 
   expect(asked[0]!.searchParams.get('orientation')).toBe('portrait')
   expect(asked[0]!.searchParams.get('media')).toBe('1')
-  const video = page.getByTestId('week-photo-photo-pane').getByTestId('photo-video')
+  const video = page.getByTestId('layout-pane-photo').getByTestId('photo-video')
   await expect(video).toHaveCount(1)
   await expect.poll(() => hasPlayed(video), SLOW).toBe(true)
   expect((await state(video)).muted).toBe(true)
   // The clip lies inside the pane, and a portrait clip in a pane that shape fills it.
-  const pane = (await page.getByTestId('week-photo-photo-pane').boundingBox())!
+  const pane = (await page.getByTestId('layout-pane-photo').boundingBox())!
   const box = (await video.boundingBox())!
   expect(box.x).toBeGreaterThanOrEqual(pane.x - 1)
   expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width + 1)

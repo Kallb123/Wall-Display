@@ -16,24 +16,25 @@ import AgendaView from './AgendaView.vue'
 import DayGridView from './DayGridView.vue'
 import MonthClassicView from './MonthClassicView.vue'
 import MonthSoftView from './MonthSoftView.vue'
+import NightView from './NightView.vue'
 import PhotoView from './PhotoView.vue'
 import StarChartView from './StarChartView.vue'
 import TilesView from './TilesView.vue'
 import WeekPartsView from './WeekPartsView.vue'
 import WeekView from './WeekView.vue'
 
-// The custom layout view (PR 5.17, architecture §4.8): a user's arrangement of
-// the ordinary view components, each in a pane of the stage. It adds no view of
-// its own. It cuts the stage into panes (`layoutPanes`, the arrangement for the
-// stage's orientation) and gives each to the view that draws it, as the week and
-// photo view does for its two, telling each it is a pane unless the layout is
-// that view alone.
+// The layout on the wall (PR 5.17, architecture §4.8), whether one of the
+// pre-made ones (shared/premade-layouts.ts) or a user's own: an arrangement of
+// the view components, each in a pane of the stage. Everything the wall shows
+// is drawn here. It cuts the stage into panes (`layoutPanes`, the arrangement
+// for the stage's orientation) and gives each to the view that draws it,
+// telling each it is a pane unless the layout is that view alone.
 //
 // A pane smaller than its view was designed for (`paneFit`) is not squeezed:
 // the view is laid out on a virtual stage at its minimum size, and that is
 // scaled down to the pane with a transform, so nothing overflows or clips. The
-// photo frame needs no minimum and draws to any box. The photo pane gets the
-// rounded inner corners of the week and photo view (all square when its
+// photo frame needs no minimum and draws to any box. The photo pane has its
+// inner corners rounded (all square when its
 // `rounded_corners` option is off), and the tile colour until
 // the first photo has loaded. A takeover's palette is the stage's and reaches
 // every calendar pane; the photo covers its own.
@@ -62,6 +63,7 @@ const components: Record<LayoutComponent, Component> = {
   days: DayGridView,
   stars: StarChartView,
   tiles: TilesView,
+  night: NightView,
 }
 
 /** The month and the agenda are a component for each style; the others draw both styles themselves, from the `styles` their pane is given. */
@@ -124,7 +126,7 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean, ground: n
     <div
       v-for="{ box, fit, options, bleed, styles, view } in panes"
       :key="box.component"
-      class="pane"
+      class="layout-pane"
       :class="{ 'photo': box.component === 'photo', 'bleeding': bleeds(bleed), 'tile': box.layer > 0, 'see-through': groundOf(box, options) !== 1 }"
       :style="boxStyle(box, bleed, options.rounded_corners, groundOf(box, options))"
       :data-testid="`layout-pane-${box.component}`"
@@ -151,35 +153,35 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean, ground: n
   overflow: hidden;
 }
 
-/* The pane's box on the stage, which clips whatever the view draws beyond it. */
-.pane {
+/* The pane's box on the stage, which clips whatever the view draws beyond it. Not called `pane`: the views use that class for themselves in a shared stage (`.pane .title` is a smaller heading), and scoped rules match an ancestor's class in another component. */
+.layout-pane {
   position: absolute;
   overflow: hidden;
   isolation: isolate;
 }
 
-.pane.photo {
+.layout-pane.photo {
   background: var(--tile);
 }
 
 /* A layer's tile, over the rows: opaque, and lifted off them a little. */
-.pane.tile {
+.layout-pane.tile {
   background: var(--bg);
   box-shadow: 0 12px 40px rgb(0 0 0 / 28%);
 }
 
 /* A Tiles pane on a layer whose layout fades its ground: the ground and the shadow fade together. */
-.pane.tile.see-through {
+.layout-pane.tile.see-through {
   background: color-mix(in srgb, var(--bg) calc(var(--ground-alpha) * 100%), transparent);
   box-shadow: 0 12px 40px rgb(0 0 0 / calc(var(--ground-alpha) * 28%));
 }
 
-.pane.tile.photo {
+.layout-pane.tile.photo {
   background: var(--tile);
 }
 
 /* Clipped by its outline (`paneClipPath`), which takes in the bleed; the shadow is the tile colour under it until the first photo has loaded. */
-.pane.bleeding {
+.layout-pane.bleeding {
   overflow: visible;
   box-shadow: 0 0 0 var(--bleed) var(--tile);
 }

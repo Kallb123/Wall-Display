@@ -819,9 +819,9 @@ test.describe('the photo frame', () => {
   })
 })
 
-// The week and photo (PR 5.14, mocks 4k and 4l): the photo across the top, 1000
+// The week and photo (PR 5.14, mocks 4k and 4l): the photo across the top, 1024
 // px tall and so wider than it is tall, which asks for the landscape render, and
-// the week in the 1560 px below it.
+// the week in the 1536 px below it.
 test.describe('the week and photo', () => {
   const box = async (locator: Locator) => (await locator.boundingBox())!
 
@@ -863,8 +863,8 @@ test.describe('the week and photo', () => {
 
     expect(asked).toEqual(['landscape'])
     await expect(page.getByTestId('stage')).toHaveAttribute('data-theme', 'light')
-    expect(await box(page.getByTestId('week-photo-photo-pane'))).toMatchObject({ x: 0, y: 0, width: 1440, height: 1000 })
-    expect(await box(page.getByTestId('week-photo-week-pane'))).toMatchObject({ x: 0, y: 1000, width: 1440, height: 1560 })
+    expect(await box(page.getByTestId('layout-pane-photo'))).toMatchObject({ x: 0, y: 0, width: 1440, height: 1024 })
+    expect(await box(page.getByTestId('layout-pane-week'))).toMatchObject({ x: 0, y: 1024, width: 1440, height: 1536 })
     await expect(page.getByTestId('photo-next-event')).toHaveCount(0)
     await expect(page.getByTestId('week-title')).toHaveText('26 Oct – 1 Nov This week')
     await expect(page).toHaveScreenshot('portrait-week-photo-light.png')

@@ -14,6 +14,7 @@ import { createMqttBridge, MAX_RECONNECT_MS, PI_SETTINGS_WAIT_MS, RECHECK_MS, re
 import type { MqttBridge, MqttLink } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
 import { COMMAND_TOPICS, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_KIOSK_SET_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, specialDayAttributesPayload, specialDayPayload, STATE_TOPICS } from '../../../server/mqtt/topics'
+import { PREMADE_LAYOUTS } from '../../../shared/premade-layouts'
 
 // The bridge with a fake MQTT client and fake timers: no network. The fake
 // records what is published and subscribed, and the test plays the broker by
@@ -105,6 +106,9 @@ const OWN_TOPICS = [...COMMAND_TOPICS, LAYOUT_SET_TOPIC, 'schedule/set', 'schedu
 
 /** The schedule state topics, published after `STATE_TOPICS`. */
 const SCHEDULE_STATES = ['schedule/state', 'schedule/paused/state', 'schedule/step/state', 'schedule/override/state']
+
+/** The options of the Layout select when there are no layouts of the user's own. */
+const PREMADE_NAMES = PREMADE_LAYOUTS.map(layout => layout.name)
 
 const bridges: MqttBridge[] = []
 
@@ -262,7 +266,7 @@ describe('connecting', () => {
       'overlay/state': '',
       'pi/screen/set': 'on',
       'pi/screen/route': 'agent',
-      'layout/state': '',
+      'layout/state': 'Month',
       'monitor_input/state': 'unknown',
       'shared/state': 'OFF',
       'schedule/state': '',
@@ -280,7 +284,7 @@ describe('connecting', () => {
     client().up()
 
     const topics = client().published.map(message => message.topic)
-    const configs = discoveryMessages({ prefix: 'homeassistant', display: { id: 'hallway', name: 'Hallway' }, displayCount: 1 }).map(message => message.topic)
+    const configs = discoveryMessages({ prefix: 'homeassistant', display: { id: 'hallway', name: 'Hallway' }, displayCount: 1, layouts: PREMADE_NAMES }).map(message => message.topic)
     expect(topics).toEqual([
       'wallcal/hallway/availability',
       ...configs,
@@ -313,7 +317,7 @@ describe('publishing the state', () => {
     client().clear()
 
     control.applyCommand('hallway', { type: 'set_view', view: 'agenda' })
-    expect(client().published.map(({ topic, payload }) => [topic, payload])).toEqual([['wallcal/hallway/view/state', 'agenda']])
+    expect(client().published.map(({ topic, payload }) => [topic, payload])).toEqual([['wallcal/hallway/view/state', 'agenda'], ['wallcal/hallway/layout/state', 'Agenda']])
 
     client().clear()
     control.applyCommand('hallway', { type: 'set_brightness', brightness: 40 })
@@ -1346,7 +1350,7 @@ describe('the Pi agent\'s light sensor', () => {
 })
 
 describe('Home Assistant discovery', () => {
-  const messagesFor = (id: string, name: string, displayCount = 1, prefix = 'homeassistant') => discoveryMessages({ prefix, display: { id, name }, displayCount })
+  const messagesFor = (id: string, name: string, displayCount = 1, prefix = 'homeassistant') => discoveryMessages({ prefix, display: { id, name }, displayCount, layouts: PREMADE_NAMES })
   /** What was published that is a discovery config, not a `wallcal/` topic. */
   const configsIn = (client: FakeClient) => client.published.filter(message => !message.topic.startsWith('wallcal/'))
 
@@ -1490,7 +1494,7 @@ describe('Home Assistant discovery', () => {
 })
 
 describe('republishing the discovery configs', () => {
-  const messagesFor = (id: string, name: string, displayCount = 1) => discoveryMessages({ prefix: 'homeassistant', display: { id, name }, displayCount })
+  const messagesFor = (id: string, name: string, displayCount = 1) => discoveryMessages({ prefix: 'homeassistant', display: { id, name }, displayCount, layouts: PREMADE_NAMES })
 
   it('publishes every config again on each connection that is up, and answers with their display ids', () => {
     const { bridge, client } = setup({ displays: ['hallway', 'kitchen'] })
@@ -2747,7 +2751,7 @@ describe('schedules', () => {
 })
 
 // PR 5.17: custom layouts in Home Assistant.
-describe('custom layouts', () => {
+describe('layouts', () => {
   const KITCHEN: LayoutSummary = { id: 'kitchen', name: 'Kitchen board', components: ['week', 'agenda'] }
   const SLIDES: LayoutSummary = { id: 'slides', name: 'Slides', components: ['photo'] }
   const SET = 'wallcal/hallway/layout/set'
@@ -2788,7 +2792,7 @@ describe('custom layouts', () => {
 
     expect(control.applyCommand).not.toHaveBeenCalled()
     expect(log.warn).toHaveBeenCalledTimes(3)
-    expect(log.warn).toHaveBeenCalledWith('[mqtt] hallway: ignored a message: layout/set: must be the id or exact name of a custom layout (got "Garage")')
+    expect(log.warn).toHaveBeenCalledWith('[mqtt] hallway: ignored a message: layout/set: must be the id or exact name of a layout (got "Garage")')
   })
 
   it('ignores a retained layout message like every other command', () => {
@@ -2811,7 +2815,7 @@ describe('custom layouts', () => {
     expect(log.error).toHaveBeenCalledWith('[mqtt] hallway: could not apply the command from layout/set: Unknown layout "kitchen"')
   })
 
-  it('publishes the name of the layout, empty when there is none, and again when it changes', () => {
+  it('publishes the name of the layout on the wall, pre-made or not, and again when it changes', () => {
     const { client, control } = setup({ layouts: [KITCHEN, SLIDES] })
     client().up()
 
@@ -2819,43 +2823,46 @@ describe('custom layouts', () => {
     control.applyCommand('hallway', { type: 'set_layout', layout: 'slides' })
     control.applyCommand('hallway', { type: 'set_view', view: 'agenda' })
 
-    // The layout stays the setting while the view is something else, so nothing is published for that last one.
-    expect(client().payloadsOn(STATE)).toEqual(['', 'Kitchen board', 'Slides'])
+    expect(client().payloadsOn(STATE)).toEqual(['Month', 'Kitchen board', 'Slides', 'Agenda'])
     expect(client().published.find(message => message.topic === STATE)).toMatchObject({ qos: 1, retain: true })
   })
 
   it('offers the layout names in the discovery config, and republishes it with the state when the layouts change', () => {
     const { client, bus, library, states } = setup({ layouts: [KITCHEN] })
     client().up()
-    expect(JSON.parse(selectsIn(client())[0]!.payload)).toMatchObject({ options: ['Kitchen board'] })
+    expect(JSON.parse(selectsIn(client())[0]!.payload)).toMatchObject({ options: [...PREMADE_NAMES, 'Kitchen board'] })
     states.set('hallway', { ...defaultDisplayState(), view: 'custom', layout: 'kitchen' })
     bus.emit('state.updated', { displayId: 'hallway', state: states.get('hallway')! })
-    expect(client().payloadsOn(STATE)).toEqual(['', 'Kitchen board'])
+    expect(client().payloadsOn(STATE)).toEqual(['Month', 'Kitchen board'])
 
     library.splice(0, library.length, SLIDES, { ...KITCHEN, name: 'Kitchen wall' })
     bus.emit('layouts.updated', { layouts: [] })
 
-    expect(JSON.parse(selectsIn(client()).at(-1)!.payload)).toMatchObject({ options: ['Slides', 'Kitchen wall'] })
-    expect(client().payloadsOn(STATE)).toEqual(['', 'Kitchen board', 'Kitchen wall'])
+    expect(JSON.parse(selectsIn(client()).at(-1)!.payload)).toMatchObject({ options: [...PREMADE_NAMES, 'Slides', 'Kitchen wall'] })
+    expect(client().payloadsOn(STATE)).toEqual(['Month', 'Kitchen board', 'Kitchen wall'])
   })
 
-  it('removes the select with an empty retained config when the last layout goes, and publishes it again when one comes back', () => {
-    const { client, bus, library } = setup({ layouts: [KITCHEN] })
+  it('shows a pre-made layout by its name or its view, and one of the user\'s with the same name by that name', () => {
+    const { client, control } = setup({ layouts: [{ ...KITCHEN, name: 'Week' }] })
     client().up()
 
-    library.length = 0
-    bus.emit('layouts.updated', { layouts: [] })
-    expect(selectsIn(client()).at(-1)).toMatchObject({ payload: '', qos: 1, retain: true })
+    client().message(SET, 'Photo frame')
+    client().message(SET, 'week_parts')
+    client().message(SET, 'Week')
+    client().message(SET, 'Week (pre-made)')
 
-    library.push(SLIDES)
-    bus.emit('layouts.updated', { layouts: [] })
-    expect(JSON.parse(selectsIn(client()).at(-1)!.payload)).toMatchObject({ options: ['Slides'] })
+    expect(control.applyCommand.mock.calls.map(([, command]) => command)).toEqual([
+      { type: 'set_view', view: 'photo' },
+      { type: 'set_view', view: 'week_parts' },
+      { type: 'set_layout', layout: 'kitchen' },
+      { type: 'set_view', view: 'week' },
+    ])
   })
 
-  it('publishes no select at connect without layouts, only the removal, and leaves discovery alone when it is off', () => {
+  it('offers the pre-made layouts when there are no others, and leaves discovery alone when it is off', () => {
     const withoutLayouts = setup()
     withoutLayouts.client().up()
-    expect(selectsIn(withoutLayouts.client())).toEqual([{ topic: SELECT, payload: '', qos: 1, retain: true }])
+    expect(JSON.parse(selectsIn(withoutLayouts.client())[0]!.payload)).toMatchObject({ options: PREMADE_NAMES })
 
     const off = setup({ config: { ...CONFIG, discovery: false }, layouts: [KITCHEN] })
     off.client().up()

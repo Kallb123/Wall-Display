@@ -356,20 +356,6 @@ describe('the entities', () => {
 
 describe('the layout select', () => {
   const layoutTopic = 'homeassistant/select/wallcal_hallway/layout/config'
-  const without = discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1 })
-
-  it('is removed with an empty retained config when there are no layouts, as Home Assistant rejects a select with no options', () => {
-    expect(without.find(message => message.topic === layoutTopic)).toEqual({ topic: layoutTopic, payload: '' })
-    expect(without.filter(message => message.payload === '')).toHaveLength(1)
-  })
-
-  it('leaves every other config as it is when there are no layouts', () => {
-    expect(without.filter(message => message.topic !== layoutTopic)).toEqual(messages.filter(message => message.topic !== layoutTopic))
-  })
-
-  it('is in the same place in the list either way, so a removal replaces the config it follows', () => {
-    expect(without.map(message => message.topic)).toEqual(messages.map(message => message.topic))
-  })
 
   it('offers the names in the order it is given, one option per layout', () => {
     const one = discoveryMessages({ prefix: 'homeassistant', display: hallway, displayCount: 1, layouts: ['Only'] })

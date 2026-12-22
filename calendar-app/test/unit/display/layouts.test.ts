@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LayoutArrangement } from '../../../shared/layouts'
 import { COMPONENT_MINIMUMS, MIN_DAY_TILE, MIN_STAR_TILE, MONTH_MINIMUMS_NO_SIDEBAR, layoutPanes, paneFit, photoPillAtTopRight } from '../../../app/utils/layouts'
-import { stageFor, weekPhotoPanes } from '../../../app/utils/views'
+import { premadeLayout } from '../../../shared/premade-layouts'
 
 const LANDSCAPE = { width: 2560, height: 1440 }
 const PORTRAIT = { width: 1440, height: 2560 }
@@ -71,6 +71,19 @@ describe('layoutPanes', () => {
   })
 })
 
+describe('the panes of the pre-made week and photo layout', () => {
+  const sizes = (orientation: 'landscape' | 'portrait') => layoutPanes(premadeLayout('week_photo')[orientation], orientation === 'landscape' ? LANDSCAPE : PORTRAIT)
+    .map(({ component, width, height }) => ({ component, width, height }))
+
+  it('puts the photo left of the week on the landscape stage', () => {
+    expect(sizes('landscape')).toEqual([{ component: 'photo', width: 1097, height: 1440 }, { component: 'week', width: 1463, height: 1440 }])
+  })
+
+  it('puts the photo above the week on the portrait stage', () => {
+    expect(sizes('portrait')).toEqual([{ component: 'photo', width: 1440, height: 1024 }, { component: 'week', width: 1440, height: 1536 }])
+  })
+})
+
 describe('paneFit', () => {
   it('draws a component at its real size when the box is big enough', () => {
     expect(paneFit('month', LANDSCAPE)).toEqual({ stage: { ...LANDSCAPE, orientation: 'landscape' }, scale: 1 })
@@ -82,8 +95,8 @@ describe('paneFit', () => {
     expect(paneFit('month', PORTRAIT).stage.orientation).toBe('portrait')
   })
 
-  it('uses the week\'s narrow layout in any box narrower than 1800, as the week and photo view does', () => {
-    const { week } = weekPhotoPanes(stageFor('week_photo', 'landscape'))
+  it('uses the week\'s narrow layout in any box narrower than 1800, as in the week and photo layout', () => {
+    const week = layoutPanes(premadeLayout('week_photo').landscape, LANDSCAPE)[1]!
 
     expect(paneFit('week', { width: 1460, height: 1100 }).stage.orientation).toBe('portrait')
     expect(paneFit('week', week).stage.orientation).toBe('portrait')

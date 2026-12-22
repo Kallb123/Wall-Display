@@ -281,7 +281,7 @@ describe('the layout topics', () => {
   it('takes a layout\'s id or exact name on the set topic: the app parses every example and rejects every invalid example', () => {
     const topic = contract.topics[LAYOUT_SET_TOPIC]!
 
-    for (const payload of topic.examples) expect(parseLayoutPayload(payload, layouts), `example ${JSON.stringify(payload)}`).toMatchObject({ ok: true, command: { type: 'set_layout' } })
+    for (const payload of topic.examples) expect(parseLayoutPayload(payload, layouts), `example ${JSON.stringify(payload)}`).toMatchObject({ ok: true, command: { type: payload === 'Month' ? 'set_view' : 'set_layout' } })
     for (const payload of topic.invalid_examples) expect(parseLayoutPayload(payload, layouts), `invalid example ${JSON.stringify(payload)}`).toMatchObject({ ok: false })
   })
 
@@ -298,11 +298,11 @@ describe('the layout topics', () => {
     expect(parseLayoutPayload('b', clash)).toEqual({ ok: true, command: { type: 'set_layout', layout: 'a' } })
   })
 
-  it('publishes the name of the layout on show, and empty for none or one that has gone, each passing the state topic\'s schema', () => {
-    const state = (layout: string | null) => ({ ...defaultDisplayState(), layout })
+  it('publishes the name of the layout on show, and empty for one that has gone, each passing the state topic\'s schema', () => {
+    const state = (layout: string | null) => ({ ...defaultDisplayState(), view: layout === null ? 'week_parts' as const : 'custom' as const, layout })
 
     expect(layoutStatePayload(state('kitchen'), layouts)).toBe('Kitchen board')
-    expect(layoutStatePayload(state(null), layouts)).toBe('')
+    expect(layoutStatePayload(state(null), layouts)).toBe('Day parts')
     expect(layoutStatePayload(state('deleted'), layouts)).toBe('')
     for (const payload of ['Kitchen board', 'Slides', '']) expect(contractAccepts(LAYOUT_STATE_TOPIC, payload), payload).toBe(true)
   })

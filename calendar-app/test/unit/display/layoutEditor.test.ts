@@ -566,6 +566,14 @@ describe('pane options', () => {
     expect(paneOptionDisabled('blink_colon', { ...DEFAULT_PANE_OPTIONS, show_time: false })).toBe(true)
   })
 
+  it('offers the next event\'s location only with the next event', () => {
+    expect(paneOptionDisabled('show_next_event', { ...DEFAULT_PANE_OPTIONS })).toBe(false)
+    expect(paneOptionDisabled('show_next_location', { ...DEFAULT_PANE_OPTIONS })).toBe(true)
+    expect(paneOptionDisabled('show_next_location', { ...DEFAULT_PANE_OPTIONS, show_next_event: true })).toBe(false)
+    expect(paneOptionLabel('photo', 'show_next_event')).toBe('Next event')
+    expect(paneOptionLabel('photo', 'show_next_location')).toBe('Next event location')
+  })
+
   it('offers a size only for an overlay that is shown, and labels them', () => {
     const options = { ...DEFAULT_PANE_OPTIONS }
     expect(paneSizeDisabled('time_size', options)).toBe(false)
@@ -576,6 +584,8 @@ describe('pane options', () => {
     expect(paneSizeDisabled('date_size', { ...options, show_date: true })).toBe(false)
     expect(paneSizeDisabled('forecast_size', { ...options, show_forecast: true })).toBe(false)
     expect(paneSizeDisabled('photo_date_size', options)).toBe(true)
+    expect(paneSizeDisabled('next_event_size', options)).toBe(true)
+    expect(paneSizeDisabled('next_event_size', { ...options, show_next_event: true })).toBe(false)
     expect(PANE_SIZE_LABELS.photo_date_size).toBe('Photo date size')
     expect(Object.values(OVERLAY_SIZE_LABELS)).toEqual(['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL'])
   })
@@ -591,6 +601,8 @@ describe('pane options', () => {
     expect(paneCornerDisabled('forecast_corner', { ...options, show_forecast: true })).toBe(false)
     expect(paneCornerDisabled('photo_date_corner', options)).toBe(true)
     expect(paneCornerDisabled('photo_date_corner', { ...options, show_photo_date: true })).toBe(false)
+    expect(paneCornerDisabled('next_event_corner', options)).toBe(true)
+    expect(paneCornerDisabled('next_event_corner', { ...options, show_next_event: true })).toBe(false)
   })
 
   it('hands back the same input when nothing changes', () => {

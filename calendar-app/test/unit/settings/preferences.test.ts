@@ -32,6 +32,7 @@ describe('reading preferences from the config', () => {
 
     expect(readDisplayPreferences(config.displays[0]!)).toEqual({
       theme: 'light',
+      highlight_font: 'caprasimo',
       style: 'soft', styles: {},
       week_start: 'monday',
       month_return_minutes: 15,
@@ -143,6 +144,7 @@ describe('reading an update', () => {
     ['an unknown key in set', { set: { colour: 'red' } }, { colour: expect.stringContaining('not a preference') }],
     ['a key that is not editable here (default_view)', { set: { default_view: 'week' } }, { default_view: expect.any(String) }],
     ['a wrong type', { set: { burn_in: 'yes' } }, { burn_in: 'must be a boolean' }],
+    ['a highlight font that is not bundled', { set: { highlight_font: 'papyrus' } }, { highlight_font: expect.stringContaining('must be one of caprasimo, figtree') }],
     ['a motion that is not off or subtle', { set: { motion: 'lots' } }, { motion: 'must be one of off, subtle' }],
     ['a weather animation that is not in the library', { set: { weather_animations: { rainy: 'frogs' } } }, { weather_animations: 'rainy must be one of raindrops, snowfall, confetti' }],
     ['a weather animation for no known weather', { set: { weather_animations: { drizzle: 'raindrops' } } }, { weather_animations: 'has no "drizzle" setting' }],

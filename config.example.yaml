@@ -185,13 +185,14 @@ triggers:
       #   overlay: { text: Someone is at the door, icon: bell, ttl: 60 }
 
 # One entry per screen. Open /display?id=hallway on it.
-# theme, style, styles, month_return_minutes, week_start, week_hours, day_parts,
+# theme, highlight_font, style, styles, month_return_minutes, week_start, week_hours, day_parts,
 # weather_on_dates, weather_animations, show_locations, burn_in, motion, takeover_art, night_text and orientation can also be changed on the /settings Displays tab
 # while the app runs. A change made there is saved in the database's config.
 displays:
   - id: hallway
     name: Hallway
     theme: light # light | dark
+    # highlight_font: caprasimo # default caprasimo; the font of titles, clocks, greetings and the values on tiles: caprasimo | figtree | fredoka | righteous | bebas-neue | dm-serif-display | caveat | space-mono | orbitron | vt323
     style: soft # default soft | classic; the look of every view: soft is rounded tiles and initials, classic is ruled rows and coloured dots
     # styles: { month: classic } # a view can have a style of its own; the others follow style. Views: month, week, week_parts, agenda, days, stars
     # month_style: classic # the older name for styles.month, which it still means. Set styles.month or month_style, not both

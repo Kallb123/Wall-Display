@@ -27,6 +27,7 @@ import { animationPlays, mediaPlays as mediaMayPlay, motionRuns } from '~/utils/
 import { isOverlayShowing } from '~/utils/overlay'
 import { photoPills } from '~/utils/photoOverlay'
 import { deviceOrientation, orientationQuery, rotationQuery, stageFit, stageTransform, turnedViewport } from '~/utils/stage'
+import { highlightFontStyle } from '~/utils/layoutFonts'
 import { activePreview, isEvening, sceneLookArt, takeoverArt, takeoverArtOver, takeoverInForce } from '~/utils/specialDays'
 import { themeStyle, themeTokens } from '~/utils/themes'
 import { NO_SPECIAL_DAYS, stageFor } from '~/utils/views'
@@ -443,6 +444,7 @@ onMounted(() => {
 const tokens = computed(() => themeTokens(settings.value?.theme ?? 'light', takeover.value?.palette))
 const stageStyle = computed(() => ({
   ...themeStyle(tokens.value),
+  ...highlightFontStyle(settings.value?.highlight_font),
   width: `${stage.value.width}px`,
   height: `${stage.value.height}px`,
   transform: stageTransform(fit.value, rotation.value, viewport.value.width, viewport.value.height),

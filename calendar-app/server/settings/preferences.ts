@@ -29,6 +29,7 @@ export const DEFAULT_PHOTO_INTERVAL_SECONDS = 60
 export function readDisplayPreferences(display: DisplayConfig): DisplayPreferences {
   return {
     theme: display.theme,
+    highlight_font: display.highlight_font,
     style: display.style,
     styles: { ...display.styles },
     week_start: display.week_start,
@@ -67,6 +68,7 @@ export function readSharedPreferences(config: AppConfig): SharedPreferences {
 // A key can also be set to null where the config can leave it out: no quiet hours, no threshold.
 const displaySchemas: Record<DisplayPreferenceKey, z.ZodType> = {
   theme: displayFields.theme,
+  highlight_font: displayFields.highlight_font,
   style: displayFields.style,
   styles: displayFields.styles,
   week_start: displayFields.week_start,

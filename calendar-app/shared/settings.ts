@@ -1,4 +1,5 @@
 import type { WeatherAnimations } from './animations'
+import type { WallFont } from './fonts'
 import type { StyleOverrides, Style, ViewStyles } from './styles'
 import type { CameraKind, Command, DayParts, DisplayState, Motion, NightText, Orientation, PhotoSource, SocketRole, TakeoverArtPlace, Theme, View, WeatherOnDates, WeekHours } from './display'
 import type { MediaCounts, MediaKind } from './photos'
@@ -248,6 +249,8 @@ export type PhotosSettingsStatus =
 /** One display's preferences, as they are in force. */
 export interface DisplayPreferences {
   theme: Theme
+  /** The font of titles, clocks, greetings and the tiles' values. */
+  highlight_font: WallFont
   /** The style every view is drawn in. */
   style: Style
   /** The views that have a style of their own, which every other view leaves to `style`. `{}` for none. */
@@ -280,7 +283,7 @@ export interface DisplayPreferences {
   resume_after_minutes: number
 }
 
-export const DISPLAY_PREFERENCE_KEYS = ['theme', 'style', 'styles', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'weather_animations', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation', 'schedule', 'resume_after_minutes'] as const satisfies readonly (keyof DisplayPreferences)[]
+export const DISPLAY_PREFERENCE_KEYS = ['theme', 'highlight_font', 'style', 'styles', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'weather_animations', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation', 'schedule', 'resume_after_minutes'] as const satisfies readonly (keyof DisplayPreferences)[]
 export type DisplayPreferenceKey = (typeof DISPLAY_PREFERENCE_KEYS)[number]
 
 /** A quiet hours window: `HH:MM` times in the config's time zone, which must differ and may wrap midnight. */

@@ -53,7 +53,7 @@ const MORNING: Schedule = {
 const run: ScheduleRun = { id: 'morning', override: null, entry: 0, window_start: '2026-10-28T09:00:00.000Z', entry_ends_at: '2026-10-28T11:00:00.000Z', kind: 'playlist', step: 0, photo_feed: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: false, scene: null }
 const state = (changes: Partial<DisplayState> = {}): DisplayState => displayStateSchema.parse({ view: 'agenda', schedule: run, ...changes })
 
-const settings = { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }
+const settings = { id: 'hallway', name: 'Hallway', theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }
 
 const mounted: { unmount: () => void }[] = []
 

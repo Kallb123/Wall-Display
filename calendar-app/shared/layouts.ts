@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { WEEK_VIEWS, layoutIdSchema, showsPhotos } from './display'
 import type { View } from './display'
+import { WALL_FONTS } from './fonts'
+import type { WallFont } from './fonts'
 import { photoFeedIdSchema } from './photos'
 import { isStyledComponent, PANE_STYLES } from './styles'
 import { MAX_TILES } from './tiles'
@@ -338,20 +340,12 @@ export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
 /** The options of a layout, by component. They are shared by both arrangements: they are style, where a day grid's shape is geometry. */
 export type LayoutOptions = Partial<Record<LayoutComponent, PaneOptions>>
 
-/**
- * The fonts a layout can draw its numbers in, instead of the theme's. The first
- * two are the theme's own display and text fonts, so either can be used for both.
- * What each looks like is in `app/assets/number-fonts.css`.
- */
-export const LAYOUT_FONTS = ['caprasimo', 'figtree', 'fredoka', 'righteous', 'bebas-neue', 'dm-serif-display', 'caveat', 'space-mono', 'orbitron', 'vt323'] as const
-export type LayoutFont = (typeof LAYOUT_FONTS)[number]
-
 /** What a layout can choose a font for: the time on the photo frame, the agenda and the night view, and the numbers of the days in the calendars. */
 export const LAYOUT_FONT_KEYS = ['clock', 'day_numbers'] as const
 export type LayoutFontKey = (typeof LAYOUT_FONT_KEYS)[number]
 
 /** A layout's own fonts. One that is left out is the theme's. */
-export type LayoutFonts = Partial<Record<LayoutFontKey, LayoutFont>>
+export type LayoutFonts = Partial<Record<LayoutFontKey, WallFont>>
 
 /** What the editor sends as the body of a create or an edit. */
 export interface CustomLayoutInput {
@@ -542,7 +536,7 @@ const optionsSchema = z.strictObject({
   night: paneOptionsSchema.optional(),
 })
 
-const fontOption = z.enum(LAYOUT_FONTS, { error: `must be ${LAYOUT_FONTS.slice(0, -1).join(', ')} or ${LAYOUT_FONTS.at(-1)}` }).optional()
+const fontOption = z.enum(WALL_FONTS, { error: `must be ${WALL_FONTS.slice(0, -1).join(', ')} or ${WALL_FONTS.at(-1)}` }).optional()
 
 const inputShape = {
   name: nameSchema,

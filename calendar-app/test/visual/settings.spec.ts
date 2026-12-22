@@ -153,6 +153,7 @@ const photos: PhotosSettingsStatus = {
 
 const hallwayPreferences: DisplayPreferences = {
   theme: 'light',
+  highlight_font: 'caprasimo',
   style: 'soft', styles: {},
   week_start: 'monday',
   month_return_minutes: 5,

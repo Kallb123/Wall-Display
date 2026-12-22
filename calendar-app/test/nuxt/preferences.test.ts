@@ -15,6 +15,7 @@ mockNuxtImport('$fetch', () => fetchMock)
 
 const displayValues: DisplayPreferences = {
   theme: 'light',
+  highlight_font: 'caprasimo',
   style: 'soft', styles: {},
   week_start: 'monday',
   month_return_minutes: 5,
@@ -203,6 +204,21 @@ describe('the display preferences', () => {
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { weather_animations: { rainy: 'raindrops' } } }, pin: null }])
+  })
+
+  it('saves a highlight font, picked from samples each drawn in its own', async () => {
+    const wrapper = await open()
+    const card = hallway(wrapper)
+    const font = (name: string) => card.find(`[data-testid="highlight_font-${name}"]`)
+    expect(font('caprasimo').attributes('aria-pressed')).toBe('true')
+    expect(font('orbitron').find('span').attributes('style')).toContain('Numbers Orbitron')
+
+    await font('orbitron').trigger('click')
+    expect(font('orbitron').attributes('aria-pressed')).toBe('true')
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { highlight_font: 'orbitron' } }, pin: null }])
   })
 
   it('saves where the takeover art goes when it is switched to over in portrait', async () => {

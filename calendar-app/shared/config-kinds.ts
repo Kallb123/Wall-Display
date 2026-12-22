@@ -81,7 +81,7 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
   },
   special_day: {
     title: 'special day',
-    description: 'A birthday, anniversary or other day the wall celebrates: its date, whether it repeats, who it is for, and its look (a scene, or its own lead time, takeover, greeting and palette, where null means the scene\'s).',
+    description: 'A birthday, anniversary or other day the wall celebrates: its date, whether it repeats, who it is for, and its look (a scene, or its own lead time, takeover, greeting, palette and full-screen animation, where null means the scene\'s).',
     read: 'GET /api/special-days',
     create: 'POST /api/special-days',
     update: 'PUT /api/special-days/{id}',
@@ -92,7 +92,7 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
   },
   special_day_scene: {
     title: 'special day scene',
-    description: 'A reusable look for special days: how early it shows, whether it takes over the whole wall and from when, its greeting and its palette.',
+    description: 'A reusable look for special days: how early it shows, whether it takes over the whole wall and from when, its greeting, its palette and the full-screen animation it plays.',
     read: 'GET /api/special-day-scenes',
     create: 'POST /api/special-day-scenes',
     update: 'PUT /api/special-day-scenes/{id}',

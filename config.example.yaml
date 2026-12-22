@@ -186,7 +186,7 @@ triggers:
 
 # One entry per screen. Open /display?id=hallway on it.
 # theme, style, styles, month_return_minutes, week_start, week_hours, day_parts,
-# weather_on_dates, show_locations, burn_in, motion, takeover_art, night_text and orientation can also be changed on the /settings Displays tab
+# weather_on_dates, weather_animations, show_locations, burn_in, motion, takeover_art, night_text and orientation can also be changed on the /settings Displays tab
 # while the app runs. A change made there is saved in the database's config.
 displays:
   - id: hallway
@@ -205,6 +205,7 @@ displays:
     week_hours: { from: 7, to: 21 } # the hours the week view draws in full (whole hours, from 0-23 to 1-24); earlier and later hours are folded into a thin band
     day_parts: { afternoon: 12, evening: 17 } # where the week by part of day view (week_parts) splits a day: morning is before afternoon, evening from evening on (whole hours, 1 <= afternoon < evening <= 23)
     # weather_on_dates: { month: true, week: true, week_parts: true, agenda: true } # which views show each day's forecast next to its date; every key defaults to true, so list only the ones to turn off, such as { week_parts: false }
+    # weather_animations: { rainy: raindrops, pouring: raindrops, snowy: snowfall } # default none; the full-screen animation (raindrops | snowfall | confetti) played over the wall while the weather is each of Home Assistant's conditions. Needs the weather block above
     # show_locations: true # default true; the views show an event's location as a quieter line under its title, only where there is room left once every title has what it needs
     # What this display starts with. Every key is optional, and what you leave out
     # keeps its usual default (month view, immich, both policies on). It applies

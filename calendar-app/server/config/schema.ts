@@ -4,6 +4,7 @@ import { CAMERA_KINDS, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO
 import type { CameraKind } from '../../shared/display'
 import { photoFeedIdSchema } from '../../shared/photos'
 import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
+import { weatherAnimationsSchema } from '../../shared/animations'
 import { STYLES } from '../../shared/styles'
 import { triggerSchema } from '../../shared/triggers'
 import type { TriggerWhenInput } from '../../shared/triggers'
@@ -360,6 +361,8 @@ export const displayFields = {
     week_parts: z.boolean({ error: 'must be true or false' }).default(true),
     agenda: z.boolean({ error: 'must be true or false' }).default(true),
   }),
+  /** The full-screen animation the wall plays while the weather is each condition, such as `{ rainy: raindrops }`. A condition left out plays none. */
+  weather_animations: weatherAnimationsSchema,
   /**
    * Whether the views show an event's location as a quieter second line under
    * its title, where there is room left over once every title has what it needs.
@@ -418,6 +421,7 @@ const display = z.strictObject({
   week_hours: displayFields.week_hours.default({ from: 7, to: 21 }),
   day_parts: displayFields.day_parts.default({ afternoon: 12, evening: 17 }),
   weather_on_dates: displayFields.weather_on_dates.default({ month: true, week: true, week_parts: true, agenda: true }),
+  weather_animations: displayFields.weather_animations.default({}),
   show_locations: displayFields.show_locations.default(true),
   /**
    * Only read to be copied into the schedule library, once, on the first start (`server/schedules/import.ts`).

@@ -26,6 +26,9 @@ export type SpecialDayLead = (typeof SPECIAL_DAY_LEADS)[number]
 export const SPECIAL_DAY_PALETTES = ['warm', 'night', 'frost', 'sage'] as const
 export type SpecialDayPalette = (typeof SPECIAL_DAY_PALETTES)[number]
 
+export const SPECIAL_DAY_ANIMATIONS = ['none', 'raindrops', 'snowfall', 'confetti'] as const
+export type SpecialDayAnimation = (typeof SPECIAL_DAY_ANIMATIONS)[number]
+
 const timestamp = (name: string) => integer(name, { mode: 'timestamp_ms' })
 
 /**
@@ -272,6 +275,8 @@ export const specialDayScenes = sqliteTable('special_day_scenes', {
   backdropArtPortrait: text('backdrop_art_portrait'),
   greeting: text('greeting'),
   palette: text('palette', { enum: SPECIAL_DAY_PALETTES }).notNull().default('warm'),
+  /** The full-screen animation the takeover plays over the wall. */
+  animation: text('animation', { enum: SPECIAL_DAY_ANIMATIONS }).notNull().default('none'),
   createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
   updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()).$onUpdateFn(() => new Date()),
 }, table => [
@@ -325,6 +330,8 @@ export const specialDays = sqliteTable('special_days', {
   extraArtPortrait: text('extra_art_portrait'),
   greeting: text('greeting'),
   palette: text('palette', { enum: SPECIAL_DAY_PALETTES }),
+  /** The takeover's animation, or null for the scene's. `none` goes without the scene's. */
+  animation: text('animation', { enum: SPECIAL_DAY_ANIMATIONS }),
   createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
   updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()).$onUpdateFn(() => new Date()),
 }, table => [

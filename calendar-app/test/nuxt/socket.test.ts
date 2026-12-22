@@ -96,7 +96,7 @@ const specialDays: SpecialDaysResolution = {
   to: '2026-11-14',
   tiles: [{ date: '2026-10-31', days: [{ id: 'halloween', name: 'Halloween', palette: 'night', tile_art: 'pumpkin.svg', person: null }] }],
   current: { id: 'halloween', name: 'Halloween', person: null },
-  takeover: { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
+  takeover: { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', animation: null, full_art: 'wall.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
   tomorrow_art: [],
 }
 
@@ -275,6 +275,7 @@ describe('useDisplaySocket settings', () => {
     week_hours: { from: 6, to: 22 },
     day_parts: { afternoon: 11, evening: 18 },
     weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
+    weather_animations: {},
     show_locations: true,
     photo_sources: ['local'],
     cameras: [],

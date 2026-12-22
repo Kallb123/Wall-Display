@@ -219,7 +219,7 @@ const CONTROL_IDS: Partial<Record<keyof DayDraft, string>> = {
   greeting: 'day-greeting',
 }
 /** The fields in the order they are on the page. */
-const FIELD_ORDER: (keyof DayDraft)[] = ['name', 'month', 'day', 'year', 'repeat', 'scene_id', 'who', 'person_id', 'since_year', 'lead', 'lead_days', 'takeover', 'takeover_lead', 'takeover_lead_days', 'greeting', 'palette']
+const FIELD_ORDER: (keyof DayDraft)[] = ['name', 'month', 'day', 'year', 'repeat', 'scene_id', 'who', 'person_id', 'since_year', 'lead', 'lead_days', 'takeover', 'takeover_lead', 'takeover_lead_days', 'greeting', 'palette', 'animation']
 
 const invalid = (field: keyof DayDraft) => errors.value[field] ? 'true' : undefined
 /** The ids of the lines that describe a field: its hint, then its problem. */
@@ -669,6 +669,17 @@ const running = (action: string) => props.busy === action
               @file="emit('upload', 'extra-portrait', $event)"
               @clear="emit('clear-art', ['extra-portrait'])"
             />
+          </div>
+
+          <div class="sd-field">
+            <span class="sd-label">
+              Animation
+              <SpecialDaysFieldMark :origin="origin('animation')" :scene-name="sceneName" @reset="reset('animation')" />
+            </span>
+            <SpecialDaysAnimationPicker :model-value="look.animation" name="day-animation" @update:model-value="draft.animation = $event" />
+            <p class="sd-hint">
+              Plays over the whole wall, on top of the calendar and the art, while the day takes over.
+            </p>
           </div>
 
           <div class="sd-field">

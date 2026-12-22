@@ -98,6 +98,7 @@ describe('special days', async () => {
       backdrop_art_portrait: null,
       greeting: 'Merry Christmas',
       palette: 'warm',
+      animation: null,
       extra_art: null,
       extra_art_portrait: null,
       updated_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
@@ -190,7 +191,7 @@ describe('special days', async () => {
     expect(created.id).toBe('today-only')
     expect(resolved).toMatchObject({
       current: { id: 'today-only', name: 'Today only', person: null },
-      takeover: { id: 'today-only', name: 'Today only', greeting: 'Hello', palette: 'night', full_art: null },
+      takeover: { id: 'today-only', name: 'Today only', greeting: 'Hello', palette: 'night', animation: null, full_art: null },
     })
     expect(resolved!.tiles).toContainEqual({ date: resolved!.today, days: [{ id: 'today-only', name: 'Today only', palette: 'night', tile_art: null, person: null }] })
 

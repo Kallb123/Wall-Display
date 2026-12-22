@@ -98,6 +98,7 @@ describe('special day scenes', async () => {
       backdrop_art_portrait: null,
       greeting: 'Happy {nth} birthday, {who}!',
       palette: 'sage',
+      animation: 'none',
       updated_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
     })
   })
@@ -142,6 +143,7 @@ describe('special day scenes', async () => {
       takeover: null,
       greeting: null,
       palette: null,
+      animation: null,
       extra_art: null,
     })
   })
@@ -300,7 +302,7 @@ describe('special day scenes', async () => {
     expect(response.status).toBe(204)
     expect(await response.text()).toBe('')
     expect(await resolved()).toEqual(before)
-    expect(await $fetch('/api/special-days/isla-s-birthday')).toEqual({ ...dayBefore, scene_id: null, lead: 'week', takeover: true, takeover_lead: 'day', greeting: 'Happy {nth} birthday, {who}!', palette: 'night' })
+    expect(await $fetch('/api/special-days/isla-s-birthday')).toEqual({ ...dayBefore, scene_id: null, lead: 'week', takeover: true, takeover_lead: 'day', greeting: 'Happy {nth} birthday, {who}!', palette: 'night', animation: 'none' })
     await expect($fetch('/api/special-day-scenes/birthday')).rejects.toMatchObject({ statusCode: 404 })
     expect(await $fetch('/api/special-day-scenes')).toEqual([])
   })

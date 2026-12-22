@@ -38,6 +38,7 @@ describe('reading preferences from the config', () => {
       week_hours: { from: 7, to: 21 },
       day_parts: { afternoon: 12, evening: 17 },
       weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
+      weather_animations: {},
       show_locations: true,
       burn_in: true,
       motion: 'off',
@@ -143,6 +144,8 @@ describe('reading an update', () => {
     ['a key that is not editable here (default_view)', { set: { default_view: 'week' } }, { default_view: expect.any(String) }],
     ['a wrong type', { set: { burn_in: 'yes' } }, { burn_in: 'must be a boolean' }],
     ['a motion that is not off or subtle', { set: { motion: 'lots' } }, { motion: 'must be one of off, subtle' }],
+    ['a weather animation that is not in the library', { set: { weather_animations: { rainy: 'frogs' } } }, { weather_animations: 'rainy must be one of raindrops, snowfall, confetti' }],
+    ['a weather animation for no known weather', { set: { weather_animations: { drizzle: 'raindrops' } } }, { weather_animations: 'has no "drizzle" setting' }],
     ['a takeover_art that is not a place', { set: { takeover_art: 'under' } }, { takeover_art: 'must be one of behind, over_in_portrait, over' }],
     ['a wrong enum value', { set: { theme: 'blue' } }, { theme: 'must be one of light, dark' }],
     ['a number out of range', { set: { month_return_minutes: 0 } }, { month_return_minutes: expect.any(String) }],
@@ -331,11 +334,11 @@ describe('writing preferences into the config as written', () => {
   it('writes a display\'s values into that display only, leaving the rest as written', () => {
     const raw = rawConfig(PHOTOS)
 
-    const { raw: after, config } = afterWriting(raw, next => writeDisplayPreferences(next, 'hallway', { theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, burn_in: false }))
+    const { raw: after, config } = afterWriting(raw, next => writeDisplayPreferences(next, 'hallway', { theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, weather_animations: {}, burn_in: false }))
 
     expect(config.displays[0]).toMatchObject({ id: 'hallway', theme: 'dark', burn_in: false, week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, week_start: 'monday', weather_on_dates: { month: false, week: true, week_parts: true, agenda: false } })
     // Only what was written: the defaults stay out of the stored config.
-    expect((after.displays as unknown[])[0]).toEqual({ id: 'hallway', name: 'Hallway', theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, burn_in: false })
+    expect((after.displays as unknown[])[0]).toEqual({ id: 'hallway', name: 'Hallway', theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, weather_animations: {}, burn_in: false })
     expect((after.displays as unknown[])[1]).toEqual((raw.displays as unknown[])[1])
     expect(raw).toEqual(rawConfig(PHOTOS))
   })

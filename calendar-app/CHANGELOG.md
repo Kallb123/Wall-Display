@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.5.0
+
+### Minor Changes
+
+- Full-screen animations: raindrops, snowfall and confetti, for a special day's takeover or while the weather matches
+
 ## 0.4.0
 
 ### Minor Changes

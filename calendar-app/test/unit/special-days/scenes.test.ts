@@ -67,6 +67,7 @@ describe('createScene and getScene', () => {
       backdrop_art_portrait: null,
       greeting: 'Happy {nth} birthday, {who}!',
       palette: 'sage',
+      animation: 'none',
       updated_at: '2026-10-28T12:00:00.000Z',
     })
     expect(getScene(db, 'birthday')).toEqual(created)
@@ -127,6 +128,7 @@ describe('updateScene', () => {
       backdrop_art_portrait: null,
       greeting: null,
       palette: 'frost',
+      animation: 'none',
       updated_at: '2026-10-29T08:30:00.000Z',
     })
     expect(getScene(db, 'birthday')).toEqual(updated)
@@ -398,6 +400,7 @@ describe('saveDayAsScene', () => {
       backdrop_art_portrait: null,
       greeting: 'Happy {nth}, {who}!',
       palette: 'night',
+      animation: 'none',
       updated_at: '2026-10-29T08:30:00.000Z',
     })
     expect(saved.day).toMatchObject({

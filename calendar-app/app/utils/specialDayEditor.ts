@@ -1,5 +1,6 @@
-import { LOOK_FIELDS, SPECIAL_DAY_PALETTES, effectiveLook, fillGreeting, hasOwnPicture, linkedPerson, specialDayInputSchema, specialDaySceneInputSchema, unfillablePlaceholders } from '../../shared/special-days'
-import type { GreetingFacts, GreetingPlaceholder, PictureField, SpecialDay, SpecialDayLead, SpecialDayLook, SpecialDayPalette, SpecialDayPerson, SpecialDayRepeat, SpecialDayScene } from '../../shared/special-days'
+import { ANIMATION_LABELS } from '../../shared/animations'
+import { LOOK_FIELDS, SPECIAL_DAY_ANIMATIONS, SPECIAL_DAY_PALETTES, effectiveLook, fillGreeting, hasOwnPicture, linkedPerson, specialDayInputSchema, specialDaySceneInputSchema, unfillablePlaceholders } from '../../shared/special-days'
+import type { GreetingFacts, GreetingPlaceholder, PictureField, SpecialDay, SpecialDayAnimation, SpecialDayLead, SpecialDayLook, SpecialDayPalette, SpecialDayPerson, SpecialDayRepeat, SpecialDayScene } from '../../shared/special-days'
 import { personNamed } from '../../shared/people'
 import { sameJson } from '../../shared/same-json'
 import { requestFailure } from './remote'
@@ -42,6 +43,7 @@ export interface DayDraft {
   /** Null is the scene's. Blank, typed by the user, is saved as null too (the server does the same). */
   greeting: string | null
   palette: SpecialDayPalette | null
+  animation: SpecialDayAnimation | null
 }
 
 /** What the scene form edits. A scene is a whole look, so nothing in it is null. */
@@ -57,6 +59,7 @@ export interface SceneDraft {
   /** Blank is none. */
   greeting: string
   palette: SpecialDayPalette
+  animation: SpecialDayAnimation
 }
 
 const text = (value: number | null): string => value === null ? '' : String(value)
@@ -80,6 +83,7 @@ export function newDayDraft(today: string): DayDraft {
     takeover_lead_days: '',
     greeting: null,
     palette: null,
+    animation: null,
   }
 }
 
@@ -102,12 +106,13 @@ export function dayDraftFrom(day: SpecialDay): DayDraft {
     takeover_lead_days: text(day.takeover_lead_days),
     greeting: day.greeting,
     palette: day.palette,
+    animation: day.animation,
   }
 }
 
 /** A new scene: on the day, no takeover (which would be on the day too), the warm palette and no greeting. */
 export function newSceneDraft(): SceneDraft {
-  return { name: '', lead: 'day', lead_days: '', takeover: false, takeover_lead: 'day', takeover_lead_days: '', greeting: '', palette: 'warm' }
+  return { name: '', lead: 'day', lead_days: '', takeover: false, takeover_lead: 'day', takeover_lead_days: '', greeting: '', palette: 'warm', animation: 'none' }
 }
 
 /** The draft that edits `scene`. */
@@ -121,6 +126,7 @@ export function sceneDraftFrom(scene: SpecialDayScene): SceneDraft {
     takeover_lead_days: text(scene.takeover_lead_days),
     greeting: scene.greeting ?? '',
     palette: scene.palette,
+    animation: scene.animation,
   }
 }
 
@@ -171,6 +177,7 @@ export function dayBody(draft: DayDraft): Record<string, unknown> {
     takeover_lead_days: draft.takeover_lead === 'days' ? typedNumber(draft.takeover_lead_days) : null,
     greeting: textOrNull(draft.greeting),
     palette: draft.palette,
+    animation: draft.animation,
   }
 }
 
@@ -185,6 +192,7 @@ export function sceneBody(draft: SceneDraft): Record<string, unknown> {
     takeover_lead_days: draft.takeover_lead === 'days' ? typedNumber(draft.takeover_lead_days) : null,
     greeting: textOrNull(draft.greeting),
     palette: draft.palette,
+    animation: draft.animation,
   }
 }
 
@@ -212,6 +220,7 @@ const FIELD_LABELS: Record<string, string> = {
   takeover_lead_days: 'Days before',
   greeting: 'Greeting',
   palette: 'Palette',
+  animation: 'Animation',
 }
 
 /** The fields that are numbers, which are told "must be a whole number" when they aren't. */
@@ -276,7 +285,7 @@ export function sceneIsDirty(draft: SceneDraft, saved: SpecialDayScene | null): 
 // Scene or own
 
 /** The parts of a look the editor marks. `lead` is `lead` and `lead_days` together, and `takeover_lead` the same; the art is `tile_art` and `full_art`, which stands for the portrait art and the backdrops too (a day's extra layers are always its own). */
-export type MarkedField = 'lead' | 'tile_art' | 'takeover' | 'takeover_lead' | 'full_art' | 'greeting' | 'palette'
+export type MarkedField = 'lead' | 'tile_art' | 'takeover' | 'takeover_lead' | 'full_art' | 'greeting' | 'palette' | 'animation'
 
 /**
  * How a part of a day's look is marked: `scene` ("From Birthday") when it
@@ -324,6 +333,7 @@ export function withScene(draft: DayDraft, sceneId: string | null, scenes: reado
     takeover_lead_days: draft.takeover_lead === null ? text(scene.takeover_lead_days) : draft.takeover_lead_days,
     greeting: isBlank(draft.greeting) ? scene.greeting : draft.greeting,
     palette: draft.palette ?? scene.palette,
+    animation: draft.animation ?? scene.animation,
   }
 }
 
@@ -342,6 +352,7 @@ export function draftLook(draft: DayDraft, saved: SpecialDay | null, scene: Spec
     backdrop_art_portrait: saved?.backdrop_art_portrait ?? null,
     greeting: textOrNull(draft.greeting),
     palette: draft.palette,
+    animation: draft.animation,
   }, scene)
 }
 
@@ -523,6 +534,9 @@ export function leadLabel(lead: SpecialDayLead, leadDays: number | null): string
 }
 
 export const PALETTE_LABELS: Record<SpecialDayPalette, string> = { warm: 'Warm', night: 'Night', frost: 'Frost', sage: 'Sage' }
+
+/** The choices of the Animation field, with None first. */
+export const ANIMATION_OPTIONS: readonly { value: SpecialDayAnimation, label: string }[] = SPECIAL_DAY_ANIMATIONS.map(value => ({ value, label: value === 'none' ? 'None' : ANIMATION_LABELS[value] }))
 
 export const PALETTE_OPTIONS: readonly { value: SpecialDayPalette, label: string }[] = SPECIAL_DAY_PALETTES.map(value => ({ value, label: PALETTE_LABELS[value] }))
 

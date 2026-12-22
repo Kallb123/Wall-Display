@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { ChevronDown } from 'lucide-vue-next'
+import { ANIMATION_LABELS, FULL_SCREEN_ANIMATIONS } from '../../../shared/animations'
+import type { FullScreenAnimation } from '../../../shared/animations'
 import { MOTIONS, NIGHT_TEXTS, ORIENTATIONS, TAKEOVER_ART_PLACES } from '../../../shared/display'
 import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS, STYLES } from '../../../shared/styles'
 import type { Style, StyledComponent } from '../../../shared/styles'
+import { WEATHER_LABELS } from '../../../shared/weather'
+import type { WeatherCondition } from '../../../shared/weather'
 import type { DisplayPreferences, DisplayPreferencesEntry, PreferencesUpdate } from '../../../shared/settings'
 import type { DisplayPreferencePart } from '~/utils/preferences'
 import {
@@ -12,6 +16,7 @@ import {
   ORIENTATION_LABELS,
   TAKEOVER_ART_LABELS,
   THEME_LABELS,
+  WEATHER_ANIMATION_CONDITIONS,
   WEATHER_ON_DATES_KEYS,
   WEATHER_ON_DATES_LABELS,
   WEEK_START_LABELS,
@@ -104,6 +109,12 @@ const EVENING_HOURS = Array.from({ length: 22 }, (_, hour) => hour + 2)
 function setViewStyle(component: StyledComponent, value: string) {
   const { [component]: _before, ...others } = draft.value.styles
   draft.value.styles = value === '' ? others : { ...others, [component]: value as Style }
+}
+
+/** Plays an animation while the weather is `condition`, or (empty) none. */
+function setWeatherAnimation(condition: WeatherCondition, value: string) {
+  const { [condition]: _before, ...others } = draft.value.weather_animations
+  draft.value.weather_animations = value === '' ? others : { ...others, [condition]: value as FullScreenAnimation }
 }
 
 /** The Schedule choice's options: None, the library by name, and the one chosen now if it has left the library. */
@@ -310,6 +321,29 @@ function setMinutes(event: Event) {
               <label v-for="key in WEATHER_ON_DATES_KEYS" :key="key" class="sd-pill">
                 <input v-model="draft.weather_on_dates[key]" type="checkbox" :data-testid="`weather_on_dates-${key}`">
                 <span class="face">{{ WEATHER_ON_DATES_LABELS[key] }}</span>
+              </label>
+            </div>
+          </SettingsPreferenceField>
+
+          <SettingsPreferenceField
+            class="per-view"
+            :scope="entry.id"
+            name="weather_animations"
+            label="Weather animations"
+            label-id="weather-animations-label"
+            hint="Plays an animation over the whole wall while the weather outside is like this. Needs the weather from Home Assistant. Stops when the screen is off or dimmed, on the Night layout, and when the device asks for reduced motion. A special day's own animation plays instead while it takes over."
+            :error="errors.weather_animations"
+          >
+            <div class="views" role="group" aria-labelledby="weather-animations-label" :aria-describedby="describedby('weather_animations', true)">
+              <label v-for="condition in WEATHER_ANIMATION_CONDITIONS" :key="condition" class="view-style">
+                <span class="view-name">{{ WEATHER_LABELS[condition] }}</span>
+                <span class="sd-select">
+                  <select :value="draft.weather_animations[condition] ?? ''" class="sd-input" :aria-invalid="invalid('weather_animations')" :data-testid="`weather_animations-${condition}`" @change="setWeatherAnimation(condition, ($event.target as HTMLSelectElement).value)">
+                    <option value="">None</option>
+                    <option v-for="value in FULL_SCREEN_ANIMATIONS" :key="value" :value="value">{{ ANIMATION_LABELS[value] }}</option>
+                  </select>
+                  <AppIcon :icon="ChevronDown" :size="20" />
+                </span>
               </label>
             </div>
           </SettingsPreferenceField>

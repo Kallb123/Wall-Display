@@ -29,6 +29,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
     class="block"
     :class="{ 'one-line': block.height < ONE_LINE_MINUTES, 'shared': block.tracks > 1, 'past': block.past }"
     :style="weekBlockStyle(block, rangeMinutes, classic)"
+    data-motion="event"
     data-testid="event"
     data-kind="block"
     :data-track="block.track"

@@ -6,18 +6,16 @@ import WeekBadges from './WeekBadges.vue'
 import WeekNowLine from './WeekNowLine.vue'
 
 // A folded band, the hours before the first one drawn (`early`, grid row 3) or
-// after the last (`late`, row 5): a label in the gutter, and in each column a cell
-// with a dashed edge towards the hours, holding what is wholly inside the band.
-// It has several elements for the grid and no wrapper, so they are the grid's own
-// children. The cells show the first item and a "+N" for the rest. The now line is
+// after the last (`late`, row 5): in each column a cell with a dashed edge towards
+// the hours, holding what is wholly inside the band (its label in the gutter is
+// `WeekBandLabel`). It has several elements and no wrapper, so they are the days
+// grid's own children. The cells show the first item and a "+N" for the rest. The now line is
 // drawn when now falls in this band.
 const props = defineProps<{
   band: Band
   edge: 'early' | 'late'
   days: WeekDay[]
   now: NowLine | null
-  /** Whether the hour labels are drawn: the band's label goes with them. */
-  showHours: boolean
 }>()
 
 const classic = inject(WEEK_CLASSIC, ref(false))
@@ -29,15 +27,13 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
 </script>
 
 <template>
-  <div v-if="showHours" class="band-label" :style="{ gridRow: row }">
-    {{ band.label }}
-  </div>
   <div
     v-for="day in days"
     :key="`${edge}-${day.date}`"
     class="band"
+    data-motion="event"
     :class="[edge, { 'is-today': classic && day.today }]"
-    :style="{ gridColumn: day.column + 2, gridRow: row }"
+    :style="{ gridColumn: day.column + 1, gridRow: row }"
   >
     <div
       v-for="item in itemsIn(day.column).slice(0, BAND_SHOWN)"
@@ -45,6 +41,7 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
       class="chip"
       :class="{ past: item.past }"
       :style="{ '--ring': 'transparent' }"
+      data-motion="event"
       data-testid="band-item"
       :data-band="edge"
     >
@@ -61,19 +58,6 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
 <style scoped>
 /* `.portrait` is a class of the week's root. */
 /* A folded band: dashed above and below, so it reads as hours squeezed out rather than a row of events. */
-.band-label {
-  display: flex;
-  grid-column: 1;
-  align-items: center;
-  justify-content: flex-end;
-  padding-right: 8px;
-  color: var(--faint);
-  font-size: 18px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
 .band {
   position: relative;
   display: flex;
@@ -128,14 +112,6 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
   font-weight: 700;
 }
 
-/* The gutter is 64 px wide: the label ("00–07") stays on one line. */
-.portrait .band-label {
-  padding-right: 4px;
-  font-size: 16px;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-
 /* A column has no room for a time beside the title in the band either. */
 .portrait .band {
   padding: 0 8px;
@@ -150,10 +126,6 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
 }
 
 /* Classic: 20px text, and an item that is over is dimmed only on today's column (a past day has its veil). */
-[data-style='classic'] .band-label {
-  font-size: 19px;
-}
-
 [data-style='classic'] .chip,
 [data-style='classic'] .chip-more {
   font-size: 20px;
@@ -165,10 +137,6 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
 
 [data-style='classic'] .is-today .chip.past {
   opacity: 0.45;
-}
-
-.portrait[data-style='classic'] .band-label {
-  font-size: 16px;
 }
 
 .portrait[data-style='classic'] .chip,

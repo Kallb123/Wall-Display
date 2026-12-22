@@ -54,6 +54,7 @@ function fillStyle(people: readonly { colour: string }[]) {
       :class="{ past: row.past, filled: fill }"
       :style="fill ? fillStyle(row.item.people) : undefined"
       data-kind="panel"
+      data-motion="event"
       data-testid="event"
       data-wrap-item
     >
@@ -74,7 +75,7 @@ function fillStyle(people: readonly { colour: string }[]) {
         data-testid="event-location"
       >{{ eventLocation(row.item.event.location) }}</span>
     </div>
-    <div v-if="day.more" class="row more-row" data-testid="panel-more">
+    <div v-if="day.more" class="row more-row" data-motion="event" data-testid="panel-more">
       <span v-if="initials !== false" class="badges" />
       <span class="time">+{{ day.more }} more</span>
     </div>

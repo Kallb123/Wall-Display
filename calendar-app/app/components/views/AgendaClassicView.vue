@@ -3,6 +3,7 @@ import SpecialPerson from './SpecialPerson.vue'
 import { agendaDays } from '~/utils/agenda'
 import { agendaCard, agendaCardHeight, agendaClassicMaxRows, agendaDateWeather, agendaGreetingLines } from '~/utils/agendaClassic'
 import { formatTime } from '~/utils/format'
+import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { showsLocations, showsWeatherOnDates } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
@@ -35,6 +36,7 @@ const props = withDefaults(defineProps<ViewProps>(), { showLocations: undefined 
 const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
 const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => options.value.wrap_titles)
+useCalendarMotion(root, props)
 
 const portrait = computed(() => props.stage.orientation === 'portrait')
 const time = computed(() => formatTime(props.now, props.timezone))
@@ -73,7 +75,7 @@ const locations = computed(() => showsLocations(props))
       <AgendaClassicCard v-if="card" :card="card" />
     </aside>
 
-    <div class="lists">
+    <div class="lists" :data-motion-dates="portrait ? 'y' : 'x'">
       <AgendaClassicDay
         v-for="entry in days"
         :key="entry.day.date"

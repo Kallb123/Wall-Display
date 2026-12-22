@@ -100,6 +100,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
       class="bar"
       :style="monthBarStyle(bar, spans?.bars[barIndex])"
       :class="{ tall: (spans?.bars[barIndex] ?? 1) > 1 }"
+      data-motion="event"
       data-testid="event"
       data-kind="bar"
     >
@@ -121,6 +122,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
       :class="{ tall: (spans?.timed[rowIndex] ?? 1) > 1, filled: fillEvents }"
       data-kind="timed"
       :style="classicTimedStyle(row, classicGround(week.cells[row.column]!, decorated), fillEvents, spans?.timed[rowIndex])"
+      data-motion="event"
       data-testid="event"
     >
       <span v-if="row.initials.length && showInitials" class="dots">
@@ -140,6 +142,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
       :key="more.column"
       class="more"
       :style="{ gridColumn: more.column + 1, gridRow: more.lane + 2 }"
+      data-motion="event"
       data-testid="more"
     >
       +{{ more.count }} more

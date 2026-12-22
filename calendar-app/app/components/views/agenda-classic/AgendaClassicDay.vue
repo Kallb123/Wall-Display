@@ -84,7 +84,7 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
 
       <div class="rule" />
 
-      <div v-if="isEmpty" class="empty" data-testid="empty-day">
+      <div v-if="isEmpty" class="empty" data-motion="event" data-testid="empty-day">
         <AppIcon :icon="Leaf" :size="96" />
         <p class="calm">
           Nothing planned
@@ -93,7 +93,7 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
 
       <ul v-else class="rows" :class="{ plain: !dots }" data-wrap-box>
         <template v-for="row in rows" :key="row.kind === 'now' ? 'now' : row.item.event.id">
-          <li v-if="row.kind === 'now'" class="now" data-testid="now-marker">
+          <li v-if="row.kind === 'now'" class="now" data-motion="event" data-testid="now-marker">
             <span class="now-label">Now</span>
           </li>
 
@@ -103,6 +103,7 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
             :class="[row.kind, { past: row.item.past, ongoing: row.item.ongoing, filled: row.kind === 'timed' && fill, padded: fill }]"
             :style="rowStyle(row)"
             data-wrap-item
+            data-motion="event"
             data-testid="event"
           >
             <span v-if="dots" class="dots" :class="{ nobody: !row.item.event.people.length }">
@@ -122,7 +123,7 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
           </li>
         </template>
 
-        <li v-if="day.more" class="more" :class="{ padded: fill }" data-testid="more">
+        <li v-if="day.more" class="more" :class="{ padded: fill }" data-motion="event" data-testid="more">
           +{{ day.more }} more
         </li>
       </ul>

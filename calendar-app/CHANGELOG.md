@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.6.0
+
+### Minor Changes
+
+- Events fade in and out, and the calendar slides, when events or dates change
+
 ## 0.5.0
 
 ### Minor Changes

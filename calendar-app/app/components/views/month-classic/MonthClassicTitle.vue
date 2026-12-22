@@ -15,7 +15,7 @@ const year = computed(() => props.month.slice(0, 4))
 </script>
 
 <template>
-  <h1 class="title" data-testid="month-title">
+  <h1 class="title" data-motion="text" data-testid="month-title">
     <!-- The space is for the text ("October 2026"); between flex items it takes no room. -->
     <span class="month">{{ monthName }}</span>{{ ' ' }}<span class="year">{{ year }}</span>
   </h1>

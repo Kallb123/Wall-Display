@@ -33,7 +33,7 @@ defineProps<{
       </div>
     </div>
 
-    <div class="weeks">
+    <div class="weeks" data-motion-dates="y">
       <MonthWeek
         v-for="(week, weekIndex) in layout.rows"
         :key="weekIndex"

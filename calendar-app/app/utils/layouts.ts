@@ -223,6 +223,37 @@ export function paneFit(component: LayoutComponent, box: { width: number, height
   }
 }
 
+/** Which side of its pane a component's content keeps to, each way. */
+export interface PaneAnchor {
+  x: 'left' | 'center' | 'right'
+  y: 'top' | 'center' | 'bottom'
+}
+
+const CENTRED: PaneAnchor = { x: 'center', y: 'center' }
+
+/**
+ * Where a Tiles pane keeps its cards: at the wall's edges it touches, so cards
+ * in a corner sit in the corner however big the pane is. A pane that reaches
+ * across the wall or all the way down it is a strip, and its cards are centred.
+ */
+export function tilesAnchor(box: Pick<PaneBox, 'x' | 'y' | 'width' | 'height'>, stage: { width: number, height: number }): PaneAnchor {
+  const left = box.x === 0
+  const right = box.x + box.width === stage.width
+  const top = box.y === 0
+  const bottom = box.y + box.height === stage.height
+  if ((left && right) || (top && bottom)) return CENTRED
+  return { x: left ? 'left' : right ? 'right' : 'center', y: top ? 'top' : bottom ? 'bottom' : 'center' }
+}
+
+/** Whether a Tiles pane keeps its cards in the stage's top right corner. The offline badge sits there too, and moves aside. */
+export function tilesAtTopRight(panes: readonly PaneBox[], stage: { width: number, height: number }): boolean {
+  return panes.some((pane) => {
+    if (pane.component !== 'tiles') return false
+    const { x, y } = tilesAnchor(pane, stage)
+    return x === 'right' && y === 'top'
+  })
+}
+
 /**
  * Whether one of the photo frame's pills, in `corners`, is at the stage's top
  * right corner: a photo pane touches that corner and a pill is in its top

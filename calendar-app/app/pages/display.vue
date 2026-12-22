@@ -22,7 +22,7 @@ import { animationFor } from '~/utils/animationScenes'
 import { burnInOffset, pillCorner } from '~/utils/burnIn'
 import { browserStorage, loadCache, loadLastDisplayId, saveCache, saveLastDisplayId } from '~/utils/displayCache'
 import { addDays, dayGridRanges, displayEventRanges, todayIn } from '~/utils/eventRanges'
-import { layoutPanes, photoPillAtTopRight } from '~/utils/layouts'
+import { layoutPanes, photoPillAtTopRight, tilesAtTopRight } from '~/utils/layouts'
 import { animationPlays, mediaPlays as mediaMayPlay, motionRuns } from '~/utils/motion'
 import { isOverlayShowing } from '~/utils/overlay'
 import { photoPills } from '~/utils/photoOverlay'
@@ -249,11 +249,12 @@ const motion = computed(() => motionRuns({ motion: settings.value?.motion, scree
 const mediaPlays = computed(() => mediaMayPlay({ screen: state.value.screen, brightness: state.value.brightness }))
 /** The corners the photo frame's pills are in: wherever the layout puts them, or the walking corner. */
 const photoPillCorners = computed(() => photoPills(paneOptions(currentLayout.value, 'photo'), photoCorner.value, overlayShowing.value).map(pill => pill.corner))
-/** The offline badge is top right, which a pill may have when the layout has a photo pane there, and then it takes the other side. */
+/** The offline badge is top right, which a photo pane's pill or the cards of a Tiles pane may have, and then it takes the other side. */
 const offlineSide = computed(() => {
   if (!currentLayout.value) return 'right'
   const arrangement = stage.value.orientation === 'portrait' ? currentLayout.value.portrait : currentLayout.value.landscape
-  return photoPillAtTopRight(layoutPanes(arrangement, stage.value), stage.value.width, photoPillCorners.value) ? 'left' : 'right'
+  const panes = layoutPanes(arrangement, stage.value)
+  return photoPillAtTopRight(panes, stage.value.width, photoPillCorners.value) || tilesAtTopRight(panes, stage.value) ? 'left' : 'right'
 })
 /** Whether the layout is nothing but the night clock, so the wall is to be dark and quiet. */
 const nightOnly = computed(() => currentLayout.value !== null && layoutComponents(currentLayout.value).every(component => component === 'night'))

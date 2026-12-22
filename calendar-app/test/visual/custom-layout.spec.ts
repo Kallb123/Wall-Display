@@ -281,6 +281,14 @@ const tilesFloating = layout(
   },
 )
 
+// Two tiles on a layer in a corner of the wall, over a pane much taller than they are: top right in landscape, bottom left in portrait.
+const tilesInCorner = layout(
+  'tiles-corner',
+  { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'tiles', x: 4, y: 0, width: 2, height: 3 }] }] },
+  { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'tiles', x: 0, y: 3, width: 3, height: 3 }] }] },
+  { tiles: { tile_ids: ['outside', 'bins'], background_opacity: 0 } },
+)
+
 // The tiles on glass, floating over the bottom of a photo with no ground of
 // their own, as the photo's pills are drawn: so the two match.
 const tilesOnGlass = layout(
@@ -473,6 +481,45 @@ test.describe('landscape tiles', () => {
     await expect(page.getByTestId('tile-power')).toHaveCSS('zoom', '0.8')
     await expect(page).toHaveScreenshot('custom-tiles-floating-light.png')
   })
+
+  test('tiles in the top right corner keep to the corner', async ({ page }) => {
+    await open(page, 'hallway', tilesInCorner, undefined, wallTiles)
+
+    // The pane's own padding is all there is above the tiles and to their right.
+    const outside = (await page.getByTestId('tile-outside').boundingBox())!
+    const bins = (await page.getByTestId('tile-bins').boundingBox())!
+    expect(Math.round(outside.y)).toBe(40)
+    expect(Math.round(bins.x + bins.width)).toBe(2560 - 40)
+    await expect(page).toHaveScreenshot('custom-tiles-corner-light.png')
+  })
+
+  test('tiles shrunk to fit the top right corner still keep to it', async ({ page }) => {
+    const arrangement: LayoutArrangement = { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'tiles', x: 4, y: 0, width: 2, height: 1 }] }] }
+    await open(page, 'hallway', layout('tiles-shrunk', arrangement, arrangement), undefined, wallTiles)
+
+    const cards = page.locator('[data-testid^="tile-"]:is(article)')
+    await expect(page.locator('.tiles')).not.toHaveAttribute('data-fit', '1')
+    const boxes = await cards.evaluateAll(all => all.map(card => card.getBoundingClientRect().toJSON() as DOMRect))
+    expect(Math.round(Math.min(...boxes.map(box => box.top)))).toBe(40)
+    expect(Math.round(Math.max(...boxes.map(box => box.right)))).toBe(2560 - 40)
+  })
+
+  test('the offline badge neither moves nor covers tiles in the top right corner', async ({ page }) => {
+    await open(page, 'hallway', tilesInCorner, undefined, wallTiles)
+    const bins = page.getByTestId('tile-bins')
+    const online = await bins.boundingBox()
+    // The cache is written once the layout has arrived, and a load with the server gone draws from it.
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('wallcal:display:hallway')?.includes('tiles-corner') && localStorage.getItem('wallcal:display:hallway')?.includes('Thursday'))).toBe(true)
+    await page.route('**/api/displays', route => route.abort())
+    await page.route('**/api/events**', route => route.abort())
+    await page.routeWebSocket(/\/_ws/, socket => socket.close())
+    await page.reload()
+
+    const badge = page.getByTestId('offline-badge')
+    await expect(badge).toBeVisible()
+    await expect(badge).toHaveClass(/side-left/)
+    await expect.poll(() => bins.boundingBox()).toEqual(online)
+  })
 })
 
 test.describe('pane options', () => {
@@ -605,6 +652,15 @@ test.describe('portrait', () => {
 
     await expect(page.getByTestId('tile-outside')).toBeVisible()
     await expect(page).toHaveScreenshot('custom-tiles-portrait-light.png')
+  })
+
+  test('tiles in the bottom left corner keep to the corner', async ({ page }) => {
+    await open(page, 'hallway', tilesInCorner, undefined, wallTiles)
+
+    const outside = (await page.getByTestId('tile-outside').boundingBox())!
+    const bins = (await page.getByTestId('tile-bins').boundingBox())!
+    expect(Math.round(outside.x)).toBe(40)
+    expect(Math.round(bins.y + bins.height)).toBe(2560 - 40)
   })
 
   test('photo above week above agenda, light theme', async ({ page }) => {

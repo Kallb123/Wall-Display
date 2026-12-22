@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.7.1
+
+### Patch Changes
+
+- Tiles in a corner of a layout sit in the corner instead of the middle of their pane, and the Offline badge no longer covers them
+
 ## 0.7.0
 
 ### Minor Changes

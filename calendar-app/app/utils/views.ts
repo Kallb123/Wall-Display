@@ -9,6 +9,7 @@ import type { CalendarEvent } from '../../shared/types/events'
 import type { WeatherSnapshot } from '../../shared/weather'
 import type { Bleed } from './bleed'
 import type { Corner } from './burnIn'
+import type { PaneAnchor } from './layouts'
 import { stageSize } from './stage'
 import type { StageOrientation } from './stage'
 
@@ -122,6 +123,8 @@ export interface ViewProps {
   burnIn?: boolean
   /** The photo frame only, as a pane: how far past each side of its box to draw the photo, so the burn-in shift never uncovers the ground beside it (utils/bleed.ts). None when left out. */
   bleed?: Bleed
+  /** The tiles only, as a pane: which side of the pane the cards keep to (utils/layouts.ts). Centred when left out. */
+  anchor?: PaneAnchor
 }
 
 /** For a view with nothing special on it: no decorated tiles and no takeover. */

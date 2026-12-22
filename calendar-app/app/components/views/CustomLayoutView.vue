@@ -141,7 +141,7 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean, ground: n
         :style="{ width: `${fit.stage.width}px`, height: `${fit.stage.height}px`, transform: fit.scale === 1 ? undefined : `scale(${fit.scale})` }"
         :data-scale="fit.scale"
       >
-        <component :is="view" v-bind="props" :styles="styles" :view="viewOf(box.component)" :stage="fit.stage" :pane="!single" :day-grid="box.grid" :star-grid="box.starGrid" :pane-options="options" :bleed="bleeds(bleed) ? bleed : undefined" />
+        <component :is="view" v-bind="props" :styles="styles" :view="viewOf(box.component)" :stage="fit.stage" :pane="!single" :day-grid="box.grid" :star-grid="box.starGrid" :pane-options="options" :bleed="bleeds(bleed) ? bleed : undefined" :anchor="box.component === 'tiles' ? tilesAnchor(box, stage) : undefined" />
       </div>
     </div>
   </section>

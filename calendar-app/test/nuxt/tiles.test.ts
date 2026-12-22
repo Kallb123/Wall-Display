@@ -66,6 +66,11 @@ describe('TilesView', () => {
     expect(ids(wrapper)).toEqual(['tile-bins'])
   })
 
+  it('centres the tiles, or keeps them to the side of the pane it is told', async () => {
+    expect((await open()).classes()).toEqual(expect.arrayContaining(['x-center', 'y-center']))
+    expect((await open({ anchor: { x: 'right', y: 'top' } })).classes()).toEqual(expect.arrayContaining(['x-right', 'y-top']))
+  })
+
   it('tints the tile with its colour, and draws it plain when the layout sets nothing', async () => {
     const wrapper = await open()
 

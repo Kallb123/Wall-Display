@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LayoutArrangement } from '../../../shared/layouts'
-import { COMPONENT_MINIMUMS, MIN_DAY_TILE, MIN_STAR_TILE, MONTH_MINIMUMS_NO_SIDEBAR, layoutPanes, paneFit, photoPillAtTopRight } from '../../../app/utils/layouts'
+import { COMPONENT_MINIMUMS, MIN_DAY_TILE, MIN_STAR_TILE, MONTH_MINIMUMS_NO_SIDEBAR, layoutPanes, paneFit, photoPillAtTopRight, tilesAnchor, tilesAtTopRight } from '../../../app/utils/layouts'
 import { premadeLayout } from '../../../shared/premade-layouts'
 
 const LANDSCAPE = { width: 2560, height: 1440 }
@@ -278,5 +278,31 @@ describe('layer tiles (issue 184)', () => {
   it('counts a photo tile at the top right for the offline badge', () => {
     const top: LayoutArrangement = { rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'photo', x: 5, y: 0, width: 1, height: 1 }] }] }
     expect(photoPillAtTopRight(layoutPanes(top, LANDSCAPE), LANDSCAPE.width, ['top-right'])).toBe(true)
+  })
+})
+
+describe('tilesAnchor', () => {
+  const tiles = (x: number, y: number, width: number, height: number): LayoutArrangement => ({ rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'tiles', x, y, width, height }] }] })
+  const anchorOf = (arrangement: LayoutArrangement, stage = LANDSCAPE) => tilesAnchor(layoutPanes(arrangement, stage).find(pane => pane.component === 'tiles')!, stage)
+
+  it('keeps the cards to the corner or edge of the wall the pane is against', () => {
+    expect(anchorOf(tiles(4, 0, 2, 3))).toEqual({ x: 'right', y: 'top' })
+    expect(anchorOf(tiles(0, 3, 2, 3), PORTRAIT)).toEqual({ x: 'left', y: 'bottom' })
+    expect(anchorOf(tiles(2, 0, 2, 3))).toEqual({ x: 'center', y: 'top' })
+    expect(anchorOf({ rows: [row(1, ['month', 2], ['tiles', 1]), row(1, ['agenda', 1])] })).toEqual({ x: 'right', y: 'top' })
+  })
+
+  it('centres the cards of a strip, of a pane away from the edges and of the whole wall', () => {
+    for (const arrangement of [tiles(0, 4, 6, 2), tiles(4, 0, 2, 6), tiles(1, 1, 2, 2), { rows: [row(1, ['tiles', 1])] }]) {
+      expect(anchorOf(arrangement)).toEqual({ x: 'center', y: 'center' })
+    }
+  })
+
+  it('counts only cards in the top right corner for the offline badge', () => {
+    const at = (arrangement: LayoutArrangement) => tilesAtTopRight(layoutPanes(arrangement, LANDSCAPE), LANDSCAPE)
+    expect(at(tiles(4, 0, 2, 3))).toBe(true)
+    expect(at(tiles(0, 0, 2, 3))).toBe(false)
+    expect(at(tiles(0, 0, 6, 1))).toBe(false)
+    expect(at({ rows: [row(1, ['week', 1])], layers: [{ tiles: [{ component: 'agenda', x: 4, y: 0, width: 2, height: 3 }] }] })).toBe(false)
   })
 })

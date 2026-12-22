@@ -9,7 +9,8 @@ import TileCard from './TileCard.vue'
 // of a custom layout or on the whole stage. Small cards, one for each tile that
 // shows now (every one of its conditions holds, against the readings and the
 // wall's clock), in the order of the tile list, wrapping onto as many lines as they need and
-// centred in the pane. A tile that does not show takes no room, so the others
+// centred in the pane, or kept to the wall's edges when the pane is in a corner
+// or against an edge (`anchor`, from `tilesAnchor`). A tile that does not show takes no room, so the others
 // close up; with none to show the pane is empty.
 //
 // Each card is a TileCard, which the settings page's tile editor also draws as
@@ -102,7 +103,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="root" class="view" data-testid="tiles-view" :data-orientation="stage.orientation">
+  <section ref="root" class="view" :class="[`x-${anchor?.x ?? 'center'}`, `y-${anchor?.y ?? 'center'}`]" data-testid="tiles-view" :data-orientation="stage.orientation">
     <p v-if="wall.tiles.length === 0" class="none" data-testid="tiles-none">
       No tiles set up
     </p>
@@ -110,7 +111,7 @@ onBeforeUnmount(() => {
       v-else
       ref="list"
       class="tiles"
-      :style="{ ...(fit.width !== null && { width: `${fit.width}px`, transform: `scale(${fit.scale})` }), ...(foreground !== 1 && !fadesCards && { opacity: foreground }) }"
+      :style="{ ...(fit.width !== null && { width: `${fit.width}px`, transform: `scale(${fit.scale})`, transformOrigin: `${anchor?.x ?? 'center'} ${anchor?.y ?? 'center'}` }), ...(foreground !== 1 && !fadesCards && { opacity: foreground }) }"
       :data-fit="fit.scale"
     >
       <TileCard v-for="{ tile, look } in tiles" :key="tile.id" :tile="tile" :look="look" />
@@ -132,7 +133,7 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 
-/* As wide as the pane, or wider by the fit's factor and scaled down by it about the centre. Never narrower, so the tiles wrap where the pane's edge is. */
+/* As wide as the pane, or wider by the fit's factor and scaled down by it about the point the tiles keep to. Never narrower, so the tiles wrap where the pane's edge is. */
 .tiles {
   display: flex;
   flex: none;
@@ -143,7 +144,27 @@ onBeforeUnmount(() => {
   gap: 32px;
   box-sizing: border-box;
   width: 100%;
-  transform-origin: center;
+}
+
+/* A pane against the wall's edges keeps its tiles, and each line of them, to those edges. */
+.x-left,
+.x-left .tiles {
+  justify-content: flex-start;
+}
+
+.x-right,
+.x-right .tiles {
+  justify-content: flex-end;
+}
+
+.y-top,
+.y-top .tiles {
+  align-items: flex-start;
+}
+
+.y-bottom,
+.y-bottom .tiles {
+  align-items: flex-end;
 }
 
 .none {

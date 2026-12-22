@@ -3,10 +3,10 @@ import { dodgeOverlay } from './burnIn'
 import type { Corner } from './burnIn'
 
 // Where the photo frame's overlays go (PR 5.21): the time (with the weather
-// beside it, and on the full-screen frame the next event below it), the date and
-// today's forecast and the date the photo was taken, each in a corner of the pane that the layout chose, or in the corner the page
+// beside it), the date,
+// today's forecast, the date the photo was taken and the next event, each in a corner of the pane that the layout chose, or in the corner the page
 // walks round against burn-in (`auto`). Overlays in the same corner share one
-// pill, the time's line first, then the date, then the photo's date, then the forecast. A chosen bottom corner gives way to the overlay
+// pill, the time's line first, then the date, then the photo's date, then the forecast, then the next event. A chosen bottom corner gives way to the overlay
 // banner, at the bottom centre, as the walking one does, by taking the top
 // corner on the same side. Pills in the two corners of one edge (top left and
 // top right, or bottom left and bottom right) that sit close, or overlap, would
@@ -18,7 +18,7 @@ import type { Corner } from './burnIn'
 /** One pill of the photo frame: the corner it is in and what it holds. */
 export interface PhotoPill {
   corner: Corner
-  /** The time's line: the clock if `show_time`, the weather if `show_weather` (and the next event, on the full-screen frame, with the clock). */
+  /** The time's line: the clock if `show_time`, the weather if `show_weather`. */
   time: boolean
   /** The date's line. */
   date: boolean
@@ -26,6 +26,8 @@ export interface PhotoPill {
   forecast: boolean
   /** The day the photo on show was taken. */
   photoDate: boolean
+  /** The next event. */
+  nextEvent: boolean
 }
 
 const ORDER: readonly Corner[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left']
@@ -39,10 +41,10 @@ export function overlayCorner(corner: OverlayCorner, walking: Corner, overlay: b
  * The pills the photo frame draws with `options`, at most one per corner, in
  * clockwise order from the top left. None when every overlay is off.
  */
-export function photoPills(options: Pick<ResolvedPaneOptions, 'show_time' | 'show_date' | 'show_weather' | 'show_forecast' | 'show_photo_date' | 'time_corner' | 'date_corner' | 'forecast_corner' | 'photo_date_corner'>, walking: Corner, overlay: boolean): PhotoPill[] {
+export function photoPills(options: Pick<ResolvedPaneOptions, 'show_time' | 'show_date' | 'show_weather' | 'show_forecast' | 'show_photo_date' | 'show_next_event' | 'time_corner' | 'date_corner' | 'forecast_corner' | 'photo_date_corner' | 'next_event_corner'>, walking: Corner, overlay: boolean): PhotoPill[] {
   const pills = new Map<Corner, PhotoPill>()
-  const place = (corner: Corner, part: 'time' | 'date' | 'forecast' | 'photoDate') => {
-    const pill = pills.get(corner) ?? { corner, time: false, date: false, forecast: false, photoDate: false }
+  const place = (corner: Corner, part: 'time' | 'date' | 'forecast' | 'photoDate' | 'nextEvent') => {
+    const pill = pills.get(corner) ?? { corner, time: false, date: false, forecast: false, photoDate: false, nextEvent: false }
     pill[part] = true
     pills.set(corner, pill)
   }
@@ -50,6 +52,7 @@ export function photoPills(options: Pick<ResolvedPaneOptions, 'show_time' | 'sho
   if (options.show_date) place(overlayCorner(options.date_corner, walking, overlay), 'date')
   if (options.show_forecast) place(overlayCorner(options.forecast_corner, walking, overlay), 'forecast')
   if (options.show_photo_date) place(overlayCorner(options.photo_date_corner, walking, overlay), 'photoDate')
+  if (options.show_next_event) place(overlayCorner(options.next_event_corner, walking, overlay), 'nextEvent')
   return ORDER.flatMap(corner => pills.get(corner) ?? [])
 }
 

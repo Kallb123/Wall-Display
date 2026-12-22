@@ -331,6 +331,7 @@ describe('applying commands', () => {
 describe('the pinned week timer', () => {
   it('sends the week back after month_return_minutes and announces it', () => {
     const { control, stateUpdates } = setup()
+    control.applyCommand('hallway', { type: 'set_view', view: 'week' })
     control.applyCommand('hallway', { type: 'set_week', week: '2026-12-07' })
     expect(control.getState('hallway')).toMatchObject({ view: 'week', week: '2026-12-07' })
     stateUpdates.mockClear()
@@ -346,6 +347,7 @@ describe('the pinned week timer', () => {
   it('starts the week on the display\'s own week_start', () => {
     const { control } = setup()
 
+    for (const id of ['hallway', 'kitchen']) control.applyCommand(id, { type: 'set_view', view: 'week' })
     expect(control.applyCommand('hallway', { type: 'set_week', week: '2026-12-09' }).week).toBe('2026-12-07')
     expect(control.applyCommand('kitchen', { type: 'set_week', week: '2026-12-09' }).week).toBe('2026-12-06')
   })
@@ -695,6 +697,7 @@ describe('the store', () => {
 describe('updateDisplay', () => {
   it('follows a change of week start: weekStartOf, and a pinned week moves to its new first day', () => {
     const { control, stateUpdates } = setup()
+    control.applyCommand('hallway', { type: 'set_view', view: 'week' })
     control.applyCommand('hallway', { type: 'set_week', week: '2026-12-07' })
     stateUpdates.mockClear()
 
@@ -709,6 +712,7 @@ describe('updateDisplay', () => {
 
   it('reverts a week pinned for longer than the new limit, and leaves a recent one', () => {
     const { control } = setup()
+    control.applyCommand('hallway', { type: 'set_view', view: 'week' })
     control.applyCommand('hallway', { type: 'set_week', week: '2026-12-07' })
     vi.advanceTimersByTime(10 * MINUTE)
 

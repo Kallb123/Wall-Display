@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Play, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, paneOptions } from '../../../shared/layouts'
+import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
-import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions } from '../../../shared/layouts'
+import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions, TimeAnimation } from '../../../shared/layouts'
 import LayoutPreview from './LayoutPreview.vue'
-import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
+import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
 import type { MoveDirection, Orientation, PaneAt, PaneTilesLookKey, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
@@ -111,6 +111,18 @@ const pickCorner = (key: PaneCornerKey, value: string) => {
 const sizeKeys = computed(() => PANE_SIZES[selected.value])
 const pickSize = (key: PaneSizeKey, value: string) => {
   draft.value = setPaneSize(draft.value, selected.value, key, value as OverlaySize)
+}
+
+// How the photo frame's time changes, with a sample beside the choice that moves on a minute when a style is picked or Play is pressed, so it can be seen without waiting for the wall.
+const sampleMinute = ref(41)
+const sampleTime = computed(() => `09:${String(sampleMinute.value).padStart(2, '0')}`)
+const playSample = () => {
+  sampleMinute.value = (sampleMinute.value + 1) % 60
+}
+const pickTimeAnimation = (value: string) => {
+  draft.value = setPaneTimeAnimation(draft.value, value as TimeAnimation)
+  // Once the sample is drawn in the new style, so that is the one it moves in.
+  void nextTick(playSample)
 }
 
 /** Where the photo pane gets its photos: the feeds on offer, and which is chosen. A feed is picked by its place in the list, because null (the display's choice) is not a value an option can hold. */
@@ -575,6 +587,33 @@ function confirmDelete() {
               </span>
             </label>
           </div>
+          <div v-if="selected === 'photo'" class="corners time-animation" data-testid="time-animation">
+            <label class="group corner">
+              <span class="group-label">Time animation</span>
+              <span class="sd-select">
+                <select
+                  :value="optionValues.time_animation"
+                  class="sd-input"
+                  :disabled="!optionValues.show_time"
+                  data-testid="option-time_animation"
+                  @change="pickTimeAnimation(($event.target as HTMLSelectElement).value)"
+                >
+                  <option v-for="choice in TIME_ANIMATIONS" :key="choice" :value="choice">
+                    {{ TIME_ANIMATION_LABELS[choice] }}
+                  </option>
+                </select>
+                <AppIcon :icon="ChevronDown" :size="22" />
+              </span>
+            </label>
+            <div v-if="optionValues.show_time" class="group">
+              <span class="time-sample" :class="optionValues.overlay_style" data-testid="time-sample">
+                <AnimatedTime :time="sampleTime" :animation="optionValues.time_animation" :blink="optionValues.blink_colon" />
+              </span>
+              <button type="button" class="icon" aria-label="Play the time animation" title="Play" :disabled="optionValues.time_animation === 'none'" data-testid="play-time-animation" @click="playSample">
+                <AppIcon :icon="Play" :size="22" />
+              </button>
+            </div>
+          </div>
           <p class="sd-hint option-hint">
             These apply to the landscape and the portrait arrangement alike.<template v-if="cornerKeys.length > 0">
               Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
@@ -582,6 +621,8 @@ function confirmDelete() {
               Overlays sit on the theme's tile colour or on dark blurred glass.
             </template><template v-if="sizeKeys.length > 0">
               M is the standard size.
+            </template><template v-if="selected === 'photo'">
+              The time animation is how its digits change, and a blinking colon is on for a second, then off for a second.
             </template><template v-if="selected === 'photo' && photoFeeds">
               Default photos come from whatever the display is set to.
             </template>
@@ -951,6 +992,27 @@ code {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* The time as the photo frame draws it, small: on its glass (over nothing here, so darker) or on the theme's colour. */
+.time-sample {
+  --flip-card: #2b2826;
+  --flip-hinge: rgba(0, 0, 0, 0.55);
+  padding: 8px 18px;
+  border-radius: var(--radius-sm);
+  background: #55504b;
+  color: var(--glass-text);
+  font-family: var(--font-display);
+  font-size: 36px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.time-sample.theme {
+  --flip-card: color-mix(in srgb, var(--text) 10%, var(--tile));
+  --flip-hinge: var(--tile);
+  background: var(--bg);
+  color: var(--text);
 }
 
 /* One tile's own look: its name and size, then its two opacities. */

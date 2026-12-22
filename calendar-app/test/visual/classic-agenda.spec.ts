@@ -300,3 +300,19 @@ test.describe('pane options', () => {
     await expect(pane).toHaveScreenshot('smallest-pane.png')
   })
 })
+
+// A pinned day (issue 241): that day and the next, named by their weekday, beside the same clock and card.
+for (const display of ['hallway', 'kitchen']) {
+  test(`another day, pinned by next month or next week, on ${display}`, async ({ page }) => {
+    const later = [...eventsOn('2026-12-02', 4), ...eventsOn('2026-12-03', 3, 200)]
+    await playServer(page, { view: 'agenda', days: '2026-12-02', days_set_at: '2026-10-28T09:41:00.000Z' }, later, weather, classic)
+    await page.goto(`/display?id=${display}`)
+    await settle(page)
+
+    await expect(page.getByTestId('day-today')).toContainText('Wednesday')
+    await expect(page.getByTestId('day-today')).toContainText('2 December')
+    await expect(page.getByTestId('now-marker')).toHaveCount(0)
+    await expectRowsInside(page)
+    await expect(page).toHaveScreenshot(`pinned-day-${display}.png`)
+  })
+}

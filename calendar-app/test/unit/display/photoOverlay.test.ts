@@ -22,67 +22,78 @@ describe('overlayCorner', () => {
 
 describe('photoPills', () => {
   it('is the time in the walking corner by default, with no date', () => {
-    expect(photoPills(options(), 'top-right', false)).toEqual([{ corner: 'top-right', time: true, date: false, forecast: false, photoDate: false }])
+    expect(photoPills(options(), 'top-right', false)).toEqual([{ corner: 'top-right', time: true, date: false, forecast: false, photoDate: false, nextEvent: false }])
   })
 
   it('shares one pill when the time and the date are in the same corner', () => {
-    expect(photoPills(options({ show_date: true }), 'top-left', false)).toEqual([{ corner: 'top-left', time: true, date: true, forecast: false, photoDate: false }])
+    expect(photoPills(options({ show_date: true }), 'top-left', false)).toEqual([{ corner: 'top-left', time: true, date: true, forecast: false, photoDate: false, nextEvent: false }])
     expect(photoPills(options({ show_date: true, time_corner: 'bottom-left', date_corner: 'bottom-left' }), 'top-left', false))
-      .toEqual([{ corner: 'bottom-left', time: true, date: true, forecast: false, photoDate: false }])
+      .toEqual([{ corner: 'bottom-left', time: true, date: true, forecast: false, photoDate: false, nextEvent: false }])
   })
 
   it('has a pill each in different corners, clockwise from the top left', () => {
     expect(photoPills(options({ show_date: true, time_corner: 'bottom-left', date_corner: 'top-right' }), 'top-left', false)).toEqual([
-      { corner: 'top-right', time: false, date: true, forecast: false, photoDate: false },
-      { corner: 'bottom-left', time: true, date: false, forecast: false, photoDate: false },
+      { corner: 'top-right', time: false, date: true, forecast: false, photoDate: false, nextEvent: false },
+      { corner: 'bottom-left', time: true, date: false, forecast: false, photoDate: false, nextEvent: false },
     ])
   })
 
   it('merges two that meet when the banner moves one up', () => {
     expect(photoPills(options({ show_date: true, time_corner: 'top-left', date_corner: 'bottom-left' }), 'top-left', true))
-      .toEqual([{ corner: 'top-left', time: true, date: true, forecast: false, photoDate: false }])
+      .toEqual([{ corner: 'top-left', time: true, date: true, forecast: false, photoDate: false, nextEvent: false }])
   })
 
   it('places the weather in the time\'s corner when the time is off', () => {
-    expect(photoPills(options({ show_time: false, time_corner: 'bottom-right' }), 'top-left', false)).toEqual([{ corner: 'bottom-right', time: true, date: false, forecast: false, photoDate: false }])
+    expect(photoPills(options({ show_time: false, time_corner: 'bottom-right' }), 'top-left', false)).toEqual([{ corner: 'bottom-right', time: true, date: false, forecast: false, photoDate: false, nextEvent: false }])
   })
 
   it('puts the forecast in a corner of its own, with the time\'s line and the date above it when they share one', () => {
-    expect(photoPills(options({ show_forecast: true, photoDate: false }), 'top-left', false)).toEqual([{ corner: 'top-left', time: true, date: false, forecast: true, photoDate: false }])
+    expect(photoPills(options({ show_forecast: true, photoDate: false }), 'top-left', false)).toEqual([{ corner: 'top-left', time: true, date: false, forecast: true, photoDate: false, nextEvent: false }])
     expect(photoPills(options({ show_forecast: true, forecast_corner: 'bottom-right' }), 'top-left', false)).toEqual([
-      { corner: 'top-left', time: true, date: false, forecast: false, photoDate: false },
-      { corner: 'bottom-right', time: false, date: false, forecast: true, photoDate: false },
+      { corner: 'top-left', time: true, date: false, forecast: false, photoDate: false, nextEvent: false },
+      { corner: 'bottom-right', time: false, date: false, forecast: true, photoDate: false, nextEvent: false },
     ])
     expect(photoPills(options({ show_forecast: true, show_date: true, time_corner: 'top-right', date_corner: 'top-right', forecast_corner: 'top-right' }), 'top-left', false))
-      .toEqual([{ corner: 'top-right', time: true, date: true, forecast: true, photoDate: false }])
+      .toEqual([{ corner: 'top-right', time: true, date: true, forecast: true, photoDate: false, nextEvent: false }])
   })
 
   it('takes the forecast\'s chosen bottom corner to the top while the banner shows, and leaves it alone with the forecast off', () => {
     expect(photoPills(options({ show_forecast: true, forecast_corner: 'bottom-left' }), 'top-right', true)).toEqual([
-      { corner: 'top-left', time: false, date: false, forecast: true, photoDate: false },
-      { corner: 'top-right', time: true, date: false, forecast: false, photoDate: false },
+      { corner: 'top-left', time: false, date: false, forecast: true, photoDate: false, nextEvent: false },
+      { corner: 'top-right', time: true, date: false, forecast: false, photoDate: false, nextEvent: false },
     ])
     expect(photoPills(options({ forecast_corner: 'bottom-left' }), 'top-right', false).every(pill => !pill.forecast)).toBe(true)
   })
 
   it('puts the photo\'s date in a corner of its own, sharing a pill with what is already there', () => {
-    expect(photoPills(options({ show_photo_date: true }), 'top-left', false)).toEqual([{ corner: 'top-left', time: true, date: false, forecast: false, photoDate: true }])
+    expect(photoPills(options({ show_photo_date: true }), 'top-left', false)).toEqual([{ corner: 'top-left', time: true, date: false, forecast: false, photoDate: true, nextEvent: false }])
     expect(photoPills(options({ show_photo_date: true, photo_date_corner: 'bottom-right' }), 'top-left', false)).toEqual([
-      { corner: 'top-left', time: true, date: false, forecast: false, photoDate: false },
-      { corner: 'bottom-right', time: false, date: false, forecast: false, photoDate: true },
+      { corner: 'top-left', time: true, date: false, forecast: false, photoDate: false, nextEvent: false },
+      { corner: 'bottom-right', time: false, date: false, forecast: false, photoDate: true, nextEvent: false },
     ])
     // A chosen bottom corner goes to the top while the banner shows.
     expect(photoPills(options({ show_photo_date: true, photo_date_corner: 'bottom-right' }), 'top-left', true)).toEqual([
-      { corner: 'top-left', time: true, date: false, forecast: false, photoDate: false },
-      { corner: 'top-right', time: false, date: false, forecast: false, photoDate: true },
+      { corner: 'top-left', time: true, date: false, forecast: false, photoDate: false, nextEvent: false },
+      { corner: 'top-right', time: false, date: false, forecast: false, photoDate: true, nextEvent: false },
     ])
     expect(photoPills(options({ photo_date_corner: 'bottom-right' }), 'top-left', false).every(pill => !pill.photoDate)).toBe(true)
+  })
+
+  it('puts the next event in a corner of its own, with or without the time', () => {
+    expect(photoPills(options({ show_next_event: true }), 'top-left', false)).toEqual([{ corner: 'top-left', time: true, date: false, forecast: false, photoDate: false, nextEvent: true }])
+    expect(photoPills(options({ show_next_event: true, next_event_corner: 'bottom-left' }), 'top-left', false)).toEqual([
+      { corner: 'top-left', time: true, date: false, forecast: false, photoDate: false, nextEvent: false },
+      { corner: 'bottom-left', time: false, date: false, forecast: false, photoDate: false, nextEvent: true },
+    ])
+    expect(photoPills(options({ show_next_event: true, show_time: false, show_weather: false, next_event_corner: 'bottom-right' }), 'top-left', true))
+      .toEqual([{ corner: 'top-right', time: false, date: false, forecast: false, photoDate: false, nextEvent: true }])
+    expect(photoPills(options({ next_event_corner: 'bottom-left' }), 'top-left', false).every(pill => !pill.nextEvent)).toBe(true)
   })
 
   it('is empty when every overlay is off', () => {
     expect(photoPills(options({ show_time: false, show_weather: false }), 'top-left', false)).toEqual([])
     expect(photoPills(options({ show_time: false, show_weather: false, show_date: true, date_corner: 'top-right' }), 'top-left', false))
-      .toEqual([{ corner: 'top-right', time: false, date: true, forecast: false, photoDate: false }])
+      .toEqual([{ corner: 'top-right', time: false, date: true, forecast: false, photoDate: false, nextEvent: false }])
   })
 })
 

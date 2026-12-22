@@ -467,6 +467,7 @@ describe('publishing the state', () => {
     vi.setSystemTime(new Date('2026-11-01T23:59:30Z'))
     const { client, control } = setup()
     client().up()
+    control.applyCommand('hallway', { type: 'set_view', view: 'week' })
     control.applyCommand('hallway', { type: 'set_week', week: '2027-02-01' })
     client().clear()
 

@@ -3,7 +3,7 @@ import { Eye } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { currentMonth, DEFAULT_DAY_PARTS, DEFAULT_WEATHER_ON_DATES, DEFAULT_WEEK_HOURS, displayStateSchema, firstDayOfWeek } from '../../shared/display'
 import type { DisplaySettings, DisplayState, NextAlarm, SceneLook, View, WallTimer } from '../../shared/display'
-import { DEFAULT_PANE_OPTIONS, layoutSummary, paneOptions } from '../../shared/layouts'
+import { DEFAULT_PANE_OPTIONS, PHOTO_FRAME_OPTIONS, layoutHas, layoutSummary, paneOptions } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { ScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
@@ -27,7 +27,7 @@ import WeekPhotoView from '~/components/views/WeekPhotoView.vue'
 import WeekView from '~/components/views/WeekView.vue'
 import { burnInOffset, pillCorner } from '~/utils/burnIn'
 import { browserStorage, loadCache, loadLastDisplayId, saveCache, saveLastDisplayId } from '~/utils/displayCache'
-import { dayGridRanges, displayEventRanges, todayIn } from '~/utils/eventRanges'
+import { addDays, dayGridRanges, displayEventRanges, todayIn } from '~/utils/eventRanges'
 import { layoutPanes, photoPillAtTopRight } from '~/utils/layouts'
 import { mediaPlays as mediaMayPlay, motionRuns } from '~/utils/motion'
 import { isOverlayShowing } from '~/utils/overlay'
@@ -230,7 +230,7 @@ const weekOf = computed(() => (showingAnotherDay.value ? activeSpecialDays.value
 // The week's first day, which is what the events are fetched for. A pinned week can be far from the month grid, so it may need a request of its own.
 const shownWeek = computed(() => settings.value && weekOf.value ? firstDayOfWeek(weekOf.value, settings.value.week_start) : null)
 
-// The day the day grids count from: the one the server pinned in `state.days`, else today.
+// The day the day grids and the agenda count from: the one the server pinned in `state.days`, else today.
 const daysFrom = computed(() => state.value.days ?? today.value)
 
 /** The takeover in force, which sets the palette, the art and the greeting. */
@@ -271,7 +271,7 @@ const motion = computed(() => motionRuns({ motion: settings.value?.motion, scree
 const mediaPlays = computed(() => mediaMayPlay({ screen: state.value.screen, brightness: state.value.brightness }))
 /** The corners the photo frame's pills are in: the walking corner on the photo frame and the week and photo view, and wherever the layout puts the time and the date in a custom layout. */
 const photoPillCorners = computed(() => {
-  const options = state.value.view === 'custom' ? paneOptions(currentLayout.value, 'photo') : DEFAULT_PANE_OPTIONS
+  const options = state.value.view === 'custom' ? paneOptions(currentLayout.value, 'photo') : state.value.view === 'photo' ? PHOTO_FRAME_OPTIONS : DEFAULT_PANE_OPTIONS
   return photoPills(options, photoCorner.value, overlayShowing.value).map(pill => pill.corner)
 })
 /** The offline badge is top right, which a pill may have, and then it takes the other side. The pill's pane reaches the stage's top right corner on the photo frame, on the portrait stage of the week and photo view, where the photo is on top (on the landscape stage the photo is on the left), and in a custom layout whose photo pane is there. */
@@ -338,10 +338,15 @@ const viewProps = computed<ViewProps | null>(() => {
 // A slow answer to an old request must not replace a newer one.
 let loadCount = 0
 
-// The day grids of the layout in use need their own days, which can run well past the month grid. Only the custom view shows them, so no other view asks.
-const dayGridNeeds = computed(() => {
-  if (state.value.view !== 'custom' || !currentLayout.value || !settings.value || !daysFrom.value) return []
-  return dayGridRanges(currentLayout.value, daysFrom.value, settings.value.week_start)
+// The day grids of the layout in use need their own days, which can run well past the month grid, and so do the agenda's two when a day is pinned (today and tomorrow are always fetched). Only the views that show them ask.
+const daysNeeds = computed(() => {
+  if (!settings.value || !daysFrom.value) return []
+  const layout = state.value.view === 'custom' ? currentLayout.value : null
+  const agenda = state.value.view === 'agenda' || (layout !== null && layoutHas(layoutSummary(layout), 'agenda'))
+  return [
+    ...dayGridRanges(layout, daysFrom.value, settings.value.week_start),
+    ...(agenda && state.value.days !== null ? [{ from: daysFrom.value, to: addDays(daysFrom.value, 2) }] : []),
+  ]
 })
 
 /** Fetches what the shown month, the shown week and the next days need, and keeps the last good events if that fails. */
@@ -350,7 +355,7 @@ async function loadEvents() {
   const id = ++loadCount
   try {
     const responses = await Promise.all(
-      displayEventRanges(shownMonth.value, today.value, shownWeek.value ?? undefined, dayGridNeeds.value).map(range => $fetch<EventsResponse>('/api/events', { query: range })),
+      displayEventRanges(shownMonth.value, today.value, shownWeek.value ?? undefined, daysNeeds.value).map(range => $fetch<EventsResponse>('/api/events', { query: range })),
     )
     if (id !== loadCount) return
     // The ranges can overlap, so the same event may come twice.
@@ -371,7 +376,7 @@ watch(socket.weather, (next) => {
 })
 
 // The settings arriving, the month or week changing and midnight passing each change what to ask for.
-watch([shownMonth, shownWeek, today, () => JSON.stringify(dayGridNeeds.value)], () => void loadEvents(), { immediate: true })
+watch([shownMonth, shownWeek, today, () => JSON.stringify(daysNeeds.value)], () => void loadEvents(), { immediate: true })
 
 // Likewise the next alarm (null for none).
 watch(socket.alarm, (next) => {

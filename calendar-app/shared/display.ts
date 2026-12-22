@@ -345,7 +345,7 @@ export const displayStateSchema = z.object({
   week: dateKey.nullable().default(null),
   /** When the pinned week was last set, as an ISO 8601 instant. `month_return_minutes` counts from here. */
   week_set_at: z.iso.datetime().nullable().default(null),
-  /** The day the day grids count from in place of today (their `start` still applies to it), or null to follow today. */
+  /** The day the day grids and the agenda count from in place of today (a grid's `start` still applies to it), or null to follow today. */
   days: dateKey.nullable().default(null),
   /** When the pinned day was last set, as an ISO 8601 instant. `month_return_minutes` counts from here. */
   days_set_at: z.iso.datetime().nullable().default(null),
@@ -393,7 +393,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('set_month'), month: z.union([monthKey, z.enum(['current', 'prev', 'next'])], { error: 'must be a month like 2026-10, or current, prev or next' }) }),
   // A date in the wanted week (moved to the week's first day), or current, prev or next.
   z.strictObject({ type: z.literal('set_week'), week: z.union([dateKey, z.enum(['current', 'prev', 'next'])], { error: 'must be a date like 2026-10-26, or current, prev or next' }) }),
-  // The day the day grids count from, or current (today), prev or next. A step moves by `by`: a day unless it says a week or a month.
+  // The day the day grids and the agenda count from, or current (today), prev or next. A step moves by `by`: a day unless it says a week or a month.
   z.strictObject({
     type: z.literal('set_days'),
     days: z.union([dateKey, z.enum(['current', 'prev', 'next'])], { error: 'must be a date like 2026-10-26, or current, prev or next' }),
@@ -681,6 +681,24 @@ export function addMonthsToDate(date: string, count: number): string {
   const last = addDays(`${addMonths(month, 1)}-01`, -1)
   const day = `${month}-${date.slice(8, 10)}`
   return day > last ? last : day
+}
+
+/**
+ * The `nth` week of `month` (from 1), or its last when it has fewer. A week
+ * belongs to the month its middle day is in, so every week is in exactly one month.
+ */
+export function weekOfMonth(month: MonthKey, nth: number, weekStart: 'monday' | 'sunday'): WeekKey {
+  const first = `${month}-01`
+  const start = firstDayOfWeek(first, weekStart)
+  const firstWeek = addDays(start, 3) >= first ? start : addWeeks(start, 1)
+  const week = addWeeks(firstWeek, nth - 1)
+  return addDays(week, 3).slice(0, 7) > month ? addWeeks(week, -1) : week
+}
+
+/** The week `count` months after `key`: the same week of that month (its second, say), so a step always reaches the next month. */
+export function addMonthsToWeek(key: WeekKey, count: number, weekStart: 'monday' | 'sunday'): WeekKey {
+  const middle = addDays(key, 3)
+  return weekOfMonth(addMonths(middle.slice(0, 7), count), Math.ceil(Number(middle.slice(8)) / 7), weekStart)
 }
 
 /** How many weeks `to` is after `from` (negative if it is before). Both are first days of weeks. */

@@ -921,9 +921,12 @@ describe('the remote page', () => {
       return mounted
     }
 
-    it('shows only for a layout with a day grid', async () => {
+    it('shows for the agenda and for a layout with a day grid only', async () => {
       const { wrapper } = await mountRemote({ view: 'week' })
       expect(wrapper.find('[data-testid="days-picker"]').exists()).toBe(false)
+
+      const agenda = await mountRemote({ view: 'agenda' })
+      expect(agenda.wrapper.find('[data-testid="days-picker"]').exists()).toBe(true)
 
       const grid = await mountGrid()
       expect(grid.wrapper.find('[data-testid="days-picker"]').exists()).toBe(true)

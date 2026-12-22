@@ -29,6 +29,17 @@ describe('agendaDays', () => {
     expect(tomorrow).toMatchObject({ date: '2026-10-29', label: 'Tomorrow', longDate: 'Thursday 29 October', allDay: [], timed: [], more: 0 })
   })
 
+  it('starts from another day when told, with the weekday as its name and no marker', () => {
+    const [first, second] = agendaDays([], NOW, LONDON, { from: '2026-12-01' })
+    expect(first).toMatchObject({ date: '2026-12-01', label: 'Tuesday', longDate: '1 December', isToday: false, marker: null })
+    expect(second).toMatchObject({ date: '2026-12-02', label: 'Wednesday', longDate: '2 December', isToday: false })
+
+    expect(agendaDays([], NOW, LONDON, { from: '2027-01-05' })[0]).toMatchObject({ label: 'Tuesday', longDate: '5 January 2027' })
+    const [yesterday, today] = agendaDays([], NOW, LONDON, { from: '2026-10-27' })
+    expect(yesterday).toMatchObject({ label: 'Yesterday', longDate: 'Tuesday 27 October', isToday: false })
+    expect(today).toMatchObject({ label: 'Today', isToday: true, marker: 0 })
+  })
+
   it('crosses a month and a year', () => {
     const [today, tomorrow] = agendaDays([], new Date('2026-12-31T10:00:00Z'), LONDON)
 

@@ -361,7 +361,7 @@ describe('the layouts editor', () => {
     const pressed = (key: string) => wrapper.find(`[data-testid="option-${key}"]`).attributes('aria-pressed')
 
     // The kitchen shows a photo and a week, and the photo is selected to begin with: its options are its overlays.
-    expect(wrapper.findAll('[data-testid^="option-show_"]').map(chip => chip.attributes('data-testid'))).toEqual(['option-show_time', 'option-show_date', 'option-show_weather', 'option-show_forecast', 'option-show_photo_date'])
+    expect(wrapper.findAll('[data-testid^="option-show_"]').map(chip => chip.attributes('data-testid'))).toEqual(['option-show_time', 'option-show_date', 'option-show_weather', 'option-show_forecast', 'option-show_photo_date', 'option-show_next_event', 'option-show_next_location'])
 
     expect(pressed('rounded_corners')).toBe('true')
 
@@ -468,6 +468,33 @@ describe('the layouts editor', () => {
 
     await submit(wrapper)
     expect((writes[0]!.body as { options: unknown }).options).toEqual({ photo: { time_size: 'xxl', show_date: true, date_size: 'xs' } })
+  })
+
+  it('chooses how the photo frame\'s time changes and whether its colon blinks, with a sample that plays the choice', async () => {
+    const wrapper = await mountManager()
+    const select = () => wrapper.find('[data-testid="option-time_animation"]')
+    const sample = () => wrapper.find('[data-testid="time-sample"]')
+
+    expect((select().element as HTMLSelectElement).value).toBe('none')
+    expect(select().findAll('option').map(option => option.text())).toEqual(['None', 'Fade', 'Slide', 'Roll', 'Flip cards'])
+    expect(sample().text()).toBe('09:41')
+    expect(wrapper.find('[data-testid="play-time-animation"]').attributes('disabled')).toBeDefined()
+
+    await select().setValue('slide')
+    await flushPromises()
+    expect(sample().find('[role="img"]').attributes('aria-label')).toBe('09:42')
+    expect(sample().findAll('[data-changing="true"]')).toHaveLength(1)
+    await click(wrapper, 'play-time-animation')
+    expect(sample().find('[role="img"]').attributes('aria-label')).toBe('09:43')
+    await click(wrapper, 'option-blink_colon')
+
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ photo: { time_animation: 'slide', blink_colon: true } })
+
+    await click(wrapper, 'option-show_time')
+    expect(select().attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="option-blink_colon"]').attributes('disabled')).toBeDefined()
+    expect(sample().exists()).toBe(false)
   })
 
   it('chooses the photo feed beside the photo pane\'s options, and leaves the choice out where the feeds are not known', async () => {

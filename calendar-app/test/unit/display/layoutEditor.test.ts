@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, customLayoutInputSchema } from '../../../shared/layouts'
 import type { CustomLayoutInput, LayoutArrangement, LayoutComponent } from '../../../shared/layouts'
-import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_SIZE_LABELS, paneSizeDisabled, setPaneSize } from '../../../app/utils/layoutEditor'
+import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_SIZE_LABELS, paneSizeDisabled, setPaneSize, setPaneTimeAnimation } from '../../../app/utils/layoutEditor'
 
 const arrangement = (...rows: [number, ...[LayoutComponent, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component, size: paneSize })) })),
@@ -547,6 +547,33 @@ describe('pane options', () => {
     expect(setPaneSize(newLayoutInput('X'), 'photo', 'time_size', 'xs').options).toEqual({})
   })
 
+  it('sets how the photo frame\'s time changes, keeping only what differs from the default', () => {
+    const input = toggleComponent(newLayoutInput('X'), 'photo', true)
+    const next = setPaneTimeAnimation(input, 'roll')
+
+    expect(next.options).toEqual({ photo: { time_animation: 'roll' } })
+    valid(next)
+    expect(setPaneTimeAnimation(next, 'none').options).toEqual({})
+    expect(setPaneTimeAnimation(next, 'roll')).toBe(next)
+    // Only where there is a photo frame.
+    const without = newLayoutInput('X')
+    expect(setPaneTimeAnimation(without, 'roll')).toBe(without)
+  })
+
+  it('offers the blinking colon only where the time is shown', () => {
+    expect(paneOptionLabel('photo', 'blink_colon')).toBe('Blinking colon')
+    expect(paneOptionDisabled('blink_colon', { ...DEFAULT_PANE_OPTIONS })).toBe(false)
+    expect(paneOptionDisabled('blink_colon', { ...DEFAULT_PANE_OPTIONS, show_time: false })).toBe(true)
+  })
+
+  it('offers the next event\'s location only with the next event', () => {
+    expect(paneOptionDisabled('show_next_event', { ...DEFAULT_PANE_OPTIONS })).toBe(false)
+    expect(paneOptionDisabled('show_next_location', { ...DEFAULT_PANE_OPTIONS })).toBe(true)
+    expect(paneOptionDisabled('show_next_location', { ...DEFAULT_PANE_OPTIONS, show_next_event: true })).toBe(false)
+    expect(paneOptionLabel('photo', 'show_next_event')).toBe('Next event')
+    expect(paneOptionLabel('photo', 'show_next_location')).toBe('Next event location')
+  })
+
   it('offers a size only for an overlay that is shown, and labels them', () => {
     const options = { ...DEFAULT_PANE_OPTIONS }
     expect(paneSizeDisabled('time_size', options)).toBe(false)
@@ -557,6 +584,8 @@ describe('pane options', () => {
     expect(paneSizeDisabled('date_size', { ...options, show_date: true })).toBe(false)
     expect(paneSizeDisabled('forecast_size', { ...options, show_forecast: true })).toBe(false)
     expect(paneSizeDisabled('photo_date_size', options)).toBe(true)
+    expect(paneSizeDisabled('next_event_size', options)).toBe(true)
+    expect(paneSizeDisabled('next_event_size', { ...options, show_next_event: true })).toBe(false)
     expect(PANE_SIZE_LABELS.photo_date_size).toBe('Photo date size')
     expect(Object.values(OVERLAY_SIZE_LABELS)).toEqual(['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL'])
   })
@@ -572,6 +601,8 @@ describe('pane options', () => {
     expect(paneCornerDisabled('forecast_corner', { ...options, show_forecast: true })).toBe(false)
     expect(paneCornerDisabled('photo_date_corner', options)).toBe(true)
     expect(paneCornerDisabled('photo_date_corner', { ...options, show_photo_date: true })).toBe(false)
+    expect(paneCornerDisabled('next_event_corner', options)).toBe(true)
+    expect(paneCornerDisabled('next_event_corner', { ...options, show_next_event: true })).toBe(false)
   })
 
   it('hands back the same input when nothing changes', () => {

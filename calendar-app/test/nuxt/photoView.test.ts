@@ -782,6 +782,62 @@ describe('the overlays a layout chooses', () => {
     expect(zoom(sized, 'photo-date')).toBe('1.25')
   })
 
+  describe('the time\'s animation', () => {
+    const LATER = new Date('2026-10-28T09:42:00Z')
+    const clock = (view: Awaited<ReturnType<typeof open>>) => view.wrapper.find('[data-testid="photo-clock"]')
+    const changing = (view: Awaited<ReturnType<typeof open>>) => clock(view).findAll('[data-changing="true"]')
+
+    it('is plain text when the layout asks for none', async () => {
+      answers = [gives(A)]
+      const view = await open(overlays({}))
+      expect(clock(view).element.innerHTML.replace(/<!--.*?-->/g, '')).toBe('09:41')
+    })
+
+    it.each([['fade', 900], ['slide', 700], ['roll', 1400], ['flip', 700]] as const)('%s animates only the digit that changed, then comes to rest', async (time_animation, ms) => {
+      answers = [gives(A)]
+      const view = await open(overlays({ time_animation }))
+      expect(clock(view).text()).toBe('09:41')
+      expect(changing(view)).toHaveLength(0)
+
+      await view.update(overlays({ time_animation }, { now: LATER }))
+      expect(changing(view)).toHaveLength(1)
+      expect(clock(view).find('[role="img"]').attributes('aria-label')).toBe('09:42')
+      await vi.advanceTimersByTimeAsync(ms - 1)
+      expect(changing(view)).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(changing(view)).toHaveLength(0)
+      expect(clock(view).text()).toBe('09:42')
+    })
+
+    it('changes at once while the screen is off', async () => {
+      answers = [gives(A)]
+      const view = await open(overlays({ time_animation: 'flip' }, { mediaPlays: false }))
+      await view.update(overlays({ time_animation: 'flip' }, { mediaPlays: false, now: LATER }))
+      expect(changing(view)).toHaveLength(0)
+      expect(clock(view).text()).toBe('09:42')
+    })
+
+    it('blinks the colon on for a second and off for the next, and leaves it lit while the screen is off', async () => {
+      answers = [gives(A)]
+      const view = await open(overlays({ blink_colon: true }))
+      const unlit = () => clock(view).find('[data-testid="clock-colon"]').classes().includes('unlit')
+      expect(clock(view).text()).toBe('09:41')
+      const seen: boolean[] = []
+      for (let second = 0; second < 4; second++) {
+        seen.push(unlit())
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      expect(seen).toEqual([false, true, false, true])
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(unlit()).toBe(true)
+      await view.update(overlays({ blink_colon: true }, { mediaPlays: false }))
+      expect(unlit()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(unlit()).toBe(false)
+    })
+  })
+
   it('shows the date in the display\'s zone, in the time\'s pill when they share a corner', async () => {
     answers = [gives(A)]
     const view = await open(overlays({ show_date: true }, { photoCorner: 'top-right' }))
@@ -840,15 +896,54 @@ describe('the overlays a layout chooses', () => {
     expect(pills(allOff)).toHaveLength(0)
   })
 
-  it('shows the next event under the clock on a full-screen frame, and not without the clock', async () => {
-    answers = [gives(A), gives(A)]
-    const withClock = await open(overlays({ show_date: true, date_corner: 'bottom-left' }, { pane: false, events: [event()] }))
-    const clockPill = withClock.wrapper.find('[data-corner="top-left"]')
-    expect(clockPill.find('[data-testid="photo-next-event"]').exists()).toBe(true)
-    expect(withClock.wrapper.find('[data-corner="bottom-left"] [data-testid="photo-next-event"]').exists()).toBe(false)
+  const next = (view: Awaited<ReturnType<typeof open>>) => view.wrapper.find('[data-testid="photo-next-event"]')
+  const place = (view: Awaited<ReturnType<typeof open>>) => view.wrapper.find('[data-testid="photo-next-location"]')
 
-    const noClock = await open(overlays({ show_time: false }, { pane: false, events: [event()] }))
-    expect(noClock.wrapper.find('[data-testid="photo-next-event"]').exists()).toBe(false)
+  it('shows the next event only when the layout asks for it, as a pane and alone on the stage', async () => {
+    answers = [gives(A), gives(A), gives(A), gives(A)]
+    for (const pane of [true, false]) {
+      expect(next(await open(overlays({}, { pane, events: [event()] }))).exists()).toBe(false)
+      expect(next(await open(overlays({ show_next_event: true }, { pane, events: [event()] }))).exists()).toBe(true)
+    }
+  })
+
+  it('puts the next event in the corner chosen, at its own size, with or without the clock', async () => {
+    answers = [gives(A), gives(A)]
+    const view = await open(overlays({ show_next_event: true, next_event_corner: 'bottom-left', next_event_size: 'l' }, { events: [event()] }))
+    expect(pills(view).map(pill => pill.attributes('data-corner'))).toEqual(['top-left', 'bottom-left'])
+    expect(pills(view)[1]!.find('[data-testid="photo-next-event"]').attributes('style')).toContain('1.25')
+    expect(pills(view)[1]!.find('[data-testid="photo-clock"]').exists()).toBe(false)
+
+    const alone = await open(overlays({ show_next_event: true, show_time: false, show_weather: false }, { events: [event()] }))
+    expect(pills(alone)).toHaveLength(1)
+    expect(next(alone).exists()).toBe(true)
+  })
+
+  it('draws no pill for the next event alone when there is none to come', async () => {
+    answers = [gives(A)]
+    const view = await open(overlays({ show_next_event: true, next_event_corner: 'bottom-left' }, { events: [] }))
+    expect(pills(view).map(pill => pill.attributes('data-corner'))).toEqual(['top-left'])
+  })
+
+  it('keeps the clock\'s pill as it is while the next event comes and goes', async () => {
+    answers = [gives(A)]
+    const view = await open(overlays({ show_next_event: true }, { events: [] }))
+    const before = pills(view)[0]!.element
+    await view.update({ events: [event()] })
+    expect(next(view).exists()).toBe(true)
+    expect(pills(view)[0]!.element).toBe(before)
+  })
+
+  it('shows where the next event is only when asked, and only a location worth showing', async () => {
+    answers = [gives(A), gives(A)]
+    const located = event({ location: 'Leisure Centre, 12 High Street, Town' })
+    expect(place(await open(overlays({ show_next_event: true }, { events: [located] }))).exists()).toBe(false)
+
+    const view = await open(overlays({ show_next_event: true, show_next_location: true }, { events: [located] }))
+    expect(place(view).text()).toBe('Leisure Centre')
+    await view.update({ events: [event({ location: 'https://example.com/meet' })] })
+    expect(next(view).exists()).toBe(true)
+    expect(place(view).exists()).toBe(false)
   })
 })
 

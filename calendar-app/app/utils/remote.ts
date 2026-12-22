@@ -63,7 +63,7 @@ export function weekCommandFor(target: WeekKey, current: WeekKey): WeekKey | 'cu
 const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })
 const DAY_YEAR_FORMAT = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 
-/** The day the day grids count from, in words: `today`, `tomorrow`, `yesterday`, else `Mon 28 Dec` (with the year when it is not this one). */
+/** The day the day grids and the agenda count from, in words: `today`, `tomorrow`, `yesterday`, else `Mon 28 Dec` (with the year when it is not this one). */
 export function daysShownLabel(date: string, today: string): string {
   if (date === today) return 'today'
   if (date === addDays(today, 1)) return 'tomorrow'

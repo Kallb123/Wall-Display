@@ -15,7 +15,7 @@ defineProps<{
 </script>
 
 <template>
-  <p v-if="!day.rows.length && !day.more" class="nothing">
+  <p v-if="!day.rows.length && !day.more" class="nothing" data-motion="event">
     Nothing planned
   </p>
 

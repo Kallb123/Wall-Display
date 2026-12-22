@@ -14,7 +14,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="gutter" data-testid="gutter">
+  <div class="gutter" data-motion="event" data-testid="gutter">
     <span
       v-for="(hour, index) in hours"
       :key="hour"

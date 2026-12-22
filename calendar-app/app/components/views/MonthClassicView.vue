@@ -64,6 +64,7 @@ const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
 const showInitials = computed(() => !options.value.fill_events || options.value.show_initials)
 const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => options.value.wrap_titles)
+useCalendarMotion(root, props)
 const locationsOn = computed(() => showsLocations(props))
 
 const today = computed(() => todayIn(props.now, props.timezone))
@@ -149,7 +150,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
       <MonthClassicGreeting v-if="greeting" :greeting="greeting" :person="takeoverPerson" />
       <MonthClassicCard v-if="card" :card="card" />
 
-      <div class="list" data-testid="panel" data-wrap-box>
+      <div class="list" data-motion-dates="y" data-testid="panel" data-wrap-box>
         <MonthClassicDay
           v-for="(day, index) in sideDays"
           :key="day.date"

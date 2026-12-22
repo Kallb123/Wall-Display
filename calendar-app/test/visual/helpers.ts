@@ -106,6 +106,7 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
   const specialDaysMessage = (specialDays: SpecialDaysResolution | null) => JSON.stringify({ type: 'special_days.updated', special_days: specialDays })
   let current = stateWith(initial)
   let specialDays = options.specialDays
+  let events = served
 
   if (options.kiosk !== false) await emulateKiosk(page)
   if (!options.ownClock) await page.clock.setFixedTime(options.now ?? NOW)
@@ -132,7 +133,7 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
   }
   await page.route('**/api/events**', async (route) => {
     const url = new URL(route.request().url())
-    await route.fulfill({ json: { from: url.searchParams.get('from'), to: url.searchParams.get('to'), events: served } })
+    await route.fulfill({ json: { from: url.searchParams.get('from'), to: url.searchParams.get('to'), events } })
   })
   // Fixed, as the real ones change with every pull request.
   await page.route('**/api/displays/*/versions', route => route.fulfill({ json: { server: '1.4.0', wall: ['1.4.0'], agent: '1.3.2' } }))
@@ -149,6 +150,11 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
   })
 
   return {
+    /** Changes the events, as a sync does, and tells the display to fetch them. */
+    sendEvents(next: CalendarEvent[]) {
+      events = next
+      for (const socket of sockets) socket.send(JSON.stringify({ type: 'events.updated' }))
+    },
     /** Sends new special days (or null for none) to the display, and to any that connect later. */
     sendSpecialDays(next: SpecialDaysResolution | null) {
       specialDays = next
@@ -173,6 +179,14 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
 export async function settle(page: Page) {
   await expect(page.getByTestId('event').or(page.getByTestId('empty-day')).first()).toBeVisible()
   await fontsReady(page)
+  await motionEnded(page)
+}
+
+/** Waits for the events and dates to stop moving after a change (`useCalendarMotion`), so what is measured is where they are and not where they are passing. */
+export async function motionEnded(page: Page) {
+  // The motion starts in the frame after the change is drawn.
+  await page.waitForTimeout(50)
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter(animation => ['date-slide', 'calendar-change'].includes(animation.id) && animation.playState === 'running').length)).toBe(0)
 }
 
 /** Waits for the two bundled fonts, for a page that has no events to wait for. */

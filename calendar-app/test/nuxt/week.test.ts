@@ -53,7 +53,7 @@ describe('WeekView', () => {
     // The days before today are veiled, as one strip that covers the gap between them.
     const veils = wrapper.findAll('[data-testid="veil"]')
     expect(veils).toHaveLength(1)
-    expect(veils[0]!.attributes('style')).toContain('grid-column: 2 / span 2')
+    expect(veils[0]!.attributes('style')).toContain('grid-column: 1 / span 2')
   })
 
   it('titles the week, with the year apart', async () => {
@@ -394,7 +394,7 @@ describe('WeekView as a pane', () => {
       expect(wrapper.find('[data-testid="now-line"]').exists()).toBe(true)
       expect(wrapper.classes()).toContain('no-hours')
       // The columns are still numbered from 2, so the veil and the tiles are where they were.
-      expect(wrapper.find('[data-testid="veil"]').attributes('style')).toContain('grid-column: 2 / span 2')
+      expect(wrapper.find('[data-testid="veil"]').attributes('style')).toContain('grid-column: 1 / span 2')
     })
   })
 })

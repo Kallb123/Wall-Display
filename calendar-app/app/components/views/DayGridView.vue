@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { decorationAccent, decorationPeople, tileArt } from '~/utils/specialDays'
 import { eventLabel } from '~/utils/eventLabel'
@@ -90,6 +91,7 @@ const classic = computed(() => style.value === 'classic')
 const showInitials = computed(() => !options.value.fill_events || options.value.show_initials)
 const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => options.value.wrap_titles)
+useCalendarMotion(root, props)
 
 /** A filled card's background and the ring of its overlapping badges (the same colour, so they are cut out of the card). */
 function cardStyle(event: CalendarEvent) {
@@ -230,7 +232,7 @@ const cssVars = computed(() => classic.value
 </script>
 
 <template>
-  <section ref="root" class="view" :style="cssVars" data-testid="day-grid-view" :data-style="styleOf(props, 'days')">
+  <section ref="root" class="view" :style="cssVars" :data-motion-dates="grid.rows > 1 ? 'y' : 'x'" data-testid="day-grid-view" :data-style="styleOf(props, 'days')">
     <div
       v-for="(cell, position) in layout.cells"
       :key="cell.date"
@@ -287,6 +289,7 @@ const cssVars = computed(() => classic.value
           :class="{ past: classic ? item.past && !cell.past : item.past, filled: options.fill_events && !(classic && item.allDay), bar: classic && item.allDay }"
           :style="classic ? lineStyle(item, cell) : cardStyle(item.event)"
           data-wrap-item
+          data-motion="event"
           data-testid="event"
         >
           <span v-if="classic && (showInitials || item.allDay)" class="dots">
@@ -306,7 +309,7 @@ const cssVars = computed(() => classic.value
             >{{ badge.initial }}</span>
           </span>
         </div>
-        <div v-if="cell.more" class="more" data-testid="more">
+        <div v-if="cell.more" class="more" data-motion="event" data-testid="more">
           +{{ cell.more }} more
         </div>
       </div>

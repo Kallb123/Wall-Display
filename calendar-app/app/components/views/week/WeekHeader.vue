@@ -29,10 +29,10 @@ const classic = inject(WEEK_CLASSIC, ref(false))
 
 <template>
   <header class="header">
-    <h1 v-if="showTitle && pane" class="title" data-testid="week-title">
+    <h1 v-if="showTitle && pane" class="title" data-motion="text" data-testid="week-title">
       <span class="range">{{ shortTitle.range }}</span>{{ ' ' }}<span class="year" data-testid="week-label">{{ shortTitle.label }}</span>
     </h1>
-    <h1 v-else-if="showTitle" class="title" data-testid="week-title">
+    <h1 v-else-if="showTitle" class="title" data-motion="text" data-testid="week-title">
       <!-- The space is for the text ("26 October – 1 November 2026"); between flex items it takes no room. -->
       <span class="range">{{ title.range }}</span>{{ ' ' }}<span v-if="title.year" class="year">{{ title.year }}</span>
     </h1>

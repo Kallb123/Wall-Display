@@ -7,6 +7,7 @@ import { eventLabel } from '~/utils/eventLabel'
 import type { AgendaDay, AgendaItem } from '~/utils/agenda'
 import { formatTime } from '~/utils/format'
 import { eventFill } from '~/utils/eventFill'
+import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { formatCurrent, formatHighLow, weatherIcon } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates } from '../../utils/views'
@@ -56,6 +57,7 @@ const props = withDefaults(defineProps<ViewProps>(), { showLocations: undefined 
 const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
 const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => options.value.wrap_titles)
+useCalendarMotion(root, props)
 
 const MAX_BADGES = 3
 
@@ -113,13 +115,14 @@ function barColour(event: CalendarEvent): string {
 </script>
 
 <template>
-  <section ref="root" class="view" :class="{ portrait }" data-testid="agenda-view" data-style="soft">
+  <section ref="root" class="view" :class="{ portrait }" :data-motion-dates="portrait ? 'y' : 'x'" data-testid="agenda-view" data-style="soft">
     <article
       v-for="(day, index) in days"
       :key="day.date"
       class="day"
       :class="index === 0 ? 'today' : 'tomorrow'"
       :data-testid="index === 0 ? 'day-today' : 'day-tomorrow'"
+      :data-date="day.date"
     >
       <header class="head">
         <div class="heading">
@@ -145,7 +148,7 @@ function barColour(event: CalendarEvent): string {
         <SpecialPerson v-if="specialDays.takeover.person" :person="specialDays.takeover.person" variant='badge' size="0.7em" inline />
       </p>
 
-      <div v-if="isEmpty(day)" class="empty" data-testid="empty-day">
+      <div v-if="isEmpty(day)" class="empty" data-motion="event" data-testid="empty-day">
         <AppIcon :icon="Leaf" :size="120" />
         <p class="calm">
           Nothing planned
@@ -154,7 +157,7 @@ function barColour(event: CalendarEvent): string {
 
       <ul v-else class="rows" data-wrap-box>
         <template v-for="(row, position) in rowsFor(day)" :key="row.kind === 'now' ? 'now' : row.item.event.id">
-          <li v-if="row.kind === 'now'" class="now" data-testid="now-marker">
+          <li v-if="row.kind === 'now'" class="now" data-motion="event" data-testid="now-marker">
             <span class="now-label">Now</span>
           </li>
 
@@ -164,6 +167,7 @@ function barColour(event: CalendarEvent): string {
             :class="[row.kind, { past: row.item.past, ongoing: row.item.ongoing, filled: row.kind === 'timed' && options.fill_events }]"
             :style="rowStyle(row)"
             data-wrap-item
+            data-motion="event"
             data-testid="event"
             :data-position="position"
           >
@@ -185,7 +189,7 @@ function barColour(event: CalendarEvent): string {
           </li>
         </template>
 
-        <li v-if="day.more" class="more" data-testid="more">
+        <li v-if="day.more" class="more" data-motion="event" data-testid="more">
           +{{ day.more }} more
         </li>
       </ul>

@@ -30,7 +30,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
 </script>
 
 <template>
-  <div class="hours" :class="{ 'is-today': classic && day.today }" :style="{ '--tile-bg': tileBackground }">
+  <div class="hours" data-motion="event" :class="{ 'is-today': classic && day.today }" :style="{ '--tile-bg': tileBackground }">
     <span
       v-for="(hour, index) in hours"
       :key="hour"
@@ -51,6 +51,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
         :key="chip.top"
         class="overflow"
         :style="{ top: percentOf(chip.top, rangeMinutes) }"
+        data-motion="event"
         data-testid="overflow"
       >
         +{{ chip.count }}

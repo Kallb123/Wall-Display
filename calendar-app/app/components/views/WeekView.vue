@@ -6,6 +6,7 @@ import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { blockGapFor, gridRowsOf, paneTitle, percentOf, splitTitle, WEEK_CLASSIC } from '~/utils/weekView'
 import type { DayForecast } from '~/utils/weekView'
+import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { todayIn } from '../../../shared/dates'
@@ -14,6 +15,7 @@ import { PORTRAIT_MAX_TRACKS, weekLayout } from '../../../shared/week-layout'
 import type { WeekDay } from '../../../shared/week-layout'
 import WeekAllDayStrip from './week/WeekAllDayStrip.vue'
 import WeekBand from './week/WeekBand.vue'
+import WeekBandLabel from './week/WeekBandLabel.vue'
 import WeekDayHead from './week/WeekDayHead.vue'
 import WeekDayHours from './week/WeekDayHours.vue'
 import WeekGutter from './week/WeekGutter.vue'
@@ -31,7 +33,7 @@ import WeekHeader from './week/WeekHeader.vue'
 //
 // The layout (which lane a bar is in, which track a block is on, which hours
 // are folded, where now is) is worked out by `weekLayout`; this only draws it.
-// Every part of the week shares one CSS grid, so the strip's bars and the bands
+// Every part of the week shares one CSS grid (the days through a subgrid of it), so the strip's bars and the bands
 // can run across the tiles and the gutter, and the hour scale lines up in all
 // seven columns. The hour scale is drawn in percentages of its own height: the
 // layout gives minutes, and the grid gives that row whatever room is left.
@@ -112,6 +114,7 @@ const locationsOn = computed(() => showsLocations(props))
 
 const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => false)
+useCalendarMotion(root, props)
 const showHeader = computed(() => options.value.show_title || !!props.specialDays.takeover?.greeting)
 
 const portrait = computed(() => props.stage.orientation === 'portrait')
@@ -207,87 +210,94 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
     />
 
     <div class="grid" :style="{ gridTemplateRows: gridRows }">
-      <!-- The tiles, one tall tile per day behind everything else in its column. -->
-      <div
-        v-for="day in layout.days"
-        :key="day.date"
-        class="tile"
-        :style="classic ? { gridColumn: day.column + 2, '--tint': classicTint(day) } : { gridColumn: day.column + 2, background: tileBackground(day) }"
-        data-testid="day-tile"
-        :data-date="day.date"
-        :data-today="day.today"
-        :data-special="decorated.get(day.date)?.id"
-      />
-
-      <!-- Classic: the rules under the heading and the all-day strip, and the hour rules, drawn once across the week. -->
-      <template v-if="classic">
-        <div class="head-rule" />
-        <div v-if="layout.allDay.lanes" class="strip-rule" />
-        <div class="hour-rules">
-          <span
-            v-for="(hour, index) in layout.hours"
-            :key="hour"
-            class="hour-rule"
-            :style="{ top: percentOf(index * 60, layout.rangeMinutes) }"
-          />
-        </div>
-      </template>
-
-      <!-- Headings. -->
-      <WeekDayHead
-        v-for="day in layout.days"
-        :key="`head-${day.date}`"
-        :style="{ gridColumn: day.column + 2 }"
-        :day="day"
-        :art="decorated.get(day.date)?.art"
-        :forecast="forecasts[day.column] ?? null"
-        :portrait="portrait"
-      />
-
-      <!-- The all-day strip: the bars run across the tiles on the columns of the grid, which this one shares. -->
-      <WeekAllDayStrip v-if="layout.allDay.lanes" :all-day="layout.allDay" />
-
-      <!-- The folded hours before and after the range: a dashed edge, a label in the gutter and what is wholly inside them. -->
-      <template v-for="(band, edge) in [layout.early, layout.late]" :key="edge">
-        <WeekBand
-          v-if="band"
-          :band="band"
-          :edge="edge === 0 ? 'early' : 'late'"
-          :days="layout.days"
+      <!-- The gutter, which stays where it is when the week changes: the hours, and a label for each folded band. -->
+      <template v-if="options.show_hours">
+        <WeekGutter
+          :hours="layout.hours"
+          :range-minutes="layout.rangeMinutes"
           :now="layout.now"
-          :show-hours="options.show_hours"
         />
+        <WeekBandLabel v-if="layout.early" :label="layout.early.label" edge="early" />
+        <WeekBandLabel v-if="layout.late" :label="layout.late.label" edge="late" />
       </template>
 
-      <!-- The hours: labels in the gutter, a rule at each hour in each column, and the blocks. -->
-      <WeekGutter
-        v-if="options.show_hours"
-        :hours="layout.hours"
-        :range-minutes="layout.rangeMinutes"
-        :now="layout.now"
-      />
-      <WeekDayHours
-        v-for="day in layout.days"
-        :key="`hours-${day.date}`"
-        :style="{ gridColumn: day.column + 2 }"
-        :day="day"
-        :hours="layout.hours"
-        :range-minutes="layout.rangeMinutes"
-        :blocks="blocksIn(day.column)"
-        :overflow="overflowIn(day.column)"
-        :now="layout.now"
-        :tile-background="groundOf(day)"
-        :block-gap="blockGapFor(portrait)"
-        :locations-on="locationsOn"
-      />
+      <!-- The seven days, on the grid's own rows and columns. They slide as one when the week changes. -->
+      <div class="days" data-motion-dates="x">
+        <!-- The tiles, one tall tile per day behind everything else in its column. -->
+        <div
+          v-for="day in layout.days"
+          :key="day.date"
+          class="tile"
+          :style="classic ? { gridColumn: day.column + 1, '--tint': classicTint(day) } : { gridColumn: day.column + 1, background: tileBackground(day) }"
+          data-testid="day-tile"
+          :data-date="day.date"
+          :data-today="day.today"
+          :data-special="decorated.get(day.date)?.id"
+        />
 
-      <!-- Last, so it is over the tiles and what is on them. One strip across the past days, as in the month, so the gaps between them (where a bar runs on) are veiled too. Past days always come first in the week. -->
-      <div
-        v-if="pastDays > 0"
-        class="veil"
-        :style="{ gridColumn: `2 / span ${pastDays}` }"
-        data-testid="veil"
-      />
+        <!-- Classic: the rules under the heading and the all-day strip, and the hour rules, drawn once across the week. -->
+        <template v-if="classic">
+          <div class="head-rule" />
+          <div v-if="layout.allDay.lanes" class="strip-rule" />
+          <div class="hour-rules" data-motion="event">
+            <span
+              v-for="(hour, index) in layout.hours"
+              :key="hour"
+              class="hour-rule"
+              :style="{ top: percentOf(index * 60, layout.rangeMinutes) }"
+            />
+          </div>
+        </template>
+
+        <!-- Headings. -->
+        <WeekDayHead
+          v-for="day in layout.days"
+          :key="`head-${day.date}`"
+          :style="{ gridColumn: day.column + 1 }"
+          :day="day"
+          :art="decorated.get(day.date)?.art"
+          :forecast="forecasts[day.column] ?? null"
+          :portrait="portrait"
+        />
+
+        <!-- The all-day strip: the bars run across the tiles on the columns of the grid, which this one shares. -->
+        <WeekAllDayStrip v-if="layout.allDay.lanes" :all-day="layout.allDay" />
+
+        <!-- The folded hours before and after the range: a dashed edge and what is wholly inside them. -->
+        <template v-for="(band, edge) in [layout.early, layout.late]" :key="edge">
+          <WeekBand
+            v-if="band"
+            :band="band"
+            :edge="edge === 0 ? 'early' : 'late'"
+            :days="layout.days"
+            :now="layout.now"
+          />
+        </template>
+
+        <!-- The hours: a rule at each hour in each column, and the blocks. -->
+        <WeekDayHours
+          v-for="day in layout.days"
+          :key="`hours-${day.date}`"
+          :style="{ gridColumn: day.column + 1 }"
+          :day="day"
+          :hours="layout.hours"
+          :range-minutes="layout.rangeMinutes"
+          :blocks="blocksIn(day.column)"
+          :overflow="overflowIn(day.column)"
+          :now="layout.now"
+          :tile-background="groundOf(day)"
+          :block-gap="blockGapFor(portrait)"
+          :locations-on="locationsOn"
+        />
+
+        <!-- Last, so it is over the tiles and what is on them. One strip across the past days, as in the month, so the gaps between them (where a bar runs on) are veiled too. Past days always come first in the week. -->
+        <div
+          v-if="pastDays > 0"
+          class="veil"
+          :style="{ gridColumn: `1 / span ${pastDays}` }"
+          data-testid="veil"
+        />
+      </div>
     </div>
   </section>
 </template>
@@ -315,6 +325,16 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
   grid-template-columns: 96px repeat(7, minmax(0, 1fr));
   column-gap: 14px;
   min-height: 0;
+}
+
+/* On the grid's tracks after the gutter, so its parts line up with the hour labels. */
+.days {
+  position: relative;
+  display: grid;
+  grid-column: 2 / -1;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  grid-template-columns: subgrid;
 }
 
 .tile {
@@ -388,7 +408,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
 
 .view[data-style='classic'] .head-rule,
 .view[data-style='classic'] .strip-rule {
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
   border-bottom: var(--classic-rule-major) solid var(--line);
   pointer-events: none;
 }
@@ -403,7 +423,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
 
 .view[data-style='classic'] .hour-rules {
   position: relative;
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
   grid-row: 4;
   pointer-events: none;
 }

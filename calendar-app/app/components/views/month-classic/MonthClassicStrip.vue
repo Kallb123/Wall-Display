@@ -13,7 +13,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="next-days" data-testid="next-days">
+  <div class="next-days" data-motion-dates="x" data-testid="next-days">
     <MonthClassicDay
       v-for="day in days"
       :key="day.date"

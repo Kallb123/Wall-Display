@@ -635,6 +635,11 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
   isolation: isolate;
 }
 
+/* What `useCalendarMotion` slides holds the copies of its old dates. A view's own position wins, as this has no weight. */
+:where([data-motion-dates]) {
+  position: relative;
+}
+
 .view-fade-enter-active,
 .view-fade-leave-active {
   transition: opacity 0.4s ease;

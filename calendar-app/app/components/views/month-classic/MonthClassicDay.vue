@@ -32,7 +32,7 @@ defineProps<{
       </template>
     </header>
 
-    <p v-if="!day.rows.length && !day.more" class="nothing">
+    <p v-if="!day.rows.length && !day.more" class="nothing" data-motion="event">
       Nothing planned
     </p>
     <MonthClassicRows v-else :day="day" :size="size" :locations="locations" />

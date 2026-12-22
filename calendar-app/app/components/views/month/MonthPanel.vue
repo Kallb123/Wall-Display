@@ -33,7 +33,7 @@ defineProps<{
 
     <MonthNow :day-number="dayNumber" :weekday="weekday" :weather="nowWeather" />
 
-    <div class="days">
+    <div class="days" data-motion-dates="y">
       <MonthPanelDay v-for="day in days" :key="day.date" :day="day" :fill="fill" :initials="initials" :locations="locations" />
     </div>
   </div>

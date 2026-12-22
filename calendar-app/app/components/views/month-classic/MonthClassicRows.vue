@@ -37,6 +37,7 @@ defineProps<{
       class="row"
       :class="{ past: row.past }"
       data-kind="panel"
+      data-motion="event"
       data-testid="event"
       data-wrap-item
     >
@@ -57,7 +58,7 @@ defineProps<{
         data-testid="event-location"
       >{{ eventLocation(row.item.event.location) }}</span>
     </div>
-    <div v-if="day.more" class="row more-row" data-testid="panel-more">
+    <div v-if="day.more" class="row more-row" data-motion="event" data-testid="panel-more">
       <span class="dots" />
       <span class="time">+{{ day.more }} more</span>
     </div>

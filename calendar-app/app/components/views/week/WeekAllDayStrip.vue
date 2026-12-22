@@ -22,6 +22,7 @@ defineProps<{
       :key="`${bar.event.id}-${bar.column}`"
       class="bar"
       :style="weekBarStyle(bar)"
+      data-motion="event"
       data-testid="event"
       data-kind="bar"
     >
@@ -33,6 +34,7 @@ defineProps<{
       :key="more.column"
       class="more"
       :style="{ gridColumn: more.column + 1, gridRow: more.lane + 1 }"
+      data-motion="event"
       data-testid="more"
     >
       +{{ more.count }} more
@@ -45,7 +47,7 @@ defineProps<{
 /* The strip shares the seven columns (a subgrid), so a bar can run across tiles. */
 .strip {
   display: grid;
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
   grid-row: 2;
   grid-template-columns: subgrid;
   align-content: start;

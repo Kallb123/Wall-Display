@@ -7,6 +7,7 @@ import { personFill, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
+import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import type { ItemPeople } from '../../../shared/month-layout'
@@ -100,6 +101,7 @@ const showHeader = computed(() => options.value.show_title || !!props.specialDay
 
 const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => options.value.wrap_titles)
+useCalendarMotion(root, props)
 
 /** Whether locations are drawn at all: the pane's option, or else the display's preference. */
 const locationsOn = computed(() => showsLocations(props))
@@ -194,7 +196,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
 <template>
   <section ref="root" class="view" :class="{ portrait }" data-testid="week-parts-view" :data-style="styleOf(props, 'week_parts')">
     <header v-if="showHeader" class="header">
-      <h1 v-if="options.show_title" class="title" data-testid="week-title">
+      <h1 v-if="options.show_title" class="title" data-motion="text" data-testid="week-title">
         <!-- The space is for the text ("26 October – 1 November 2026"); between flex items it takes no room. -->
         <span class="range">{{ title.range }}</span>{{ ' ' }}<span v-if="title.year" class="year">{{ title.year }}</span>
       </h1>
@@ -224,7 +226,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
       </div>
     </div>
 
-    <div class="rows">
+    <div class="rows" data-motion-dates="y">
       <div
         v-for="row in layout.rows"
         :key="row.date"
@@ -249,7 +251,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
                 <AppIcon v-if="forecasts[row.row]!.icon" :icon="forecasts[row.row]!.icon!" :size="26" />
                 <span v-if="forecasts[row.row]!.text">{{ forecasts[row.row]!.text }}</span>
               </div>
-              <span v-if="row.head.more" class="head-more" data-testid="head-more">+{{ row.head.more }}</span>
+              <span v-if="row.head.more" class="head-more" data-motion="event" data-testid="head-more">+{{ row.head.more }}</span>
             </div>
             <div
               v-for="item in row.head.items"
@@ -257,6 +259,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
               class="head-item"
               :class="{ past: item.past }"
               :style="headBarStyle(item, row)"
+              data-motion="event"
               data-testid="event"
               data-kind="head"
             >
@@ -303,6 +306,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
               class="head-item"
               :class="{ past: item.past }"
               :style="{ background: fillOf(item.colour), '--ring': fillOf(item.colour) }"
+              data-motion="event"
               data-testid="event"
               data-kind="head"
             >
@@ -317,7 +321,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
               <span v-if="item.time" class="time">{{ item.time }}</span>
               <span class="name">{{ eventLabel(item.event) }}</span>
             </div>
-            <span v-if="row.head.more" class="head-more" data-testid="head-more">+{{ row.head.more }}</span>
+            <span v-if="row.head.more" class="head-more" data-motion="event" data-testid="head-more">+{{ row.head.more }}</span>
           </div>
         </div>
 
@@ -340,6 +344,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
             :class="{ past: item.past, ongoing: item.ongoing, filled: options.fill_events, bare: options.fill_events && !showInitials }"
             :style="options.fill_events ? lineStyle(item) : { '--ring': 'transparent' }"
             data-wrap-item
+            data-motion="event"
             data-testid="event"
             data-kind="line"
           >
@@ -362,7 +367,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
               >{{ eventLocation(item.event.location) }}</span>
             </span>
           </div>
-          <div v-if="cell.more" class="line-more" data-testid="more">
+          <div v-if="cell.more" class="line-more" data-motion="event" data-testid="more">
             +{{ cell.more }} more
           </div>
         </div>

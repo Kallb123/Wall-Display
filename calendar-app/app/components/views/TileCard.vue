@@ -120,8 +120,11 @@ const style = computed(() => ({
   text-overflow: ellipsis;
 }
 
+/* The padding, taken back by the margin, is room for a slanted font's letters to lean or hang past their line without being cut off. */
 .value {
   overflow: hidden;
+  margin: 0 -0.12em -0.12em 0;
+  padding: 0 0.12em 0.12em 0;
   color: var(--tint);
   font-family: var(--font-display);
   font-size: 88px;

@@ -137,7 +137,7 @@ async function server(url: string, options: Options = {}) {
       if (setupFails) throw refusal(500, 'Could not read the settings')
       return { people: structuredClone(people) }
     }
-    if (url === '/api/displays') return displays.map(display => ({ ...display, theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday' }))
+    if (url === '/api/displays') return displays.map(display => ({ ...display, theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday' }))
     throw refusal(404, `Not found: ${url}`)
   }
   if (url === '/api/remote/pin') {

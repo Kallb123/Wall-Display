@@ -2,6 +2,7 @@
 import { ChevronDown } from 'lucide-vue-next'
 import { ANIMATION_LABELS, FULL_SCREEN_ANIMATIONS } from '../../../shared/animations'
 import type { FullScreenAnimation } from '../../../shared/animations'
+import { WALL_FONTS } from '../../../shared/fonts'
 import { MOTIONS, NIGHT_TEXTS, ORIENTATIONS, TAKEOVER_ART_PLACES } from '../../../shared/display'
 import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS, STYLES } from '../../../shared/styles'
 import type { Style, StyledComponent } from '../../../shared/styles'
@@ -29,6 +30,7 @@ import {
   saveUpdate,
   timingSummary,
 } from '~/utils/preferences'
+import { wallFontFamily } from '~/utils/layoutFonts'
 import '~/assets/special-days-form.css'
 
 // One part of a display's preferences (PR 5.6), as a section of its card that
@@ -194,6 +196,28 @@ function setMinutes(event: Event) {
                 <span class="face">{{ STYLE_LABELS[value] }}</span>
               </label>
             </div>
+          </SettingsPreferenceField>
+
+          <SettingsPreferenceField
+            class="per-view"
+            :scope="entry.id"
+            name="highlight_font"
+            label="Highlight font"
+            :label-id="id('highlight-font-label')"
+            hint="For titles, clocks, greetings and the values on tiles. A layout can still choose its own for its clock and day numbers."
+            :error="errors.highlight_font"
+          >
+            <SettingsFontChoices
+              v-slot="{ font }"
+              :choices="WALL_FONTS"
+              :value="draft.highlight_font"
+              :labelledby="id('highlight-font-label')"
+              :describedby="describedby('highlight_font', true)"
+              testid="highlight_font"
+              @pick="draft.highlight_font = $event"
+            >
+              <span class="font-sample" :style="{ fontFamily: wallFontFamily(font) }" aria-hidden="true">Today 21°</span>
+            </SettingsFontChoices>
           </SettingsPreferenceField>
 
           <SettingsPreferenceField
@@ -557,6 +581,12 @@ function setMinutes(event: Event) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px 32px;
+}
+
+.font-sample {
+  font-size: 20px;
+  line-height: 32px;
+  white-space: nowrap;
 }
 
 .per-view {

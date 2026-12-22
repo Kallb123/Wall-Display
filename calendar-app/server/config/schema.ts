@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { isSingleEmoji } from '../../shared/emoji'
 import { CAMERA_KINDS, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO_SOURCES, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
 import type { CameraKind } from '../../shared/display'
+import { DEFAULT_HIGHLIGHT_FONT, WALL_FONTS } from '../../shared/fonts'
 import { photoFeedIdSchema } from '../../shared/photos'
 import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { weatherAnimationsSchema } from '../../shared/animations'
@@ -295,6 +296,8 @@ const trigger = triggerSchema.transform(value => ({ ...value, when: triggerWhenO
 // schemas, so the ranges and messages are the config's.
 export const displayFields = {
   theme: z.enum(['light', 'dark']),
+  /** The font of the wall's highlights: titles, clocks, greetings and the tiles' values. */
+  highlight_font: z.enum(WALL_FONTS),
   /** The style every view is drawn in (PR 5.7a): Soft, or Classic's ruled rows and dots. */
   style: z.enum(STYLES),
   /** A style for single views, which each follow `style` when left out. */
@@ -405,6 +408,7 @@ const display = z.strictObject({
   id: slug,
   name: text,
   theme: displayFields.theme.default('light'),
+  highlight_font: displayFields.highlight_font.default(DEFAULT_HIGHLIGHT_FONT),
   style: displayFields.style.default('soft'),
   styles: displayFields.styles.default({}),
   /** The older name of `styles.month`, which it still means. It is folded into `styles` after parsing, so nothing else reads it. */

@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { customLayoutInputSchema, LAYOUT_FONTS } from '../../../shared/layouts'
+import { WALL_FONTS } from '../../../shared/fonts'
+import { customLayoutInputSchema } from '../../../shared/layouts'
 import type { CustomLayoutInput, LayoutComponent, LayoutFonts } from '../../../shared/layouts'
-import { fontKeysFor, layoutFontFamily, layoutFontStyle, setLayoutFont } from '../../../app/utils/layoutFonts'
+import { fontKeysFor, highlightFontStyle, wallFontFamily, layoutFontStyle, setLayoutFont } from '../../../app/utils/layoutFonts'
 import { inputOf } from '../../../app/utils/layoutEditor'
 
 // A layout's own fonts for its clock and day numbers: the schema, the editor's
@@ -30,8 +31,8 @@ describe('a layout\'s fonts', () => {
 
   it('each have a family in the stylesheet', () => {
     const css = readFileSync(new URL('../../../app/assets/number-fonts.css', import.meta.url), 'utf8')
-    for (const font of LAYOUT_FONTS) {
-      expect(css).toContain(`font-family: ${layoutFontFamily(font).split(',')[0]};`)
+    for (const font of WALL_FONTS) {
+      expect(css).toContain(`font-family: ${wallFontFamily(font).split(',')[0]};`)
       expect(css).toContain(`@fontsource/${font}/files/`)
     }
   })
@@ -48,6 +49,14 @@ describe('a layout\'s fonts', () => {
     expect(fontKeysFor(['night'])).toEqual(['clock'])
     expect(fontKeysFor(['days'])).toEqual(['day_numbers'])
     expect(fontKeysFor(['stars', 'tiles'])).toEqual([])
+  })
+})
+
+describe('a display\'s highlight font', () => {
+  it('replaces the display face, without naming the variable in its own value, and is nothing for the usual one', () => {
+    expect(highlightFontStyle('orbitron')).toEqual({ '--font-display': '\'Numbers Orbitron\', \'Caprasimo\', \'Georgia\', serif' })
+    expect(highlightFontStyle('caprasimo')).toEqual({})
+    expect(highlightFontStyle(undefined)).toEqual({})
   })
 })
 

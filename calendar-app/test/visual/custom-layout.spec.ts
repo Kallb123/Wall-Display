@@ -445,6 +445,19 @@ test.describe('landscape tiles', () => {
     await expect(page).toHaveScreenshot('custom-tiles-strip-light.png')
   })
 
+  test('the display\'s highlight font on the titles, the clock and the tiles', async ({ page }) => {
+    await page.route('**/api/displays', async (route) => {
+      const response = await route.fetch()
+      const displays = (await response.json()) as object[]
+      await route.fulfill({ response, json: displays.map(settings => ({ ...settings, highlight_font: 'righteous' })) })
+    })
+    const arrangement: LayoutArrangement = { rows: [row(3, ['month', 2], ['agenda', 1]), row(1, ['tiles', 1])] }
+    await open(page, 'hallway', layout('highlights', arrangement, arrangement), undefined, wallTiles)
+
+    await expect(page.getByTestId('stage')).toHaveCSS('--font-display', /Numbers/)
+    await expect(page).toHaveScreenshot('custom-highlight-font-light.png')
+  })
+
   test('a strip of tiles, dark theme', async ({ page }) => {
     await open(page, 'kitchen', tilesStrip, undefined, wallTiles)
 

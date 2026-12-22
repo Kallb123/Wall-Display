@@ -58,6 +58,7 @@ describe('defaults', () => {
       id: 'hallway',
       name: 'Hallway',
       theme: 'light',
+      highlight_font: 'caprasimo',
       style: 'soft', styles: {},
       month_return_minutes: 15,
       week_start: 'monday',

@@ -6,6 +6,7 @@ import type { SpecialDaysResolution } from './special-days'
 import type { StarChart } from './stars'
 import type { WallTiles } from './tiles'
 import { weatherAnimationsSchema } from './animations'
+import { WALL_FONTS } from './fonts'
 import { STYLES } from './styles'
 import type { WeatherSnapshot } from './weather'
 
@@ -535,6 +536,8 @@ export const displaySettingsSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   theme: z.enum(THEMES),
+  /** The font of the wall's highlights: titles, clocks, greetings and the tiles' values. The client takes settings cached before it existed as `DEFAULT_HIGHLIGHT_FONT`. */
+  highlight_font: z.enum(WALL_FONTS),
   /** The style the wall is drawn in (PR 5.7a). The client takes settings cached before it existed as Soft. */
   style: z.enum(STYLES),
   /** The style of every view, with the display's per-view choices resolved by the server. Cached settings without it are `ALL_SOFT`. */

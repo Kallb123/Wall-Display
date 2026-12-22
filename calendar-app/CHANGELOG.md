@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.7.0
+
+### Minor Changes
+
+- Choose the font of a display's highlights: titles, clocks, greetings and the values on tiles
+
 ## 0.6.0
 
 ### Minor Changes

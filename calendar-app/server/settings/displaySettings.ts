@@ -22,6 +22,7 @@ export function displaySettings(config: Pick<AppConfig, 'timezone' | 'displays' 
     id: display.id,
     name: display.name,
     theme: display.theme,
+    highlight_font: display.highlight_font,
     style: display.style,
     styles: resolveStyles(display.style, display.styles),
     week_start: display.week_start,

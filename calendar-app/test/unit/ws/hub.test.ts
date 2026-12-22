@@ -26,6 +26,21 @@ describe('the socket hub', () => {
     expect(kitchen.send).not.toHaveBeenCalled()
   })
 
+  it('knows the versions of the walls of one display, without repeats', () => {
+    const hub = createSocketHub()
+    const old = peer()
+    hub.add(old, { displayId: 'hallway', role: 'display' })
+    hub.add(peer(), { displayId: 'hallway', role: 'display', version: '0.2.0' })
+    hub.add(peer(), { displayId: 'hallway', role: 'display', version: '0.2.0' })
+    hub.add(peer(), { displayId: 'hallway', role: 'remote', version: '0.3.0' })
+    hub.add(peer(), { displayId: 'kitchen', role: 'display', version: '0.4.0' })
+
+    expect(hub.wallVersions('hallway')).toEqual([null, '0.2.0'])
+    hub.remove(old)
+    expect(hub.wallVersions('hallway')).toEqual(['0.2.0'])
+    expect(hub.wallVersions('porch')).toEqual([])
+  })
+
   it('sends to both roles unless asked for one', () => {
     const hub = createSocketHub()
     const display = peer()

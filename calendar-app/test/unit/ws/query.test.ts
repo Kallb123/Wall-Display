@@ -5,8 +5,13 @@ const known = (id: string) => id === 'hallway'
 
 describe('the socket query', () => {
   it('reads the display and the role', () => {
-    expect(parseSocketQuery('/_ws?display=hallway&role=remote', known)).toEqual({ ok: true, displayId: 'hallway', role: 'remote' })
-    expect(parseSocketQuery('ws://wall.local:3000/_ws?role=display&display=hallway', known)).toEqual({ ok: true, displayId: 'hallway', role: 'display' })
+    expect(parseSocketQuery('/_ws?display=hallway&role=remote', known)).toEqual({ ok: true, displayId: 'hallway', role: 'remote', version: null })
+    expect(parseSocketQuery('ws://wall.local:3000/_ws?role=display&display=hallway', known)).toEqual({ ok: true, displayId: 'hallway', role: 'display', version: null })
+  })
+
+  it('reads the version of the page, and ignores one that is not a version', () => {
+    expect(parseSocketQuery('/_ws?display=hallway&role=display&version=1.12.3', known)).toMatchObject({ ok: true, version: '1.12.3' })
+    expect(parseSocketQuery('/_ws?display=hallway&role=display&version=<b>1</b>', known)).toMatchObject({ ok: true, version: null })
   })
 
   it('refuses a missing display or a bad role with a 400', () => {

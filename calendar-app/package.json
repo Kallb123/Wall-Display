@@ -1,5 +1,6 @@
 {
   "name": "calendar-app",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.28.0",
@@ -18,7 +19,9 @@
     "test:visual": "playwright test",
     "test:visual:update": "playwright test --update-snapshots",
     "test:visual:browser": "sh scripts/visual-browser.sh",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "bump": "node scripts/version.mjs",
+    "bump:check": "node scripts/version.mjs check"
   },
   "dependencies": {
     "@fontsource/caprasimo": "^5.3.1",
@@ -40,6 +43,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.2.0",
     "@nuxt/eslint": "^1.17.0",
     "@nuxt/test-utils": "^4.5.0",
     "@playwright/test": "1.66.0",

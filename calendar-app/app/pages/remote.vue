@@ -449,6 +449,8 @@ function hideCamera() {
         />
 
         <RemoteMore :level="state?.brightness ?? 100" :send="send" />
+
+        <RemoteVersions v-if="displayId" :display-id="displayId" />
       </div>
     </main>
 

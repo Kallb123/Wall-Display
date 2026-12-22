@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, fetch, setup, url } from '@nuxt/test-utils/e2e'
 import type { DisplaySettings, DisplayState, ServerMessage } from '../../shared/display'
+import { APP_VERSION } from '../../shared/version'
+import type { DisplayVersions } from '../../shared/version'
 import { builtApp } from '../helpers/builtApp'
 
 describe('two displays', async () => {
@@ -63,6 +65,21 @@ describe('two displays', async () => {
     await command('hallway', { type: 'set_view', view: 'night' })
     expect(await state('hallway')).toMatchObject({ view: 'night', auto_presence: false })
     expect(await state('kitchen')).toMatchObject({ view: 'week' })
+  })
+
+  it('says which version the server and the connected walls are running', async () => {
+    const versions = (id: string) => $fetch<DisplayVersions>(`/api/displays/${id}/versions`)
+    const wall = connect('display=hallway&role=display&version=0.0.1')
+    await wall.opened
+    await sleep(300)
+
+    expect(await versions('hallway')).toEqual({ server: APP_VERSION, wall: ['0.0.1'], agent: null })
+    expect(await versions('kitchen')).toEqual({ server: APP_VERSION, wall: [], agent: null })
+    await expect(versions('garage')).rejects.toMatchObject({ statusCode: 404 })
+
+    wall.socket.close()
+    await sleep(300)
+    expect((await versions('hallway')).wall).toEqual([])
   })
 
   it('a state change is sent only to that display\'s sockets', async () => {

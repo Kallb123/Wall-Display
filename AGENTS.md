@@ -4,7 +4,20 @@ The app is in `calendar-app/` (Nuxt 4, pnpm, Node 24). Run commands from there.
 
 ## Before you push: run what CI runs
 
-CI (`.github/workflows/ci.yml`) has two jobs for the app. Both must pass.
+CI (`.github/workflows/ci.yml`) has three jobs for the app. All must pass.
+
+**`version` job:** every pull request bumps the stack's version. Run this once
+per pull request, with `patch` for a fix, docs or tests and `minor` for something
+new, and commit what it changes:
+
+```bash
+pnpm bump minor "What changed, as a line for the changelog"
+```
+
+If `main` moves on and `CHANGELOG.md` or the version conflicts, merge `main`,
+take either side of those conflicts, and run it again. It starts from `main`'s
+version, so it replaces your bump rather than adding a second. Don't edit the
+version by hand: it is also in the Pi agent's `__init__.py`.
 
 **`app` job:**
 

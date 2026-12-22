@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.8.0
+
+### Minor Changes
+
+- The kiosk shows a startup page that says what it is waiting for (Wi-Fi, the router, the clock or the server) instead of a black screen
+
 ## 0.7.1
 
 ### Patch Changes

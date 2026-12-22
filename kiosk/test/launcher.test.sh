@@ -111,6 +111,9 @@ export XDG_STATE_HOME=$tmp/state
 export WALLCAL_KIOSK_CONF=$tmp/kiosk.conf
 export WALLCAL_KIOSK_FLAGS=$tmp/flags.conf
 export WALLCAL_KIOSK_LOCAL_FLAGS=$tmp/flags.local.conf
+# No startup page unless a test asks for one, whatever is installed on this machine.
+export WALLCAL_KIOSK_STARTUP_PAGE=$tmp/no-startup.html
+export WALLCAL_KIOSK_WATCHDOG_STATUS=$tmp/watchdog-status
 mkdir -p "$HOME"
 
 url='http://srv:8080/display?id=hallway&x=1'
@@ -587,6 +590,161 @@ run env PATH="$aclbin:$fakebin:$PATH" WAYLAND_DISPLAY=wayland-test XDG_RUNTIME_D
   FAKE_GETENT_USER=wallcal-agent "$BASH" "$launcher" --print-command
 assert_eq "print-command: exits 0 with the agent user present" 0 "$RC"
 assert_false "print-command: does not touch ACLs" test -e "$FAKE_SETFACL_LOG"
+
+# --- 10. launcher: the startup page -----------------------------------------
+
+# The network's tools, in their own directory. Each prints what a test puts in its FAKE_ variable.
+netbin=$tmp/netbin
+mkdir -p "$netbin"
+cat >"$netbin/ip" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+  *'route show default'*) printf '%s\n' "${FAKE_ROUTE:-}" ;;
+  *'addr show'*) printf '3: wlan0    inet 192.168.0.40/24 brd 192.168.0.255 scope global wlan0\n' ;;
+esac
+FAKE
+cat >"$netbin/nmcli" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+  *'connection show') printf '%b' "802-11-wireless:Home 2.4\n802-3-ethernet:Wired\n802-11-wireless:Home\\\\:5\n" ;;
+  *'wifi list'*) printf '%s\n' 'no:80:Next door' "yes:62:${FAKE_SSID:-Home}" ;;
+  *device) printf 'lo:loopback:connected (externally):lo\nwlan0:wifi:%s\np2p-dev-wlan0:wifi-p2p:disconnected:\n' "$FAKE_WIFI" ;;
+esac
+FAKE
+cat >"$netbin/ping" <<'FAKE'
+#!/usr/bin/env bash
+exit "${FAKE_PING_RC:-0}"
+FAKE
+cat >"$netbin/timedatectl" <<'FAKE'
+#!/usr/bin/env bash
+echo "${FAKE_NTP:-yes}"
+FAKE
+# Fails with FAKE_CURL_RC until the file FAKE_SERVER_UP exists, or answers FAKE_CURL_HTTP.
+cat >"$netbin/curl" <<'FAKE'
+#!/usr/bin/env bash
+if [[ -e $FAKE_SERVER_UP ]]; then echo 200; exit 0; fi
+if ((${FAKE_CURL_RC:-0})); then echo "curl: ($FAKE_CURL_RC) it \"failed\"" >&2; echo 000; exit "$FAKE_CURL_RC"; fi
+echo "${FAKE_CURL_HTTP:-200}"
+FAKE
+cat >"$netbin/chromium" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "${@: -1}" >"$FAKE_OPENED"
+echo $$ >"$FAKE_PID_FILE"
+exec sleep 60
+FAKE
+chmod 755 "$netbin"/*
+page_run=$tmp/page-run
+status_js=$page_run/wallcal-kiosk/startup-status.js
+mkdir -p "$page_run"
+export FAKE_OPENED=$tmp/opened FAKE_SERVER_UP=$tmp/server-up
+route='default via 192.168.0.1 dev wlan0 proto dhcp metric 600'
+
+page_start() { # url [env assignments...]
+  local u=$1
+  shift
+  rm -rf "$FAKE_PID_FILE" "$FAKE_OPENED" "$FAKE_SERVER_UP" "$page_run/wallcal-kiosk"
+  printf 'WALLCAL_URL=%q\nWALLCAL_MODE=auto\n' "$u" >"$WALLCAL_KIOSK_CONF"
+  env PATH="$netbin:$fakebin:$PATH" WALLCAL_CHROMIUM="$netbin/chromium" XDG_RUNTIME_DIR="$page_run" \
+    WALLCAL_KIOSK_STARTUP_PAGE="$kiosk/startup.html" WALLCAL_KIOSK_WAIT_INTERVAL=0.2 \
+    FAKE_WIFI='connected:Home 2.4' FAKE_ROUTE="$route" "$@" "$BASH" "$launcher" 2>"$tmp/page.err" &
+  pid=$!
+  bg_pids+=("$pid")
+  wait_for_lines "$FAKE_PID_FILE" 1 10 || true
+}
+# The status the page would load, as JSON, once it has been checked to be a wallcalStatus() call holding valid JSON.
+page_status() {
+  python3 -I -c '
+import json, re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+s = json.loads(re.fullmatch(r"wallcalStatus\((.*)\)\n", text).group(1))
+print("headline=" + s["headline"], "ready=" + str(s["ready"]), "url=" + s["url"], "note=" + s["note"], "error=" + s["error"], sep="\n")
+for step in s["steps"]: print(step["state"], step["title"], step["detail"], sep="|")
+' "$status_js"
+}
+# Start against a server that is down, and keep the first status in OUT.
+page_case() { # url [env assignments...]
+  page_start "$@"
+  run page_status
+  stop_launcher "$pid"
+}
+
+page_start "$url" FAKE_CURL_RC=6 FAKE_ROUTE= FAKE_WIFI='disconnected:'
+run page_status
+assert_eq "startup page: Chromium opens it, with the status file" "file://$kiosk/startup.html#$status_js" "$(<"$FAKE_OPENED")"
+assert_contains "startup page: says it is waiting for Wi-Fi" "$OUT" "headline=Waiting for Wi-Fi"
+assert_contains "startup page: names the networks it knows" "$OUT" "waiting|Wi-Fi|Looking for a network it knows: Home 2.4, Home:5."
+assert_contains "startup page: the server comes after the network" "$OUT" "todo|Server|srv:8080. Needs the network first."
+assert_contains "startup page: passes on curl's message" "$OUT" 'error=curl: (6) it "failed"'
+assert_contains "startup page: not ready" "$OUT" "ready=False"
+assert_eq "startup page: only the kiosk user can read the status" 600 "$(stat -c %a "$status_js")"
+chromium_pid=$(<"$FAKE_PID_FILE")
+touch "$FAKE_SERVER_UP"
+for ((i = 0; i < 50; i++)); do
+  grep -qF '"ready":true' "$status_js" && break
+  sleep 0.1
+done
+run page_status
+assert_contains "startup page: ready once the server answers" "$OUT" "ready=True"
+assert_contains "startup page: has the display URL to open" "$OUT" "url=$url"
+assert_true "startup page: the same Chromium carries on" alive "$chromium_pid"
+assert_contains "startup page: logs that the server answered" "$(<"$tmp/page.err")" "server reachable"
+stop_launcher "$pid"
+assert_eq "startup page: launcher exits 0 on TERM" 0 "$STOP_RC"
+assert_false "startup page: Chromium was stopped with it" alive "$chromium_pid"
+
+page_start "$url" FAKE_CURL_RC=7
+stop_launcher "$pid"
+seq_before=$(<"$status_js")
+sleep 1
+assert_eq "startup page: the status stops with the launcher" "$seq_before" "$(<"$status_js")"
+
+page_start "$url"
+assert_eq "server already up: Chromium opens the display itself" "$url" "$(<"$FAKE_OPENED")"
+assert_false "server already up: no status written" test -e "$status_js"
+stop_launcher "$pid"
+
+page_case "$url" FAKE_CURL_RC=7 FAKE_SSID='A\:b\\c "d"'
+assert_contains "server down: headline" "$OUT" "headline=Waiting for the server"
+assert_contains "server down: Wi-Fi name and signal, with odd characters" "$OUT" 'done|Wi-Fi|Connected to A:b\c "d", signal 62%'
+assert_contains "server down: address and router" "$OUT" "done|Router|This Pi is 192.168.0.40. The router at 192.168.0.1 answers."
+assert_contains "server down: names the server" "$OUT" "waiting|Server|Can't connect to srv:8080."
+assert_false "server down: no clock step for http" grep -q '|Clock|' <<<"$OUT"
+
+page_case "$url" FAKE_CURL_RC=28 FAKE_PING_RC=1
+assert_contains "router silent: a hint, not the headline" "$OUT" "warn|Router|"
+assert_contains "router silent: still waiting for the server" "$OUT" "headline=Waiting for the server"
+
+page_case "$url" FAKE_CURL_HTTP=502
+assert_contains "proxy up, app down: waits, and says so" "$OUT" "waiting|Server|srv:8080 answers, but the app behind it isn't running yet (HTTP 502)."
+page_start "$url" FAKE_CURL_HTTP=404
+assert_eq "any other HTTP response opens the display" "$url" "$(<"$FAKE_OPENED")"
+stop_launcher "$pid"
+
+page_case 'https://me:pw@wall.home/display' FAKE_CURL_RC=60 FAKE_NTP=no
+assert_contains "clock not set: headline" "$OUT" "headline=Waiting for the clock to be set"
+assert_contains "clock not set: the server's name has no password in it" "$OUT" "waiting|Server|wall.home answers, but its certificate isn't accepted."
+page_case 'https://wall.home/display' FAKE_CURL_RC=60
+assert_contains "clock set: the certificate is the server's problem" "$OUT" "headline=Waiting for the server"
+
+page_case 'http://localhost:8080/display' FAKE_CURL_RC=7 FAKE_ROUTE= FAKE_WIFI='unavailable:'
+assert_contains "server on the Pi: waits for it and not the Wi-Fi" "$OUT" "headline=Waiting for the server"
+assert_contains "server on the Pi: Wi-Fi is a hint" "$OUT" "warn|Wi-Fi|The Pi's Wi-Fi isn't ready yet"
+
+while IFS='>' read -r wifi_state want; do
+  page_case "$url" FAKE_CURL_RC=6 FAKE_ROUTE= FAKE_WIFI="$wifi_state"
+  assert_contains "Wi-Fi [$wifi_state]" "$OUT" "waiting|Wi-Fi|$want"
+done <<'CASES'
+connecting (prepare):Home>Connecting to Home.
+connecting (getting IP configuration):Home>Joined Home. Waiting for the router to give the Pi an address.
+connecting (need authentication):Home>Home wants a password.
+CASES
+
+printf 'offline_since=100\nlast_step_at=280\nlast_action=restart_networkmanager\n' >"$WALLCAL_KIOSK_WATCHDOG_STATUS"
+page_case "$url" FAKE_CURL_RC=6 FAKE_ROUTE= FAKE_WIFI='disconnected:'
+assert_contains "watchdog: says what it last tried" "$OUT" "note=The Wi-Fi watchdog has restarted the network service."
+printf 'offline_since=\nlast_step_at=\nlast_action=reconnect\n' >"$WALLCAL_KIOSK_WATCHDOG_STATUS"
+page_case "$url" FAKE_CURL_RC=7
+assert_contains "watchdog: nothing about an outage that is over" "$OUT" $'note=\n'
 
 printf '\n%d passed, %d failed\n' "$passed" "$failed"
 ((failed == 0))

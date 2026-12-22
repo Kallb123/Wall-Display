@@ -9,9 +9,27 @@ The kiosk is the one part of the Pi that stays a native install and doesn't run 
 1. The Pi logs the kiosk user in on the console (`tty1`) without a password.
 2. The login hook in the user's `~/.profile` starts `wallcal-kiosk-session`.
 3. That starts `labwc`, which starts `wallcal-kiosk`.
-4. `wallcal-kiosk` waits until the server answers, then starts Chromium in `--kiosk` mode on the display URL. If Chromium exits, it starts it again.
+4. `wallcal-kiosk` starts Chromium in `--kiosk` mode: on the display URL if the server answers, else on the startup page, which opens the display once it does. If Chromium exits, it starts it again.
 
 If `labwc` exits, the login ends and `getty` logs the user in again, which starts the kiosk again.
+
+## The startup page
+
+Until the server answers, the screen shows what the Pi is waiting for:
+
+| Step | What it tells you |
+|---|---|
+| Raspberry Pi | The Pi and the kiosk are running. |
+| Wi-Fi (or Network, on a cable) | Whether the Pi's Wi-Fi is ready, which saved networks it is looking for, whether it is joining one or waiting for an address, and then the network and its signal. |
+| Router | The Pi's address, and whether the router answers. Some routers never answer a ping, so this is only a hint. |
+| Clock | Only for an `https://` URL. The Pi has no battery for its clock, so until it is set the server's certificate can look invalid. |
+| Server | The server's name, and whether it can't be found, refuses the connection, doesn't reply, or answers through a proxy while the app behind it is still down (HTTP 502, 503 or 504). |
+
+Below the steps are the last error in full, what the Wi-Fi watchdog has tried in this outage, and how long the Pi has been up and waiting. When the server answers, the page opens the display. If everything is ready at once, the page is skipped.
+
+The page is a file on the Pi (`startup.html`), so it needs no network. The launcher checks every two seconds and writes what it finds to `startup-status.js` in the kiosk user's runtime directory, which is in RAM. The page follows `rotate=` in the display URL, so it is upright on a panel mounted in portrait.
+
+The page needs Chromium to be running, so the first few seconds of a boot still show the console's text and then black.
 
 ## Reflashing a Pi
 
@@ -268,6 +286,7 @@ Moving the Pi itself helps less than either, but it's free. What matters most is
 | `/etc/wallcal-kiosk/chromium-flags.local.conf` | Your extra flags. Never touched. |
 | `/etc/wallcal-kiosk/disabled` | If it exists, `tty1` gives a normal shell. Never touched. |
 | `/usr/local/bin/wallcal-kiosk` | The Chromium launcher and restart loop. |
+| `/usr/local/share/wallcal-kiosk/startup.html` | The startup page. Replaced each run. |
 | `/usr/local/bin/wallcal-kiosk-session` | Starts the compositor with the blank cursor theme. |
 | `/usr/share/icons/wallcal-blank/` | A cursor theme in which every cursor is invisible, so no pointer shows on the panel. Rewritten each run. |
 | `/etc/chromium/policies/managed/wallcal-kiosk.json` and `/etc/chromium-browser/policies/managed/wallcal-kiosk.json` | Chromium policy that switches off translate, sign-in, password and similar prompts. Both paths, because Debian's `chromium` and Raspberry Pi OS's `chromium-browser` read different ones. |
@@ -298,7 +317,7 @@ With no `wallcal-agent` user and the uid turned off there is nothing to do, and 
 
 ## Troubleshooting
 
-**Black screen.** The server is probably not reachable from the Pi. On a Pi that is its own server, run `docker compose ps` in `wall-display/pi` first: `calendar-app` should be `healthy`, and `docker compose logs calendar-app` says why if it isn't. The launcher waits for it before starting Chromium and logs the failure, so check `journalctl -t wallcal-kiosk`. Try `curl -I 'http://<server>:8080/display'` from an SSH session. Once the page has loaded, the display shows an "Offline" badge if the connection drops later and keeps the last state it had.
+**Black screen, or stuck on the startup page.** The startup page says what it is waiting for. If that is the server, on a Pi that is its own server, run `docker compose ps` in `wall-display/pi` first: `calendar-app` should be `healthy`, and `docker compose logs calendar-app` says why if it isn't. The kiosk shows [the startup page](#the-startup-page) while it waits, so a screen that stays black for more than half a minute is something else: a Pi whose `setup.sh` was last run before the startup page existed, a panel that is off, or Chromium or `labwc` not starting. Check `journalctl -t wallcal-kiosk`, which also logs why the server can't be reached. Try `curl -I 'http://<server>:8080/display'` from an SSH session. Once the page has loaded, the display shows an "Offline" badge if the connection drops later and keeps the last state it had.
 
 **Wrong resolution.** Check `--mode`. Try `--mode auto` to use the monitor's preferred mode, or ask for a mode your monitor supports. The launcher sets the mode once, when it starts, and carries on if the monitor refuses it (the log says so).
 

@@ -143,7 +143,7 @@ validate_settings() {
 # Names every missing source file at once so a half-copied checkout is obvious.
 check_sources() {
   local f missing=()
-  for f in bin/wallcal-kiosk bin/wallcal-kiosk-session chromium-flags.conf chromium-policy.json; do
+  for f in bin/wallcal-kiosk bin/wallcal-kiosk-session startup.html chromium-flags.conf chromium-policy.json; do
     [[ -f $SRC_DIR/$f ]] || missing+=("$f")
   done
   ((${#missing[@]} == 0)) || fail "missing ${missing[*]} in $SRC_DIR"
@@ -210,7 +210,7 @@ EOF
 }
 
 install_files() {
-  step "Installing the launcher, Chromium flags, policy and config"
+  step "Installing the launcher, startup page, Chromium flags, policy and config"
   local bin etc policy
   bin=$(path /usr/local/bin)
   etc=$(path /etc/wallcal-kiosk)
@@ -218,6 +218,7 @@ install_files() {
   install -D -m 0755 "$SRC_DIR/bin/wallcal-kiosk" "$bin/wallcal-kiosk"
   install -D -m 0755 "$SRC_DIR/bin/wallcal-kiosk-session" "$bin/wallcal-kiosk-session"
   install -D -m 0755 "$SRC_DIR/bin/wallcal-kiosk-control" "$bin/wallcal-kiosk-control"
+  install -D -m 0644 "$SRC_DIR/startup.html" "$(path /usr/local/share/wallcal-kiosk)/startup.html"
   install -D -m 0644 "$SRC_DIR/chromium-flags.conf" "$etc/chromium-flags.conf"
   # Debian's chromium and Raspberry Pi OS's chromium-browser read different directories.
   for policy in /etc/chromium /etc/chromium-browser; do

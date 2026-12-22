@@ -67,6 +67,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
   min-width: 44px;
   height: 44px;
   border-radius: 999px;
+  font-family: var(--font-day-number, inherit);
   font-size: 30px;
   font-weight: 700;
 }

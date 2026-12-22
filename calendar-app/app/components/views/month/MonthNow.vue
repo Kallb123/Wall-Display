@@ -36,7 +36,7 @@ defineProps<{
 }
 
 .big-date {
-  font-family: var(--font-display);
+  font-family: var(--font-day-number, var(--font-display));
   font-size: 184px;
   letter-spacing: -0.03em;
   line-height: 0.85;

@@ -245,6 +245,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
   min-width: var(--classic-date-circle);
   height: var(--classic-date-circle);
   border-radius: 999px;
+  font-family: var(--font-day-number, inherit);
   font-size: var(--classic-date-size);
   font-weight: 700;
 }

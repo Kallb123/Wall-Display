@@ -383,7 +383,7 @@ const cssVars = computed(() => classic.value
   box-sizing: border-box;
   padding: 0 6px;
   border-radius: 999px;
-  font-family: var(--font-display);
+  font-family: var(--font-day-number, var(--font-display));
   font-size: 48px;
   line-height: 1;
 }
@@ -665,7 +665,7 @@ const cssVars = computed(() => classic.value
   min-width: var(--classic-date-circle);
   height: var(--classic-date-circle);
   padding: 0;
-  font-family: var(--font-body);
+  font-family: var(--font-day-number, var(--font-body));
   font-size: var(--classic-date-size);
   font-weight: 700;
 }

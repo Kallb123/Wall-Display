@@ -215,6 +215,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
   min-width: 40px;
   height: 40px;
   border-radius: 999px;
+  font-family: var(--font-day-number, inherit);
   font-size: 27px;
   font-weight: 700;
 }

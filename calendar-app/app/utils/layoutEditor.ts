@@ -186,7 +186,7 @@ export function newLayoutInput(name = ''): CustomLayoutInput {
 
 /** What the editor edits of a saved layout: everything the server accepts back. */
 export function inputOf(layout: CustomLayout): CustomLayoutInput {
-  return copy({ name: layout.name, landscape: layout.landscape, portrait: layout.portrait, options: layout.options, photo_feed: layout.photo_feed })
+  return copy({ name: layout.name, landscape: layout.landscape, portrait: layout.portrait, options: layout.options, photo_feed: layout.photo_feed, ...(layout.fonts && { fonts: layout.fonts }) })
 }
 
 /** Whether two inputs would save the same layout, for knowing if there is anything to save: the name compared as it will be saved (trimmed), and the keys in any order. */

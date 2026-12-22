@@ -157,6 +157,16 @@ const photoFlip = (overlay_style: 'glass' | 'theme') => layout(
   { photo: { show_date: true, time_size: 'xl', time_animation: 'flip', overlay_style } },
 )
 
+// The layout's own fonts, over every component that draws a clock or a day number.
+const ownFonts: CustomLayout = {
+  ...layout(
+    'own-fonts',
+    { rows: [row(1, ['photo', 1], ['month', 2]), { size: 1, panes: [{ component: 'agenda', size: 1 }, { component: 'days', size: 2, grid: { rows: 1, columns: 4, start: 'today' } }] }] },
+    { rows: [row(1, ['photo', 1], ['month', 2]), { size: 1, panes: [{ component: 'agenda', size: 1 }, { component: 'days', size: 2, grid: { rows: 1, columns: 4, start: 'today' } }] }] },
+  ),
+  fonts: { clock: 'orbitron', day_numbers: 'righteous' },
+}
+
 // The star chart (architecture §4.8b). The frozen clock is Wednesday 28 October,
 // so the week is Monday 26 October to Sunday 1 November. Isla counts the week
 // against a goal of 6 and has beaten it, Theo counts days against a goal of 3
@@ -544,6 +554,14 @@ test.describe('the photo frame\'s overlays', () => {
       await expect(page.getByTestId('photo-pill')).toHaveScreenshot(`custom-photo-flip-${style}-light.png`)
     })
   }
+
+  test('the layout\'s own fonts for the clock and the day numbers', async ({ page }) => {
+    await open(page, 'hallway', ownFonts)
+
+    await expect(page.getByTestId('layout-pane-agenda').getByTestId('clock-time')).toHaveCSS('font-family', /Numbers Orbitron/)
+    await expect(page.getByTestId('layout-pane-days').getByTestId('today-number')).toHaveCSS('font-family', /Numbers Righteous/)
+    await expect(page).toHaveScreenshot('custom-own-fonts-light.png')
+  })
 
   test('tiles on glass floating over the photo, as its pills are drawn', async ({ page, request }) => {
     await openWithPhoto(page, 'hallway', tilesOnGlass, await photoNamed(request, 'local:sunset-landscape.jpg'), wallTiles)

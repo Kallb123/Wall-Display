@@ -49,7 +49,7 @@ const pin = usePinRequest(SERVER_UNREACHABLE)
 
         <SettingsCard data-testid="alarm-card">
           <SettingsCardHead title="Next alarm">
-            <code>alarm</code>, for the night view
+            <code>alarm</code>, for the Night layout
           </SettingsCardHead>
           <SettingsPolledEntityForm feature="alarm" :settings="features" :pin="pin" @saved="features = $event" />
         </SettingsCard>

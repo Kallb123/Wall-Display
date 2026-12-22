@@ -263,7 +263,7 @@ const showEditor = computed(() => selected.value !== null && (selected.value ===
         </ul>
 
         <p v-if="schedules.length === 0 && selected !== 'new'" class="empty" data-testid="list-empty">
-          No schedules yet. A schedule puts views on the wall at set times, such as the agenda in the morning and the screen off at night.
+          No schedules yet. A schedule puts layouts on the wall at set times, such as the agenda in the morning and the screen off at night.
         </p>
       </section>
 

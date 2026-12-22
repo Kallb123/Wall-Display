@@ -45,6 +45,7 @@ describe('a layout\'s fonts', () => {
   it('are offered only for what the layout shows', () => {
     expect(fontKeysFor(['week', 'photo'])).toEqual(['clock', 'day_numbers'])
     expect(fontKeysFor(['agenda', 'tiles'])).toEqual(['clock'])
+    expect(fontKeysFor(['night'])).toEqual(['clock'])
     expect(fontKeysFor(['days'])).toEqual(['day_numbers'])
     expect(fontKeysFor(['stars', 'tiles'])).toEqual([])
   })

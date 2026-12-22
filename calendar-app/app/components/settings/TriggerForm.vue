@@ -4,10 +4,8 @@ import type { HomeAssistantFeatureSettings } from '../../../shared/settings'
 import { sameJson } from '../../../shared/same-json'
 import { triggerBodySchema } from '../../../shared/triggers'
 import type { TriggerBody, TriggerSettings } from '../../../shared/triggers'
-import { viewLabel } from '~/utils/settings'
 import {
   TRIGGER_ACTION_CHOICES,
-  TRIGGER_VIEWS,
   blankActionFields,
   blankTriggerDraft,
   eventDataReads,
@@ -45,7 +43,7 @@ const id = ref('')
 const confirmRemove = ref(false)
 const { mode } = useEditorMode()
 const codeInvalid = ref(false)
-const ids = { id: useId(), kind: useId(), entities: useId(), from: useId(), to: useId(), event: useId(), data: useId(), choice: useId(), camera: useId(), seconds: useId(), view: useId(), text: useId(), ttl: useId(), brightness: useId() }
+const ids = { id: useId(), kind: useId(), entities: useId(), from: useId(), to: useId(), event: useId(), data: useId(), choice: useId(), camera: useId(), seconds: useId(), layout: useId(), text: useId(), ttl: useId(), brightness: useId() }
 
 const isNew = computed(() => props.trigger === null)
 const body = computed(() => triggerBody(draft.value))
@@ -53,6 +51,8 @@ const dirty = computed(() => props.trigger ? !sameJson(body.value, triggerBody(t
 const errors = computed(() => write.fieldErrors.value)
 const all = computed(() => props.settings.displays.map(display => display.id))
 const cameraName = (cameraId: string) => props.settings.cameras.find(camera => camera.id === cameraId)?.name ?? cameraId
+const { choices: layoutOptions, nameOf } = useLayoutLibrary()
+const layoutName = (layout: string) => nameOf({ view: 'custom', layout })
 const dataReads = computed(() => eventDataReads(draft.value.eventData))
 /** What the server said about `when` and the fields inside it. */
 const whenError = (field: string) => errors.value[`when.${field}`]
@@ -254,7 +254,7 @@ function onId(event: Event) {
         </p>
         <ol v-else class="se-list">
           <li v-for="(action, index) in draft.actions" :key="index" class="se-item action" data-testid="trigger-action">
-            <span class="se-item-text">{{ triggerActionLabel(action, cameraName) }}</span>
+            <span class="se-item-text">{{ triggerActionLabel(action, cameraName, layoutName) }}</span>
             <button type="button" class="se-icon-button" :aria-label="`Move action ${index + 1} up`" :disabled="index === 0" @click="moveAction(index, -1)">
               <AppIcon :icon="ArrowUp" :size="18" />
             </button>
@@ -303,10 +303,10 @@ function onId(event: Event) {
             </label>
           </template>
           <div v-else-if="choice === 'set_view'" class="sd-field">
-            <label :for="ids.view" class="sd-label">View</label>
+            <label :for="ids.layout" class="sd-label">Layout</label>
             <span class="sd-select">
-              <select :id="ids.view" v-model="fields.view" class="sd-input" data-testid="trigger-action-view">
-                <option v-for="view in TRIGGER_VIEWS" :key="view" :value="view">{{ viewLabel(view) }}</option>
+              <select :id="ids.layout" v-model="fields.layout" class="sd-input" data-testid="trigger-action-layout">
+                <option v-for="option in layoutOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
               </select>
               <AppIcon :icon="ChevronDown" :size="20" />
             </span>
@@ -331,7 +331,7 @@ function onId(event: Event) {
           </SettingsPillButton>
         </div>
         <p class="sd-hint">
-          Other actions, such as running a schedule or showing a layout, can be written in the Code view.
+          Other actions, such as running a schedule, can be written in the Code view.
         </p>
       </fieldset>
     </template>

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { DisplaySettings } from '../../../shared/display'
 import type { DisplayStatus, PhotoFeedChoice, PhotosSettingsStatus } from '../../../shared/settings'
+import { choiceIdOf } from '../../../shared/premade-layouts'
 import type { SavedTile } from '../../../shared/tiles'
 import TilesManager from '~/components/tiles/TilesManager.vue'
 
-// The Layouts tab (architecture §7.6): the shared library of custom layouts,
+// The Layouts tab (architecture §7.6): the layouts, pre-made and the user's own,
 // to add, edit, copy, delete and put on a wall. All of that is the manager's;
 // this page tells it which displays there are (and what each shows now, to mark
 // the layouts in use), whether a photo source is set up, and which photo feeds
@@ -18,7 +19,7 @@ const { data: statuses } = usePolledFetch<DisplayStatus[]>('/api/settings/displa
 const displays = computed(() => (statuses.value ?? []).map(status => ({
   id: status.id,
   name: status.name,
-  layout: status.state.view === 'custom' ? status.state.layout : null,
+  layout: choiceIdOf(status.state),
 })))
 
 /** The feeds a photo pane can draw from. Null until the server has said, which leaves the choice out rather than showing an empty one. */
@@ -52,7 +53,7 @@ onMounted(async () => {
 <template>
   <div class="layouts-page" data-testid="layouts-page">
     <p class="intro">
-      A layout puts several views on the wall at once, such as a photo beside the week. Each has one arrangement for a landscape wall and one for a portrait wall.
+      A layout is what a wall shows: one calendar on its own, or several things at once, such as a photo beside the week. Start from a pre-made one or build your own. Each has one arrangement for a landscape wall and one for a portrait wall.
     </p>
     <LayoutsManager :displays="displays" :photos-configured="photosConfigured" :photo-feeds="photoFeeds" :tiles="tiles" />
 

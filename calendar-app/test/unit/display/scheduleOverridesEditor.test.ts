@@ -136,7 +136,7 @@ describe('checks', () => {
       { path: 'overrides.0.entries', message: 'Add at least one entry.' },
       { path: 'overrides.1.entries.0.to', message: 'Give the start and end as 24-hour times, like 07:00 and 09:00.' },
       { path: 'overrides.2.entries.0.steps.0', message: 'A step lasts at least 30 seconds.' },
-      { path: 'overrides.2.entries.0.steps.0', message: 'Pick a layout. There are none yet: add one on the Layouts tab.' },
+      { path: 'overrides.2.entries.0.steps.0', message: 'Pick a layout.' },
     ])
   })
 

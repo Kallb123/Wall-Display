@@ -13,7 +13,6 @@ import {
   remotesChip,
   screenLabel,
   shownMonthLabel,
-  viewLabel,
   wallPageChip,
 } from '~/utils/settings'
 
@@ -33,6 +32,7 @@ const now = useNow(30_000)
 const { data: displays, failed } = usePolledFetch<DisplayStatus[]>('/api/settings/displays', 5_000)
 const { data: behaviour } = useSettingsRead<BehaviourSettings>('/api/settings/behaviour-settings')
 
+const { nameOf: layoutNameOf } = useLayoutLibrary()
 const pin = usePinRequest(SERVER_UNREACHABLE)
 
 /** The schedule library, by name, for each display's Schedule choice. Read once, with the preferences. */
@@ -230,9 +230,9 @@ function overlayOf(display: DisplayStatus) {
           </h3>
           <dl class="rows">
             <div class="row">
-              <dt>View</dt>
+              <dt>Layout</dt>
               <dd data-testid="display-view">
-                {{ viewLabel(display.state.view) }}
+                {{ layoutNameOf(display.state) }}
               </dd>
             </div>
             <div class="row">

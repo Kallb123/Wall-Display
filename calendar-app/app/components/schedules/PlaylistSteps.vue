@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from 'lucide-vue-next'
-import { VIEWS } from '../../../shared/display'
 import type { CustomLayout } from '../../../shared/layouts'
+import { choiceIdOf, layoutChoices } from '../../../shared/premade-layouts'
 import { MAX_STEPS } from '../../../shared/schedules'
-import type { ScheduleStep, StepView } from '../../../shared/schedules'
+import type { ScheduleStep } from '../../../shared/schedules'
 import type { SpecialDayScene } from '../../../shared/special-days'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import { photoFeedOptions } from '~/utils/layoutEditor'
 import { durationParts, moveScheduleItem, newScheduleStep, stepTakesPhotoFeed, stepWithDuration, stepWithView } from '~/utils/scheduleEditor'
-import { viewLabel } from '~/utils/settings'
 
 // A playlist's steps, for an entry of the week or of a date override (PR P.9
-// moved it out of ScheduleEditor.vue so both use it): each step's view, its
-// layout or photo feed where it takes one, and how long it stays up, moved
+// moved it out of ScheduleEditor.vue so both use it): each step's layout, its
+// photo feed where it takes one, and how long it stays up, moved
 // with buttons. The parent owns the list and the checks.
 
 const props = withDefaults(defineProps<{
@@ -41,14 +40,22 @@ const addStep = () => {
 const removeStep = (stepIndex: number) => setSteps(props.steps.filter((_, at) => at !== stepIndex))
 const moveStep = (stepIndex: number, delta: -1 | 1) => setSteps(moveScheduleItem(props.steps, stepIndex, delta))
 
-const pickView = (stepIndex: number, view: string) => updateStep(stepIndex, stepWithView(props.steps[stepIndex]!, view as StepView, props.layouts, props.scenes ?? []))
+/** A special day scene is one more thing in the list of layouts, under a value no layout has. */
+const SCENE = 'scene:'
+const choices = computed(() => layoutChoices(props.layouts))
+/** What the select shows for a step: a layout's id in `choices`, or `SCENE`. */
+const shownBy = (step: ScheduleStep): string => step.view === 'scene' ? SCENE : choiceIdOf({ view: step.view, layout: step.layout }) ?? ''
+
+function pickShown(stepIndex: number, id: string) {
+  const { layout: _layout, ...step } = props.steps[stepIndex]!
+  const choice = choices.value.find(candidate => candidate.id === id)
+  updateStep(stepIndex, choice
+    ? stepWithView(step, choice.view, choice.layout === null ? [] : [{ id: choice.layout }])
+    : stepWithView(step, 'scene', [], props.scenes ?? []))
+}
 
 function pickScene(stepIndex: number, scene: string) {
   updateStep(stepIndex, { ...props.steps[stepIndex]!, scene })
-}
-
-function pickLayout(stepIndex: number, layout: string) {
-  updateStep(stepIndex, { ...props.steps[stepIndex]!, layout })
 }
 
 /** A step's photo feed is picked by its place in the list, because null (the default) is not a value an option can hold. */
@@ -72,15 +79,6 @@ function setDuration(stepIndex: number, part: 'minutes' | 'seconds', value: stri
   updateStep(stepIndex, stepWithDuration(step, part === 'minutes' ? number : parts.minutes, part === 'seconds' ? number : parts.seconds))
 }
 
-/** The views a step can show. Custom is offered only when there is a layout, and a scene only when there is a scene, unless the step already shows one. */
-function viewsFor(step: ScheduleStep): readonly StepView[] {
-  const views: StepView[] = VIEWS.filter(view => view !== 'custom' || props.layouts.length > 0 || step.view === 'custom')
-  if ((props.scenes?.length ?? 0) > 0 || step.view === 'scene') views.push('scene')
-  return views
-}
-
-const stepViewLabel = (view: StepView) => view === 'scene' ? 'Special day scene' : viewLabel(view)
-
 /** Whether a scene step's scene is not among the scenes (once they are known), or not picked yet. */
 const sceneMissing = (step: ScheduleStep) => !step.scene || (props.scenes !== null && !props.scenes.some(scene => scene.id === step.scene))
 </script>
@@ -91,20 +89,12 @@ const sceneMissing = (step: ScheduleStep) => !step.scene || (props.scenes !== nu
       <span class="step-number" aria-hidden="true">{{ stepIndex + 1 }}</span>
       <div class="step-fields">
         <label class="step-field view">
-          <span class="group-label">View</span>
-          <span class="sd-select">
-            <select :value="step.view" class="sd-input" :aria-label="`View of step ${stepIndex + 1}`" data-testid="step-view" @change="pickView(stepIndex, ($event.target as HTMLSelectElement).value)">
-              <option v-for="view in viewsFor(step)" :key="view" :value="view">{{ stepViewLabel(view) }}</option>
-            </select>
-            <AppIcon :icon="ChevronDown" :size="20" />
-          </span>
-        </label>
-        <label v-if="step.view === 'custom'" class="step-field">
           <span class="group-label">Layout</span>
           <span class="sd-select">
-            <select :value="step.layout ?? ''" class="sd-input" :aria-label="`Layout of step ${stepIndex + 1}`" data-testid="step-layout" @change="pickLayout(stepIndex, ($event.target as HTMLSelectElement).value)">
-              <option v-if="!step.layout || !layouts.some(layout => layout.id === step.layout)" value="" disabled>{{ step.layout ? `${step.layout} (deleted)` : 'Pick a layout' }}</option>
-              <option v-for="layout in layouts" :key="layout.id" :value="layout.id">{{ layout.name }}</option>
+            <select :value="shownBy(step)" class="sd-input" :aria-label="`Layout of step ${stepIndex + 1}`" data-testid="step-layout" @change="pickShown(stepIndex, ($event.target as HTMLSelectElement).value)">
+              <option v-if="step.view === 'custom' && !choices.some(choice => choice.id === shownBy(step))" :value="shownBy(step)" disabled>{{ step.layout ? `${step.layout} (deleted)` : 'Pick a layout' }}</option>
+              <option v-for="choice in choices" :key="choice.id" :value="choice.id">{{ choice.name }}</option>
+              <option v-if="(scenes?.length ?? 0) > 0 || step.view === 'scene'" :value="SCENE">Special day scene</option>
             </select>
             <AppIcon :icon="ChevronDown" :size="20" />
           </span>

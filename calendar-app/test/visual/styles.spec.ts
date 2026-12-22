@@ -32,5 +32,5 @@ test('the week pane of the week and photo view follows the week\'s style', async
   await playServer(page, { view: 'week_photo' }, undefined, null, { styles: { week: 'classic' } })
   await page.goto('/display?id=hallway')
 
-  await expect(page.getByTestId('week-photo-week-pane').getByTestId('week-view')).toHaveAttribute('data-style', 'classic')
+  await expect(page.getByTestId('layout-pane-week').getByTestId('week-view')).toHaveAttribute('data-style', 'classic')
 })

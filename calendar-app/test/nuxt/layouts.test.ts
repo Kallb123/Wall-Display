@@ -147,11 +147,13 @@ async function mountRemote(initial: Partial<DisplayState> = {}) {
   return { wrapper, socket }
 }
 
-const tiles = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper']) => wrapper.findAll('.layout-tile').map(tile => tile.text())
+const tiles = (wrapper: Awaited<ReturnType<typeof mountRemote>>['wrapper']) => wrapper.findAll('[data-testid^="layout-tile-"]').map(tile => tile.text())
 
 describe('the remote\'s layouts', () => {
-  it('has a tile for each layout, asking for them when the socket has not sent them', async () => {
+  it('has a tile for each layout after the pre-made ones, asking for them when the socket has not sent them', async () => {
     const { wrapper } = await mountRemote()
+
+    expect(wrapper.findAll('.tile').map(tile => tile.text())).toEqual(['Month', 'Agenda', 'Week', 'Day parts', 'Week and photo', 'Photo frame', 'Night', 'Kitchen', 'Planner', 'Weekly'])
 
     expect(tiles(wrapper)).toEqual(['Kitchen', 'Planner', 'Weekly'])
     expect(wrapper.find('[data-testid="layouts-edit"]').text()).toBe('Edit layouts')
@@ -175,17 +177,17 @@ describe('the remote\'s layouts', () => {
     expect(wrapper.find('[data-testid="display-name"]').text()).toBe('Hallway')
   })
 
-  it('marks the layout on the wall, and no tile when the wall is on another view', async () => {
+  it('marks the layout on the wall, pre-made or not, and only that one', async () => {
     const { wrapper } = await mountRemote({ view: 'custom', layout: 'planner' })
-    const pressed = () => wrapper.findAll('.layout-tile').filter(tile => tile.attributes('aria-pressed') === 'true').map(tile => tile.text())
+    const pressed = () => wrapper.findAll('.tile').filter(tile => tile.attributes('aria-pressed') === 'true').map(tile => tile.text())
 
     expect(pressed()).toEqual(['Planner'])
     expect(wrapper.find('[data-testid="tile-month"]').attributes('aria-pressed')).toBe('false')
 
     await wrapper.find('[data-testid="tile-agenda"]').trigger('click')
     await flushPromises()
-    // The layout is remembered by the state but is not what is shown.
-    expect(pressed()).toEqual([])
+    // The user's layout is remembered by the state but is not what is shown.
+    expect(pressed()).toEqual(['Agenda'])
   })
 
   it('sends set_layout when a tile is tapped, and takes the answer at once', async () => {
@@ -821,6 +823,23 @@ describe('the layouts editor', () => {
     await click(wrapper, 'layout-duplicate')
 
     expect(writes.map(write => [write.method, write.url])).toEqual([['POST', '/api/layouts/kitchen/duplicate']])
+  })
+
+  it('lists the pre-made layouts, which can be copied and shown but not edited', async () => {
+    const wrapper = await mountManager()
+    const rows = wrapper.findAll('[data-testid="premade-row"]')
+    expect(rows.map(row => row.text())).toEqual(expect.arrayContaining([expect.stringContaining('Month'), expect.stringContaining('Night')]))
+    expect(rows).toHaveLength(7)
+
+    await rows[4]!.trigger('click')
+    expect(wrapper.find('[data-testid="premade-layout"] h3').text()).toBe('Week and photo')
+    expect(wrapper.find('[data-testid="layout-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="layout-delete"]').exists()).toBe(false)
+
+    await click(wrapper, 'layout-show')
+    expect(commands).toEqual([{ type: 'set_view', view: 'week_photo' }])
+    await click(wrapper, 'premade-copy')
+    expect(writes.map(write => [write.method, write.url])).toEqual([['POST', '/api/layouts/premade%3Aweek_photo/duplicate']])
   })
 
   it('shows a layout on the wall with set_layout, once there is nothing unsaved', async () => {

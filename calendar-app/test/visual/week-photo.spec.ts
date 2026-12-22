@@ -58,8 +58,8 @@ test('the photo beside the week, light theme (mock 4o)', async ({ page, request 
 
   expect(asked).toEqual(['portrait'])
   await expect(page.getByTestId('stage')).toHaveAttribute('data-theme', 'light')
-  expect((await page.getByTestId('week-photo-photo-pane').boundingBox())!.width).toBe(1100)
-  expect((await page.getByTestId('week-photo-week-pane').boundingBox())!.width).toBe(1460)
+  expect((await page.getByTestId('layout-pane-photo').boundingBox())!.width).toBe(1097)
+  expect((await page.getByTestId('layout-pane-week').boundingBox())!.width).toBe(1463)
   await expect(page.getByTestId('photo-clock')).toHaveText('09:41')
   await expect(page.getByTestId('photo-next-event')).toHaveCount(0)
   await expect(page.getByTestId('week-title')).toHaveText('26 Oct – 1 Nov This week')

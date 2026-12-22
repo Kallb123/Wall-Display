@@ -1,6 +1,7 @@
-import type { CameraKind, Command, PhotoSource, ScreenState, View } from '../../shared/display'
+import type { CameraKind, Command, PhotoSource, ScreenState } from '../../shared/display'
 import type { CalendarStatus, PhotoTranscodingStatus, ConnectionsStatus, DisplayMonitorStatus, DisplayStatus, FallbackEvent, ImmichMode, MqttLinkState, PhotoProviderSettings, SetupButtonAction, SetupTriggerWhen, SetupWeekday } from '../../shared/settings'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
+import { premadeLayout } from '../../shared/premade-layouts'
 import type { MediaCounts } from '../../shared/photos'
 import type { SharedPhotosStatus } from '../../shared/sharing'
 import { addDays, todayIn } from '../../shared/dates'
@@ -164,21 +165,6 @@ export function mqttLinkChip(state: MqttLinkState, error: string | null): ChipSt
   return { label: LINK_LABELS[state], tone: LINK_TONES[state], detail: error }
 }
 
-const VIEW_LABELS: Record<View, string> = {
-  month: 'Month',
-  week: 'Week',
-  week_parts: 'Week by part of day',
-  week_photo: 'Week and photo',
-  agenda: 'Agenda',
-  photo: 'Photo frame',
-  night: 'Night',
-  custom: 'Custom layout',
-}
-
-export function viewLabel(view: View): string {
-  return VIEW_LABELS[view]
-}
-
 export function photoSourceLabel(source: PhotoSource): string {
   return PHOTO_SOURCE_NAMES[source]
 }
@@ -321,7 +307,7 @@ export function lengthLabel(seconds: number): string {
 }
 
 const BUTTON_ACTION_LABELS: Record<SetupButtonAction, string> = {
-  next_view: 'Next view',
+  next_view: 'Next layout',
   toggle_photo: 'Photo frame on or off',
   next_photo: 'Next photo',
   toggle_screen: 'Screen on or off',
@@ -388,11 +374,11 @@ export function displayNames(ids: readonly string[] | null, displays: readonly {
   return listNames(ids.map(id => displays.find(display => display.id === id)?.name ?? id))
 }
 
-/** One command a trigger applies, in words: `Show the camera Front door for 2 minutes`, `Switch to the Agenda view`. */
-export function commandLabel(command: Command, cameraName: (id: string) => string = id => id): string {
+/** One command a trigger applies, in words: `Show the camera Front door for 2 minutes`, `Show the layout Agenda`. */
+export function commandLabel(command: Command, cameraName: (id: string) => string = id => id, layoutName: (id: string) => string = id => id): string {
   switch (command.type) {
-    case 'set_view': return `Switch to the ${viewLabel(command.view)} view`
-    case 'next_view': return 'Go to the next view'
+    case 'set_view': return command.view === 'custom' ? 'Show the last layout of your own' : `Show the layout ${premadeLayout(command.view).name}`
+    case 'next_view': return 'Go to the next layout'
     case 'set_month': return command.month === 'current' ? 'Show this month' : command.month === 'next' ? 'Show next month' : command.month === 'prev' ? 'Show last month' : `Show ${monthLabel(command.month)}`
     case 'set_week': return command.week === 'current' ? 'Show this week' : command.week === 'next' ? 'Show next week' : command.week === 'prev' ? 'Show last week' : `Show the week of ${command.week}`
     case 'set_days': {
@@ -408,7 +394,7 @@ export function commandLabel(command: Command, cameraName: (id: string) => strin
     case 'pause_schedule': return command.minutes === null ? 'Pause the schedule until its next entry' : `Pause the schedule for ${lengthLabel(command.minutes * 60)}`
     case 'resume_schedule': return 'Resume the schedule'
     case 'next_step': return 'Move the schedule on to its next step'
-    case 'set_layout': return `Show the layout ${command.layout}`
+    case 'set_layout': return `Show the layout ${layoutName(command.layout)}`
     case 'set_overlay': {
       if (command.overlay === null) return 'Clear the message'
       const ttl = command.overlay.ttl ? ` for ${lengthLabel(command.overlay.ttl)}` : ''

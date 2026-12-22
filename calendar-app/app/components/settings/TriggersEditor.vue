@@ -17,6 +17,8 @@ const emit = defineEmits<{ saved: [settings: HomeAssistantFeatureSettings] }>()
 
 const openId = ref<string | null>(null)
 const note = ref<string | null>(null)
+const { nameOf } = useLayoutLibrary()
+const layoutName = (layout: string) => nameOf({ view: 'custom', layout })
 const cameraName = (id: string) => props.settings.cameras.find(camera => camera.id === id)?.name ?? id
 
 function toggle(id: string) {
@@ -47,7 +49,7 @@ function saved(settings: HomeAssistantFeatureSettings, text?: string) {
           <div class="se-item-text">
             <span class="se-item-title"><code class="se-id">{{ trigger.id }}</code></span>
             <span class="se-sub" data-testid="setup-trigger-when">When {{ triggerWhenLabel(triggerWhenSummary(trigger.when)) }}, on {{ displayNames(trigger.displays ?? null, settings.displays) }}</span>
-            <span class="se-sub" data-testid="setup-trigger-actions">{{ trigger.actions.map(action => commandLabel(action, cameraName)).join(' · ') }}</span>
+            <span class="se-sub" data-testid="setup-trigger-actions">{{ trigger.actions.map(action => commandLabel(action, cameraName, layoutName)).join(' · ') }}</span>
           </div>
           <SettingsPillButton :aria-expanded="openId === trigger.id" data-testid="trigger-edit" @click="toggle(trigger.id)">
             {{ openId === trigger.id ? 'Close' : 'Edit' }}

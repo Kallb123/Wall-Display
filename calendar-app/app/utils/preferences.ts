@@ -17,7 +17,7 @@ export const NIGHT_TEXT_LABELS: Record<NightText, string> = { none: 'None', firs
 export const ORIENTATION_LABELS: Record<Orientation, string> = { auto: 'Auto', landscape: 'Landscape', portrait: 'Portrait' }
 export const MOTION_LABELS: Record<Motion, string> = { off: 'Off', subtle: 'Subtle' }
 export const TAKEOVER_ART_LABELS: Record<TakeoverArtPlace, string> = { behind: 'Behind', over_in_portrait: 'Over in portrait', over: 'Over' }
-export const NIGHT_ACTION_LABELS: Record<NightAction, string> = { none: 'Nothing', night_view: 'Night view', screen_off: 'Screen off' }
+export const NIGHT_ACTION_LABELS: Record<NightAction, string> = { none: 'Nothing', night_view: 'Night layout', screen_off: 'Screen off' }
 
 /** The two sections a display's preferences are split into on its card (issue 236), and the keys each edits. */
 export type DisplayPreferencePart = 'look' | 'timing'
@@ -44,7 +44,7 @@ export function styleSummary(style: Style, styles: ViewStyles): string {
   const base = `${STYLE_LABELS[style]} style`
   if (differing.length === 0) return base
   if (differing.length === 1) return `${base}, ${STYLE_LABELS[styles[differing[0]!]]} ${STYLED_COMPONENT_LABELS[differing[0]!].toLowerCase()}`
-  return `${base}, ${differing.length} views differ`
+  return `${base}, ${differing.length} calendars differ`
 }
 
 /** `07:00`, for a whole hour of the day (24 is the end of it). */

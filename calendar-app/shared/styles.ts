@@ -50,7 +50,7 @@ export const PANE_STYLE_LABELS: Record<PaneStyle, string> = { display: 'Display'
 export const STYLED_COMPONENT_LABELS: Record<StyledComponent, string> = {
   month: 'Month',
   week: 'Week',
-  week_parts: 'Week by part of day',
+  week_parts: 'Day parts',
   agenda: 'Agenda',
   days: 'Day grid',
   stars: 'Star chart',

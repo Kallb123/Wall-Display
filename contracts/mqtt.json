@@ -6,7 +6,7 @@
     "view/set": {
       "direction": "to_app",
       "retained": false,
-      "description": "Shows a view. \"next\" steps through the calendar views (month, agenda, week, week_parts, week_photo; week_photo is left out when no photo source is set up) and then through the custom layouts by name, as the next_view command does. \"custom\" shows the layout the display last had, or the first layout, and is ignored when there are no layouts.",
+      "description": "Shows a view. \"next\" steps through the calendar views (month, agenda, week, week_parts, week_photo; week_photo is left out when no photo source is set up) and then through the user's own layouts by name, as the next_view command does. Every view but \"custom\" is a pre-made layout, which layout/set takes too. \"custom\" shows the layout the display last had, or the first layout, and is ignored when there are no layouts.",
       "payload": {
         "encoding": "text",
         "schema": {
@@ -74,7 +74,7 @@
     "layout/set": {
       "direction": "to_app",
       "retained": false,
-      "description": "Shows a custom layout (the custom view) by its id or its exact name, which is what the Layout select in Home Assistant sends. A payload that names no layout is ignored.",
+      "description": "Shows a layout, pre-made (Month, Photo frame) or the user's own, by its exact name, which is what the Layout select in Home Assistant sends, or by its id. A pre-made layout's id is its name on view/set, such as week_parts. A payload that names no layout is ignored.",
       "payload": {
         "encoding": "text",
         "schema": {
@@ -85,7 +85,8 @@
       },
       "examples": [
         "kitchen",
-        "Kitchen board"
+        "Kitchen board",
+        "Month"
       ],
       "invalid_examples": [
         "",
@@ -95,7 +96,7 @@
     "layout/state": {
       "direction": "from_app",
       "retained": true,
-      "description": "The name of the custom layout the display is set to show, or empty when there is none. It stays while the view is something else, and is what the Layout select in Home Assistant shows. Published even when there are no layouts.",
+      "description": "The name of the layout the display shows, pre-made or the user's own, or empty for one that has gone. It is what the Layout select in Home Assistant shows.",
       "payload": {
         "encoding": "text",
         "schema": {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Eye } from 'lucide-vue-next'
-import type { Component } from 'vue'
 import { currentMonth, DEFAULT_DAY_PARTS, DEFAULT_WEATHER_ON_DATES, DEFAULT_WEEK_HOURS, displayStateSchema, firstDayOfWeek } from '../../shared/display'
-import type { DisplaySettings, DisplayState, NextAlarm, SceneLook, View, WallTimer } from '../../shared/display'
-import { DEFAULT_PANE_OPTIONS, PHOTO_FRAME_OPTIONS, layoutHas, layoutSummary, paneOptions } from '../../shared/layouts'
+import type { DisplaySettings, DisplayState, NextAlarm, SceneLook, WallTimer } from '../../shared/display'
+import { layoutComponents, layoutHas, layoutSummary, paneOptions } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
+import { premadeLayoutFor, shownLayout } from '../../shared/premade-layouts'
+import type { WallLayout } from '../../shared/premade-layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { ScheduleOverrideDays } from '~/utils/scheduleOverrideDays'
 import type { StarChart } from '../../shared/stars'
@@ -15,16 +16,7 @@ import { specialDayArtUrl } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
 import type { CalendarEvent, EventsResponse } from '../../shared/types/events'
 import type { WeatherSnapshot } from '../../shared/weather'
-import AgendaClassicView from '~/components/views/AgendaClassicView.vue'
-import AgendaView from '~/components/views/AgendaView.vue'
-import MonthClassicView from '~/components/views/MonthClassicView.vue'
-import MonthSoftView from '~/components/views/MonthSoftView.vue'
 import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
-import NightView from '~/components/views/NightView.vue'
-import PhotoView from '~/components/views/PhotoView.vue'
-import WeekPartsView from '~/components/views/WeekPartsView.vue'
-import WeekPhotoView from '~/components/views/WeekPhotoView.vue'
-import WeekView from '~/components/views/WeekView.vue'
 import { burnInOffset, pillCorner } from '~/utils/burnIn'
 import { browserStorage, loadCache, loadLastDisplayId, saveCache, saveLastDisplayId } from '~/utils/displayCache'
 import { addDays, dayGridRanges, displayEventRanges, todayIn } from '~/utils/eventRanges'
@@ -35,11 +27,12 @@ import { photoPills } from '~/utils/photoOverlay'
 import { deviceOrientation, orientationQuery, rotationQuery, stageFit, stageTransform, turnedViewport } from '~/utils/stage'
 import { activePreview, isEvening, sceneLookArt, takeoverArt, takeoverArtOver, takeoverInForce } from '~/utils/specialDays'
 import { themeStyle, themeTokens } from '~/utils/themes'
-import { NO_SPECIAL_DAYS, stageFor, styleOf } from '~/utils/views'
+import { NO_SPECIAL_DAYS, stageFor } from '~/utils/views'
 import type { ViewProps } from '~/utils/views'
 
-// The wall. A fixed stage scaled to fit the window, showing the view the server
-// chose (architecture §4.1). The page never picks a view or a month itself: it
+// The wall. A fixed stage scaled to fit the window, showing the layout the server
+// chose, pre-made or the user's own (shared/premade-layouts.ts), always through
+// `CustomLayoutView` (architecture §4.1). The page never picks a view or a month itself: it
 // shows the state it is sent, and keeps the last it knew in localStorage so a
 // reload with the server out of reach still shows something.
 //
@@ -61,26 +54,6 @@ import type { ViewProps } from '~/utils/views'
 // everything but the dimmer sits in one `.shift` layer that the page nudges in
 // a slow orbit, and the photo frame's pill is told which corner to be in.
 useHead({ title: 'Display' })
-
-// Each view. The month and the agenda are two components each, one per style (`styles.month`, `styles.agenda`); the week, the week by part of day, the day grid and the star chart draw both styles themselves, and the week pane of `week_photo` follows `styles.week`.
-const viewComponents: Record<View, Component> = {
-  month: MonthSoftView,
-  week: WeekView,
-  week_parts: WeekPartsView,
-  week_photo: WeekPhotoView,
-  agenda: AgendaView,
-  photo: PhotoView,
-  night: NightView,
-  custom: CustomLayoutView,
-}
-const classicComponents: Record<'month' | 'agenda', Component> = {
-  month: MonthClassicView,
-  agenda: AgendaClassicView,
-}
-const viewFor = (view: View): Component => {
-  if (view === 'month' || view === 'agenda') return styleOf({ styles: viewStyles.value }, view) === 'classic' ? classicComponents[view] : viewComponents[view]
-  return viewComponents[view]
-}
 
 const route = useRoute()
 const storage = browserStorage()
@@ -159,8 +132,10 @@ const rotation = computed(() => rotationQuery(route.query.rotate))
 const turnedWindow = computed(() => turnedViewport(viewport.value.width, viewport.value.height, rotation.value))
 const device = computed(() => deviceOrientation(orientation.value, turnedWindow.value.width, turnedWindow.value.height))
 const stage = computed(() => stageFor(state.value.view, device.value))
-/** The layout the custom view shows, or null for none: not chosen, deleted, or not heard of yet. */
-const currentLayout = computed(() => layouts.value.find(layout => layout.id === state.value.layout) ?? null)
+/** The layout on the wall, or null for none: one of the user's that was deleted, or not heard of yet. A pre-made one follows this display's settings. */
+const currentLayout = computed<WallLayout | null>(() => state.value.view === 'custom'
+  ? shownLayout(state.value, layouts.value)
+  : premadeLayoutFor(state.value.view, settings.value ?? {}))
 const fit = computed(() => stageFit(turnedWindow.value.width, turnedWindow.value.height, stage.value.orientation))
 
 // Installable (PR 5.8): the manifest names this display, so "Install" or "Add to
@@ -269,27 +244,21 @@ const photoCorner = computed(() => burnIn.value ? pillCorner(now.value, { overla
 const motion = computed(() => motionRuns({ motion: settings.value?.motion, screen: state.value.screen, view: state.value.view, brightness: state.value.brightness }))
 // A video or an animation plays while the screen is on and not dimmed to nothing; unlike drift it does not depend on the `motion` setting, which is about ambient movement.
 const mediaPlays = computed(() => mediaMayPlay({ screen: state.value.screen, brightness: state.value.brightness }))
-/** The corners the photo frame's pills are in: the walking corner on the photo frame and the week and photo view, and wherever the layout puts the time and the date in a custom layout. */
-const photoPillCorners = computed(() => {
-  const options = state.value.view === 'custom' ? paneOptions(currentLayout.value, 'photo') : state.value.view === 'photo' ? PHOTO_FRAME_OPTIONS : DEFAULT_PANE_OPTIONS
-  return photoPills(options, photoCorner.value, overlayShowing.value).map(pill => pill.corner)
-})
-/** The offline badge is top right, which a pill may have, and then it takes the other side. The pill's pane reaches the stage's top right corner on the photo frame, on the portrait stage of the week and photo view, where the photo is on top (on the landscape stage the photo is on the left), and in a custom layout whose photo pane is there. */
+/** The corners the photo frame's pills are in: wherever the layout puts them, or the walking corner. */
+const photoPillCorners = computed(() => photoPills(paneOptions(currentLayout.value, 'photo'), photoCorner.value, overlayShowing.value).map(pill => pill.corner))
+/** The offline badge is top right, which a pill may have when the layout has a photo pane there, and then it takes the other side. */
 const offlineSide = computed(() => {
-  const view = state.value.view
-  if (view === 'custom') {
-    if (!currentLayout.value) return 'right'
-    const arrangement = stage.value.orientation === 'portrait' ? currentLayout.value.portrait : currentLayout.value.landscape
-    return photoPillAtTopRight(layoutPanes(arrangement, stage.value), stage.value.width, photoPillCorners.value) ? 'left' : 'right'
-  }
-  const pillAtTopRight = view === 'photo' || (view === 'week_photo' && stage.value.orientation === 'portrait')
-  return pillAtTopRight && photoPillCorners.value.includes('top-right') ? 'left' : 'right'
+  if (!currentLayout.value) return 'right'
+  const arrangement = stage.value.orientation === 'portrait' ? currentLayout.value.portrait : currentLayout.value.landscape
+  return photoPillAtTopRight(layoutPanes(arrangement, stage.value), stage.value.width, photoPillCorners.value) ? 'left' : 'right'
 })
-/** The sliver the layer uncovers at an edge when it moves: black for the views that are black or a photo, and the stage's own ground otherwise. */
+/** Whether the layout is nothing but the night clock, so the wall is to be dark and quiet. */
+const nightOnly = computed(() => currentLayout.value !== null && layoutComponents(currentLayout.value).every(component => component === 'night'))
+/** The sliver the layer uncovers at an edge when it moves: black for a layout that is all black or a photo, and the stage's own ground otherwise. */
 const shiftStyle = computed(() => ({
   transform: shift.value.x || shift.value.y ? `translate(${shift.value.x}px, ${shift.value.y}px)` : 'none',
   transition: shiftSlow.value ? undefined : 'none',
-  '--shift-fill': state.value.view === 'photo' || state.value.view === 'night' ? '#000' : 'transparent',
+  '--shift-fill': currentLayout.value && layoutComponents(currentLayout.value).every(component => component === 'photo' || component === 'night') ? '#000' : 'transparent',
 }))
 
 /** What each view is given, or null until the settings (and so the time zone and week start) have arrived. */
@@ -341,8 +310,8 @@ let loadCount = 0
 // The day grids of the layout in use need their own days, which can run well past the month grid, and so do the agenda's two when a day is pinned (today and tomorrow are always fetched). Only the views that show them ask.
 const daysNeeds = computed(() => {
   if (!settings.value || !daysFrom.value) return []
-  const layout = state.value.view === 'custom' ? currentLayout.value : null
-  const agenda = state.value.view === 'agenda' || (layout !== null && layoutHas(layoutSummary(layout), 'agenda'))
+  const layout = currentLayout.value
+  const agenda = layout !== null && layoutHas(layoutSummary(layout), 'agenda')
   return [
     ...dayGridRanges(layout, daysFrom.value, settings.value.week_start),
     ...(agenda && state.value.days !== null ? [{ from: daysFrom.value, to: addDays(daysFrom.value, 2) }] : []),
@@ -518,8 +487,7 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
           Connecting&hellip;
         </p>
         <Transition v-else name="view-fade" mode="out-in">
-          <component
-            :is="viewFor(state.view)"
+          <CustomLayoutView
             :key="state.view"
             :class="{ 'under-art': artOver && artLayers.length > 0 }"
             v-bind="viewProps"
@@ -549,7 +517,7 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
         <OverlayBanner v-if="!unknown" :overlay="state.overlay" :now="now" />
 
         <!-- Over the view, and under the camera, which covers it. Dimmer on the night view. -->
-        <TimerStack v-if="!unknown" :timers="timers" :orientation="stage.orientation" :quiet="state.view === 'night'" />
+        <TimerStack v-if="!unknown" :timers="timers" :orientation="stage.orientation" :quiet="nightOnly" />
 
         <!-- Over the view and the banner, such as the front door when the doorbell rings. Under the dimmer like the rest. -->
         <CameraFeed v-if="!unknown" :camera="state.camera" :now="now" />

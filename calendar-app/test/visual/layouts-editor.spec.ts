@@ -39,6 +39,18 @@ test.describe('the settings tab', () => {
     await expect(page).toHaveScreenshot('layouts-settings.png', { fullPage: true })
   })
 
+  test('shows a pre-made layout, which can be copied but not edited', async ({ page }) => {
+    await page.clock.setFixedTime(NOW)
+    await playLayouts(page)
+    await page.goto('/settings/layouts')
+    await page.getByTestId('premade-row').filter({ hasText: 'Week and photo' }).click()
+    await expect(page.getByTestId('premade-copy')).toBeVisible()
+    await expect(page.getByTestId('layout-editor')).toHaveCount(0)
+    await fontsReady(page)
+
+    await expect(page).toHaveScreenshot('layouts-settings-premade.png', { fullPage: true })
+  })
+
   test('shows the portrait arrangement', async ({ page }) => {
     await page.clock.setFixedTime(NOW)
     await playLayouts(page)

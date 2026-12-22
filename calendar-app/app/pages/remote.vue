@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { DEFAULT_SHARE_MINUTES } from '../../shared/display'
-import type { DisplaySettings, DisplayState, PhotoSource, View } from '../../shared/display'
+import { DEFAULT_SHARE_MINUTES, showsPhotos } from '../../shared/display'
+import type { DisplaySettings, DisplayState, PhotoSource } from '../../shared/display'
 import { todayIn } from '../../shared/dates'
 import { layoutShowsPhotos, layoutSummary, viewShowsDays, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
+import { choiceIdOf, layoutChoices, showLayoutCommand } from '../../shared/premade-layouts'
 import type { Schedule } from '../../shared/schedules'
 import type { PreferencesStatus } from '../../shared/settings'
 import { starChartSchema } from '../../shared/stars'
@@ -257,34 +258,29 @@ function switchDisplay(id: string) {
   void navigateTo(`/remote?id=${encodeURIComponent(id)}`, { external: true })
 }
 
-function setView(next: View) {
-  void send({ type: 'set_view', view: next })
-}
+// A tile for each layout, the pre-made ones and then the user's own. One with
+// photos is left out when there is no photo source, unless it is the one on the
+// wall (Home Assistant put it there).
+const shownId = computed(() => state.value ? choiceIdOf(state.value) : null)
+const withPhotos = computed(() => new Set(layouts.value.filter(layout => layoutShowsPhotos(layoutSummary(layout))).map(layout => layout.id)))
+const layoutTiles = computed(() => layoutChoices(layouts.value)
+  .map(choice => ({ choice, active: choice.id === shownId.value }))
+  .filter(({ choice, active }) => active || photosConfigured.value || !(choice.layout === null ? showsPhotos(choice.view) : withPhotos.value.has(choice.layout))))
 
-// The layouts row: one tile for each custom layout. A layout with a photo pane
-// is left out when there is no photo source, as the photo tiles are, unless it
-// is the one on the wall.
-const layoutTiles = computed(() => layouts.value
-  .map(layout => ({ layout, active: view.value === 'custom' && state.value?.layout === layout.id }))
-  .filter(({ layout, active }) => active || photosConfigured.value || !layoutShowsPhotos(layoutSummary(layout))))
-
-function setLayout(id: string) {
-  void send({ type: 'set_layout', layout: id })
+function showLayout(id: string) {
+  void send(showLayoutCommand(id))
 }
 
 // The edit sheet: the layouts manager, on a sheet that fills the screen.
 const editingLayouts = ref(false)
 /** What the manager marks as "shown on": this display, and the layout it is on. */
-const layoutDisplays = computed(() => settings.value ? [{ id: settings.value.id, name: settings.value.name, layout: view.value === 'custom' ? state.value?.layout ?? null : null }] : [])
+const layoutDisplays = computed(() => settings.value ? [{ id: settings.value.id, name: settings.value.name, layout: shownId.value }] : [])
 
 // The photo frame (architecture §7.5). The server says which sources it has set
-// up; with none (no `photos` block) the wall has nothing to show, so the tile
-// and the "Photos from" section are left out, unless the wall is on the photo
-// view anyway (Home Assistant put it there), when the tile stays to show it.
-// The week and photo view has a photo pane, so its tile follows the same rule.
+// up; with none (no `photos` block) the wall has nothing to show, so the
+// "Photos from" section is left out, and the layouts with photos (above).
 const photoSources = computed(() => settings.value?.photo_sources ?? [])
 const photosConfigured = computed(() => photoSources.value.length > 0)
-const showPhotoTile = computed(() => photosConfigured.value || view.value === 'photo' || view.value === 'week_photo')
 /** The source the wall really uses: the server falls back when the chosen one isn't set up. */
 const photoSource = computed(() => effectivePhotoSource(state.value?.photo_source ?? 'immich', photoSources.value))
 // "Next photo" works wherever a photo pane is showing: the photo frame and the week and photo view.
@@ -352,12 +348,9 @@ function hideCamera() {
       <RemoteScreenCard :screen-on="screenOn" :monitor-input="state?.monitor_input ?? null" :monitor-app="state?.monitor_app ?? null" @toggle="toggleScreen" @show-wall="showWall" />
 
       <div class="controls" :class="{ dimmed: !screenOn }" data-testid="controls">
-        <RemoteViewTiles
-          :view="view"
-          :show-photo-tile="showPhotoTile"
-          :layout-tiles="layoutTiles"
-          @set-view="setView"
-          @set-layout="setLayout"
+        <RemoteLayoutTiles
+          :tiles="layoutTiles"
+          @show="showLayout"
           @edit="editingLayouts = true"
         />
 

@@ -5,6 +5,7 @@ import { LayoutError } from '../../../server/layouts/errors'
 import { createLayoutsService } from '../../../server/layouts/service'
 import { librarySchedulesUsingLayout } from '../../../server/layouts/checks'
 import { createLayout, deleteLayout, duplicateLayout, getLayout, listLayouts, updateLayout } from '../../../server/layouts/store'
+import { premadeLayout } from '../../../shared/premade-layouts'
 import type { Schedule } from '../../../shared/schedules'
 import { migratedMemoryDb } from '../db/helpers'
 import type { PhotosConfig } from '../../../server/config/schema'
@@ -152,6 +153,24 @@ describe('updateLayout', () => {
   })
 })
 
+describe('the pre-made layouts\' names', () => {
+  it('are taken, ignoring case, for a new layout and a renamed one', () => {
+    const { db } = migratedMemoryDb()
+    createLayout(db, input(), NOW)
+
+    expect(() => createLayout(db, input({ name: 'month' }), NOW)).toThrow(LayoutError)
+    expect(() => updateLayout(db, 'kitchen', input({ name: 'Day parts' }), LATER)).toThrow(LayoutError)
+  })
+
+  it('are kept by a layout that had one before', () => {
+    const { db } = migratedMemoryDb()
+    createLayout(db, input(), NOW)
+    db.update(customLayouts).set({ name: 'Week' }).run()
+
+    expect(updateLayout(db, 'kitchen', input({ name: 'Week' }), LATER)!.name).toBe('Week')
+  })
+})
+
 describe('duplicateLayout', () => {
   it('copies it as "Copy of …" with a new id', () => {
     const { db } = migratedMemoryDb()
@@ -161,6 +180,17 @@ describe('duplicateLayout', () => {
 
     expect(copy).toEqual({ id: 'copy-of-kitchen', ...input({ name: 'Copy of Kitchen' }), photo_feed: null, created_at: LATER.toISOString(), updated_at: LATER.toISOString() })
     expect(listLayouts(db)).toHaveLength(2)
+  })
+
+  it('copies a pre-made layout into one of the user\'s own', () => {
+    const { db } = migratedMemoryDb()
+    const { landscape, portrait, options } = premadeLayout('photo')
+
+    const copy = duplicateLayout(db, 'premade:photo', LATER)!
+
+    expect(copy).toEqual({ id: 'copy-of-photo-frame', name: 'Copy of Photo frame', landscape, portrait, options, photo_feed: null, created_at: LATER.toISOString(), updated_at: LATER.toISOString() })
+    expect(listLayouts(db)).toEqual([copy])
+    expect(duplicateLayout(db, 'premade:nothing', LATER)).toBeNull()
   })
 
   it('numbers a copy of a copy that would clash, and stays within the name limit', () => {

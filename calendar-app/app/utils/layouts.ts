@@ -151,6 +151,8 @@ export const COMPONENT_MINIMUMS: Record<Exclude<LayoutComponent, 'photo' | 'days
   week: { landscape: { width: 1800, height: 1000 }, portrait: { width: 1000, height: 1200 } },
   week_parts: { landscape: { width: 1700, height: 1000 }, portrait: { width: 1100, height: 1400 } },
   agenda: { landscape: { width: 2400, height: 1350 }, portrait: { width: 1300, height: 2300 } },
+  // The whole stage: the clock drifts a long way across it (`NIGHT_SPOTS`), and in a pane the clock and its drift shrink together.
+  night: { landscape: { width: 2560, height: 1440 }, portrait: { width: 1440, height: 2560 } },
 }
 
 /**

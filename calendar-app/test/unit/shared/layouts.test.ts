@@ -75,7 +75,7 @@ describe('customLayoutInputSchema', () => {
   })
 
   it('refuses a component that is not one a layout can place', () => {
-    expect(problem({ ...photoWeek, landscape: { rows: [row(1, ['night' as LayoutComponent, 1], ['week', 1])] } })).toMatch(/^landscape\.rows\.0\.panes\.0\.component: must be month, week/)
+    expect(problem({ ...photoWeek, landscape: { rows: [row(1, ['clock' as LayoutComponent, 1], ['week', 1])] } })).toMatch(/^landscape\.rows\.0\.panes\.0\.component: must be month, week/)
   })
 
   it('refuses a component twice in one arrangement, naming the second', () => {
@@ -285,7 +285,7 @@ describe('the day grid pane', () => {
   const grid = { rows: 2, columns: 4, start: 'today' }
 
   it('comes between the agenda and the photo, and is not a view', () => {
-    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo'])
+    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo', 'night'])
     expect(layoutShowsCalendar({ components: ['days'] })).toBe(true)
   })
 

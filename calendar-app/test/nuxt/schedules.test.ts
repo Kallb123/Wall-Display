@@ -221,7 +221,7 @@ describe('the editor', () => {
     expect((inEntry(wrapper, 0, 'entry-to').element as HTMLInputElement).value).toBe('08:30')
     expect(inEntry(wrapper, 0, 'kind-playlist').attributes('aria-pressed')).toBe('true')
     expect(stepRows(wrapper, 0)).toHaveLength(2)
-    expect((stepRows(wrapper, 0)[0]!.find('[data-testid="step-view"]').element as HTMLSelectElement).value).toBe('agenda')
+    expect((stepRows(wrapper, 0)[0]!.find('[data-testid="step-layout"]').element as HTMLSelectElement).value).toBe('premade:agenda')
     expect((stepRows(wrapper, 0)[0]!.find('[data-testid="step-minutes"]').element as HTMLInputElement).value).toBe('2')
     expect((stepRows(wrapper, 0)[0]!.find('[data-testid="step-seconds"]').element as HTMLInputElement).value).toBe('0')
 
@@ -364,7 +364,7 @@ describe('the editor', () => {
 
       await inEntry(wrapper, 0, 'kind-playlist').trigger('click')
       expect(stepRows(wrapper, 0)).toHaveLength(1)
-      expect((stepRows(wrapper, 0)[0]!.find('[data-testid="step-view"]').element as HTMLSelectElement).value).toBe('month')
+      expect((stepRows(wrapper, 0)[0]!.find('[data-testid="step-layout"]').element as HTMLSelectElement).value).toBe('premade:month')
       expect((stepRows(wrapper, 0)[0]!.find('[data-testid="step-minutes"]').element as HTMLInputElement).value).toBe('5')
     })
 
@@ -453,15 +453,15 @@ describe('the editor', () => {
 
     it('moves a step up and down, and not off either end', async () => {
       const wrapper = await mountManager()
-      const views = () => stepRows(wrapper, 0).map(row => (row.find('[data-testid="step-view"]').element as HTMLSelectElement).value)
+      const shown = () => stepRows(wrapper, 0).map(row => (row.find('[data-testid="step-layout"]').element as HTMLSelectElement).value)
 
       expect(stepRows(wrapper, 0)[0]!.find('[data-testid="step-up"]').attributes('disabled')).toBeDefined()
       expect(stepRows(wrapper, 0)[1]!.find('[data-testid="step-down"]').attributes('disabled')).toBeDefined()
 
       await stepRows(wrapper, 0)[1]!.find('[data-testid="step-up"]').trigger('click')
-      expect(views()).toEqual(['month', 'agenda'])
+      expect(shown()).toEqual(['premade:month', 'premade:agenda'])
       await stepRows(wrapper, 0)[0]!.find('[data-testid="step-down"]').trigger('click')
-      expect(views()).toEqual(['agenda', 'month'])
+      expect(shown()).toEqual(['premade:agenda', 'premade:month'])
       expect(saveDisabled(wrapper)).toBe(true)
 
       await stepRows(wrapper, 0)[0]!.find('[data-testid="step-down"]').trigger('click')
@@ -480,54 +480,35 @@ describe('the editor', () => {
       expect((lastBody().entries[0]!.action as { steps: unknown[] }).steps).toEqual([{ view: 'month', seconds: 180 }])
     })
 
-    it('offers the views, with Custom because there are layouts', async () => {
-      const wrapper = await mountManager()
-      const options = stepRows(wrapper, 0)[0]!.findAll('[data-testid="step-view"] option').map(option => option.element.getAttribute('value'))
-
-      expect(options).toEqual(['month', 'week', 'week_parts', 'week_photo', 'agenda', 'photo', 'night', 'custom'].filter(view => options.includes(view)))
-      expect(options).toContain('custom')
-    })
-
-    it('leaves Custom out when there are no layouts', async () => {
-      const wrapper = await mountManager({ layouts: [] })
-
-      expect(stepRows(wrapper, 0)[0]!.findAll('[data-testid="step-view"] option').map(option => option.element.getAttribute('value'))).not.toContain('custom')
-    })
-
-    it('changes a step\'s view', async () => {
+    it('offers every layout in one list, the pre-made ones first', async () => {
       const wrapper = await mountManager()
 
-      await stepRows(wrapper, 0)[0]!.find('[data-testid="step-view"]').setValue('week')
+      expect(stepRows(wrapper, 0)[0]!.findAll('[data-testid="step-layout"] option').map(option => option.text()))
+        .toEqual(['Month', 'Agenda', 'Week', 'Day parts', 'Week and photo', 'Photo frame', 'Night', 'Kitchen wall', 'Planner'])
+    })
+
+    it('changes a step to another pre-made layout', async () => {
+      const wrapper = await mountManager()
+
+      await stepRows(wrapper, 0)[0]!.find('[data-testid="step-layout"]').setValue('premade:week')
       await submit(wrapper)
 
       expect((lastBody().entries[0]!.action as { steps: unknown[] }).steps[0]).toEqual({ view: 'week', seconds: 120 })
     })
 
-    it('picks the first layout when the view becomes custom, and lets another be chosen', async () => {
+    it('changes a step to a layout of the user\'s, and back', async () => {
       const wrapper = await mountManager()
-      const row = () => stepRows(wrapper, 0)[0]!
-      expect(row().find('[data-testid="step-layout"]').exists()).toBe(false)
+      const select = () => stepRows(wrapper, 0)[0]!.find('[data-testid="step-layout"]')
 
-      await row().find('[data-testid="step-view"]').setValue('custom')
-      expect((row().find('[data-testid="step-layout"]').element as HTMLSelectElement).value).toBe('kitchen')
-      expect(row().findAll('[data-testid="step-layout"] option').map(option => option.text())).toEqual(['Kitchen wall', 'Planner'])
+      await select().setValue('kitchen')
       expect(entry(wrapper, 0).find('h3').text()).toContain('Kitchen wall 2 min')
+      await select().setValue('premade:agenda')
+      expect(saveDisabled(wrapper)).toBe(true)
 
-      await row().find('[data-testid="step-layout"]').setValue('planner')
+      await select().setValue('planner')
       await submit(wrapper)
 
       expect((lastBody().entries[0]!.action as { steps: unknown[] }).steps[0]).toEqual({ view: 'custom', layout: 'planner', seconds: 120 })
-    })
-
-    it('takes the layout away again when the view goes back from custom', async () => {
-      const wrapper = await mountManager()
-      const row = () => stepRows(wrapper, 0)[0]!
-
-      await row().find('[data-testid="step-view"]').setValue('custom')
-      await row().find('[data-testid="step-view"]').setValue('agenda')
-
-      expect(row().find('[data-testid="step-layout"]').exists()).toBe(false)
-      expect(saveDisabled(wrapper)).toBe(true)
     })
 
     it('marks a custom step whose layout has been deleted, and keeps Save off', async () => {
@@ -545,11 +526,11 @@ describe('the editor', () => {
       expect(saveDisabled(wrapper)).toBe(false)
     })
 
-    it('says to add a layout when there are none and the step is custom', async () => {
+    it('asks for a layout when a saved step has none', async () => {
       library = [{ id: 'bare', name: 'Bare', overrides: [], entries: [{ days: ['mon'], from: '07:00', to: '08:00', action: { type: 'playlist', steps: [{ view: 'custom', seconds: 60 }] } }] }]
       const wrapper = await mountManager({ layouts: [] })
 
-      expect(stepRows(wrapper, 0)[0]!.find('[data-testid="step-error"]').text()).toBe('Pick a layout. There are none yet: add one on the Layouts tab.')
+      expect(stepRows(wrapper, 0)[0]!.find('[data-testid="step-error"]').text()).toBe('Pick a layout.')
       expect(stepRows(wrapper, 0)[0]!.find('[data-testid="step-layout"] option').text()).toBe('Pick a layout')
     })
 
@@ -558,7 +539,7 @@ describe('the editor', () => {
       const wrapper = await mountManager({ photosConfigured: false })
       await tid(wrapper, 'schedule-name').setValue('Holiday 2')
 
-      expect(stepRows(wrapper, 0)[0]!.find('[data-testid="step-error"]').text()).toBe('No photo source is set up, so this view would have nothing to show.')
+      expect(stepRows(wrapper, 0)[0]!.find('[data-testid="step-error"]').text()).toBe('No photo source is set up, so this layout would have nothing to show.')
       expect(saveDisabled(wrapper)).toBe(true)
     })
 
@@ -1369,10 +1350,10 @@ describe('scene steps (PR P.10)', () => {
 
   it('offers a scene once there is one, picks one, and saves it', async () => {
     const wrapper = await mountManager({ specialDays: [], scenes: SCENES })
-    const view = stepRows(wrapper)[0]!.find('[data-testid="step-view"]')
+    const view = stepRows(wrapper)[0]!.find('[data-testid="step-layout"]')
     expect(view.findAll('option').map(option => option.text())).toContain('Special day scene')
 
-    await view.setValue('scene')
+    await view.setValue('scene:')
     const scene = stepRows(wrapper)[0]!.find('[data-testid="step-scene"]')
     expect((scene.element as HTMLSelectElement).value).toBe('christmas')
     await scene.setValue('birthday')
@@ -1384,7 +1365,7 @@ describe('scene steps (PR P.10)', () => {
 
   it('offers no scene without any, and marks one that has gone', async () => {
     const none = await mountManager({ specialDays: [], scenes: [] })
-    expect(stepRows(none)[0]!.find('[data-testid="step-view"]').findAll('option').map(option => option.text())).not.toContain('Special day scene')
+    expect(stepRows(none)[0]!.find('[data-testid="step-layout"]').findAll('option').map(option => option.text())).not.toContain('Special day scene')
 
     library[0]!.entries[0]!.action = { type: 'playlist', steps: [{ view: 'scene', scene: 'gone', seconds: 120 }] }
     const wrapper = await mountManager({ specialDays: [], scenes: SCENES })

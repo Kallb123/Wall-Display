@@ -1,5 +1,5 @@
-import { VIEWS } from '../../shared/display'
-import type { CameraKind, Command, CommandInput, View } from '../../shared/display'
+import { premadeId, showLayoutCommand } from '../../shared/premade-layouts'
+import type { CameraKind, Command, CommandInput } from '../../shared/display'
 import type {
   BehaviourSettings,
   BrightnessCurveUpdate,
@@ -258,8 +258,8 @@ export const TRIGGER_ACTION_CHOICES = [
   { type: 'set_camera_off', label: 'Take the camera down' },
   { type: 'set_screen_on', label: 'Turn the screen on' },
   { type: 'set_screen_off', label: 'Turn the screen off' },
-  { type: 'set_view', label: 'Switch to a view' },
-  { type: 'next_view', label: 'Go to the next view' },
+  { type: 'set_view', label: 'Show a layout' },
+  { type: 'next_view', label: 'Go to the next layout' },
   { type: 'set_overlay', label: 'Show a message' },
   { type: 'set_overlay_off', label: 'Clear the message' },
   { type: 'set_brightness', label: 'Set the brightness' },
@@ -276,17 +276,16 @@ export interface TriggerActionFields {
   camera: string
   seconds: string
   wake: boolean
-  view: View
+  /** The layout to show, by its id in the list of choices. */
+  layout: string
   text: string
   ttl: string
   brightness: string
 }
 
 export function blankActionFields(cameraId = ''): TriggerActionFields {
-  return { camera: cameraId, seconds: '60', wake: true, view: 'month', text: '', ttl: '', brightness: '50' }
+  return { camera: cameraId, seconds: '60', wake: true, layout: premadeId('month'), text: '', ttl: '', brightness: '50' }
 }
-
-export const TRIGGER_VIEWS: readonly View[] = VIEWS.filter(view => view !== 'custom')
 
 /** The action the choice and its fields make. A number left blank or nonsense is sent as it is, for the server to refuse. */
 export function triggerAction(choice: TriggerActionChoice, fields: TriggerActionFields): CommandInput {
@@ -295,7 +294,7 @@ export function triggerAction(choice: TriggerActionChoice, fields: TriggerAction
     case 'set_camera_off': return { type: 'set_camera', camera: null }
     case 'set_screen_on': return { type: 'set_screen', screen: 'on' }
     case 'set_screen_off': return { type: 'set_screen', screen: 'off' }
-    case 'set_view': return { type: 'set_view', view: fields.view }
+    case 'set_view': return showLayoutCommand(fields.layout)
     case 'set_overlay': {
       const ttl = typedNumber(fields.ttl)
       return { type: 'set_overlay', overlay: { text: fields.text, ...(ttl !== null ? { ttl } : {}) } }
@@ -307,7 +306,7 @@ export function triggerAction(choice: TriggerActionChoice, fields: TriggerAction
 }
 
 /** An action as the list shows it. One the form couldn't have made (an id typed in code) is still worded. */
-export function triggerActionLabel(action: CommandInput, cameraName: (id: string) => string): string {
+export function triggerActionLabel(action: CommandInput, cameraName: (id: string) => string, layoutName?: (id: string) => string): string {
   // The defaults a stored action has filled in, for one added in the form before it is saved.
   const filled = action.type === 'set_camera'
     ? { seconds: 60, wake: true, ...action }
@@ -316,7 +315,7 @@ export function triggerActionLabel(action: CommandInput, cameraName: (id: string
       : action.type === 'show_shared'
         ? { wake: true, ...action }
         : action
-  return commandLabel(filled as Command, cameraName)
+  return commandLabel(filled as Command, cameraName, layoutName)
 }
 
 /** Moves the item at `index` by `by` places, within the list. */

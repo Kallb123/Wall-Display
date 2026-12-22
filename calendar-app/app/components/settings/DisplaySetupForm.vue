@@ -109,7 +109,7 @@ const ON_OFF: { value: OnOffChoice, label: string }[] = [
       </p>
       <div class="grid">
         <div class="sd-field">
-          <label :for="fieldId('view')" class="sd-label">View</label>
+          <label :for="fieldId('view')" class="sd-label">Layout</label>
           <span class="sd-select">
             <select :id="fieldId('view')" class="sd-input" :value="draft.view" :disabled="disabled" :aria-invalid="errors['initial_state.view'] !== undefined" data-testid="setup-view" @change="set({ view: ($event.target as HTMLSelectElement).value as DisplayDraft['view'] })">
               <option v-for="choice in views" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
@@ -117,7 +117,7 @@ const ON_OFF: { value: OnOffChoice, label: string }[] = [
             <AppIcon :icon="ChevronDown" :size="20" />
           </span>
           <p v-if="errors['initial_state.view']" class="sd-error" data-testid="field-error">
-            View {{ errors['initial_state.view'] }}
+            Layout {{ errors['initial_state.view'] }}
           </p>
         </div>
 

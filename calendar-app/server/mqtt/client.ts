@@ -3,6 +3,7 @@ import { connect as mqttConnect } from 'mqtt'
 import type { IClientOptions } from 'mqtt'
 import type { DisplayState } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
+import { layoutChoices } from '../../shared/premade-layouts'
 import { NO_PRESENCE, presenceDetailStatus } from '../../shared/presence'
 import type { PresenceDetail, PresenceStatus } from '../../shared/presence'
 import { screenTimetable } from '../../shared/schedules'
@@ -303,7 +304,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       prefix: config.discovery_prefix,
       display: { id: link.displayId, name: link.displayName },
       displayCount: links.length,
-      layouts: layoutsNow(link).map(layout => layout.name),
+      layouts: layoutChoices(layoutsNow(link)).map(choice => choice.name),
       schedules: schedulesNow(link).map(entry => entry.name),
     })
     for (const { topic, payload } of messages) send(link, topic, topic, payload)

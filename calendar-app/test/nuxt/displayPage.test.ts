@@ -238,7 +238,7 @@ describe('a takeover today', () => {
     const layers = wall.stage().findAll('img.takeover-art')
     expect(layers.map(layer => layer.attributes('data-testid'))).toEqual(['takeover-full', 'takeover-extra'])
     expect(layers.every(layer => layer.attributes('data-place') === 'over')).toBe(true)
-    const view = wall.wrapper.find('[data-testid="month-view"]')
+    const view = wall.wrapper.find('[data-testid="custom-layout-view"]')
     // After the view in the stage, so it is painted over it, and the view keeps its own z-indexes to itself.
     expect(wall.positionInStage(layers[0]!.element)).toBeGreaterThan(wall.positionInStage(view.element))
     expect(view.classes()).toContain('under-art')
@@ -643,7 +643,7 @@ describe('burn-in shifting', () => {
   it('gives the offline badge the other side for the week and photo view only where its photo pane has the stage\'s top right', async () => {
     const wall = await openWall({ state: state({ view: 'week_photo' }) })
     const side = () => wall.wrapper.findComponent({ name: 'OfflineBadge' }).props('side')
-    expect(wall.wrapper.find('[data-testid="week-photo-view"]').classes()).toContain('landscape')
+    expect(wall.wrapper.findAll('[data-testid^="layout-pane-"]').map(pane => pane.attributes('data-testid'))).toEqual(['layout-pane-photo', 'layout-pane-week'])
 
     // Landscape: the photo is on the left, so top right belongs to the week.
     await wall.jump(15 * 60_000)
@@ -963,7 +963,7 @@ describe('orientation', () => {
     const wall = await openWall({ state: state({ view: 'week_photo' }) })
 
     expect(wall.stage().attributes('data-orientation')).toBe('portrait')
-    expect(wall.wrapper.find('[data-testid="week-photo-view"]').classes()).toContain('portrait')
+    expect(wall.wrapper.findAll('[data-testid^="layout-pane-"]').map(pane => pane.attributes('data-testid'))).toEqual(['layout-pane-photo', 'layout-pane-week'])
     const side = () => wall.wrapper.findComponent({ name: 'OfflineBadge' }).props('side')
     expect(side()).toBe('right')
 

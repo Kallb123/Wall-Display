@@ -5,6 +5,7 @@
       "name": "View",
       "unique_id": "wallcal_hallway_view",
       "icon": "mdi:view-dashboard",
+      "enabled_by_default": false,
       "command_topic": "wallcal/hallway/view/set",
       "state_topic": "wallcal/hallway/view/state",
       "options": [

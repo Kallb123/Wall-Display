@@ -1,8 +1,9 @@
-import { VIEWS } from '../../shared/display'
+import { showsPhotos } from '../../shared/display'
 import type { PhotoSource, View } from '../../shared/display'
 import type { DisplayBody, DisplayCreate, DisplayInitialState, DisplayMonitorSettings, DisplaySetup } from '../../shared/settings'
 import { isSlug, slugFromName } from './people'
-import { photoSourceLabel, viewLabel } from './settings'
+import { premadeLayout, PREMADE_LAYOUTS } from '../../shared/premade-layouts'
+import { photoSourceLabel } from './settings'
 
 // The logic behind the Displays tab's Setup panel and "Add display" form
 // (issue 207): what the forms hold, the bodies they send, the checks that can
@@ -34,9 +35,6 @@ export interface DisplayDraft {
   power: boolean
   trackInput: boolean
 }
-
-/** The views a display can start on: `custom` is left out (a layout lives in the database and may not exist yet). */
-export const INITIAL_VIEWS = VIEWS.filter((view): view is Exclude<View, 'custom'> => view !== 'custom')
 
 const onOff = (value: boolean | undefined): OnOffChoice => value === undefined ? USUAL_DEFAULT : value ? 'on' : 'off'
 const fromOnOff = (choice: OnOffChoice): boolean | undefined => choice === USUAL_DEFAULT ? undefined : choice === 'on'
@@ -145,14 +143,13 @@ export interface DisplayChoice<T extends string> {
 }
 
 /**
- * The views to start on: the usual default, then each view the display can
- * show. Those that need photos are left out without a `photos` block, unless
+ * The layouts to start on: the usual default, then each pre-made one the display can
+ * show (a layout of the user's lives in the database and may not exist yet). Those that need photos are left out without a `photos` block, unless
  * it is the saved one, which stays so the choice is not silently changed.
  */
 export function viewChoices(photos: boolean, current: string = USUAL_DEFAULT): DisplayChoice<Exclude<View, 'custom'>>[] {
-  const needsPhotos = (view: View) => view === 'photo' || view === 'week_photo'
-  const views = INITIAL_VIEWS.filter(view => photos || !needsPhotos(view) || view === current)
-  return [{ value: USUAL_DEFAULT, label: 'Usual default' }, ...views.map(view => ({ value: view, label: viewLabel(view) }))]
+  const offered = PREMADE_LAYOUTS.filter(({ view }) => photos || !showsPhotos(view) || view === current)
+  return [{ value: USUAL_DEFAULT, label: 'Usual default' }, ...offered.map(({ view, name }) => ({ value: view, label: name }))]
 }
 
 /** The photo sources to start on: those on offer, and the saved one if it is not (marked, so it is plain why). */
@@ -166,7 +163,7 @@ export function photoSourceChoices(offered: readonly PhotoSource[], current: str
 export function displaySetupSummary(setup: DisplaySetup): string {
   const state = setup.initial_state
   const parts: string[] = []
-  if (state?.view) parts.push(`Starts on ${viewLabel(state.view)}`)
+  if (state?.view) parts.push(`Starts on ${premadeLayout(state.view).name}`)
   if (state?.photo_source) parts.push(`${parts.length ? 'photos' : 'Photos'} from ${photoSourceLabel(state.photo_source)}`)
   if (state?.auto_presence !== undefined) parts.push(`${parts.length ? 'auto' : 'Auto'} presence ${state.auto_presence ? 'on' : 'off'}`)
   if (state?.auto_brightness !== undefined) parts.push(`${parts.length ? 'auto' : 'Auto'} brightness ${state.auto_brightness ? 'on' : 'off'}`)

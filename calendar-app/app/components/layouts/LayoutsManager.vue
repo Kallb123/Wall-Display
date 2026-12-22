@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { ArrowLeft, LayoutGrid, Plus, WifiOff } from 'lucide-vue-next'
 import type { CustomLayout, CustomLayoutInput } from '../../../shared/layouts'
+import { layoutChoices, premadeById, PREMADE_LAYOUTS, showLayoutCommand } from '../../../shared/premade-layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import { componentsOf } from '~/utils/layoutEditor'
 import LayoutEditor from './LayoutEditor.vue'
 import LayoutPreview from './LayoutPreview.vue'
+import PremadeLayoutCard from './PremadeLayoutCard.vue'
 import { SERVER_UNREACHABLE, listNames } from '~/utils/settings'
 import { writeFailure } from '~/utils/specialDayEditor'
 
 // The layouts library, to read and change (PR 5.17): the list of layouts, each
-// with a picture and the displays showing it, and the editor for the one chosen.
+// with a picture and the displays showing it, and the editor for the one chosen,
+// or for a pre-made one the card that shows it and makes a copy.
 // It owns every request (the list, the writes behind the shared PIN, and the
 // `set_layout` that puts a layout on a display), so the settings tab and the
 // remote's sheet are the same thing in two sizes. `compact` is the phone's: the
@@ -20,7 +23,7 @@ import { writeFailure } from '~/utils/specialDayEditor'
 const props = withDefaults(defineProps<{
   /** The phone's layout: the list, or the editor with a way back to the list. */
   compact?: boolean
-  /** The displays a layout can be shown on, and the layout each is showing now (null when it is not on a custom layout). */
+  /** The displays a layout can be shown on, and the id of the layout each is showing now (`premade:month` for a pre-made one). */
   displays?: readonly { id: string, name: string, layout: string | null }[]
   /** A photo source is set up, so the photo pane can be added to a layout. */
   photosConfigured?: boolean
@@ -61,18 +64,20 @@ watch(() => props.live, (next) => {
   if (next) layouts.value = [...next]
 })
 
-/** What is open: a saved layout's id, `new` for one not yet saved, or nothing. */
+/** What is open: a saved layout's id, a pre-made one's, `new` for one not yet saved, or nothing. */
 const selected = ref<string | 'new' | null>(null)
 const saved = computed(() => selected.value && selected.value !== 'new' ? layouts.value.find(layout => layout.id === selected.value) ?? null : null)
+/** The pre-made layout that is open, if one is. */
+const premade = computed(() => selected.value ? premadeById(selected.value) ?? null : null)
 /** Each new layout starts a fresh form. */
 const newCount = ref(0)
 const editorKey = computed(() => selected.value === 'new' ? `new:${newCount.value}` : selected.value ?? '')
 
-// With nothing open on a roomy screen, open the first; a layout that has gone (deleted elsewhere) opens nothing.
+// With nothing open on a roomy screen, open the first of the user's, or else the first pre-made one; a layout that has gone (deleted elsewhere) opens nothing.
 watch([loaded, layouts, selected], () => {
   if (!loaded.value) return
-  if (selected.value && selected.value !== 'new' && !saved.value) selected.value = null
-  if (selected.value === null && !props.compact && layouts.value[0]) selected.value = layouts.value[0].id
+  if (selected.value && selected.value !== 'new' && !saved.value && !premade.value) selected.value = null
+  if (selected.value === null && !props.compact) selected.value = layouts.value[0]?.id ?? PREMADE_LAYOUTS[0]!.id
 }, { immediate: true })
 
 // Unsaved changes
@@ -193,29 +198,34 @@ async function remove() {
 }
 
 async function duplicate() {
-  const layout = saved.value
+  const layout = saved.value ?? premade.value
   if (!layout) return
   await write('duplicate', headers => $fetch<CustomLayout>(`/api/layouts/${encode(layout.id)}/duplicate`, { method: 'POST', headers }), async (copy) => {
     await load()
     selected.value = copy.id
-    note.value = { tone: 'note', text: 'Copied. Give it a name of its own.' }
+    note.value = { tone: 'note', text: 'Copied. Give it a name of its own, and change what you like.' }
   }, 'The server couldn\'t copy the layout', duplicate)
 }
 
 async function show(displayId: string) {
-  const layout = saved.value
+  const layout = saved.value ?? premade.value
   if (!layout) return
   const target = props.displays.find(display => display.id === displayId)
-  await write('show', headers => $fetch(`/api/displays/${encode(displayId)}/commands`, { method: 'POST', headers, body: { type: 'set_layout', layout: layout.id } }), async () => {
+  await write('show', headers => $fetch(`/api/displays/${encode(displayId)}/commands`, { method: 'POST', headers, body: showLayoutCommand(layout.id) }), async () => {
     note.value = { tone: 'note', text: `Showing ${layout.name} on ${target?.name ?? 'the wall'}.` }
   }, 'The wall didn\'t accept that', () => show(displayId))
 }
 
 /** Which displays are showing the layout now, for the list. */
-const shownOn = (layout: CustomLayout): string[] => props.displays.filter(display => display.layout === layout.id).map(display => display.name)
+const shownOn = (layout: { id: string }): string[] => props.displays.filter(display => display.layout === layout.id).map(display => display.name)
 
 const showList = computed(() => !props.compact || selected.value === null)
 const showEditor = computed(() => selected.value !== null && (selected.value === 'new' || saved.value !== null))
+/** The pre-made layouts, named so that none reads the same as one of the user's. */
+const premadeRows = computed(() => layoutChoices(layouts.value).flatMap(({ id, name }) => {
+  const layout = premadeById(id)
+  return layout ? [{ ...layout, name }] : []
+}))
 </script>
 
 <template>
@@ -236,7 +246,10 @@ const showEditor = computed(() => selected.value !== null && (selected.value ===
           Add a layout
         </SettingsPillButton>
 
-        <ul class="rows">
+        <h3 class="list-title">
+          Your layouts
+        </h3>
+        <ul v-if="layouts.length > 0 || selected === 'new'" class="rows">
           <li v-if="selected === 'new'">
             <div class="row current" aria-current="true" data-testid="new-row">
               <span class="thumb"><AppIcon :icon="LayoutGrid" :size="22" /></span>
@@ -260,20 +273,43 @@ const showEditor = computed(() => selected.value !== null && (selected.value ===
               <span class="text">
                 <span class="name">{{ layout.name }}</span>
                 <span v-if="shownOn(layout).length > 0" class="shown" data-testid="shown-on">Shown on {{ listNames(shownOn(layout)) }}</span>
-                <span v-else class="summary">{{ componentsOf(layout).length }} {{ componentsOf(layout).length === 1 ? 'view' : 'views' }}</span>
+                <span v-else class="summary">{{ componentsOf(layout).length }} {{ componentsOf(layout).length === 1 ? 'pane' : 'panes' }}</span>
               </span>
               <span v-if="dirty && selected === layout.id" class="dot" role="img" aria-label="Unsaved changes" data-testid="row-unsaved" />
             </button>
           </li>
         </ul>
 
-        <p v-if="layouts.length === 0 && selected !== 'new'" class="empty" data-testid="list-empty">
-          No layouts yet. A layout puts the month, week, agenda, days or photos side by side on the wall.
+        <p v-else class="empty" data-testid="list-empty">
+          None yet. Add one, or make a copy of a pre-made one.
         </p>
+
+        <h3 class="list-title">
+          Pre-made
+        </h3>
+        <ul class="rows">
+          <li v-for="layout in premadeRows" :key="layout.id">
+            <button
+              type="button"
+              class="row"
+              :class="{ current: selected === layout.id }"
+              :aria-current="selected === layout.id ? 'true' : undefined"
+              :data-id="layout.id"
+              data-testid="premade-row"
+              @click="select(layout.id)"
+            >
+              <span class="thumb"><LayoutPreview :arrangement="layout.landscape" :labels="false" /></span>
+              <span class="text">
+                <span class="name">{{ layout.name }}</span>
+                <span v-if="shownOn(layout).length > 0" class="shown" data-testid="shown-on">Shown on {{ listNames(shownOn(layout)) }}</span>
+              </span>
+            </button>
+          </li>
+        </ul>
       </section>
 
-      <div v-if="showEditor || !compact" class="column">
-        <button v-if="compact && showEditor" type="button" class="back" data-testid="layouts-back" @click="back">
+      <div v-if="showEditor || premade || !compact" class="column">
+        <button v-if="compact && (showEditor || premade)" type="button" class="back" data-testid="layouts-back" @click="back">
           <AppIcon :icon="ArrowLeft" :size="20" />
           All layouts
         </button>
@@ -298,6 +334,7 @@ const showEditor = computed(() => selected.value !== null && (selected.value ===
           @duplicate="duplicate"
           @show="show"
         />
+        <PremadeLayoutCard v-else-if="premade" :key="premade.id" :layout="premade" :busy="busy" :displays="displays" @duplicate="duplicate" @show="show" />
         <SettingsCard v-else class="nothing" data-testid="nothing-selected">
           <span class="badge"><AppIcon :icon="LayoutGrid" :size="30" /></span>
           <p class="nothing-text">
@@ -383,6 +420,13 @@ const showEditor = computed(() => selected.value !== null && (selected.value ===
   padding: 16px;
 }
 
+.list-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 400;
+}
+
 .rows {
   display: flex;
   flex-direction: column;
@@ -462,6 +506,7 @@ button.row:hover {
 
 /* Which walls show it: a chip in the accent, so it stands out in the list. */
 .shown {
+  box-sizing: border-box;
   align-self: flex-start;
   max-width: 100%;
   padding: 1px 10px;

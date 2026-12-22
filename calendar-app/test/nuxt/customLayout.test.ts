@@ -6,6 +6,7 @@ import { fixtureEvents } from '../helpers/fixtureEvents'
 import AgendaClassicView from '~/components/views/AgendaClassicView.vue'
 import AgendaView from '~/components/views/AgendaView.vue'
 import MonthClassicView from '~/components/views/MonthClassicView.vue'
+import NightView from '~/components/views/NightView.vue'
 import PhotoView from '~/components/views/PhotoView.vue'
 import StarChartView from '~/components/views/StarChartView.vue'
 import WeekView from '~/components/views/WeekView.vue'
@@ -248,6 +249,20 @@ describe('CustomLayoutView with one pane', () => {
     expect(wrapper.findAll('[data-testid^="layout-pane-"]')).toHaveLength(1)
     expect(wrapper.find('[data-testid="layout-pane-month"] .virtual-stage').attributes('data-scale')).toBe('1')
     expect(style(wrapper, 'month')).toContain('width: 2560px; height: 1440px')
+  })
+
+  it('gives the wrapper no `pane` class, which would make the view\'s heading the smaller one of a shared stage', async () => {
+    const wrapper = await open('landscape', { layout: single })
+
+    expect(wrapper.findAll('.pane')).toHaveLength(0)
+  })
+
+  it('draws the night clock as a pane like any other', async () => {
+    const night = { rows: [{ size: 1, panes: [{ component: 'night' as const, size: 1 }, { component: 'week' as const, size: 2 }] }] }
+    const wrapper = await open('landscape', { layout: layout({ landscape: night, portrait: night }) })
+
+    expect(wrapper.findComponent(NightView).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="layout-pane-week"]').exists()).toBe(true)
   })
 
   it('tells a pane in a layout of several that it is one', async () => {

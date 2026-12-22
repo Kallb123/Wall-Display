@@ -226,16 +226,16 @@ describe('durations', () => {
 })
 
 describe('labels for steps and actions', () => {
-  it('names a view, or a custom layout by its name', () => {
+  it('names a pre-made layout, or one of the user\'s own by its name', () => {
     expect(scheduleStepLabel({ view: 'month' }, LAYOUTS)).toBe('Month')
     expect(scheduleStepLabel({ view: 'agenda' }, LAYOUTS)).toBe('Agenda')
     expect(scheduleStepLabel({ view: 'custom', layout: 'planner' }, LAYOUTS)).toBe('Planner')
   })
 
-  it('falls back to Custom layout for a layout that is gone or not chosen', () => {
-    expect(scheduleStepLabel({ view: 'custom', layout: 'deleted' }, LAYOUTS)).toBe('Custom layout')
-    expect(scheduleStepLabel({ view: 'custom' }, LAYOUTS)).toBe('Custom layout')
-    expect(scheduleStepLabel({ view: 'custom', layout: 'planner' }, [])).toBe('Custom layout')
+  it('falls back to Deleted layout for a layout that is gone or not chosen', () => {
+    expect(scheduleStepLabel({ view: 'custom', layout: 'deleted' }, LAYOUTS)).toBe('Deleted layout')
+    expect(scheduleStepLabel({ view: 'custom' }, LAYOUTS)).toBe('Deleted layout')
+    expect(scheduleStepLabel({ view: 'custom', layout: 'planner' }, [])).toBe('Deleted layout')
   })
 
   it('words a playlist as its steps and lengths in order, and screen off with or without presence', () => {
@@ -291,7 +291,7 @@ describe('stepWithView', () => {
     expect(next).toEqual({ view: 'custom', seconds: 300 })
     expect('layout' in next).toBe(false)
     expect(scheduleEditorErrors({ name: 'x', entries: [playlist(['mon'], '07:00', '08:00', next)] }, { layouts: [], photosConfigured: true }))
-      .toEqual([{ path: 'entries.0.steps.0', message: 'Pick a layout. There are none yet: add one on the Layouts tab.' }])
+      .toEqual([{ path: 'entries.0.steps.0', message: 'Pick a layout.' }])
   })
 
   it('drops the layout when the view is not custom', () => {
@@ -449,8 +449,8 @@ describe('scheduleEditorErrors', () => {
         expect(errorsOf(custom('planner'))).toEqual([])
       })
 
-      it('asks for a layout when it has none, and points to the Layouts tab', () => {
-        expect(errorsOf(custom())).toEqual([{ path: 'entries.0.steps.0', message: 'Pick a layout. There are none yet: add one on the Layouts tab.' }])
+      it('asks for a layout when it has none', () => {
+        expect(errorsOf(custom())).toEqual([{ path: 'entries.0.steps.0', message: 'Pick a layout.' }])
       })
 
       it('says a layout that was deleted is gone', () => {
@@ -466,7 +466,7 @@ describe('scheduleEditorErrors', () => {
       it.each(['photo', 'week_photo'] as const)('needs a photo source for %s', (view) => {
         const draft = one(playlist(['mon'], '07:00', '08:00', step(view, 60)))
 
-        expect(errorsOf(draft, { photosConfigured: false })).toEqual([{ path: 'entries.0.steps.0', message: 'No photo source is set up, so this view would have nothing to show.' }])
+        expect(errorsOf(draft, { photosConfigured: false })).toEqual([{ path: 'entries.0.steps.0', message: 'No photo source is set up, so this layout would have nothing to show.' }])
         expect(errorsOf(draft)).toEqual([])
       })
 
@@ -478,7 +478,7 @@ describe('scheduleEditorErrors', () => {
     it('gives one step more than one message when it has more than one thing wrong', () => {
       const errors = errorsOf(one(playlist(['mon'], '07:00', '08:00', step('photo', 5))), { photosConfigured: false })
 
-      expect(errors.map(error => error.message)).toEqual(['A step lasts at least 30 seconds.', 'No photo source is set up, so this view would have nothing to show.'])
+      expect(errors.map(error => error.message)).toEqual(['A step lasts at least 30 seconds.', 'No photo source is set up, so this layout would have nothing to show.'])
     })
   })
 

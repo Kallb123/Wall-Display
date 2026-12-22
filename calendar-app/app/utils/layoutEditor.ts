@@ -60,6 +60,7 @@ export const COMPONENT_LABELS: Record<LayoutComponent, string> = {
   stars: 'Stars',
   tiles: 'Tiles',
   photo: 'Photo',
+  night: 'Night clock',
 }
 
 /** The words the editor uses for each pane option. The title is the month's name or the week's dates, so its label depends on the component. */

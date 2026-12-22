@@ -1,6 +1,6 @@
 # Home Assistant
 
-The app talks to Home Assistant (HA) over MQTT. It publishes MQTT discovery configs, so HA creates a "Wall Calendar" device for each display with no YAML. The device has a view select, a screen switch, a brightness slider, a message box and more, which you can use on dashboards and in automations. The design is in [architecture §7.4](architecture.md).
+The app talks to Home Assistant (HA) over MQTT. It publishes MQTT discovery configs, so HA creates a "Wall Calendar" device for each display with no YAML. The device has a layout select, a screen switch, a brightness slider, a message box and more, which you can use on dashboards and in automations. The design is in [architecture §7.4](architecture.md).
 
 You need:
 
@@ -80,8 +80,8 @@ The entities use names relative to the device, so HA normally generates the IDs 
 
 | Name | Entity ID | What it does |
 |---|---|---|
-| View | `select.wall_calendar_view` | `month`, `week`, `week_parts` (week by part of day), `week_photo` (week with a photo pane), `agenda`, `photo`, `night`, `custom` (the custom layout last chosen, or the first by name) or `next`. `next` steps through the custom layouts too, after the built-in views. |
-| Layout | `select.wall_calendar_layout` | Shows one of the custom layouts made on the settings page's Layouts tab (or the remote's Edit layouts), by name. Choosing one switches the wall to it. The options follow the layouts as they are added, renamed and deleted; with none the select is removed. An automation can also publish a layout's id or name to `wallcal/<display>/layout/set`. |
+| Layout | `select.wall_calendar_layout` | The layout on the wall. Its options are the pre-made layouts (`Month`, `Agenda`, `Week`, `Day parts`, `Week and photo`, `Photo frame`, `Night`) and then the ones you made on the settings page's Layouts tab (or the remote's Edit layouts), by name. Choosing one switches the wall to it. The options follow your layouts as they are added, renamed and deleted. If one of yours already had a pre-made one's name, it keeps it, and the pre-made one is listed as `Month (pre-made)`. An automation can also publish a layout's name or id to `wallcal/<display>/layout/set`. |
+| View | `select.wall_calendar_view` | The older way to pick a pre-made layout, for automations that already use it. A new Home Assistant starts with it disabled, because Layout does the same. Its options are `month`, `week`, `week_parts` (week by part of day), `week_photo` (week with a photo pane), `agenda`, `photo`, `night`, `custom` (the layout of your own last chosen, or the first by name) or `next`. `next` steps through your own layouts too, after the pre-made ones with a calendar. |
 | Month shown | `sensor.wall_calendar_month_shown` | The month the month view shows, as `YYYY-MM`. |
 | Previous month, Next month, This month | `button.wall_calendar_previous_month`, `button.wall_calendar_next_month`, `button.wall_calendar_this_month` | Move the dates on the wall a month on, a month back or to now, whatever view is up: the month view, a week, the agenda or a layout's days. On the photo frame or night, which have no dates, they switch to the month view. |
 | Week shown | `sensor.wall_calendar_week_shown` | The first day of the week the week view shows, as `YYYY-MM-DD`. |
@@ -94,7 +94,7 @@ The entities use names relative to the device, so HA normally generates the IDs 
 | Schedule | `select.wall_calendar_schedule` | Which schedule from the library (the settings page's Schedules) the wall runs, by name, or `None` for no schedule. The options follow the library as schedules are added, renamed and deleted. An automation can also publish a schedule's id or name to `wallcal/<display>/schedule/set`. Choosing one ends any pause (see [Schedules, driven by automations](#schedules-driven-by-automations)). |
 | Schedule paused | `switch.wall_calendar_schedule_paused` | On while the schedule is paused: by hand (someone changed the view) or for the night (auto brightness's night view). Turning it on pauses the schedule until its next entry; turning it off resumes it, and the wall goes to the step due now. |
 | Next step | `button.wall_calendar_next_step` | Moves the schedule's playlist on to its next step now. The steps after it keep their lengths from there. Does nothing outside a playlist entry. |
-| Schedule step | `sensor.wall_calendar_schedule_step` | What the schedule shows now: a view (as the View select names them, a custom layout by its name, and a scene step by the scene's name), `Paused`, `Screen off`, or empty in a gap or with no schedule. |
+| Schedule step | `sensor.wall_calendar_schedule_step` | What the schedule shows now: a layout (a pre-made one as the View select names it, your own by its name, and a scene step by the scene's name), `Paused`, `Screen off`, or empty in a gap or with no schedule. |
 | Schedule override | `sensor.wall_calendar_schedule_override` | The name of the date override in charge of the schedule now (such as `Christmas Day`), or empty when the week's own entries are, in a gap, or with no schedule. An automation can react to a special day this way. |
 | Message | `text.wall_calendar_message` | Shows a banner on the wall (up to 200 characters). Text only: no icon, and no time limit, so it stays until cleared. Clear the box to remove it. The box empties by itself when the message runs out or is cleared elsewhere. |
 | Next photo | `button.wall_calendar_next_photo` | Shows the next photo at once and starts the wait for the one after it again, so a skip is never followed straight away by a scheduled change. Does nothing visible unless the wall is on the `photo` or `week_photo` view, or a custom layout with a photo pane. |
@@ -431,7 +431,7 @@ The first automation sets the agenda at 06:30 and the second goes back to the mo
 
 ### Photo frame
 
-Setting the View select to `photo` puts the wall on the photo frame, and any other view takes it off, except `week_photo`, which keeps a photo pane beside the week, and a custom layout with a photo pane, both of which rotate photos just the same. While the wall is on one of them, the app changes the photo every `photos.interval_seconds` (60 by default), whichever source it is using, and **Next photo** changes it at once and starts that wait again. The Photo source select picks where the photos come from. Both need a `photos` block in the app's config (see the README); without one the photo view just says it has no photos.
+Setting the Layout select to `Photo frame` puts the wall on the photo frame, and any other layout takes it off. One with a photo pane, such as `Week and photo`, rotates photos just the same. While the wall is on one of them, the app changes the photo every `photos.interval_seconds` (60 by default), whichever source it is using, and **Next photo** changes it at once and starts that wait again. The Photo source select picks where the photos come from. Both need a `photos` block in the app's config (see the README); without one the photo view just says it has no photos.
 
 For example, the photo frame in the evening, when nobody is cooking and the calendar isn't needed, and the month view back in the morning:
 

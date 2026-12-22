@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  INITIAL_VIEWS,
   blankDisplayDraft,
   displayBodyFrom,
   displayCreateFrom,
@@ -109,8 +108,9 @@ describe('displayProblems', () => {
 })
 
 describe('the choices', () => {
-  it('never offers the custom view', () => {
-    expect(INITIAL_VIEWS).not.toContain('custom')
+  it('offers only the pre-made layouts, by name', () => {
+    expect(viewChoices(true).map(choice => choice.value)).not.toContain('custom')
+    expect(viewChoices(true)).toContainEqual({ value: 'week_parts', label: 'Day parts' })
   })
 
   it('leaves out the photo views without photos, unless one is saved', () => {

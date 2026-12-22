@@ -1,6 +1,7 @@
 import { commandSchema, currentMonth, currentWeek, MONITOR_INPUTS } from '../../shared/display'
 import type { Command, DisplayState, MonitorInput } from '../../shared/display'
 import type { LayoutSummary } from '../../shared/layouts'
+import { choiceIdOf, layoutChoices, showLayoutCommand } from '../../shared/premade-layouts'
 import { presenceDetailSchema } from '../../shared/presence'
 import type { PresenceDetail } from '../../shared/presence'
 import type { Schedule, ScreenOffWindow } from '../../shared/schedules'
@@ -58,10 +59,10 @@ export const SPECIAL_DAY_TOPIC = 'special_day/state'
 /** The attributes of the special day sensor (PR S.5): a JSON object with the name of the person today's special day is linked to, or null. Retained, and the sensor's `json_attributes_topic`. */
 export const SPECIAL_DAY_ATTRIBUTES_TOPIC = 'special_day/attributes'
 
-/** Which custom layout to show (PR 5.17): the layout's id, or its exact name, which is what Home Assistant's select sends. Not one of `COMMAND_TOPICS`: the payload only means something with the layouts at hand (`parseLayoutPayload`), so `parseCommandPayload` can't read it. */
+/** Which layout to show, pre-made or the user's own: its exact name, which is what Home Assistant's select sends, or its id (a pre-made one's is its view, `month`). Not one of `COMMAND_TOPICS`: the payload only means something with the layouts at hand (`parseLayoutPayload`), so `parseCommandPayload` can't read it. */
 export const LAYOUT_SET_TOPIC = 'layout/set'
 
-/** The name of the layout the display shows, or empty when it shows none (or one that has gone). Retained, and not one of `STATE_TOPICS` for the same reason as `LAYOUT_SET_TOPIC`: it needs the layouts to be told. */
+/** The name of the layout the display shows, pre-made or the user's own, or empty for one that has gone. Retained, and not one of `STATE_TOPICS` for the same reason as `LAYOUT_SET_TOPIC`: it needs the layouts to be told. */
 export const LAYOUT_STATE_TOPIC = 'layout/state'
 
 /** Puts shared photos on the wall (PR W.1): `OFF` ends the share, and a JSON object `{"photos": [ids], "minutes"?, "wake"?}` (or a bare array of ids) shows them. Not one of `COMMAND_TOPICS` for the same reason as `LAYOUT_SET_TOPIC`: the payload is more than `parseCommandPayload`'s one value, and `OFF` is a different command from the JSON. Uploading a picture stays HTTP only. */
@@ -308,9 +309,11 @@ export function parseCommandPayload(suffix: CommandTopic, payload: string): Pars
 
 /** Turns a `layout/set` payload into a `set_layout` command. The payload is a layout's exact name or its id, looked up in `layouts`; a name is tried first, as the select in Home Assistant sends one. `reason` is safe to log, like `parseCommandPayload`'s. */
 export function parseLayoutPayload(payload: string, layouts: readonly LayoutSummary[]): ParsedMessage {
-  const found = layouts.find(layout => layout.name === payload) ?? layouts.find(layout => layout.id === payload)
-  if (!found) return { ok: false, reason: `${LAYOUT_SET_TOPIC}: must be the id or exact name of a custom layout (got ${quote(payload)})` }
-  return { ok: true, command: { type: 'set_layout', layout: found.id } }
+  const choices = layoutChoices(layouts)
+  // A user's own layout may have the id `month` too, and had it first.
+  const found = choices.find(choice => choice.name === payload) ?? choices.find(choice => choice.layout === payload) ?? choices.find(choice => choice.layout === null && choice.view === payload)
+  if (!found) return { ok: false, reason: `${LAYOUT_SET_TOPIC}: must be the id or exact name of a layout (got ${quote(payload)})` }
+  return { ok: true, command: showLayoutCommand(found.id) }
 }
 
 /** Turns a `shared/set` payload into a command: `OFF` is `end_shared`, and a JSON object with `photos` (and optionally `minutes` and `wake`), or a bare array of photo ids, is `show_shared`, checked with `commandSchema`. `reason` is safe to log, like `parseCommandPayload`'s. */
@@ -464,9 +467,10 @@ export function piScreenSchedulePayload(windows: readonly ScreenOffWindow[], gen
   })
 }
 
-/** What `layout/state` carries: the name of the layout the display is set to show, empty when there is none or it is no longer in `layouts`. It stays while the view is something else, as the setting does. */
-export function layoutStatePayload(state: Pick<DisplayState, 'layout'>, layouts: readonly LayoutSummary[]): string {
-  return layouts.find(layout => layout.id === state.layout)?.name ?? ''
+/** What `layout/state` carries: the name of the layout the display shows, pre-made or the user's own, empty when it is no longer in `layouts`. */
+export function layoutStatePayload(state: Pick<DisplayState, 'view' | 'layout'>, layouts: readonly LayoutSummary[]): string {
+  const id = choiceIdOf(state)
+  return layoutChoices(layouts).find(choice => choice.id === id)?.name ?? ''
 }
 
 /** What `shared/state` carries: `ON` while a share holds the wall, `OFF` otherwise. */

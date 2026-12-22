@@ -164,10 +164,10 @@ test('the photo beside the Classic week (mock 5k)', async ({ page, request }) =>
   await page.goto('/display?id=hallway')
   await shown(page)
 
-  const pane = page.getByTestId('week-photo-week-pane')
+  const pane = page.getByTestId('layout-pane-week')
   await expect(pane.getByTestId('week-view')).toHaveAttribute('data-style', 'classic')
   await expect(page.getByTestId('week-title')).toHaveText('26 Oct – 1 Nov This week')
-  await expect(page.getByTestId('week-photo-photo-pane').getByTestId('photo-clock')).toHaveText('09:41')
+  await expect(page.getByTestId('layout-pane-photo').getByTestId('photo-clock')).toHaveText('09:41')
   await expect(page).toHaveScreenshot('classic-week-photo-light.png')
 })
 
@@ -181,7 +181,7 @@ test.describe('week and photo in portrait', () => {
     await page.goto('/display?id=hallway')
     await shown(page)
 
-    await expect(page.getByTestId('week-photo-week-pane').getByTestId('week-view')).toHaveAttribute('data-style', 'classic')
+    await expect(page.getByTestId('layout-pane-week').getByTestId('week-view')).toHaveAttribute('data-style', 'classic')
     await expect(page).toHaveScreenshot('classic-week-photo-portrait-light.png')
   })
 })

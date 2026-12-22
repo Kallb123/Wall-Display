@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import WeekView from '~/components/views/WeekView.vue'
-import WeekPhotoView from '~/components/views/WeekPhotoView.vue'
+import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
+import { premadeLayoutFor } from '../../shared/premade-layouts'
 import { fixtureEvents } from '../helpers/fixtureEvents'
 import { NO_SPECIAL_DAYS } from '~/utils/views'
 import { resolveStyles } from '../../shared/styles'
@@ -112,9 +113,9 @@ describe('the Classic week', () => {
   })
 
   it('is the week pane of the week and photo view when the week is Classic', async () => {
-    const wrapper = await mountSuspended(WeekPhotoView, { props: props({ view: 'week_photo' }) })
+    const wrapper = await mountSuspended(CustomLayoutView, { props: props({ view: 'week_photo', layout: premadeLayoutFor('week_photo', {}) }) })
 
-    expect(wrapper.find('[data-testid="week-photo-week-pane"] [data-testid="week-view"]').attributes('data-style')).toBe('classic')
+    expect(wrapper.find('[data-testid="layout-pane-week"] [data-testid="week-view"]').attributes('data-style')).toBe('classic')
     expect(wrapper.find('[data-testid="week-title"]').text()).toContain('This week')
   })
 })

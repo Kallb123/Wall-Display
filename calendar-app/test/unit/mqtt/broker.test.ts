@@ -14,6 +14,7 @@ import { createMqttBridge } from '../../../server/mqtt/client'
 import type { MqttBridge } from '../../../server/mqtt/client'
 import { discoveryMessages } from '../../../server/mqtt/discovery'
 import { STATE_TOPICS } from '../../../server/mqtt/topics'
+import { PREMADE_LAYOUTS } from '../../../shared/premade-layouts'
 
 // The real MQTT.js client against a real broker (aedes, in this process) on a
 // port the system picks. Real timers, so waits poll for what they expect
@@ -384,9 +385,7 @@ describe('the bridge and a broker', () => {
 })
 
 describe('Home Assistant discovery', () => {
-  // With no custom layouts the Layout select's config goes out empty, to remove it. A broker keeps no empty retained message, so a late subscriber sees every config but that one; a live subscriber sees it.
-  const published = discoveryMessages({ prefix: 'homeassistant', display: { id: 'hallway', name: 'Hallway' }, displayCount: 1 })
-  const configs = published.filter(message => message.payload !== '')
+  const configs = discoveryMessages({ prefix: 'homeassistant', display: { id: 'hallway', name: 'Hallway' }, displayCount: 1, layouts: PREMADE_LAYOUTS.map(layout => layout.name) })
 
   it('keeps the configs on the broker, and publishes them again when Home Assistant says it is online', async () => {
     const broker = await startBroker()
@@ -404,9 +403,9 @@ describe('Home Assistant discovery', () => {
     // Home Assistant restarting while the app runs: its birth message asks for them again.
     await ha.client.publishAsync('homeassistant/status', 'online', { qos: 1 })
 
-    await until('the configs again', () => ha.received.filter(message => message.topic !== 'homeassistant/status').length >= published.length)
+    await until('the configs again', () => ha.received.filter(message => message.topic !== 'homeassistant/status').length >= configs.length)
     const again = ha.received.filter(message => message.topic !== 'homeassistant/status')
-    expect(again.map(({ topic, payload }) => ({ topic, payload }))).toEqual(published)
+    expect(again.map(({ topic, payload }) => ({ topic, payload }))).toEqual(configs)
   })
 })
 

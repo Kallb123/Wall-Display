@@ -22,8 +22,8 @@ export interface DiscoveryOptions {
   display: { id: string, name: string }
   /** How many displays the config has. With one the device is "Wall Calendar", and with more it is "Wall Calendar <display name>", so they can be told apart. */
   displayCount: number
-  /** The names of the custom layouts, by name: the options of the Layout select. Home Assistant rejects a select with no options, so with none the select is removed instead. */
-  layouts?: readonly string[]
+  /** The names of every layout, pre-made and the user's own: the options of the Layout select. */
+  layouts: readonly string[]
   /** The names of the library schedules: the options of the Schedule select, after `None`. */
   schedules?: readonly string[]
 }
@@ -43,8 +43,6 @@ interface Entity {
   icon?: string
   /** What is particular to the component, with the topics from `topic`. */
   config: Record<string, unknown>
-  /** The entity has nothing to offer now, so its config is published empty, which removes it from Home Assistant. */
-  removed?: boolean
 }
 
 const ORIGIN = { name: 'Wall Calendar', url: 'https://github.com/kallb123/wall-display' }
@@ -75,7 +73,8 @@ function entitiesFor(topic: (suffix: KnownTopic) => string, schedules: readonly 
       objectId: 'view',
       name: 'View',
       icon: 'mdi:view-dashboard',
-      config: { command_topic: topic('view/set'), state_topic: topic('view/state'), options: [...VIEWS] },
+      // The Layout select does all this one does. It stays for the automations that use it, and a new Home Assistant starts with it disabled.
+      config: { enabled_by_default: false, command_topic: topic('view/set'), state_topic: topic('view/state'), options: [...VIEWS] },
     },
     {
       component: 'select',
@@ -83,7 +82,6 @@ function entitiesFor(topic: (suffix: KnownTopic) => string, schedules: readonly 
       name: 'Layout',
       icon: 'mdi:view-grid-plus',
       config: { command_topic: topic(LAYOUT_SET_TOPIC), state_topic: topic(LAYOUT_STATE_TOPIC), options: [...layouts] },
-      removed: layouts.length === 0,
     },
     {
       component: 'sensor',
@@ -286,11 +284,10 @@ function entitiesFor(topic: (suffix: KnownTopic) => string, schedules: readonly 
 /**
  * Every discovery message for one display, in a fixed order: `<prefix>/<component>/wallcal_<display id>/<object id>/config`
  * with the config as JSON. Publish them retained, so Home Assistant has them even if it starts after the app.
- * The Layout select is there when there are custom layouts to choose from, and with none its config is published empty,
- * which removes it. The Schedule select always is: `None` is an option. Each entity goes offline with the app (the availability topic and its last will), and all share one device.
+ * Each entity goes offline with the app (the availability topic and its last will), and all share one device.
  */
 export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[] {
-  const { prefix, display, displayCount, layouts = [], schedules = [] } = options
+  const { prefix, display, displayCount, layouts, schedules = [] } = options
   const node = `wallcal_${display.id}`
   const topic = (suffix: KnownTopic): string => topicFor(display.id, suffix)
 
@@ -303,7 +300,6 @@ export function discoveryMessages(options: DiscoveryOptions): DiscoveryMessage[]
 
   const messages = entitiesFor(topic, schedules, layouts).map((entity) => {
     const configTopic = `${prefix}/${entity.component}/${node}/${entity.objectId}/config`
-    if (entity.removed) return { topic: configTopic, payload: '' }
     const config = {
       name: entity.name,
       unique_id: `${node}_${entity.objectId}`,

@@ -189,11 +189,11 @@ function setMinutes(event: Event) {
             class="per-view"
             :scope="entry.id"
             name="styles"
-            label="Per view"
+            label="Per calendar"
             label-id="styles-label"
          
          
-            hint="A view can have a style of its own. Views left as the display follow Style."
+            hint="Each kind of calendar can have a style of its own. Those left as the display follow Style."
             :error="errors.styles"
          
           >
@@ -241,11 +241,11 @@ function setMinutes(event: Event) {
           <SettingsPreferenceField
             :scope="entry.id"
             name="week_hours"
-            label="Week view hours"
+            label="Week hours"
             label-id="week-hours-label"
          
          
-            hint="The hours the week view draws in full; the rest is folded away."
+            hint="The hours the week draws in full; the rest is folded away."
             :error="errors.week_hours"
          
           >
@@ -273,7 +273,7 @@ function setMinutes(event: Event) {
             label-id="day-parts-label"
          
          
-            hint="Where the week by part of day view splits a day into morning, afternoon and evening."
+            hint="Where Day parts splits a day into morning, afternoon and evening."
             :error="errors.day_parts"
          
           >
@@ -370,7 +370,7 @@ function setMinutes(event: Event) {
             label="Motion"
          
          
-            hint="Slow, subtle movement: the photo frame pans and zooms very slightly. Stops when the screen is off or dimmed, in the night view, and when the device asks for reduced motion."
+            hint="Slow, subtle movement: the photo frame pans and zooms very slightly. Stops when the screen is off or dimmed, on the Night layout, and when the device asks for reduced motion."
             :error="errors.motion"
          
           >
@@ -403,14 +403,14 @@ function setMinutes(event: Event) {
           <SettingsPreferenceField
             :scope="entry.id"
             name="night_text"
-            label="Night view text"
+            label="Night text"
          
          
             :hint="alarmConfigured ? 'Shown under the clock at night.' : 'Shown under the clock at night. Next alarm needs an alarm block in the config.'"
             :error="errors.night_text"
          
           >
-            <div class="sd-pills" role="radiogroup" aria-label="Night view text">
+            <div class="sd-pills" role="radiogroup" aria-label="Night text">
               <label v-for="value in NIGHT_TEXTS" :key="value" class="sd-pill">
                 <input v-model="draft.night_text" type="radio" :name="id('night_text')" :value="value" :disabled="value === 'next_alarm' && !alarmConfigured" :data-testid="`night_text-${value}`">
                 <span class="face">{{ NIGHT_TEXT_LABELS[value] }}</span>
@@ -453,7 +453,7 @@ function setMinutes(event: Event) {
             :label-for="id('resume_after_minutes')"
          
          
-            hint="Minutes a view chosen by hand stays before the schedule picks up again. It never holds past the end of the entry."
+            hint="Minutes a layout chosen by hand stays before the schedule picks up again. It never holds past the end of the entry."
             :error="errors.resume_after_minutes"
          
           >

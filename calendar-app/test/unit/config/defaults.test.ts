@@ -71,6 +71,7 @@ describe('defaults', () => {
       week_hours: { from: 7, to: 21 },
       day_parts: { afternoon: 12, evening: 17 },
       weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
+      weather_animations: {},
       show_locations: true,
       schedules: [],
     })

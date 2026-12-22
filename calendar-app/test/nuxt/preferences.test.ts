@@ -21,6 +21,7 @@ const displayValues: DisplayPreferences = {
   week_hours: { from: 7, to: 21 },
   day_parts: { afternoon: 12, evening: 17 },
   weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
+  weather_animations: {},
   show_locations: true,
   burn_in: true,
   motion: 'off',
@@ -187,6 +188,21 @@ describe('the display preferences', () => {
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { show_locations: false } }, pin: null }])
+  })
+
+  it('saves an animation for a kind of weather, and none again', async () => {
+    const wrapper = await open()
+    const card = hallway(wrapper)
+    const rain = card.find('[data-testid="weather_animations-rainy"]')
+    expect((rain.element as HTMLSelectElement).value).toBe('')
+
+    await card.find('[data-testid="weather_animations-snowy"]').setValue('snowfall')
+    await rain.setValue('raindrops')
+    await card.find('[data-testid="weather_animations-snowy"]').setValue('')
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { weather_animations: { rainy: 'raindrops' } } }, pin: null }])
   })
 
   it('saves where the takeover art goes when it is switched to over in portrait', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CROSSFADE_SECONDS, DRIFT_CYCLE, DRIFT_PAN_PERCENT, DRIFT_SCALE, FALLBACK_DRIFT_SECONDS, MIN_DRIFT_SECONDS, MOTION_MIN_BRIGHTNESS,
-  driftSeconds, mediaPlays, motionRuns, photoDrift,
+  animationPlays, driftSeconds, mediaPlays, motionRuns, photoDrift,
 } from '../../../app/utils/motion'
 import type { MotionState } from '../../../app/utils/motion'
 
@@ -33,6 +33,23 @@ describe('motionRuns', () => {
     expect(motionRuns({ ...running, brightness: MOTION_MIN_BRIGHTNESS - 1 })).toBe(false)
     expect(motionRuns({ ...running, brightness: 30 })).toBe(false)
     expect(motionRuns({ ...running, brightness: 0 })).toBe(false)
+  })
+})
+
+describe('animationPlays', () => {
+  const lit = { screen: 'on', brightness: 100, night: false, previewing: false } as const
+
+  it('plays on a lit wall, and not with the screen off, dimmed for the night or on the night clock', () => {
+    expect(animationPlays(lit)).toBe(true)
+    expect(animationPlays({ ...lit, brightness: MOTION_MIN_BRIGHTNESS })).toBe(true)
+    expect(animationPlays({ ...lit, brightness: MOTION_MIN_BRIGHTNESS - 1 })).toBe(false)
+    expect(animationPlays({ ...lit, screen: 'off' })).toBe(false)
+    expect(animationPlays({ ...lit, night: true })).toBe(false)
+  })
+
+  it('plays in a preview however dim the wall is, but not with the screen off', () => {
+    expect(animationPlays({ ...lit, brightness: 20, previewing: true })).toBe(true)
+    expect(animationPlays({ ...lit, screen: 'off', previewing: true })).toBe(false)
   })
 })
 

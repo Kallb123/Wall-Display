@@ -26,6 +26,7 @@ export const SCENES: SpecialDayScene[] = [
     backdrop_art_portrait: null,
     greeting: 'Happy Halloween!',
     palette: 'night',
+    animation: 'none',
     updated_at: EDITED,
   },
   {
@@ -41,6 +42,7 @@ export const SCENES: SpecialDayScene[] = [
     backdrop_art_portrait: null,
     greeting: 'Happy {nth} birthday, {who}!',
     palette: 'sage',
+    animation: 'none',
     updated_at: EDITED,
   },
 ]
@@ -62,6 +64,7 @@ const day = (fields: Pick<SpecialDay, 'id' | 'name' | 'month' | 'day' | 'scene_i
   backdrop_art_portrait: null,
   greeting: null,
   palette: null,
+  animation: null,
   extra_art: null,
   extra_art_portrait: null,
   updated_at: EDITED,

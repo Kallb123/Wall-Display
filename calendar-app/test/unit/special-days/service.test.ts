@@ -32,6 +32,7 @@ function specialDay(overrides: Partial<SpecialDay> = {}): SpecialDay {
     backdrop_art_portrait: null,
     greeting: 'Merry Christmas',
     palette: 'warm',
+    animation: null,
     extra_art: null,
     extra_art_portrait: null,
     updated_at: '2026-01-01T00:00:00.000Z',
@@ -53,6 +54,7 @@ function scene(overrides: Partial<SpecialDayScene> = {}): SpecialDayScene {
     backdrop_art_portrait: null,
     greeting: 'Happy birthday',
     palette: 'sage',
+    animation: 'none',
     updated_at: '2026-01-01T00:00:00.000Z',
     ...overrides,
   }

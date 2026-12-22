@@ -176,6 +176,13 @@
       "when": 1797927389445,
       "tag": "0024_layout_fonts",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1797931413164,
+      "tag": "0025_special_day_animation",
+      "breakpoints": true
     }
   ]
 }

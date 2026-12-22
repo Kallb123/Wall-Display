@@ -61,6 +61,7 @@ describe('createSpecialDay and getSpecialDay', () => {
       backdrop_art_portrait: null,
       greeting: 'Merry Christmas',
       palette: 'warm',
+      animation: null,
       extra_art: null,
       extra_art_portrait: null,
       updated_at: '2026-10-28T12:00:00.000Z',

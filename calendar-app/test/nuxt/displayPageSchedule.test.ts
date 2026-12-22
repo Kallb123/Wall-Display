@@ -186,7 +186,7 @@ describe('a scene step', () => {
     current: { id: 'christmas', name: 'Christmas', person: null },
     tiles: [],
     tomorrow_art: [],
-    takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'snow.webp', extra_art: null, full_art_portrait: 'snow-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
+    takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', animation: null, full_art: 'snow.webp', extra_art: null, full_art_portrait: 'snow-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
   }
   const WITH_SCENE: Schedule = { ...MORNING, entries: [{ days: [...ALL], from: '09:00', to: '11:00', action: { type: 'playlist', steps: [{ view: 'scene', scene: 'christmas', seconds: 300 }, { view: 'agenda', seconds: 300 }] } }] }
   const SCENES = { christmas: { name: 'Christmas', special_days: look } }

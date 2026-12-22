@@ -505,6 +505,7 @@ export function writeSettingsTables(db: Pick<Db, 'insert' | 'delete'>, state: Se
       backdropArtPortrait: scene.backdrop_art_portrait,
       greeting: scene.greeting,
       palette: scene.palette,
+      animation: scene.animation,
       updatedAt: at(scene.updated_at),
     }).run()
   }
@@ -532,6 +533,7 @@ export function writeSettingsTables(db: Pick<Db, 'insert' | 'delete'>, state: Se
       backdropArtPortrait: day.backdrop_art_portrait,
       greeting: day.greeting,
       palette: day.palette,
+      animation: day.animation,
       extraArt: day.extra_art,
       extraArtPortrait: day.extra_art_portrait,
       updatedAt: at(day.updated_at),

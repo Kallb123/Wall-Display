@@ -57,6 +57,7 @@ const scene = (changes: Partial<SpecialDayScene> = {}): SpecialDayScene => ({
   backdrop_art_portrait: null,
   greeting: 'Happy {nth} birthday, {who}!',
   palette: 'frost',
+  animation: 'none',
   updated_at: '2026-10-01T09:00:00.000Z',
   ...changes,
 })
@@ -84,6 +85,7 @@ const day = (changes: Partial<SpecialDay> = {}): SpecialDay => ({
   backdrop_art_portrait: null,
   greeting: null,
   palette: null,
+  animation: null,
   extra_art: null,
   extra_art_portrait: null,
   updated_at: '2026-10-02T09:00:00.000Z',
@@ -112,11 +114,12 @@ describe('drafts', () => {
       takeover_lead_days: '',
       greeting: null,
       palette: null,
+      animation: null,
     })
   })
 
   it('starts a new scene on the day, with no takeover, the warm palette and no greeting', () => {
-    expect(newSceneDraft()).toEqual({ name: '', lead: 'day', lead_days: '', takeover: false, takeover_lead: 'day', takeover_lead_days: '', greeting: '', palette: 'warm' })
+    expect(newSceneDraft()).toEqual({ name: '', lead: 'day', lead_days: '', takeover: false, takeover_lead: 'day', takeover_lead_days: '', greeting: '', palette: 'warm', animation: 'none' })
   })
 
   it('keeps numbers as the text a form edits', () => {
@@ -184,7 +187,7 @@ describe('dayBody', () => {
 describe('sceneBody', () => {
   it('trims, parses lead days only for a days lead, and turns a blank greeting into null', () => {
     const draft = { ...newSceneDraft(), name: ' Birthday ', greeting: '   ' }
-    expect(sceneBody(draft)).toEqual({ name: 'Birthday', lead: 'day', lead_days: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, greeting: null, palette: 'warm' })
+    expect(sceneBody(draft)).toEqual({ name: 'Birthday', lead: 'day', lead_days: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, greeting: null, palette: 'warm', animation: 'none' })
     expect(sceneBody({ ...draft, lead: 'days', lead_days: ' 12 ' })).toMatchObject({ lead: 'days', lead_days: 12 })
     expect(sceneBody({ ...draft, lead: 'week', lead_days: '12' })).toMatchObject({ lead: 'week', lead_days: null })
   })
@@ -466,7 +469,7 @@ describe('withScene', () => {
 
 describe('draftLook', () => {
   it('uses the defaults for a day with nothing set and no scene', () => {
-    expect(draftLook(newDayDraft(TODAY), null, null)).toEqual({ lead: 'day', lead_days: null, tile_art: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, full_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: null, palette: 'warm' })
+    expect(draftLook(newDayDraft(TODAY), null, null)).toEqual({ lead: 'day', lead_days: null, tile_art: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, full_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: null, palette: 'warm', animation: 'none' })
   })
 
   it('takes the draft\'s own values over the scene\'s, and the scene\'s for the rest', () => {
@@ -484,6 +487,7 @@ describe('draftLook', () => {
       backdrop_art_portrait: null,
       greeting: 'Happy {nth} birthday, {who}!',
       palette: 'night',
+      animation: 'none',
     })
   })
 

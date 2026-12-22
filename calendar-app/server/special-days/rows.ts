@@ -39,6 +39,7 @@ export function toSpecialDay(row: SpecialDayRow): SpecialDay {
     backdrop_art_portrait: row.backdropArtPortrait,
     greeting: row.greeting,
     palette: row.palette,
+    animation: row.animation,
     extra_art: row.extraArt,
     extra_art_portrait: row.extraArtPortrait,
     updated_at: row.updatedAt.toISOString(),
@@ -61,6 +62,7 @@ export function toSpecialDayScene(row: SpecialDaySceneRow): SpecialDayScene {
     backdrop_art_portrait: row.backdropArtPortrait,
     greeting: row.greeting,
     palette: row.palette,
+    animation: row.animation,
     updated_at: row.updatedAt.toISOString(),
   }
 }

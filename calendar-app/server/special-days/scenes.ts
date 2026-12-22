@@ -23,6 +23,7 @@ function editableColumns(input: SpecialDaySceneInput) {
     takeoverLeadDays: input.takeover_lead === 'days' ? input.takeover_lead_days : null,
     greeting: input.greeting,
     palette: input.palette,
+    animation: input.animation,
   }
 }
 
@@ -128,6 +129,7 @@ export function deleteScene(db: Db, id: string, { detach = false }: { detach?: b
         backdropArtPortrait: ownArt ? day.backdropArtPortrait : scene.backdropArtPortrait,
         greeting: day.greeting ?? scene.greeting,
         palette: day.palette ?? scene.palette,
+        animation: day.animation ?? scene.animation,
         // Set to itself: left out, the column's on-update default would stamp it.
         updatedAt: day.updatedAt,
       }).where(and(eq(specialDays.id, day.id), eq(specialDays.sceneId, id))).run()

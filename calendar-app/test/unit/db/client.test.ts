@@ -107,8 +107,8 @@ describe('runMigrations', () => {
 
     const rows = handle.sqlite.prepare('select * from special_days order by id').all()
     expect(rows).toEqual([
-      { ...yearly, scene_id: null, who: null, person_id: null, since_year: null, extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, takeover_lead: null, takeover_lead_days: null },
-      { ...once, scene_id: null, who: null, person_id: null, since_year: null, extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, takeover_lead: null, takeover_lead_days: null },
+      { ...yearly, scene_id: null, who: null, person_id: null, since_year: null, extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, takeover_lead: null, takeover_lead_days: null, animation: null },
+      { ...once, scene_id: null, who: null, person_id: null, since_year: null, extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, takeover_lead: null, takeover_lead_days: null, animation: null },
     ])
   })
 
@@ -152,7 +152,7 @@ describe('runMigrations', () => {
     insert.run({ id: 'listed', cache_file: null, cache_bytes: null, fetched_at: null, last_shown_at: null })
 
     // 0006, then 0007 to 0024 after it.
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(19)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(20)
 
     expect(handle.sqlite.prepare('select * from photo_renditions order by asset_id').all()).toEqual([
       { asset_id: 'bare', rendition: 'landscape', cache_file: file, cache_bytes: 0, fetched_at: 1000, last_shown_at: null },
@@ -180,7 +180,7 @@ describe('runMigrations', () => {
     handle.sqlite.prepare(`insert into special_day_scenes (id, name, lead, takeover, full_art, palette, created_at, updated_at) values ('spooky', 'Spooky', 'day', 1, 'scene-full.webp', 'ember', 0, 0)`).run()
     handle.sqlite.prepare(`insert into special_days (id, name, month, day, repeat, scene_id, full_art, extra_art, created_at, updated_at) values ('halloween', 'Halloween', 10, 31, 'yearly', 'spooky', 'day-full.webp', 'day-extra.webp', 0, 0)`).run()
 
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(18)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(19)
 
     expect(handle.sqlite.prepare('select full_art, full_art_portrait from special_day_scenes').all()).toEqual([{ full_art: 'scene-full.webp', full_art_portrait: null }])
     expect(handle.sqlite.prepare('select full_art, full_art_portrait, extra_art, extra_art_portrait from special_days').all()).toEqual([
@@ -201,7 +201,7 @@ describe('runMigrations', () => {
     handle.sqlite.prepare(`insert into special_day_scenes (id, name, lead, takeover, full_art, full_art_portrait, palette, created_at, updated_at) values ('spooky', 'Spooky', 'day', 1, 'scene-full.webp', 'scene-tall.webp', 'ember', 0, 0)`).run()
     handle.sqlite.prepare(`insert into special_days (id, name, month, day, repeat, scene_id, full_art, created_at, updated_at) values ('halloween', 'Halloween', 10, 31, 'yearly', 'spooky', 'day-full.webp', 0, 0)`).run()
 
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(14)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(15)
 
     expect(handle.sqlite.prepare('select full_art, full_art_portrait, backdrop_art, backdrop_art_portrait from special_day_scenes').all()).toEqual([
       { full_art: 'scene-full.webp', full_art_portrait: 'scene-tall.webp', backdrop_art: null, backdrop_art_portrait: null },
@@ -224,11 +224,30 @@ describe('runMigrations', () => {
     handle.sqlite.prepare(`insert into special_day_scenes (id, name, lead, takeover, palette, created_at, updated_at) values ('xmas', 'Christmas', 'month', 1, 'frost', 0, 0)`).run()
     handle.sqlite.prepare(`insert into special_days (id, name, month, day, repeat, scene_id, lead, lead_days, takeover, created_at, updated_at) values ('christmas', 'Christmas', 12, 25, 'yearly', 'xmas', 'days', 10, 1, 0, 0)`).run()
 
-    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(6)
+    expect(runMigrations(handle, MIGRATIONS_DIR).applied).toBe(7)
 
     // The tile keeps its lead, and the takeover stays on the day, as it was before it had a lead of its own.
     expect(handle.sqlite.prepare('select lead, takeover_lead, takeover_lead_days from special_day_scenes').all()).toEqual([{ lead: 'month', takeover_lead: 'day', takeover_lead_days: null }])
     expect(handle.sqlite.prepare('select lead, lead_days, takeover_lead, takeover_lead_days from special_days').all()).toEqual([{ lead: 'days', lead_days: 10, takeover_lead: null, takeover_lead_days: null }])
+  })
+
+  it('adds the animation (0025): none for every scene, and the scene\'s for every day', async () => {
+    const before = join(await tempDir(), 'migrations')
+    cpSync(MIGRATIONS_DIR, before, { recursive: true })
+    const journalFile = join(before, 'meta', '_journal.json')
+    const journal = JSON.parse(readFileSync(journalFile, 'utf8')) as { entries: { tag: string }[] }
+    journal.entries = journal.entries.filter(entry => entry.tag < '0025')
+    writeFileSync(journalFile, JSON.stringify(journal))
+
+    const handle = track(openDatabase(':memory:'))
+    runMigrations(handle, before)
+    handle.sqlite.prepare(`insert into special_day_scenes (id, name, lead, takeover, palette, created_at, updated_at) values ('xmas', 'Christmas', 'month', 1, 'frost', 0, 0)`).run()
+    handle.sqlite.prepare(`insert into special_days (id, name, month, day, repeat, scene_id, created_at, updated_at) values ('christmas', 'Christmas', 12, 25, 'yearly', 'xmas', 0, 0)`).run()
+
+    runMigrations(handle, MIGRATIONS_DIR)
+
+    expect(handle.sqlite.prepare('select animation from special_day_scenes').all()).toEqual([{ animation: 'none' }])
+    expect(handle.sqlite.prepare('select animation from special_days').all()).toEqual([{ animation: null }])
   })
 
   it('checks scenes and the new special day rules once 0003 is applied', () => {

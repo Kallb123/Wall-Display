@@ -58,7 +58,7 @@ class FakeImage {
 // Halloween 2026, a Saturday, at 10:00 in London (the clocks went back on the 25th).
 const NOW = new Date('2026-10-31T10:00:00Z')
 
-const halloween: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: 'bat-tall.png', person: null }
+const halloween: Takeover = { id: 'halloween', name: 'Halloween', date: '2026-10-31', greeting: 'Happy Halloween', palette: 'night', animation: null, full_art: 'wall.webp', extra_art: 'bat.png', full_art_portrait: 'wall-tall.webp', backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: 'bat-tall.png', person: null }
 const resolution = (changes: Partial<SpecialDaysResolution> = {}): SpecialDaysResolution => ({
   today: '2026-10-31',
   from: '2026-09-28',
@@ -76,7 +76,7 @@ const christmas = resolution({
   to: '2027-01-10',
   tiles: [{ date: '2026-12-25', days: [{ id: 'christmas', name: 'Christmas', palette: 'frost', tile_art: 'tree.svg', person: null }] }],
   current: { id: 'christmas', name: 'Christmas', person: null },
-  takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', full_art: 'snow.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
+  takeover: { id: 'christmas', name: 'Christmas', date: '2026-12-25', greeting: 'Merry Christmas', palette: 'frost', animation: null, full_art: 'snow.webp', extra_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, extra_art_portrait: null, person: null },
 })
 
 const state = (changes: Partial<DisplayState> = {}): DisplayState => displayStateSchema.parse({ view: 'month', ...changes })
@@ -91,7 +91,7 @@ let eventsAnswer: CalendarEvent[]
 
 function server(url: string, options?: { query?: Record<string, string> }) {
   requests.push({ url, query: options?.query })
-  if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, ...settingsExtra }]
+  if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, ...settingsExtra }]
   if (url === '/api/events') return { events: eventsAnswer }
   if (url === '/api/special-days/preview') {
     const answer = previewAnswer(options?.query ?? {})
@@ -209,6 +209,64 @@ describe('a display removed on the settings page', () => {
   })
 })
 
+describe('the weather\'s animation', () => {
+  const weather = (condition: string, updatedAt = NOW) => ({ type: 'weather.updated', weather: { current: { condition, temperature: 8 }, daily: [], hourly: [], temperature_unit: '°C', updated_at: updatedAt.toISOString() } })
+  const send = async (message: unknown) => {
+    FakeSocket.all.at(-1)!.push(message)
+    await flushPromises()
+  }
+  const playing = (wall: Awaited<ReturnType<typeof openWall>>) => {
+    const animation = wall.wrapper.find('[data-testid="animation"]')
+    return animation.exists() ? animation.attributes('data-animation') : null
+  }
+
+  beforeEach(() => {
+    settingsExtra = { weather_animations: { rainy: 'raindrops', snowy: 'snowfall' } }
+  })
+
+  it('plays while the weather is one it was chosen for, on the photo frame too', async () => {
+    const wall = await openWall()
+    expect(playing(wall)).toBeNull()
+
+    await send(weather('rainy'))
+    expect(playing(wall)).toBe('raindrops')
+    await wall.setState({ view: 'photo' })
+    expect(playing(wall)).toBe('raindrops')
+    await send(weather('snowy'))
+    expect(playing(wall)).toBe('snowfall')
+    await send(weather('sunny'))
+    expect(playing(wall)).toBeNull()
+  })
+
+  it('stops with the screen off, dimmed for the night and on the night layout', async () => {
+    const wall = await openWall()
+    await send(weather('rainy'))
+
+    for (const quiet of [{ screen: 'off' }, { brightness: 30 }, { view: 'night' }] as const) {
+      await wall.setState(quiet)
+      expect(playing(wall), JSON.stringify(quiet)).toBeNull()
+      await wall.setState({})
+      expect(playing(wall)).toBe('raindrops')
+    }
+  })
+
+  it('does not play for weather that is hours old', async () => {
+    const wall = await openWall()
+    await send(weather('rainy', new Date(NOW.getTime() - 4 * 60 * 60 * 1000)))
+
+    expect(playing(wall)).toBeNull()
+  })
+
+  it('gives way to a takeover\'s own, and plays under a takeover with none', async () => {
+    const wall = await openWall({ specialDays: resolution({ takeover: { ...halloween, animation: 'confetti' } }) })
+    await send(weather('rainy'))
+    expect(playing(wall)).toBe('confetti')
+
+    await wall.setSpecialDays(resolution())
+    expect(playing(wall)).toBe('raindrops')
+  })
+})
+
 describe('a takeover today', () => {
   it('swaps in its palette as the theme, whatever the display\'s theme is', async () => {
     const wall = await openWall({ specialDays: resolution() })
@@ -264,6 +322,24 @@ describe('a takeover today', () => {
 
     expect(wall.wrapper.find('[data-testid="takeover-full"]').attributes('data-place')).toBe('behind')
     expect(wall.wrapper.find('[data-testid="month-view"]').classes()).not.toContain('under-art')
+  })
+
+  it('plays its animation over the view and the art, and under the banner', async () => {
+    settingsExtra = { takeover_art: 'over' }
+    const wall = await openWall({ state: state({ overlay: { text: 'Dinner', icon: null, until: null } }), specialDays: resolution({ takeover: { ...halloween, animation: 'confetti' } }) })
+
+    const animation = wall.wrapper.find('[data-testid="animation"]')
+    expect(animation.attributes('data-animation')).toBe('confetti')
+    const place = wall.positionInStage(animation.element)
+    expect(place).toBeGreaterThan(wall.positionInStage(wall.wrapper.find('[data-testid="takeover-extra"]').element))
+    expect(place).toBeLessThan(wall.positionInStage(wall.wrapper.find('[data-testid="overlay-banner"]').element))
+    expect(wall.wrapper.find('[data-testid="custom-layout-view"]').classes()).toContain('under-art')
+  })
+
+  it('plays none of it on the photo frame, which it does not take over', async () => {
+    const wall = await openWall({ state: state({ view: 'photo' }), specialDays: resolution({ takeover: { ...halloween, animation: 'confetti' } }) })
+
+    expect(wall.wrapper.find('[data-testid="animation"]').exists()).toBe(false)
   })
 
   it('draws no layer for art it does not have, and still changes the palette', async () => {
@@ -756,7 +832,7 @@ describe('settings changed on the settings page', () => {
   const update = (changes: Record<string, unknown>) => ({
     type: 'settings.updated',
     display_id: 'hallway',
-    settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 }, ...changes },
+    settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 }, ...changes },
   })
 
   it('re-themes the wall at once', async () => {
@@ -1034,7 +1110,7 @@ describe('orientation', () => {
     const wall = await openWall({ state: night() })
     expect(stageSize(wall)).toEqual([1440, 2560])
 
-    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'landscape', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } } })
+    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'landscape', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } } })
     await flushPromises()
     expect(stageSize(wall)).toEqual([2560, 1440])
   })
@@ -1163,7 +1239,7 @@ describe('styles', () => {
     const wall = await openWall()
     expect(styleOfView(wall, 'month-view')).toBe('soft')
 
-    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'classic', styles: { ...soft, month: 'classic' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } } })
+    FakeSocket.all.at(-1)!.push({ type: 'settings.updated', display_id: 'hallway', settings: { id: 'hallway', name: 'Hallway', theme: 'light', style: 'classic', styles: { ...soft, month: 'classic' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } } })
     await flushPromises()
 
     expect(styleOfView(wall, 'month-view')).toBe('classic')

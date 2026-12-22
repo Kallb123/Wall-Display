@@ -34,6 +34,7 @@ const scene = (changes: Partial<SpecialDayScene> & Pick<SpecialDayScene, 'id' | 
   backdrop_art_portrait: null,
   greeting: null,
   palette: 'warm',
+  animation: 'none',
   updated_at: UPDATED,
   ...changes,
 })
@@ -57,6 +58,7 @@ const day = (changes: Partial<SpecialDay> & Pick<SpecialDay, 'id' | 'name' | 'mo
   backdrop_art_portrait: null,
   greeting: null,
   palette: null,
+  animation: null,
   extra_art: null,
   extra_art_portrait: null,
   updated_at: UPDATED,
@@ -201,7 +203,7 @@ async function server(url: string, options: Options = {}) {
       const look = effectiveLook(existing, scenes.find(candidate => candidate.id === existing.scene_id))
       const made = scene({ ...look, id: slug(existing.name, scenes), name: existing.name })
       scenes.push(made)
-      Object.assign(existing, { scene_id: made.id, lead: null, lead_days: null, tile_art: null, takeover: null, full_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: null, palette: null })
+      Object.assign(existing, { scene_id: made.id, lead: null, lead_days: null, tile_art: null, takeover: null, full_art: null, full_art_portrait: null, backdrop_art: null, backdrop_art_portrait: null, greeting: null, palette: null, animation: null })
       return structuredClone({ scene: made, day: existing })
     }
     if (method === 'DELETE' && action?.startsWith('art/')) {
@@ -672,11 +674,24 @@ describe('saving a day', () => {
       takeover_lead_days: null,
       greeting: null,
       palette: null,
+      animation: null,
     })
     expect(text(wrapper, 'editor-note')).toBe('Saved.')
     expect(find(wrapper, 'unsaved').exists()).toBe(false)
     expect(disabled(wrapper, 'day-save')).toBe(true)
     expect(rowNames(wrapper)[0]).toBe('Isla\'s party')
+  })
+
+  it('gives a day an animation of its own, or none, and resets to the scene\'s', async () => {
+    scenes = [{ ...birthdayScene(), animation: 'confetti' }]
+    const wrapper = await open('/settings/special-days?day=isla-birthday')
+    const chosen = (name: string) => (find(wrapper, `animation-${name}`).element as HTMLInputElement).checked
+    expect(chosen('confetti')).toBe(true)
+
+    await find(wrapper, 'animation-none').setValue(true)
+    await save(wrapper)
+    expect(bodyOf()).toMatchObject({ animation: 'none' })
+    expect(chosen('none')).toBe(true)
   })
 
   it('sends a new day as a POST, then opens it', async () => {
@@ -707,6 +722,7 @@ describe('saving a day', () => {
       takeover_lead_days: null,
       greeting: null,
       palette: null,
+      animation: null,
     })
     expect(query()).toEqual({ day: 'bonfire-night' })
     expect(text(wrapper, 'editor-note')).toBe('Saved.')
@@ -766,7 +782,7 @@ describe('what comes from the scene', () => {
     const wrapper = await open('/settings/special-days?day=isla-birthday')
 
     const marks = findAll(wrapper, 'mark-from')
-    expect(marks).toHaveLength(7)
+    expect(marks).toHaveLength(8)
     expect(marks.every(mark => mark.text() === 'From Birthday')).toBe(true)
     expect(findAll(wrapper, 'mark-changed')).toHaveLength(0)
     expect(findAll(wrapper, 'reset')).toHaveLength(0)
@@ -782,14 +798,14 @@ describe('what comes from the scene', () => {
   it('marks what the day has changed "Changed", and Reset puts it back and sends null', async () => {
     const wrapper = await open('/settings/special-days?day=theo-birthday')
     expect(findAll(wrapper, 'mark-changed')).toHaveLength(1)
-    expect(findAll(wrapper, 'mark-from')).toHaveLength(6)
+    expect(findAll(wrapper, 'mark-from')).toHaveLength(7)
     expect(checked(wrapper, 'palette-night')).toBe(true)
 
     await click(wrapper, 'reset')
 
     expect(checked(wrapper, 'palette-frost')).toBe(true)
     expect(findAll(wrapper, 'mark-changed')).toHaveLength(0)
-    expect(findAll(wrapper, 'mark-from')).toHaveLength(7)
+    expect(findAll(wrapper, 'mark-from')).toHaveLength(8)
     expect(find(wrapper, 'unsaved').exists()).toBe(true)
 
     await save(wrapper)
@@ -1187,6 +1203,7 @@ describe('the scene form', () => {
       takeover_lead_days: null,
       greeting: 'Happy {nth} birthday, {who}!',
       palette: 'sage',
+      animation: 'none',
     })
     expect(text(wrapper, 'editor-note')).toBe('Saved. This changes 2 days.')
   })
@@ -1251,7 +1268,7 @@ describe('the scene form', () => {
     await save(wrapper)
 
     expect(written()).toEqual(['POST /api/special-day-scenes'])
-    expect(bodyOf()).toEqual({ name: 'Easter', lead: 'day', lead_days: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, greeting: null, palette: 'sage' })
+    expect(bodyOf()).toEqual({ name: 'Easter', lead: 'day', lead_days: null, takeover: false, takeover_lead: 'day', takeover_lead_days: null, greeting: null, palette: 'sage', animation: 'none' })
     expect(query()).toEqual({ scene: 'easter' })
     expect(text(wrapper, 'editor-note')).toBe('Saved. No days use this scene yet.')
   })
@@ -1413,7 +1430,7 @@ describe('Duplicate, Save as scene and Preview on wall', () => {
     expect(query()).toEqual({ day: 'christmas' })
     expect(text(wrapper, 'editor-note')).toBe('Saved as the scene "Christmas". The day now uses it.')
     expect((find(wrapper, 'day-scene').element as HTMLSelectElement).value).toBe('christmas')
-    expect(findAll(wrapper, 'mark-from')).toHaveLength(7)
+    expect(findAll(wrapper, 'mark-from')).toHaveLength(8)
     expect(findAll(wrapper, 'day-row')[3]!.find('.summary').text()).toBe('Christmas scene')
   })
 

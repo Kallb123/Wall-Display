@@ -1,4 +1,5 @@
 import type { Motion, NightText, Orientation, TakeoverArtPlace, Theme } from '../../shared/display'
+import type { WeatherCondition } from '../../shared/weather'
 import { DISPLAY_PREFERENCE_KEYS } from '../../shared/settings'
 import type { DisplayPreferenceKey, DisplayPreferences, NightAction, PreferencesUpdate } from '../../shared/settings'
 import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS } from '../../shared/styles'
@@ -30,6 +31,12 @@ export const DISPLAY_PART_KEYS: Record<DisplayPreferencePart, readonly DisplayPr
 /** The views with a weather-on-dates switch, in the order the form lists them, and what each is called there. */
 export const WEATHER_ON_DATES_KEYS = ['month', 'week', 'week_parts', 'agenda'] as const
 export const WEATHER_ON_DATES_LABELS: Record<(typeof WEATHER_ON_DATES_KEYS)[number], string> = { month: 'Month', week: 'Week', week_parts: 'Day parts', agenda: 'Agenda' }
+
+/** The conditions an animation can be chosen for, in the order the form lists them: the wet ones first, as those are the ones with an animation to match. */
+export const WEATHER_ANIMATION_CONDITIONS = [
+  'rainy', 'pouring', 'lightning-rainy', 'snowy', 'snowy-rainy', 'hail', 'lightning',
+  'sunny', 'clear-night', 'partlycloudy', 'cloudy', 'fog', 'windy', 'windy-variant', 'exceptional',
+] as const satisfies readonly WeatherCondition[]
 
 /** The per-view styles in words, for "Reset to …": each view that has a style of its own, or "Same as display" for none. */
 export function stylesText(styles: StyleOverrides): string {

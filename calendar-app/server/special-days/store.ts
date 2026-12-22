@@ -35,6 +35,7 @@ function editableColumns(input: SpecialDayInput) {
     takeoverLeadDays: input.takeover_lead === 'days' ? input.takeover_lead_days : null,
     greeting: input.greeting,
     palette: input.palette,
+    animation: input.animation,
   }
 }
 
@@ -143,13 +144,14 @@ export function saveDayAsScene(db: Db, id: string, name: string | undefined, now
       backdropArtPortrait: look.backdrop_art_portrait,
       greeting: look.greeting,
       palette: look.palette,
+      animation: look.animation,
       createdAt: now,
       updatedAt: now,
     }).returning().get()
 
     // updatedAt is set to itself: left out, the column's on-update default would stamp it.
     const day = tx.update(specialDays)
-      .set({ sceneId: scene.id, lead: null, leadDays: null, tileArt: null, takeover: null, takeoverLead: null, takeoverLeadDays: null, fullArt: null, fullArtPortrait: null, backdropArt: null, backdropArtPortrait: null, greeting: null, palette: null, updatedAt: row.updatedAt })
+      .set({ sceneId: scene.id, lead: null, leadDays: null, tileArt: null, takeover: null, takeoverLead: null, takeoverLeadDays: null, fullArt: null, fullArtPortrait: null, backdropArt: null, backdropArtPortrait: null, greeting: null, palette: null, animation: null, updatedAt: row.updatedAt })
       .where(eq(specialDays.id, id))
       .returning()
       .get()

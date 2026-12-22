@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { FULL_SCREEN_ANIMATIONS } from './animations'
+import type { FullScreenAnimation } from './animations'
 import { addDays } from './dates'
 import { MONTH_RANGE } from './display'
 
@@ -11,7 +13,7 @@ import { MONTH_RANGE } from './display'
 // strings in the display's time zone (see shared/dates.ts), and the wire format
 // is snake_case, like the state.
 
-// The same values as SPECIAL_DAY_REPEATS, SPECIAL_DAY_LEADS and SPECIAL_DAY_PALETTES
+// The same values as SPECIAL_DAY_REPEATS, SPECIAL_DAY_LEADS, SPECIAL_DAY_PALETTES and SPECIAL_DAY_ANIMATIONS
 // in server/db/schema.ts, which shared code can't import. A test holds them together.
 export const SPECIAL_DAY_REPEATS = ['yearly', 'once'] as const
 export type SpecialDayRepeat = (typeof SPECIAL_DAY_REPEATS)[number]
@@ -22,6 +24,10 @@ export type SpecialDayLead = (typeof SPECIAL_DAY_LEADS)[number]
 
 export const SPECIAL_DAY_PALETTES = ['warm', 'night', 'frost', 'sage'] as const
 export type SpecialDayPalette = (typeof SPECIAL_DAY_PALETTES)[number]
+
+/** What a takeover can play over the wall: one of the library's animations, or `none`, which a day can also say to go without its scene's. */
+export const SPECIAL_DAY_ANIMATIONS = ['none', ...FULL_SCREEN_ANIMATIONS] as const
+export type SpecialDayAnimation = (typeof SPECIAL_DAY_ANIMATIONS)[number]
 
 /** The longest name and greeting the editor accepts: what fits on a tile and under the greeting on the wall. */
 export const MAX_SPECIAL_DAY_NAME = 60
@@ -134,6 +140,7 @@ export function unfillablePlaceholders(facts: GreetingFacts, look: Pick<SpecialD
 const nameField = z.string().trim().min(1, 'must not be empty').max(MAX_SPECIAL_DAY_NAME, `must be at most ${MAX_SPECIAL_DAY_NAME} characters`)
 const leadField = z.enum(SPECIAL_DAY_LEADS, `must be one of ${SPECIAL_DAY_LEADS.join(', ')}`)
 const paletteField = z.enum(SPECIAL_DAY_PALETTES, `must be one of ${SPECIAL_DAY_PALETTES.join(', ')}`)
+const animationField = z.enum(SPECIAL_DAY_ANIMATIONS, `must be one of ${SPECIAL_DAY_ANIMATIONS.join(', ')}`)
 const takeoverField = z.boolean('must be true or false')
 /** Required when `lead` is `days`, and null (or left out) otherwise. Comes out as `number | null`. */
 const leadDaysField = z.number()
@@ -170,7 +177,7 @@ function checkLeadDays(input: { lead: SpecialDayLead | null, lead_days: number |
  * names are not here: they are set by the upload routes (PR S.2), never by a
  * client naming a file.
  *
- * `lead`, `takeover`, `takeover_lead` and `palette` can be null, or left out,
+ * `lead`, `takeover`, `takeover_lead`, `palette` and `animation` can be null, or left out,
  * to use the scene's. That also keeps the bodies S.1 took valid: they set the
  * first three and the palette, and a body from before `takeover_lead` has none.
  */
@@ -206,6 +213,7 @@ export const specialDayInputSchema = z.strictObject({
   takeover_lead_days: leadDaysField,
   greeting: greetingField,
   palette: paletteField.nullable().default(null),
+  animation: animationField.nullable().default(null),
 }).superRefine((input, context) => {
   checkLeadDays(input, context)
   if (input.repeat === 'yearly') {
@@ -236,6 +244,7 @@ export const specialDaySceneInputSchema = z.strictObject({
   takeover_lead_days: leadDaysField,
   greeting: greetingField,
   palette: paletteField,
+  animation: animationField.default('none'),
 }).superRefine(checkLeadDays)
 export type SpecialDaySceneInput = z.output<typeof specialDaySceneInputSchema>
 
@@ -246,7 +255,7 @@ export type SpecialDaySceneInput = z.output<typeof specialDaySceneInputSchema>
  * with `full_art`: they are one picture, in two layers and cropped two ways, so
  * a day that sets any of them has all four of its own.
  */
-export const LOOK_FIELDS = ['lead', 'tile_art', 'takeover', 'takeover_lead', 'full_art', 'greeting', 'palette'] as const
+export const LOOK_FIELDS = ['lead', 'tile_art', 'takeover', 'takeover_lead', 'full_art', 'greeting', 'palette', 'animation'] as const
 export type LookField = (typeof LOOK_FIELDS)[number]
 
 /** A scene as the API returns it and the socket carries it. */
@@ -275,6 +284,8 @@ export const specialDaySceneSchema = z.object({
   /** May use `{who}`, `{initial}`, `{years}` and `{nth}`. */
   greeting: z.string().nullable(),
   palette: z.enum(SPECIAL_DAY_PALETTES),
+  /** What the takeover plays over the wall. A scene from before there were animations plays none. */
+  animation: z.enum(SPECIAL_DAY_ANIMATIONS).default('none'),
   /** When it was last edited, as an ISO 8601 instant. Editing a scene never changes its days' own (architecture §6.3). */
   updated_at: z.iso.datetime(),
 })
@@ -297,7 +308,7 @@ export const specialDaySchema = z.object({
   person_id: z.string().nullable(),
   /** Fills `{years}` and `{nth}`. The day doesn't show in this year or before it. Yearly days only. */
   since_year: z.number().int().nullable(),
-  // From here to `palette`, a null is "use the scene's" (see `effectiveLook`).
+  // From here to `animation`, a null is "use the scene's" (see `effectiveLook`).
   lead: z.enum(SPECIAL_DAY_LEADS).nullable(),
   /** How many days before the day a `days` lead starts, or null for the other leads. */
   lead_days: z.number().int().min(1).max(MAX_SPECIAL_DAY_LEAD_DAYS).nullable(),
@@ -317,6 +328,8 @@ export const specialDaySchema = z.object({
   backdrop_art_portrait: z.string().nullable(),
   greeting: z.string().nullable(),
   palette: z.enum(SPECIAL_DAY_PALETTES).nullable(),
+  /** What the takeover plays over the wall, or null for the scene's. */
+  animation: z.enum(SPECIAL_DAY_ANIMATIONS).nullable().default(null),
   /** A layer drawn over the full art for this day only, such as a "7" balloon: a file name in `/data/special-days/`, or null. The day's own; scenes have none. */
   extra_art: z.string().nullable(),
   /** The extra layer for a portrait stage, cropped like `full_art_portrait` so the two line up, or null. The day's own, like `extra_art`. */
@@ -341,6 +354,7 @@ export interface SpecialDayLook {
   backdrop_art_portrait: string | null
   greeting: string | null
   palette: SpecialDayPalette
+  animation: SpecialDayAnimation
 }
 
 /** What a day falls back to for a part of its look that neither it nor its scene sets. */
@@ -357,6 +371,7 @@ export const DEFAULT_LOOK: Readonly<SpecialDayLook> = {
   backdrop_art_portrait: null,
   greeting: null,
   palette: 'warm',
+  animation: 'none',
 }
 
 /** The parts of a day or a scene that make up a look. A scene fits this too, so a scene that hasn't been saved yet can be checked. */
@@ -398,6 +413,7 @@ export function effectiveLook(day: LookSource, scene?: LookSource | null): Speci
     backdrop_art_portrait: artFrom?.backdrop_art_portrait ?? DEFAULT_LOOK.backdrop_art_portrait,
     greeting: day.greeting ?? scene?.greeting ?? DEFAULT_LOOK.greeting,
     palette: day.palette ?? scene?.palette ?? DEFAULT_LOOK.palette,
+    animation: day.animation ?? scene?.animation ?? DEFAULT_LOOK.animation,
   }
 }
 
@@ -421,6 +437,8 @@ export interface Takeover {
   /** With its placeholders filled in for the year of the special day it leads up to. */
   greeting: string | null
   palette: SpecialDayPalette
+  /** The animation played over the wall, or null for none. */
+  animation: FullScreenAnimation | null
   full_art: string | null
   /** The day's own layer over the full art, or null. Scenes have none. */
   extra_art: string | null
@@ -490,6 +508,8 @@ export const specialDaysResolutionSchema: z.ZodType<SpecialDaysResolution> = z.o
     date: isoDay,
     greeting: z.string().nullable(),
     palette: paletteSchema,
+    // An answer from before the animations has none.
+    animation: z.enum(FULL_SCREEN_ANIMATIONS).nullable().default(null),
     full_art: z.string().nullable(),
     extra_art: z.string().nullable(),
     // An answer from before the portrait art has none.
@@ -612,6 +632,7 @@ function resolveOn(days: readonly SpecialDay[], scenes: readonly SpecialDayScene
           date: today,
           greeting: taking.look.greeting === null ? null : fillGreeting(taking.look.greeting, { ...taking.day, person: taking.person }, Number(taking.on.slice(0, 4))),
           palette: taking.look.palette,
+          animation: taking.look.animation === 'none' ? null : taking.look.animation,
           full_art: taking.look.full_art,
           extra_art: taking.day.extra_art,
           full_art_portrait: taking.look.full_art_portrait,
@@ -776,6 +797,7 @@ export function resolvePreview(days: readonly SpecialDay[], scenes: readonly Spe
         backdrop_art_portrait: null,
         greeting: null,
         palette: null,
+        animation: null,
         extra_art: null,
         extra_art_portrait: null,
         updated_at: scene.updated_at,

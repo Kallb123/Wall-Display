@@ -15,13 +15,15 @@ import { ALL_SOFT } from '../../shared/styles'
 import { specialDayArtUrl } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
 import type { CalendarEvent, EventsResponse } from '../../shared/types/events'
+import { currentWeather } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
 import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
+import { animationFor } from '~/utils/animationScenes'
 import { burnInOffset, pillCorner } from '~/utils/burnIn'
 import { browserStorage, loadCache, loadLastDisplayId, saveCache, saveLastDisplayId } from '~/utils/displayCache'
 import { addDays, dayGridRanges, displayEventRanges, todayIn } from '~/utils/eventRanges'
 import { layoutPanes, photoPillAtTopRight } from '~/utils/layouts'
-import { mediaPlays as mediaMayPlay, motionRuns } from '~/utils/motion'
+import { animationPlays, mediaPlays as mediaMayPlay, motionRuns } from '~/utils/motion'
 import { isOverlayShowing } from '~/utils/overlay'
 import { photoPills } from '~/utils/photoOverlay'
 import { deviceOrientation, orientationQuery, rotationQuery, stageFit, stageTransform, turnedViewport } from '~/utils/stage'
@@ -254,6 +256,15 @@ const offlineSide = computed(() => {
 })
 /** Whether the layout is nothing but the night clock, so the wall is to be dark and quiet. */
 const nightOnly = computed(() => currentLayout.value !== null && layoutComponents(currentLayout.value).every(component => component === 'night'))
+/** The full-screen animation over the wall, or null for none: the takeover's, or else the one this display plays for the weather now. */
+const animation = computed(() => {
+  if (!animationPlays({ screen: state.value.screen, brightness: state.value.brightness, night: nightOnly.value, previewing: previewing.value })) return null
+  return animationFor({
+    takeover: takeover.value,
+    condition: currentWeather(weather.value, now.value)?.condition ?? null,
+    weatherAnimations: settings.value?.weather_animations,
+  })
+})
 /** The sliver the layer uncovers at an edge when it moves: black for a layout that is all black or a photo, and the stage's own ground otherwise. */
 const shiftStyle = computed(() => ({
   transform: shift.value.x || shift.value.y ? `translate(${shift.value.x}px, ${shift.value.y}px)` : 'none',
@@ -489,7 +500,7 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
         <Transition v-else name="view-fade" mode="out-in">
           <CustomLayoutView
             :key="state.view"
-            :class="{ 'under-art': artOver && artLayers.length > 0 }"
+            :class="{ 'under-art': animation !== null || (artOver && artLayers.length > 0) }"
             v-bind="viewProps"
           />
         </Transition>
@@ -507,6 +518,11 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
             data-place="over"
           >
         </template>
+
+        <!-- Over the view and the art, and under the badges, the banner, the timers and the camera, so nothing urgent is covered. -->
+        <Transition name="view-fade">
+          <AnimationLayer v-if="animation && !unknown" :key="animation" :animation="animation" :width="stage.width" :height="stage.height" />
+        </Transition>
 
         <div v-if="previewing" class="preview-badge" data-testid="preview-badge">
           <AppIcon :icon="Eye" :size="32" />
@@ -614,7 +630,7 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
 </style>
 
 <style>
-/* With the takeover art over it, the view keeps the z-indexes inside it (such as the week's now line) to itself, so none of it paints over the art. */
+/* With the takeover art or an animation over it, the view keeps the z-indexes inside it (such as the week's now line) to itself, so none of it paints over the art. */
 .under-art {
   isolation: isolate;
 }

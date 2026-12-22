@@ -46,6 +46,17 @@ export function mediaPlays({ screen, brightness }: { screen: 'on' | 'off', brigh
 }
 
 /**
+ * Whether a full-screen animation (a takeover's, or the weather's) may play now:
+ * the screen is on, the wall has not been dimmed for the night and it shows more
+ * than the night clock. It does not wait for the `motion` setting, since someone
+ * chose the animation itself. A preview is asked for by someone looking at the
+ * wall, so it plays however dim that is.
+ */
+export function animationPlays({ screen, brightness, night, previewing }: { screen: 'on' | 'off', brightness: number, night: boolean, previewing: boolean }): boolean {
+  return screen === 'on' && !night && (previewing || brightness >= MOTION_MIN_BRIGHTNESS)
+}
+
+/**
  * How far a drifting photo is scaled at its larger end: a few percent, so it is
  * barely noticed and yet is not static.
  */

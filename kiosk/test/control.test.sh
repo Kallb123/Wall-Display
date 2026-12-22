@@ -31,6 +31,18 @@ for name in systemctl logger; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls"\n' "$name" "$WORK" >"$BIN/$name"
   chmod 755 "$BIN/$name"
 done
+# A fake loginctl with the sessions in $WORK/sessions, one "id tty" a line (none unless a test writes some).
+cat >"$BIN/loginctl" <<EOF
+#!/usr/bin/env bash
+echo "loginctl \$*" >>"$WORK/calls"
+sessions="$WORK/sessions"
+case \$1 in
+  list-sessions) [[ -f \$sessions ]] && awk '{print \$1 " 1000 kiosk seat0"}' "\$sessions" ;;
+  show-session) [[ -f \$sessions ]] && awk -v id="\$2" '\$1 == id {print \$2}' "\$sessions" ;;
+esac
+exit 0
+EOF
+chmod 755 "$BIN/loginctl"
 
 STATE=$WORK/run/wallcal-kiosk
 REQUESTS=$WORK/run/wallcal-kiosk-control
@@ -46,9 +58,10 @@ control() {
 }
 systemctl_calls() { grep '^systemctl ' "$WORK/calls" || true; }
 reset() {
-  rm -rf "${WORK:?}/run"
+  rm -rf "${WORK:?}/run" "${WORK:?}/sessions"
   mkdir -p "$REQUESTS"
 }
+loginctl_ends() { grep '^loginctl terminate-session' "$WORK/calls" || true; }
 RESTART=$'systemctl daemon-reload\nsystemctl restart getty@tty1.service'
 
 # 1. Usage
@@ -141,6 +154,20 @@ assert_true "the folder is deleted, so the path unit stops" test ! -e "$REQUESTS
 { echo console; head -c 100000 /dev/zero; } >"$REQUESTS/request"
 control --request
 assert_true "a long request is read from its first line" test -e "$STATE/console"
+
+# The kiosk's login session on tty1 is ended before getty restarts: restarting getty alone leaves labwc running.
+reset
+printf '3 tty1\n7 pts/0\n' >"$WORK/sessions"
+control console
+assert_eq "console ends the tty1 session and no other" "loginctl terminate-session 3" "$(loginctl_ends)"
+assert_eq "the session is ended before getty restarts" "loginctl terminate-session 3" \
+  "$(grep -E '^(loginctl terminate|systemctl)' "$WORK/calls" | head -n 1)"
+assert_contains "it says so in the journal" "$WORK/calls" "ending session 3 on tty1"
+control kiosk
+assert_eq "kiosk ends the console login on tty1 too" "loginctl terminate-session 3" "$(loginctl_ends)"
+rm -f "$WORK/sessions"
+control kiosk
+assert_eq "with no session on tty1 nothing is ended" "" "$(loginctl_ends)"
 
 echo "# $PASS passed, $FAIL failed"
 ((FAIL == 0))

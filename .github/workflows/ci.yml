@@ -13,6 +13,24 @@ permissions:
   contents: read
 
 jobs:
+  # Every pull request bumps the stack's one version (see "Versions" in README.md). Dependabot can't run the bump, so its
+  # pull requests go out under the version that is there.
+  version:
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: calendar-app
+    env:
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: git fetch --depth=1 origin "$BASE_REF"
+      - run: node scripts/version.mjs check FETCH_HEAD
+
   app:
     runs-on: ubuntu-latest
     defaults:

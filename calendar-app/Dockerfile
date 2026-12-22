@@ -2,6 +2,13 @@
 # so no compiler is needed here. Keep the tag in step with .node-version.
 ARG NODE_IMAGE=node:24-bookworm-slim
 
+# ---- manifest ----
+# package.json without its version, which every pull request bumps: the dependencies below are then only installed
+# again when something else in it changes.
+FROM ${NODE_IMAGE} AS manifest
+COPY package.json /
+RUN node -e 'const fs = require("node:fs"); const p = JSON.parse(fs.readFileSync("/package.json", "utf8")); delete p.version; fs.writeFileSync("/package.json", JSON.stringify(p, null, 2))'
+
 # ---- build ----
 FROM ${NODE_IMAGE} AS build
 WORKDIR /app
@@ -14,7 +21,8 @@ RUN corepack enable
 # --ignore-scripts skips the "postinstall" (nuxt prepare), which needs the
 # sources and config; "pnpm rebuild" then runs just the allowed build scripts
 # (better-sqlite3, esbuild) and "nuxt build" prepares the project itself.
-COPY package.json pnpm-lock.yaml ./
+COPY --from=manifest /package.json ./
+COPY pnpm-lock.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --ignore-scripts \
     && pnpm rebuild

@@ -10,6 +10,7 @@ import type { WallTiles } from '../../shared/tiles'
 import type { StarChart } from '../../shared/stars'
 import { specialDaysResolutionSchema } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
+import { APP_VERSION } from '../../shared/version'
 import { weatherSnapshotSchema } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
 import { reconnectDelay } from '~/utils/backoff'
@@ -46,7 +47,7 @@ export interface DisplaySocketOptions {
 
 /**
  * A display's socket (`/_ws?display=<id>&role=display`, or `role=remote` for
- * the phone). The server sends the whole state when it connects and again
+ * the phone, with the page's `version`). The server sends the whole state when it connects and again
  * whenever it changes, so `state` is null only until the first message. The
  * weather follows the state, and is `undefined` until it has been heard (a
  * null is the server saying there is none), and so do the special days (the
@@ -112,7 +113,7 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
   function connect(id: string) {
     status.value = 'connecting'
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-    const current = new WebSocket(`${scheme}://${location.host}/_ws?display=${encodeURIComponent(id)}&role=${options.role ?? 'display'}`)
+    const current = new WebSocket(`${scheme}://${location.host}/_ws?display=${encodeURIComponent(id)}&role=${options.role ?? 'display'}&version=${APP_VERSION}`)
     socket = current
 
     current.onopen = () => {

@@ -5,7 +5,8 @@ name: Publish images
 # docker-compose.yml uses, and the other two are pi/docker-compose.yml's. The two pi images are two targets of the
 # one pi-agent/Dockerfile (agent and vision), so the matrix names the folder and target of each.
 #
-#   push to main   :latest and :sha-<short sha>
+#   push to main   :latest, :sha-<short sha> and the version in calendar-app/package.json, such as :0.2.0. A merge that
+#                  doesn't bump the version (Dependabot's) moves that last tag, and a sha tag never moves.
 #   tag v1.2.3     :1.2.3, :1.2 and :sha-<short sha>
 #
 # Each platform builds on a native runner (ubuntu-24.04-arm for arm64) rather
@@ -94,12 +95,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Read the version
+        id: version
+        run: echo "version=$(jq -er .version calendar-app/package.json)" >> "$GITHUB_OUTPUT"
+
       - name: Work out the version
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
-          tags: ${{ env.META_TAGS }}
+          tags: |
+            ${{ env.META_TAGS }}
+            type=raw,value=${{ steps.version.outputs.version }},enable={{is_default_branch}}
 
       - name: Build and push by digest
         id: build
@@ -166,12 +173,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Only for the version.
+      - uses: actions/checkout@v7
+        with:
+          path: source
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(jq -er .version source/calendar-app/package.json)" >> "$GITHUB_OUTPUT"
+
       - name: Work out the tags
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
-          tags: ${{ env.META_TAGS }}
+          tags: |
+            ${{ env.META_TAGS }}
+            type=raw,value=${{ steps.version.outputs.version }},enable={{is_default_branch}}
 
       - name: Push the multi-platform tags
         working-directory: ${{ runner.temp }}/digests

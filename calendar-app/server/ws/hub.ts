@@ -15,7 +15,7 @@ export interface HubPeer {
 }
 
 export interface SocketHub {
-  add: (peer: HubPeer, where: { displayId: string, role: SocketRole }) => void
+  add: (peer: HubPeer, where: { displayId: string, role: SocketRole, version?: string | null }) => void
   remove: (peer: HubPeer) => void
   /** Sends to every peer of one display, or only those with one of `roles`. */
   sendToDisplay: (displayId: string, message: ServerMessage, roles?: readonly SocketRole[]) => void
@@ -27,12 +27,15 @@ export interface SocketHub {
   size: () => number
   /** How many peers of one display are connected, by role. Every role is there, with 0 when none. */
   counts: (displayId: string) => Record<SocketRole, number>
+  /** The app versions the walls connected for one display are running, without repeats; null for one that didn't say. */
+  wallVersions: (displayId: string) => (string | null)[]
 }
 
 interface Entry {
   peer: HubPeer
   displayId: string
   role: SocketRole
+  version: string | null
 }
 
 export function createSocketHub(log: Pick<Console, 'warn'> = console): SocketHub {
@@ -54,8 +57,8 @@ export function createSocketHub(log: Pick<Console, 'warn'> = console): SocketHub
   }
 
   return {
-    add(peer, { displayId, role }) {
-      entries.set(peer.id, { peer, displayId, role })
+    add(peer, { displayId, role, version = null }) {
+      entries.set(peer.id, { peer, displayId, role, version })
     },
     remove(peer) {
       entries.delete(peer.id)
@@ -86,6 +89,10 @@ export function createSocketHub(log: Pick<Console, 'warn'> = console): SocketHub
         if (entry.displayId === displayId) counts[entry.role]++
       }
       return counts
+    },
+    wallVersions(displayId) {
+      const walls = [...entries.values()].filter(entry => entry.displayId === displayId && entry.role === 'display')
+      return [...new Set(walls.map(entry => entry.version))]
     },
   }
 }

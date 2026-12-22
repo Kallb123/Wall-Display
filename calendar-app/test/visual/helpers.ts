@@ -134,6 +134,8 @@ export async function playServer(page: Page, initial: Partial<DisplayState> = {}
     const url = new URL(route.request().url())
     await route.fulfill({ json: { from: url.searchParams.get('from'), to: url.searchParams.get('to'), events: served } })
   })
+  // Fixed, as the real ones change with every pull request.
+  await page.route('**/api/displays/*/versions', route => route.fulfill({ json: { server: '1.4.0', wall: ['1.4.0'], agent: '1.3.2' } }))
   await page.routeWebSocket(/\/_ws/, (socket) => {
     const displayId = new URL(socket.url()).searchParams.get('display') ?? ''
     sockets.push({ displayId, send: text => socket.send(text) })

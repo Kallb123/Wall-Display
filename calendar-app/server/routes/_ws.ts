@@ -4,7 +4,7 @@ import { displaySettings, photoSourcesOf } from '../settings/displaySettings'
 import { parseSocketQuery } from '../ws/query'
 import { getSocketHub } from '../ws/hub'
 
-// The WebSocket at `/_ws?display=<id>&role=display|remote`. A new connection
+// The WebSocket at `/_ws?display=<id>&role=display|remote&version=<x.y.z>`. A new connection
 // gets the display's whole state, the weather, the special days, the next
 // alarm (each null when there is none yet), the display's kitchen timers (an
 // empty list when there is no `timers` block or nothing has been read yet), its

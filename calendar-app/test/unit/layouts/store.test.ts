@@ -58,6 +58,16 @@ describe('createLayout and getLayout', () => {
     expect(getLayout(db, 'nothing')).toBeUndefined()
   })
 
+  it('keeps a layout\'s fonts, in a copy too, and drops them when an edit does', () => {
+    const { db } = migratedMemoryDb()
+    const fonts = { clock: 'orbitron', day_numbers: 'caveat' } as const
+    createLayout(db, input({ fonts }), NOW)
+
+    expect(getLayout(db, 'kitchen')!.fonts).toEqual(fonts)
+    expect(duplicateLayout(db, 'kitchen', LATER)!.fonts).toEqual(fonts)
+    expect(updateLayout(db, 'kitchen', input({ fonts: {} }), LATER)).not.toHaveProperty('fonts')
+  })
+
   it('numbers the id when the slug is taken by another name', () => {
     const { db } = migratedMemoryDb()
     createLayout(db, input({ name: 'Kitchen wall' }), NOW)

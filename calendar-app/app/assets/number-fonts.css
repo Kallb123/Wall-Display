@@ -1,0 +1,123 @@
+/*
+ * The fonts a layout can draw its clock and its day numbers in (`fonts`,
+ * shared/layouts.ts and app/utils/layoutFonts.ts). Each is one bundled file, and
+ * a browser fetches it only when something on the page is drawn in it.
+ *
+ * They are families of their own (`Numbers …`), not Fontsource's stylesheets,
+ * because they stand in for one another where the theme's fonts were measured:
+ *   - `size-adjust` evens out how big the digits look at one font size.
+ *   - The ascent and descent put the digits in the middle of their line (with a
+ *     normal line height of 1.2), so a day number is centred in its circle.
+ *     A browser scales them by `size-adjust`, which the values allow for.
+ *   - The weight range makes the one file serve every weight, so a bold number
+ *     is never thickened artificially.
+ */
+@font-face {
+  font-family: 'Numbers Caprasimo';
+  src: url('@fontsource/caprasimo/files/caprasimo-latin-400-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 106%;
+  ascent-override: 88.1%;
+  descent-override: 25.1%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers Figtree';
+  src: url('@fontsource/figtree/files/figtree-latin-700-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 100%;
+  ascent-override: 95.0%;
+  descent-override: 25.0%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers Fredoka';
+  src: url('@fontsource/fredoka/files/fredoka-latin-600-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 100%;
+  ascent-override: 94.5%;
+  descent-override: 25.5%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers Righteous';
+  src: url('@fontsource/righteous/files/righteous-latin-400-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 98%;
+  ascent-override: 96.2%;
+  descent-override: 26.2%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers Bebas Neue';
+  src: url('@fontsource/bebas-neue/files/bebas-neue-latin-400-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 114%;
+  ascent-override: 87.6%;
+  descent-override: 17.6%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers DM Serif Display';
+  src: url('@fontsource/dm-serif-display/files/dm-serif-display-latin-400-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 108%;
+  ascent-override: 87.8%;
+  descent-override: 23.3%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers Caveat';
+  src: url('@fontsource/caveat/files/caveat-latin-700-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 125%;
+  ascent-override: 76.2%;
+  descent-override: 19.8%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers Space Mono';
+  src: url('@fontsource/space-mono/files/space-mono-latin-700-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 95%;
+  ascent-override: 98.2%;
+  descent-override: 28.2%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers Orbitron';
+  src: url('@fontsource/orbitron/files/orbitron-latin-700-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 82%;
+  ascent-override: 109.2%;
+  descent-override: 37.2%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Numbers VT323';
+  src: url('@fontsource/vt323/files/vt323-latin-400-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 135%;
+  ascent-override: 72.4%;
+  descent-override: 16.4%;
+  line-gap-override: 0%;
+}

@@ -297,7 +297,7 @@ span + .range {
 }
 
 .clock {
-  font-family: var(--font-display);
+  font-family: var(--font-clock, var(--font-display));
   font-size: 120px;
   font-variant-numeric: tabular-nums;
   line-height: 1;

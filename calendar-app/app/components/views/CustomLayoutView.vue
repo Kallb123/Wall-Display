@@ -5,6 +5,7 @@ import { paneOptions } from '../../../shared/layouts'
 import type { LayoutComponent, ResolvedPaneOptions } from '../../../shared/layouts'
 import { bleeds, edgeBleed, NO_BLEED, PANE_RADIUS, paneClipPath } from '../../utils/bleed'
 import type { Bleed } from '../../utils/bleed'
+import { layoutFontStyle } from '../../utils/layoutFonts'
 import { layoutPanes, paneFit } from '../../utils/layouts'
 import type { PaneBox, RoundedCorners } from '../../utils/layouts'
 import { ALL_SOFT, isStyledComponent, paneStyle } from '../../../shared/styles'
@@ -50,6 +51,9 @@ import WeekView from './WeekView.vue'
 // it reads as lifted. The rows under a tile do not move. A Tiles pane on a layer
 // can be see-through: its layout's `background_opacity` fades its ground and
 // its shadow, down to none at 0, so only its cards float over the rows.
+//
+// The layout's own fonts for the clock and the day numbers are CSS variables on
+// the root, so they reach every pane (utils/layoutFonts.ts).
 // A boolean prop that is left out is false to Vue, but a clip plays when `mediaPlays` is left out (utils/views.ts), so it is given no default instead.
 const props = withDefaults(defineProps<ViewProps>(), { mediaPlays: undefined })
 
@@ -120,7 +124,7 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean, ground: n
 </script>
 
 <template>
-  <section v-if="panes.length" class="view" :class="{ bleeding: anyBleed }" data-testid="custom-layout-view">
+  <section v-if="panes.length" class="view" :class="{ bleeding: anyBleed }" :style="layoutFontStyle(layout?.fonts)" data-testid="custom-layout-view">
     <div
       v-for="{ box, fit, options, bleed, styles, view } in panes"
       :key="box.component"

@@ -1,0 +1,1 @@
+ALTER TABLE `custom_layouts` ADD `fonts` text;

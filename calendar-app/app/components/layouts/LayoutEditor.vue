@@ -5,8 +5,10 @@ import type { PaneStyle } from '../../../shared/styles'
 import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions, TimeAnimation } from '../../../shared/layouts'
+import LayoutFontPicker from './LayoutFontPicker.vue'
 import LayoutPreview from './LayoutPreview.vue'
 import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
+import { fontKeysFor, layoutFontStyle, setLayoutFont } from '~/utils/layoutFonts'
 import type { MoveDirection, Orientation, PaneAt, PaneTilesLookKey, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
 
@@ -606,7 +608,7 @@ function confirmDelete() {
               </span>
             </label>
             <div v-if="optionValues.show_time" class="group">
-              <span class="time-sample" :class="optionValues.overlay_style" data-testid="time-sample">
+              <span class="time-sample" :class="optionValues.overlay_style" :style="layoutFontStyle(draft.fonts)" data-testid="time-sample">
                 <AnimatedTime :time="sampleTime" :animation="optionValues.time_animation" :blink="optionValues.blink_colon" />
               </span>
               <button type="button" class="icon" aria-label="Play the time animation" title="Play" :disabled="optionValues.time_animation === 'none'" data-testid="play-time-animation" @click="playSample">
@@ -764,6 +766,10 @@ function confirmDelete() {
           <AppIcon :icon="RotateCcw" :size="20" />
           Start again from landscape
         </SettingsPillButton>
+      </SettingsCard>
+
+      <SettingsCard v-if="fontKeysFor(components).length > 0">
+        <LayoutFontPicker :fonts="draft.fonts" :components="components" @pick="(key, font) => draft = setLayoutFont(draft, key, font)" />
       </SettingsCard>
     </template>
 
@@ -1002,7 +1008,7 @@ code {
   border-radius: var(--radius-sm);
   background: #55504b;
   color: var(--glass-text);
-  font-family: var(--font-display);
+  font-family: var(--font-clock, var(--font-display));
   font-size: 36px;
   font-variant-numeric: tabular-nums;
   line-height: 1;

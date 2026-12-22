@@ -53,6 +53,7 @@ export const CONFIG_KIND_INFO: Record<ConfigKind, ConfigKindInfo> = {
     notes: [
       'Both arrangements must show the same components, each once.',
       'A Tiles pane\'s tile_ids name tiles from GET /api/tiles; photo_feed names a feed or photo pool from GET /api/settings/photos, or is null for the display\'s own.',
+      'fonts sets the font of the clock and of the day numbers across every pane; leave either out for the theme\'s.',
     ],
   },
   tile: {

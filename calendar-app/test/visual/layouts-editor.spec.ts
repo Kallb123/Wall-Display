@@ -15,9 +15,9 @@ const arrangement = (...rows: [number, ...[string, number][]][]): LayoutArrangem
 
 const STAMP = '2026-10-01T10:00:00.000Z'
 const LAYOUTS: CustomLayout[] = [
-  { id: 'kitchen', name: 'Kitchen', landscape: arrangement([1, ['photo', 2], ['week', 3], ['agenda', 2]]), portrait: arrangement([2, ['photo', 1]], [3, ['week', 1]], [2, ['agenda', 1]]), created_at: STAMP, updated_at: STAMP },
-  { id: 'planner', name: 'Planner', landscape: arrangement([1, ['month', 3], ['agenda', 1]]), portrait: arrangement([3, ['month', 1]], [1, ['agenda', 1]]), created_at: STAMP, updated_at: STAMP },
-  { id: 'grid', name: 'Everything at once', landscape: arrangement([2, ['month', 1], ['week', 1]], [1, ['agenda', 1], ['photo', 1]]), portrait: arrangement([1, ['month', 1], ['agenda', 1]], [1, ['week', 1], ['photo', 1]]), created_at: STAMP, updated_at: STAMP },
+  { id: 'kitchen', name: 'Kitchen', landscape: arrangement([1, ['photo', 2], ['week', 3], ['agenda', 2]]), portrait: arrangement([2, ['photo', 1]], [3, ['week', 1]], [2, ['agenda', 1]]), options: {}, created_at: STAMP, updated_at: STAMP },
+  { id: 'planner', name: 'Planner', landscape: arrangement([1, ['month', 3], ['agenda', 1]]), portrait: arrangement([3, ['month', 1]], [1, ['agenda', 1]]), options: {}, created_at: STAMP, updated_at: STAMP },
+  { id: 'grid', name: 'Everything at once', landscape: arrangement([2, ['month', 1], ['week', 1]], [1, ['agenda', 1], ['photo', 1]]), portrait: arrangement([1, ['month', 1], ['agenda', 1]], [1, ['week', 1], ['photo', 1]]), options: {}, created_at: STAMP, updated_at: STAMP },
 ]
 
 async function playLayouts(page: Page) {

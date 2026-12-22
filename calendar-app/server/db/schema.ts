@@ -418,6 +418,8 @@ export const customLayouts = sqliteTable('custom_layouts', {
   options: text('options').notNull().default('{}'),
   /** The photo feed the layout's photo pane shows, or null for the display's own choice. */
   photoFeed: text('photo_feed'),
+  /** The layout's own fonts as JSON (`LayoutFonts`), or null for the theme's. */
+  fonts: text('fonts'),
   createdAt: timestamp('created_at').notNull().$defaultFn(() => new Date()),
   updatedAt: timestamp('updated_at').notNull().$defaultFn(() => new Date()),
 }, table => [

@@ -124,7 +124,7 @@ const locations = computed(() => showsLocations(props))
 
 .clock {
   padding-left: 8px;
-  font-family: var(--font-display);
+  font-family: var(--font-clock, var(--font-display));
   font-size: 84px;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;

@@ -21,6 +21,7 @@ function toLayout(row: CustomLayoutRow): CustomLayout | null {
       portrait: JSON.parse(row.portrait),
       options: JSON.parse(row.options),
       photo_feed: row.photoFeed,
+      ...(row.fonts && { fonts: JSON.parse(row.fonts) }),
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
     })
@@ -31,6 +32,9 @@ function toLayout(row: CustomLayoutRow): CustomLayout | null {
   }
   return null
 }
+
+/** A layout's fonts as the column holds them: null when they are all the theme's. */
+export const storedFonts = ({ fonts }: CustomLayoutInput): string | null => fonts && Object.keys(fonts).length > 0 ? JSON.stringify(fonts) : null
 
 const present = (layout: CustomLayout | null): layout is CustomLayout => layout !== null
 
@@ -62,6 +66,7 @@ export function createLayout(db: Db, input: CustomLayoutInput, now: Date): Custo
       portrait: JSON.stringify(input.portrait),
       options: JSON.stringify(input.options),
       photoFeed: layoutPhotoFeed(input),
+      fonts: storedFonts(input),
       createdAt: now,
       updatedAt: now,
     }).returning().get()
@@ -80,6 +85,7 @@ export function updateLayout(db: Db, id: string, input: CustomLayoutInput, now: 
       portrait: JSON.stringify(input.portrait),
       options: JSON.stringify(input.options),
       photoFeed: layoutPhotoFeed(input),
+      fonts: storedFonts(input),
       updatedAt: now,
     }).where(eq(customLayouts.id, id)).returning().get()
     return row ? toLayout(row) : null

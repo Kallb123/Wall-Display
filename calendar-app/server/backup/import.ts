@@ -19,7 +19,7 @@ import type { Db } from '../db/client'
 import { deleteDisplayState } from '../control/store'
 import { configSecrets, customLayouts, photoPools, schedules, specialDays, specialDayScenes, starChartPeople, starCounts, tiles } from '../db/schema'
 import { configuredFeedIds, photoFeedRefusal } from '../layouts/feeds'
-import { listLayouts } from '../layouts/store'
+import { listLayouts, storedFonts } from '../layouts/store'
 import { listPhotoPools } from '../photoPools/store'
 import { listSchedules } from '../schedules/store'
 import { removeUnreferencedArt, writeArtFile } from '../special-days/files'
@@ -460,6 +460,7 @@ export function writeSettingsTables(db: Pick<Db, 'insert' | 'delete'>, state: Se
       portrait: JSON.stringify(layout.portrait),
       options: JSON.stringify(layout.options),
       photoFeed: layoutPhotoFeed(layout),
+      fonts: storedFonts(layout),
       createdAt: at(layout.created_at),
       updatedAt: at(layout.updated_at),
     }).run()

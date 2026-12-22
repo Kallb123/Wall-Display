@@ -497,6 +497,21 @@ describe('the layouts editor', () => {
     expect(sample().exists()).toBe(false)
   })
 
+  it('chooses the clock\'s and the day numbers\' fonts, each drawn in its own font', async () => {
+    const wrapper = await mountManager()
+    const choice = (name: string) => wrapper.find(`[data-testid="font-${name}"]`)
+
+    expect(choice('clock-theme').attributes('aria-pressed')).toBe('true')
+    expect(choice('clock-orbitron').find('.sample').attributes('style')).toContain('Numbers Orbitron')
+    await click(wrapper, 'font-clock-orbitron')
+    await click(wrapper, 'font-day_numbers-caveat')
+    expect(choice('clock-orbitron').attributes('aria-pressed')).toBe('true')
+    expect(choice('clock-theme').attributes('aria-pressed')).toBe('false')
+
+    await submit(wrapper)
+    expect((writes[0]!.body as { fonts: unknown }).fonts).toEqual({ clock: 'orbitron', day_numbers: 'caveat' })
+  })
+
   it('chooses the photo feed beside the photo pane\'s options, and leaves the choice out where the feeds are not known', async () => {
     const feeds = [
       { id: 'unsplash', name: 'Unsplash', source: 'unsplash' },

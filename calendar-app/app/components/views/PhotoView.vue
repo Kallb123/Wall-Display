@@ -1229,7 +1229,7 @@ function joinedHeight(corner: Corner): number | undefined {
 }
 
 .clock {
-  font-family: var(--font-display);
+  font-family: var(--font-clock, var(--font-display));
   font-size: 128px;
   font-variant-numeric: tabular-nums;
   line-height: 1;

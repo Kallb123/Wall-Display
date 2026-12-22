@@ -81,7 +81,7 @@ const position = computed(() => props.burnIn ? nightPosition(props.now, props.st
 /* Dim but readable in a dark room: the warm white of the clock, at about a fifth of its strength. */
 .clock {
   color: rgba(255, 236, 220, 0.22);
-  font-family: var(--font-display);
+  font-family: var(--font-clock, var(--font-display));
   font-size: 360px;
   font-variant-numeric: tabular-nums;
   line-height: 1;

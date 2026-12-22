@@ -169,6 +169,13 @@
       "when": 1797536374716,
       "tag": "0023_config_store",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797927389445,
+      "tag": "0024_layout_fonts",
+      "breakpoints": true
     }
   ]
 }

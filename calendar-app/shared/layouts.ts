@@ -335,6 +335,21 @@ export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
 /** The options of a layout, by component. They are shared by both arrangements: they are style, where a day grid's shape is geometry. */
 export type LayoutOptions = Partial<Record<LayoutComponent, PaneOptions>>
 
+/**
+ * The fonts a layout can draw its numbers in, instead of the theme's. The first
+ * two are the theme's own display and text fonts, so either can be used for both.
+ * What each looks like is in `app/assets/number-fonts.css`.
+ */
+export const LAYOUT_FONTS = ['caprasimo', 'figtree', 'fredoka', 'righteous', 'bebas-neue', 'dm-serif-display', 'caveat', 'space-mono', 'orbitron', 'vt323'] as const
+export type LayoutFont = (typeof LAYOUT_FONTS)[number]
+
+/** What a layout can choose a font for: the time on the photo frame and the agenda, and the numbers of the days in the calendars. */
+export const LAYOUT_FONT_KEYS = ['clock', 'day_numbers'] as const
+export type LayoutFontKey = (typeof LAYOUT_FONT_KEYS)[number]
+
+/** A layout's own fonts. One that is left out is the theme's. */
+export type LayoutFonts = Partial<Record<LayoutFontKey, LayoutFont>>
+
 /** What the editor sends as the body of a create or an edit. */
 export interface CustomLayoutInput {
   name: string
@@ -347,6 +362,8 @@ export interface CustomLayoutInput {
    * meaningful with a photo pane: a layout without one is stored with null, whatever was sent. A body without it means null.
    */
   photo_feed?: string | null
+  /** The fonts of the clock and the day numbers, across every pane. A layout that uses the theme's for both leaves it out. */
+  fonts?: LayoutFonts
 }
 
 /** A layout as stored and served. */
@@ -521,6 +538,8 @@ const optionsSchema = z.strictObject({
   photo: paneOptionsSchema.optional(),
 })
 
+const fontOption = z.enum(LAYOUT_FONTS, { error: `must be ${LAYOUT_FONTS.slice(0, -1).join(', ')} or ${LAYOUT_FONTS.at(-1)}` }).optional()
+
 const inputShape = {
   name: nameSchema,
   landscape: arrangementSchema,
@@ -529,6 +548,7 @@ const inputShape = {
   options: optionsSchema.default({}),
   // Optional and nullable in what is sent, so a client from before photo feeds still works; always there (null or a feed) once parsed.
   photo_feed: photoFeedIdSchema.nullable().optional().transform(feed => feed ?? null),
+  fonts: z.strictObject({ clock: fontOption, day_numbers: fontOption }).optional(),
 }
 
 /** Every pane and tile of an arrangement, in the order they are drawn (rows top to bottom, panes left to right, then each layer's tiles). */

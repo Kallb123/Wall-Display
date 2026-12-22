@@ -14,6 +14,7 @@ export default defineNuxtConfig({
     '@fontsource/figtree/500.css',
     '@fontsource/figtree/600.css',
     '@fontsource/figtree/700.css',
+    '~/assets/number-fonts.css',
     '~/assets/tokens.css',
   ],
   app: {

@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.8.1
+
+### Patch Changes
+
+- Hardware findings for the camera in its place on the wall
+
 ## 0.8.0
 
 ### Minor Changes

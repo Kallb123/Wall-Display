@@ -91,6 +91,12 @@ logger = logging.getLogger(__name__)
 # there, when motion is all the camera has. Seconds. With person detection working it is twice the person detector's
 # `still_interval_s` instead, because someone sitting still is found by that and not by motion.
 QUIET_S = 30.0
+# How long after the screen is switched on or off the camera's motion says nothing. The panel lights the room, so a
+# switch changes the picture, too little for the motion detector's lighting guard to catch, and that would read as
+# someone arriving: the screen would go off and straight back on. On a Samsung M80F in a lit room at night the motion
+# detector saw about 5 seconds of motion for each switch, and the panel takes about as long again to wake
+# (docs/hardware-findings.md). Shorter than QUIET_S, so someone who is there is not forgotten in the meantime. Seconds.
+SCREEN_SETTLE_S = 15.0
 # How sure a yes from motion alone is. The most the fusion will take from it anyway.
 MOTION_CONFIDENCE = 0.4
 # A light reading older than this says nothing about the room now, and is ignored. Seconds.
@@ -127,6 +133,9 @@ class CameraEvidence:
     `still_interval_s` while presence is on) counts nobody. People are passed on as `Evidence.people` from every report
     of a camera that can see (None when the detector has no current answer, and for a camera that can't see).
 
+    For `SCREEN_SETTLE_S` after the screen was switched (`note_screen`) a report's motion counts as stillness, because
+    it is the panel's light and not a person. A person the detector sees still counts.
+
     It also knows whether the camera is allowed (the switch is on and it is not in its off hours), which the input
     tells it with `allow`. While it is not, every report gives off evidence, whatever the report says.
     """
@@ -144,6 +153,8 @@ class CameraEvidence:
         self._calm_since: float | None = None
         self._lux: float | None = None
         self._lux_at = 0.0
+        # Until when motion is put down to the screen having been switched. None: it has not been.
+        self._screen_until: float | None = None
         self._allowed = True
 
     def reset(self) -> None:
@@ -190,6 +201,10 @@ class CameraEvidence:
             return None
         return self.evidence(at)
 
+    def note_screen(self, at: float) -> None:
+        """The screen is being switched on or off, or has just been: motion says nothing for `SCREEN_SETTLE_S`."""
+        self._screen_until = at + SCREEN_SETTLE_S
+
     def _dark(self, at: float) -> bool:
         """Whether the light sensor says the room is too dark for the camera: only a reading that is recent counts."""
         return self._lux is not None and at - self._lux_at <= LUX_MAX_AGE_S and self._lux < self._dark_lux
@@ -219,7 +234,8 @@ class CameraEvidence:
             self._calm_since = None
             return Evidence(present=None, confidence=0.0, healthy=True, at=at, blind=True, motion=report.motion)
         quiet_s = self._quiet_for(report)
-        if report.moving:
+        moving = report.moving and (self._screen_until is None or at >= self._screen_until)
+        if moving:
             self._last_motion = at
             self._calm_since = at
         elif self._calm_since is None:
@@ -232,7 +248,7 @@ class CameraEvidence:
         # Someone was counted a moment ago and nothing has said they left: a missed look is not an empty room.
         if self._last_person is not None and at - self._last_person < quiet_s:
             return self._person_yes(report, at, self._last_person_conf)
-        if report.moving:
+        if moving:
             return self._motion_yes(report, at)
         if self._last_motion is not None:
             if at - self._last_motion < quiet_s:
@@ -421,6 +437,13 @@ class CameraInput:
         """
         with self._lock:
             self._presence = present
+
+    def note_screen(self) -> None:
+        """The screen is being switched on or off, or has just been, which lights or darkens the room: the camera's
+        motion is left out for `SCREEN_SETTLE_S` from now. Never blocks, and is safe from any thread."""
+        now = self._clock()
+        with self._lock:
+            self._evidence.note_screen(now)
 
     @property
     def estimates_light(self) -> bool:

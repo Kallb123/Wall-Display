@@ -5120,6 +5120,8 @@ class FakeCameraInput(FakeEvidenceInput):
         # Every `note_presence` call, in order, and whether the input had been started at the time of each.
         self.presence_calls: list[bool | None] = []
         self.presence_before_start: list[bool] = []
+        # How many times `note_screen` was called.
+        self.screen_notes = 0
         # The room's light: whether this camera estimates it, and where the agent asked for the estimates to go.
         self.estimates_light = False
         self.lux_listener: Callable[[float, float], None] | None = None
@@ -5132,6 +5134,9 @@ class FakeCameraInput(FakeEvidenceInput):
     def note_presence(self, present: bool | None) -> None:
         self.presence_calls.append(present)
         self.presence_before_start.append(self._on_evidence is None)
+
+    def note_screen(self) -> None:
+        self.screen_notes += 1
 
     def set_switch(self, on: bool) -> None:
         self.switch_calls.append(on)
@@ -5421,6 +5426,43 @@ def test_an_input_without_note_presence_is_not_told_the_presence(radar_rig: Rada
 
 def test_the_camera_input_is_the_one_told_the_presence(camera_rig: CameraRig) -> None:
     assert camera_rig.agent._presence_listeners == [camera_rig.camera]
+
+
+def test_the_camera_is_told_when_the_panel_is_switched_at_once_and_when_it_is_done(camera_rig: CameraRig) -> None:
+    agent, camera = camera_rig.agent, camera_rig.camera
+
+    agent._request_panel(False)
+    assert camera.screen_notes == 1
+    agent.run_screen_work()
+    assert camera.screen_notes == 2
+
+
+def test_the_camera_is_not_told_of_a_panel_request_that_changes_nothing(camera_rig: CameraRig) -> None:
+    agent, camera = camera_rig.agent, camera_rig.camera
+    agent._request_panel(True)
+    agent.run_screen_work()
+    before = camera.screen_notes
+
+    agent._request_panel(True)
+    agent.run_screen_work()
+
+    assert camera.screen_notes == before
+
+
+def test_a_camera_that_cannot_take_the_screens_switch_does_not_stop_the_panel(
+    camera_rig: CameraRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    def explode() -> None:
+        raise RuntimeError("boom")
+
+    camera_rig.camera.note_screen = explode  # type: ignore[method-assign]
+
+    with caplog.at_level(logging.ERROR, logger="wallcal_agent.agent"):
+        camera_rig.agent._request_panel(False)
+        camera_rig.agent.run_screen_work()
+
+    assert camera_rig.agent._screen_applied is False
+    assert "failed to take the screen's switch" in caplog.text
 
 
 def test_people_are_published_when_the_camera_counts_not_retained_at_qos_1(camera_rig: CameraRig) -> None:

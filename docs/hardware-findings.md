@@ -759,3 +759,192 @@ The camera is in its final place on the wall. The run was over SSH with the kios
 - **The light step is weak evidence.** The room was daylit, so switching the light changed little, and the lighting guard fired once for the light going off and on. It needs repeating after dark.
 - **The cost is unchanged.** Motion detection takes 0.2 % of a core at 320x240. The 13 % CPU use is the whole Pi with the kiosk drawing.
 - **The agent's default `motion` settings fit**, so there is nothing to change in its config yet.
+
+## Camera probe: Raspberry Pi 5 Model B Rev 1.1, 2026-12-23 20:35
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| Camera device | /dev/video0 |
+| Camera name | Samsung SlimFit Cam |
+| OpenCV | 4.10.0, numpy 2.2.4 |
+| CPU busy (idle) | 14 % |
+
+| Check | Result | Detail |
+|---|---|---|
+| Camera | pass | Samsung SlimFit Cam at /dev/video0 |
+| Capture YUYV 320x240@30 | pass | 320x240 at 27.7 fps |
+| Capture YUYV 640x480@30 | pass | 640x480 at 17.1 fps |
+| Capture MJPG 640x480@30 | pass | 640x480 at 26.8 fps |
+| Capture MJPG 1280x720@30 | pass | 1280x720 at 27.4 fps |
+| Empty view | fail | 24 of 81 frames counted as motion with nobody there (peak 0.132): find what moves (a window, a screen, a curtain, a fan) and hide it with --mask |
+| Walk past | pass | motion seen after 0.2 s (peak 0.389) |
+| Light | pass | the light guard fired 4 times |
+| Cover | pass | reported blind after 4.9 s (mean luma 9) |
+| Motion watch | info | 289 frames, 184 counted as motion, the light guard fired 1 time, 83 blind |
+| Person detector | skipped | no --model given |
+
+#### Camera modes
+
+| Format | Size | Frame rates |
+|---|---|---|
+| YUYV | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x600 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 1024x576 | 15, 10, 7.5, 5 fps |
+| YUYV | 1280x720 | 10, 7.5, 5 fps |
+| YUYV | 1600x896 | 7.5, 5 fps |
+| YUYV | 1920x1080 | 5 fps |
+| YUYV | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 864x480 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 960x720 | 15, 10, 7.5, 5 fps |
+| YUYV | 2304x1296 | 2 fps |
+| YUYV | 2304x1536 | 2 fps |
+| MJPG | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x600 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1024x576 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1280x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1600x896 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1920x1080 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 864x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x540 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 480x270 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+
+#### Capture
+
+| Mode | Got size | FPS | Read ms | Capture CPU % | Motion ms/frame | CPU % at 5 fps |
+|---|---|---|---|---|---|---|
+| YUYV 320x240@30 | 320x240 | 27.7 | 36.1 | 1 | 0.39 | 0.2 |
+| YUYV 640x480@30 | 640x480 | 17.1 | 58.4 | 2 | 0.96 | 0.5 |
+| MJPG 640x480@30 | 640x480 | 26.8 | 37.2 | 6 | 0.91 | 0.5 |
+| MJPG 1280x720@30 | 1280x720 | 27.4 | 36.4 | 16 | 2.10 | 1.0 |
+
+#### Motion
+
+| Step | Frames | Peak motion | Moving frames | Light-guard frames | Blind frames | Mean luma |
+|---|---|---|---|---|---|---|
+| Empty view | 81 | 0.132 | 24 | 0 (0 changes) | 0 | 115 |
+| Walk past | 99 | 0.389 | 74 | 12 (2 changes) | 0 | 113 |
+| Light | 96 | 0.364 | 19 | 25 (4 changes) | 0 | 82 |
+| Cover | 96 | 0.268 | 7 | 8 (1 change) | 73 | 9 |
+| Free watch | 289 | 0.423 | 184 | 6 (1 change) | 83 | 81 |
+
+- Idle: motion at 5 fps on YUYV 320x240@30 costs about 0.2 % of one core, within the plan's 5 % (capture itself 1 %).
+- No person detector model was given, so none was timed. The repo ships none: export YOLOv8n or YOLO11n to ONNX at 320 (Ultralytics, AGPL-3.0: whether that suits you is your call), or use YOLOX-Nano (Apache-2.0), and pass the file with --model. The probe never downloads a model.
+- For the agent's config (P.7), once it reads these: motion: {fps: 5}
+
+## Camera probe: Raspberry Pi 5 Model B Rev 1.1, 2026-12-23 20:39
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| Camera device | /dev/video0 |
+| Camera name | Samsung SlimFit Cam |
+| OpenCV | 4.10.0, numpy 2.2.4 |
+| CPU busy (idle) | 12 % |
+
+| Check | Result | Detail |
+|---|---|---|
+| Camera | pass | Samsung SlimFit Cam at /dev/video0 |
+| Capture YUYV 320x240@30 | pass | 320x240 at 27.6 fps |
+| Empty view | skipped | needs someone at the camera |
+| Walk past | skipped | needs someone at the camera |
+| Light | skipped | needs someone at the camera |
+| Cover | skipped | needs someone at the camera |
+| Motion watch | info | 571 frames, 47 counted as motion, the light guard fired 0 times, 0 blind |
+| Person detector | skipped | no --model given |
+
+#### Camera modes
+
+| Format | Size | Frame rates |
+|---|---|---|
+| YUYV | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x600 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 1024x576 | 15, 10, 7.5, 5 fps |
+| YUYV | 1280x720 | 10, 7.5, 5 fps |
+| YUYV | 1600x896 | 7.5, 5 fps |
+| YUYV | 1920x1080 | 5 fps |
+| YUYV | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 864x480 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 960x720 | 15, 10, 7.5, 5 fps |
+| YUYV | 2304x1296 | 2 fps |
+| YUYV | 2304x1536 | 2 fps |
+| MJPG | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x600 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1024x576 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1280x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1600x896 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1920x1080 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 864x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x540 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 480x270 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+
+#### Capture
+
+| Mode | Got size | FPS | Read ms | Capture CPU % | Motion ms/frame | CPU % at 5 fps |
+|---|---|---|---|---|---|---|
+| YUYV 320x240@30 | 320x240 | 27.6 | 36.2 | 1 | 0.44 | 0.2 |
+
+#### Motion
+
+| Step | Frames | Peak motion | Moving frames | Light-guard frames | Blind frames | Mean luma |
+|---|---|---|---|---|---|---|
+| Free watch | 571 | 0.123 | 47 | 0 (0 changes) | 0 | 115 |
+
+- Idle: motion at 5 fps on YUYV 320x240@30 costs about 0.2 % of one core, within the plan's 5 % (capture itself 1 %).
+- No person detector model was given, so none was timed. The repo ships none: export YOLOv8n or YOLO11n to ONNX at 320 (Ultralytics, AGPL-3.0: whether that suits you is your call), or use YOLOX-Nano (Apache-2.0), and pass the file with --model. The probe never downloads a model.
+- For the agent's config (P.7), once it reads these: motion: {fps: 5}
+
+### Notes on the evening runs, 2026-12-23
+
+Both runs are of the mounted camera after dark, with the room's lights on.
+
+- **Switching the screen looks like movement.** In the second run (20:39) the plan was to turn the screen off and on again once each, from the remote, with nobody in view. 47 of its 571 frames, about 10 seconds, counted as motion (peak 0.123), and the lighting guard never fired. That is about 5 seconds for each switch. The guard needs the picture's mean brightness to jump by more than 20 % in one step, or half of it to change at once, and the panel does neither in a lit room. The report has totals only, so it doesn't show when the motion came.
+- **It is why the screen came straight back on** after auto presence turned it off. The agent now leaves the camera's movement out for 15 seconds around each switch (`SCREEN_SETTLE_S` in `pi-agent/src/wallcal_agent/camera_input.py`): about 5 seconds for the panel to wake, 5 for the picture to settle, and some to spare.
+- **The failed empty view in the first run (20:35) was probably the same thing.** Its 24 moving frames are about 5 seconds, with much the same peak (0.132) and again no lighting guard, as one switch of the screen would give. The person running it thought the screen went off then. It can't be told for certain from the totals.
+- **The rest works after dark.** Walking past was seen in 0.2 s, the lighting guard fired for the room's lights (4 times), and a covered lens was reported blind.

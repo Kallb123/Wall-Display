@@ -944,7 +944,21 @@ The camera is in its final place on the wall. The run was over SSH with the kios
 
 Both runs are of the mounted camera after dark, with the room's lights on.
 
-- **Switching the screen looks like movement.** In the second run (20:39) the plan was to turn the screen off and on again once each, from the remote, with nobody in view. 47 of its 571 frames, about 10 seconds, counted as motion (peak 0.123), and the lighting guard never fired. That is about 5 seconds for each switch. The guard needs the picture's mean brightness to jump by more than 20 % in one step, or half of it to change at once, and the panel does neither in a lit room. The report has totals only, so it doesn't show when the motion came.
+- **Switching the screen looks like movement.** In the second run (20:39) the plan was to turn the screen off and on again once each, from the remote, with nobody in view. 47 of its 571 frames, about 10 seconds, counted as motion (peak 0.123), and the lighting guard never fired. That is about 5 seconds for each switch. The guard needs the picture's mean brightness to jump by more than 20 % in one step, or half of it to change at once, and the panel does neither in a lit room. The report has totals only; the timed runs below show when the motion came.
 - **It is why the screen came straight back on** after auto presence turned it off. The agent now leaves the camera's movement out for 15 seconds around each switch (`SCREEN_SETTLE_S` in `pi-agent/src/wallcal_agent/camera_input.py`): about 5 seconds for the panel to wake, 5 for the picture to settle, and some to spare.
 - **The failed empty view in the first run (20:35) was probably the same thing.** Its 24 moving frames are about 5 seconds, with much the same peak (0.132) and again no lighting guard, as one switch of the screen would give. The person running it thought the screen went off then. It can't be told for certain from the totals.
 - **The rest works after dark.** Walking past was seen in 0.2 s, the lighting guard fired for the room's lights (4 times), and a covered lens was reported blind.
+
+### Timed runs of the screen switching, 2026-12-23
+
+Three more `hw-probe camera` runs of 60 seconds the same evening (20:52 to 20:57), read from the line it prints each second. The screen was turned off from the remote at about 20 s and on at about 45 s in the first two.
+
+| Run | Off | On | Otherwise |
+|---|---|---|---|
+| One kitchen light on, nobody in view | Motion from 21 to 25 s, peak 0.092, no lighting guard. Brightness 117 to 114. | Motion from 46 to 50 s, peak 0.067, no lighting guard. Brightness 114 to 116. | No motion at all |
+| Kitchen light off, nobody in view | Lighting guard, then motion at 23 s (0.008). Brightness 58 to 20, and blind from 25 s. | Lighting guard. Brightness 20 to 58. | No motion at all, in the dark too |
+| Screen and light off, someone walking past, then only their shadow on the wall for the last 15 s | | | Brightness 14 to 20. Blind in 272 of 287 frames. 143 frames counted as motion: 0.03 to 0.15 for most of the walking, 0.01 to 0.05 for the shadow |
+
+- **The motion is over about 6 seconds after a switch**, on or off, so the agent's 15 seconds is enough with room to spare.
+- **In the dark kitchen the camera can't wake the screen.** Once the screen is off the picture's brightness is about 20, under the `dark_luma` default of 25, so the camera counts as blind and its movement is left out.
+- **It could see well enough to.** Someone walking past was clear of the noise, and the empty dark room had no motion at all. A `dark_luma` of about 10 would let it (not tried yet). The shadow would wake the screen too: its motion overlaps that of the walking, so `min_area` can't tell them apart. It needs the 15 seconds above, as switching the screen off in the dark leaves a little motion after the lighting guard.

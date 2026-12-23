@@ -17,12 +17,13 @@ from datetime import datetime
 import pytest
 
 from wallcal_agent import camera_input as camera_input_module
-from wallcal_agent.camera_input import QUIET_S, SCREEN_SETTLE_S, CameraEvidence, CameraInput
+from wallcal_agent.camera_input import QUIET_S, CameraEvidence, CameraInput
 from wallcal_agent.camera_light import CameraLight, estimate_lux
 from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import PresenceError
 from wallcal_agent.off_hours import OffHours
 from wallcal_agent.vision.protocol import (
+    DEFAULT_SCREEN_SETTLE_S,
     CameraMotion,
     CameraPerson,
     CameraSettings,
@@ -127,7 +128,24 @@ def test_motion_counts_again_once_the_screen_has_settled() -> None:
     camera.report(report(), 0.0)
     camera.note_screen(100.0)
 
-    assert camera.report(report(moving=True), 100.0 + SCREEN_SETTLE_S).present is True
+    assert camera.report(report(moving=True), 100.0 + DEFAULT_SCREEN_SETTLE_S).present is True
+
+
+def test_how_long_the_screen_takes_to_settle_can_be_set() -> None:
+    camera = CameraEvidence(dark_lux=3, screen_settle_s=4.0)
+    camera.report(report(), 0.0)
+    assert camera.report(report(), 30.0).present is False
+
+    camera.note_screen(100.0)
+    assert camera.report(report(moving=True), 103.9).present is False
+    assert camera.report(report(moving=True), 104.0).present is True
+
+
+def test_a_settling_time_of_nothing_leaves_no_motion_out() -> None:
+    camera = CameraEvidence(dark_lux=3, screen_settle_s=0.0)
+    camera.note_screen(100.0)
+
+    assert camera.report(report(moving=True), 100.0).present is True
 
 
 def test_someone_who_is_there_is_not_forgotten_while_the_screen_settles() -> None:
@@ -1423,9 +1441,10 @@ def test_a_waiting_snapshot_fails_when_the_service_goes(
 
 def test_the_input_leaves_motion_out_after_being_told_the_screen_was_switched(sock_dir: str) -> None:
     now = [100.0]
-    camera = CameraInput("camera", CameraSettings(), lambda: now[0], os.path.join(sock_dir, "v.sock"))
+    path = os.path.join(sock_dir, "v.sock")
+    camera = CameraInput("camera", CameraSettings(), lambda: now[0], path, screen_settle_s=5.0)
     camera.note_screen()
 
     # The thread isn't started: this is the evidence it would hand in.
     assert camera._evidence.report(report(moving=True), 101.0).present is None
-    assert camera._evidence.report(report(moving=True), 116.0).present is True
+    assert camera._evidence.report(report(moving=True), 105.0).present is True

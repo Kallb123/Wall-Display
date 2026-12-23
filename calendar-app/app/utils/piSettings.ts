@@ -137,6 +137,7 @@ const CAMERA_FIELDS: PiField[] = [
   { kind: 'window', key: 'off_hours', label: 'Off hours', hint: 'The camera is off from the first time to the second, on the Pi\'s clock, and may cross midnight. Both empty for never.' },
   { kind: 'number', key: 'dark_luma', label: 'Dark below', hint: 'The picture\'s mean brightness, 0 to 255, below which the camera counts as blind. Empty for 25.', min: 0, max: 255 },
   { kind: 'number', key: 'dark_lux', label: 'Dark below (lux)', hint: 'With a light sensor, the lux below which the camera counts as blind, 0 to 100000. Empty for 3.', min: 0, max: 100_000 },
+  { kind: 'number', key: 'screen_settle_s', label: 'Ignore after screen switches', hint: 'Seconds its movement is ignored after the screen goes on or off, 0 to 60. The change of light can look like someone moving. Longer if the screen turns itself back on. Empty for 15.', min: 0, max: 60 },
   { kind: 'number', key: 'motion.fps', label: 'Frames a second', hint: 'While something moves, 0.2 to 30. Empty for 5.', min: 0.2, max: 30 },
   { kind: 'number', key: 'motion.idle_fps', label: 'Frames a second when still', hint: 'After 10 seconds of stillness, 0.2 to the moving rate. Empty for 2.', min: 0.2, max: 30 },
   { kind: 'number', key: 'motion.learn_rate', label: 'Learning rate', hint: 'How fast the background learns the scene, 0.001 to 1. Empty for 0.05.', min: 0.001, max: 1 },

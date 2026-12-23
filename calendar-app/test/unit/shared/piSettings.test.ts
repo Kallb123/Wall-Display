@@ -146,13 +146,13 @@ describe('the camera fields', () => {
   const camera: PiSettingsState = {
     ...state(false),
     available: { sensors: { button: false, presence: true, light: false }, inputs: [{ id: 'cam', type: 'camera' }] },
-    values: { 'presence.hold_ms': 500, 'presence.inputs.cam.hold_ms': 500, 'presence.inputs.cam.off_hours': { from: '23:00', to: '06:30' }, 'presence.inputs.cam.dark_luma': 25, 'presence.inputs.cam.motion.fps': 5, 'presence.inputs.cam.motion.min_frames': 2, 'presence.inputs.cam.person.enabled': true, 'presence.inputs.cam.person.max_per_minute': 30, 'presence.inputs.cam.light': false, 'presence.inputs.cam.motion.mask': [] },
+    values: { 'presence.hold_ms': 500, 'presence.inputs.cam.hold_ms': 500, 'presence.inputs.cam.off_hours': { from: '23:00', to: '06:30' }, 'presence.inputs.cam.dark_luma': 25, 'presence.inputs.cam.screen_settle_s': 15, 'presence.inputs.cam.motion.fps': 5, 'presence.inputs.cam.motion.min_frames': 2, 'presence.inputs.cam.person.enabled': true, 'presence.inputs.cam.person.max_per_minute': 30, 'presence.inputs.cam.light': false, 'presence.inputs.cam.motion.mask': [] },
     source: {},
   }
 
   it('lists the camera\'s settings under its input, but not its light or its mask', () => {
     const groups = piPresenceGroups(camera, {})
-    expect(groups[1]!.fields.map(field => field.path.replace('presence.inputs.cam.', ''))).toEqual(['hold_ms', 'off_hours', 'dark_luma', 'motion.fps', 'motion.min_frames', 'person.enabled', 'person.max_per_minute'])
+    expect(groups[1]!.fields.map(field => field.path.replace('presence.inputs.cam.', ''))).toEqual(['hold_ms', 'off_hours', 'dark_luma', 'screen_settle_s', 'motion.fps', 'motion.min_frames', 'person.enabled', 'person.max_per_minute'])
   })
 
   it('reads and sends off hours and the person switch', () => {
@@ -163,6 +163,16 @@ describe('the camera fields', () => {
     expect(piFieldsChanges(camera, { ...draft, 'presence.inputs.cam.off_hours': ['', ''], 'presence.inputs.cam.person.enabled': 'false' }))
       .toEqual({ 'presence.inputs.cam.off_hours': null, 'presence.inputs.cam.person.enabled': false })
     expect(piFieldsChanges(camera, { ...draft, 'presence.inputs.cam.off_hours': ['22:00', '07:00'] })).toEqual({ 'presence.inputs.cam.off_hours': { from: '22:00', to: '07:00' } })
+  })
+
+  it('sends the time to ignore movement after the screen switches, and refuses one out of range', () => {
+    const draft = piFieldsDraft(camera)
+    const path = 'presence.inputs.cam.screen_settle_s'
+    expect(draft[path]).toBe('15')
+    expect(piFieldsChanges(camera, { ...draft, [path]: '25' })).toEqual({ [path]: 25 })
+    const field = piPresenceGroups(camera, {})[1]!.fields.find(candidate => candidate.path === path)!
+    expect(piFieldProblem(field, '61')).not.toBeNull()
+    expect(piFieldProblem(field, '0')).toBeNull()
   })
 
   it('wants both times of a window, and two different ones', () => {

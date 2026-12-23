@@ -33,6 +33,7 @@ from .vision.protocol import (
     ACTIVE_INTERVAL_RANGE,
     DARK_LUMA_RANGE,
     DARK_LUX_RANGE,
+    DEFAULT_SCREEN_SETTLE_S,
     FPS_RANGE,
     LEARN_RATE_RANGE,
     LIGHT_JUMP_RANGE,
@@ -48,6 +49,7 @@ from .vision.protocol import (
     PERSON_RUNTIMES,
     PERSON_SIZE_RANGE,
     PERSON_SIZE_STEP,
+    SCREEN_SETTLE_RANGE,
     STILL_INTERVAL_RANGE,
     CameraMotion,
     CameraPerson,
@@ -287,6 +289,8 @@ class PresenceInputConfig:
     # Used by the camera type: estimate the room's light from the camera, for a Pi with no light sensor (see
     # camera_light.py). None: it doesn't.
     camera_light: CameraLight | None = None
+    # Used by the camera type: how long its motion is left out after the panel is switched on or off. 0: not at all.
+    screen_settle_s: float = DEFAULT_SCREEN_SETTLE_S
     # What this input does in `confirm` mode, from ROLES. None: the type's usual roles (DEFAULT_ROLES).
     roles: tuple[str, ...] | None = None
     # For `score` mode. None: the type's usual weight (fusion.DEFAULT_WEIGHTS). 0 to 10.
@@ -709,7 +713,7 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         "ld2410_uart": ("device", "baud"),
         "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
         "mqtt": ("topic", "json_path", "on", "off", "stale_after_s"),
-        "camera": ("device", "dark_luma", "dark_lux", "motion", "person", "off_hours", "light"),
+        "camera": ("device", "dark_luma", "dark_lux", "motion", "person", "off_hours", "light", "screen_settle_s"),
     }[kind]
     fusion_keys = ("roles", "weight", "decay_s")
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
@@ -747,6 +751,14 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
             camera=_parse_camera(section, path),
             off_hours=_parse_off_hours(section.get("off_hours"), f"{path}.off_hours"),
             camera_light=_parse_camera_light(section.get("light"), f"{path}.light"),
+            screen_settle_s=_bounded(
+                section,
+                "screen_settle_s",
+                path,
+                DEFAULT_SCREEN_SETTLE_S,
+                SCREEN_SETTLE_RANGE,
+                "a number of seconds",
+            ),
             **fusion,
         )
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))

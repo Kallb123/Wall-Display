@@ -68,6 +68,7 @@ from .fusion import Evidence
 from .hardware import PresenceError
 from .off_hours import OffHours
 from .vision.protocol import (
+    DEFAULT_SCREEN_SETTLE_S,
     MAX_SERVICE_LINE_BYTES,
     SILENCE_SECONDS,
     SOCKET_GROUP,
@@ -91,12 +92,6 @@ logger = logging.getLogger(__name__)
 # there, when motion is all the camera has. Seconds. With person detection working it is twice the person detector's
 # `still_interval_s` instead, because someone sitting still is found by that and not by motion.
 QUIET_S = 30.0
-# How long after the screen is switched on or off the camera's motion says nothing. The panel lights the room, so a
-# switch changes the picture, too little for the motion detector's lighting guard to catch, and that would read as
-# someone arriving: the screen would go off and straight back on. On a Samsung M80F in a lit room at night the motion
-# detector saw about 5 seconds of motion for each switch, and the panel takes about as long again to wake
-# (docs/hardware-findings.md). Shorter than QUIET_S, so someone who is there is not forgotten in the meantime. Seconds.
-SCREEN_SETTLE_S = 15.0
 # How sure a yes from motion alone is. The most the fusion will take from it anyway.
 MOTION_CONFIDENCE = 0.4
 # A light reading older than this says nothing about the room now, and is ignored. Seconds.
@@ -133,15 +128,22 @@ class CameraEvidence:
     `still_interval_s` while presence is on) counts nobody. People are passed on as `Evidence.people` from every report
     of a camera that can see (None when the detector has no current answer, and for a camera that can't see).
 
-    For `SCREEN_SETTLE_S` after the screen was switched (`note_screen`) a report's motion counts as stillness, because
+    For `screen_settle_s` after the screen was switched (`note_screen`) a report's motion counts as stillness, because
     it is the panel's light and not a person. A person the detector sees still counts.
 
     It also knows whether the camera is allowed (the switch is on and it is not in its off hours), which the input
     tells it with `allow`. While it is not, every report gives off evidence, whatever the report says.
     """
 
-    def __init__(self, dark_lux: float, quiet_s: float = QUIET_S, person: CameraPerson | None = None) -> None:
+    def __init__(
+        self,
+        dark_lux: float,
+        quiet_s: float = QUIET_S,
+        person: CameraPerson | None = None,
+        screen_settle_s: float = DEFAULT_SCREEN_SETTLE_S,
+    ) -> None:
         self._dark_lux = dark_lux
+        self._screen_settle_s = screen_settle_s
         self._quiet_s = quiet_s
         self._person = person
         self._report: VisionReport | None = None
@@ -202,8 +204,8 @@ class CameraEvidence:
         return self.evidence(at)
 
     def note_screen(self, at: float) -> None:
-        """The screen is being switched on or off, or has just been: motion says nothing for `SCREEN_SETTLE_S`."""
-        self._screen_until = at + SCREEN_SETTLE_S
+        """The screen is being switched on or off, or has just been: motion says nothing for `screen_settle_s`."""
+        self._screen_until = at + self._screen_settle_s
 
     def _dark(self, at: float) -> bool:
         """Whether the light sensor says the room is too dark for the camera: only a reading that is recent counts."""
@@ -336,6 +338,7 @@ class CameraInput:
         off_hours: OffHours | None = None,
         wall_clock: Callable[[], datetime] = datetime.now,
         light: CameraLight | None = None,
+        screen_settle_s: float = DEFAULT_SCREEN_SETTLE_S,
     ) -> None:
         self._id = input_id
         self._settings = settings
@@ -367,7 +370,8 @@ class CameraInput:
         # `_evidence` is used by the thread and by `note_lux` (the agent's light worker), so its lock guards it. The
         # evidence is handed in outside the lock.
         self._lock = threading.Lock()
-        self._evidence = CameraEvidence(settings.dark_lux, person=settings.person)
+        self._screen_settle_s = screen_settle_s
+        self._evidence = self._new_evidence()
         # Snapshot requests (issue 219): queued by `request_snapshot` under the lock, then sent and waited for by the
         # thread alone.
         self._snapshot_queue: list[tuple[str, Callable[[Snapshot], None]]] = []
@@ -390,6 +394,10 @@ class CameraInput:
     def socket_path(self) -> str:
         return self._path
 
+    def _new_evidence(self) -> CameraEvidence:
+        settings = self._settings
+        return CameraEvidence(settings.dark_lux, person=settings.person, screen_settle_s=self._screen_settle_s)
+
     def start(self, on_evidence: Callable[[Evidence], None]) -> None:
         """Listens and starts the thread. Raises PresenceError if the socket can't be made."""
         self.stop()
@@ -404,7 +412,7 @@ class CameraInput:
         self._logged_switch = True
         self._logged_in_hours = False
         with self._lock:
-            self._evidence = CameraEvidence(self._settings.dark_lux, person=self._settings.person)
+            self._evidence = self._new_evidence()
         self._stopping = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(self._stopping,), name="wallcal-camera", daemon=True)
         self._thread.start()
@@ -440,7 +448,7 @@ class CameraInput:
 
     def note_screen(self) -> None:
         """The screen is being switched on or off, or has just been, which lights or darkens the room: the camera's
-        motion is left out for `SCREEN_SETTLE_S` from now. Never blocks, and is safe from any thread."""
+        motion is left out for `screen_settle_s` from now. Never blocks, and is safe from any thread."""
         now = self._clock()
         with self._lock:
             self._evidence.note_screen(now)

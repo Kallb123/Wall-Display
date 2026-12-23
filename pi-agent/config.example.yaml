@@ -152,6 +152,8 @@ presence:
 #       device: /dev/video0      # default /dev/video0; or a stable /dev/v4l/by-id/... path
 #       dark_luma: 25            # default 25, 0 to 255; below this mean brightness the camera is blind
 #       dark_lux: 3              # default 3, 0 to 100000; with sensors.light on, below this many lux it is blind too
+#       screen_settle_s: 15      # default 15, 0 to 60; seconds its movement is left out after the screen goes on or off, as
+#                                # the change of light looks like someone moving. 0 for not at all
 #       off_hours: {from: "23:00", to: "06:30"}  # default none; the camera is off from..to, local time, may cross midnight; quote the times
 #       light: true              # default false; estimate the room's light from the camera and publish it to pi/illuminance,
 #                                # for a Pi with no light sensor (not with sensors.light on). Or, to tune it:

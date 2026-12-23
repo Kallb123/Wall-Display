@@ -148,6 +148,7 @@ def test_the_values_are_what_the_agent_runs_with_for_this_pis_inputs() -> None:
     assert values["presence.inputs.camera.off_hours"] == {"from": "23:00", "to": "06:30"}
     assert values["presence.inputs.camera.light"] == {"scale": 1.5, "gain_unity": None}
     assert values["presence.inputs.camera.motion.mask"] == []
+    assert values["presence.inputs.camera.screen_settle_s"] == 15
     assert "presence.inputs.radar.light" not in values
     assert "presence.inputs.camera.max_m" not in values
     # Every value is one the allowlist takes.

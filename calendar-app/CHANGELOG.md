@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.8.3
+
+### Patch Changes
+
+- The camera no longer takes the screen switching on or off for someone moving, which turned the screen straight back on
+
 ## 0.8.2
 
 ### Patch Changes

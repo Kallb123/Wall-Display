@@ -95,6 +95,13 @@ MAX_ERROR_LENGTH = 200
 # Limits on the settings. The agent's config loader uses the same ones, so a config it accepts always encodes.
 DARK_LUMA_RANGE = (0.0, 255.0)
 DARK_LUX_RANGE = (0.0, 100000.0)
+# How long after the panel is switched on or off a camera's motion says nothing, unless its `screen_settle_s` is set.
+# The agent's own: the service is never told. The panel lights the room, so a switch changes the picture, too little
+# for the motion detector's lighting guard to catch, and that would read as someone arriving: the screen would go off
+# and straight back on. On a Samsung M80F in a lit room at night the motion was over about 6 seconds after a switch
+# (docs/hardware-findings.md). Seconds.
+DEFAULT_SCREEN_SETTLE_S = 15.0
+SCREEN_SETTLE_RANGE = (0.0, 60.0)
 FPS_RANGE = (0.2, 30.0)
 LEARN_RATE_RANGE = (0.001, 1.0)
 MIN_AREA_RANGE = (0.0, 1.0)

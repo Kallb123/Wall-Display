@@ -23,6 +23,7 @@ from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import PresenceError
 from wallcal_agent.off_hours import OffHours
 from wallcal_agent.vision.protocol import (
+    DEFAULT_SCREEN_SETTLE_S,
     CameraMotion,
     CameraPerson,
     CameraSettings,
@@ -109,6 +110,60 @@ def test_new_motion_restarts_the_quiet_time() -> None:
     assert camera.report(report(moving=True), 32.0).present is True
     assert camera.report(report(), 61.9).present is True
     assert camera.report(report(), 62.0).present is False
+
+
+def test_motion_as_the_screen_is_switched_does_not_wake_an_empty_room() -> None:
+    camera = CameraEvidence(dark_lux=3)
+    camera.report(report(), 0.0)
+    assert camera.report(report(), 30.0).present is False
+
+    camera.note_screen(100.0)
+    for at in (100.4, 105.0, 114.9):
+        evidence = camera.report(report(moving=True, motion=0.12), at)
+        assert (evidence.present, evidence.motion) == (False, 0.12), at
+
+
+def test_motion_counts_again_once_the_screen_has_settled() -> None:
+    camera = CameraEvidence(dark_lux=3)
+    camera.report(report(), 0.0)
+    camera.note_screen(100.0)
+
+    assert camera.report(report(moving=True), 100.0 + DEFAULT_SCREEN_SETTLE_S).present is True
+
+
+def test_how_long_the_screen_takes_to_settle_can_be_set() -> None:
+    camera = CameraEvidence(dark_lux=3, screen_settle_s=4.0)
+    camera.report(report(), 0.0)
+    assert camera.report(report(), 30.0).present is False
+
+    camera.note_screen(100.0)
+    assert camera.report(report(moving=True), 103.9).present is False
+    assert camera.report(report(moving=True), 104.0).present is True
+
+
+def test_a_settling_time_of_nothing_leaves_no_motion_out() -> None:
+    camera = CameraEvidence(dark_lux=3, screen_settle_s=0.0)
+    camera.note_screen(100.0)
+
+    assert camera.report(report(moving=True), 100.0).present is True
+
+
+def test_someone_who_is_there_is_not_forgotten_while_the_screen_settles() -> None:
+    camera = CameraEvidence(dark_lux=3)
+    camera.report(report(moving=True), 99.0)
+    camera.note_screen(100.0)
+
+    assert camera.report(report(moving=True), 114.9).present is True
+    assert camera.report(report(moving=True), 115.0).present is True
+    assert camera.report(report(), 144.9).present is True
+
+
+def test_a_person_seen_as_the_screen_is_switched_still_counts() -> None:
+    camera = CameraEvidence(dark_lux=3, person=CameraPerson())
+    camera.note_screen(100.0)
+
+    evidence = camera.report(seen(), 101.0)
+    assert (evidence.present, evidence.motion_only) == (True, False)
 
 
 def test_a_camera_that_has_just_connected_does_not_know_until_it_has_watched_a_still_room() -> None:
@@ -1382,3 +1437,14 @@ def test_a_waiting_snapshot_fails_when_the_service_goes(
     service.hang_up()
 
     assert answers.wait().error == "the camera's vision service went away"
+
+
+def test_the_input_leaves_motion_out_after_being_told_the_screen_was_switched(sock_dir: str) -> None:
+    now = [100.0]
+    path = os.path.join(sock_dir, "v.sock")
+    camera = CameraInput("camera", CameraSettings(), lambda: now[0], path, screen_settle_s=5.0)
+    camera.note_screen()
+
+    # The thread isn't started: this is the evidence it would hand in.
+    assert camera._evidence.report(report(moving=True), 101.0).present is None
+    assert camera._evidence.report(report(moving=True), 105.0).present is True

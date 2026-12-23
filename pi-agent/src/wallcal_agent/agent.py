@@ -233,6 +233,8 @@ class Agent:
         self._snapshot_sources: dict[str, Any] = {}
         # The inputs that are told the fused presence (the camera's `note_presence`), found when presence starts.
         self._presence_listeners: list[Any] = []
+        # The inputs that are told when the panel is switched (the camera's `note_screen`), found when presence starts.
+        self._screen_listeners: list[Any] = []
         # A camera input with person detection on: only then is there a people count to publish and a sensor for it.
         self._people_configured = config.sensors.presence and any(
             item.type == "camera" and item.camera.person.enabled for item in config.presence.inputs
@@ -258,6 +260,8 @@ class Agent:
         # The power the panel is meant to be in: the newest on or off asked for. None until the first request. A WALL
         # request is skipped while this is off, because Active Source wakes some monitors.
         self._screen_power_wanted: bool | None = None
+        # The last on or off the worker applied, to tell a switch from a repeat. Used by the worker only.
+        self._screen_applied: bool | None = None
         # Whether the log has already said that this back end can't switch the input, so it is said once, not on
         # every request.
         self._screen_input_unsupported_logged = False
@@ -905,10 +909,23 @@ class Agent:
 
     def _request_panel(self, on: bool) -> None:
         """Notes what the panel should be, for the screen worker to apply. The newest request wins."""
+        # A repeat (the broker replays the retained request at every reconnect) switches nothing.
+        if self._screen_power_wanted != on:
+            # At once, not when the worker gets to it: the display page goes black, or lights up, at the same moment.
+            self._note_screen_switch()
         with self._screen_cond:
             self._screen_wanted = on
             self._screen_power_wanted = on
             self._screen_cond.notify_all()
+
+    def _note_screen_switch(self) -> None:
+        """Tells the camera that the panel's light is changing, so it doesn't take that for someone moving. It only
+        notes it, but it must not stop the panel from being switched, whatever it does."""
+        for source in self._screen_listeners:
+            try:
+                source.note_screen()
+            except Exception:
+                logger.exception("A presence input failed to take the screen's switch")
 
     def _request_input(self) -> None:
         """Notes that the monitor should be switched to the Pi's input, for the screen worker to do."""
@@ -980,6 +997,10 @@ class Agent:
             # not bring it back to the Pi by itself, so say that the Pi is the active source. This is also what the
             # offline fallback's "someone is there" goes through. A failure here is not a failure to turn it on.
             took_input = self._take_screen_input()
+        if on != self._screen_applied:
+            # Again now that it is done, as the commands can take seconds and the panel only changes at the end.
+            self._screen_applied = on
+            self._note_screen_switch()
         if self._screen_stopping():
             return took_input
         state = self._read_screen()
@@ -1279,6 +1300,7 @@ class Agent:
         self._lux_listeners = [source for _, source in opened if callable(getattr(source, "note_lux", None))]
         self._switch_listeners = [source for _, source in opened if callable(getattr(source, "set_switch", None))]
         self._presence_listeners = [source for _, source in opened if callable(getattr(source, "note_presence", None))]
+        self._screen_listeners = [source for _, source in opened if callable(getattr(source, "note_screen", None))]
         self._snapshot_sources = {
             item.id: source for item, source in opened if callable(getattr(source, "request_snapshot", None))
         }

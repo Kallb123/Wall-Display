@@ -217,7 +217,7 @@ What this means:
 - **On the real display, the photo frame's fades looked smooth by eye.**
 - **Video:** played alone, H.264 kept up to 1440p (at most 0.6% of frames dropped) and not at 2160p (49% dropped, 77% CPU). The "does not keep up" results up to 1440p came from the fades over the clip, not the decoder: the probe judged them together then, and now judges them apart (`Fades over video`). The 1080p default for `photos.video.max_height` stands.
 - **Memory:** "peak 0 MiB across 0 Chromium processes" was a probe bug, not a measurement. labwc starts its command with a double fork, so the probe didn't find Chromium under the labwc it started. It now finds Chromium by its throwaway profile. The lowest MemAvailable, 602 MiB on this 2 GB Pi during the video run, is real.
-- **Camera:** the empty-view result (every frame counted as motion) is from a test position. The camera will be calibrated where it is finally mounted.
+- **Camera:** the empty-view result (every frame counted as motion) is from a test position. The run where the camera is mounted is [below](#notes-on-the-mounted-camera-2026-12-23), and passes.
 
 ## Render probe: Raspberry Pi 5 Model B Rev 1.1, 2026-12-09 12:26
 
@@ -654,3 +654,108 @@ What this means:
 - Each run was in a fresh Chromium, one after another, so the Pi was warmer for the later ones. If two rows are close, run again with the list in another order.
 - Output rotation turns the screen with wlr-randr --transform, as the kiosk does, so the compositor turns every frame. Page rotation leaves the output unrotated, and the page turns its portrait stage with a CSS transform, so Chromium turns it as it draws.
 - The page draws its 1440x2560 stage scaled to fit each screen, as the display page does, with the same photos in every run.
+
+## Camera probe: Raspberry Pi 5 Model B Rev 1.1, 2026-12-23 13:04
+
+| Fact | Value |
+|---|---|
+| Host | wall-calendar-pi |
+| Model | Raspberry Pi 5 Model B Rev 1.1 |
+| OS | Debian GNU/Linux 13 (trixie) |
+| Kernel | 6.18.65+rpt-rpi-2712 |
+| Memory | 2.0 GiB |
+| Python | 3.13.5 |
+| Camera device | /dev/video0 |
+| Camera name | Samsung SlimFit Cam |
+| OpenCV | 4.10.0, numpy 2.2.4 |
+| CPU busy (idle) | 13 % |
+
+| Check | Result | Detail |
+|---|---|---|
+| Camera | pass | Samsung SlimFit Cam at /dev/video0 |
+| Capture YUYV 320x240@30 | pass | 320x240 at 27.6 fps |
+| Capture YUYV 640x480@30 | pass | 640x480 at 17.1 fps |
+| Capture MJPG 640x480@30 | pass | 640x480 at 27.5 fps |
+| Capture MJPG 1280x720@30 | pass | 1280x720 at 27.4 fps |
+| Empty view | pass | no motion in 81 frames (peak 0.000) |
+| Walk past | pass | motion seen after 0.8 s (peak 0.324) |
+| Light | pass | the light guard fired 1 time |
+| Cover | pass | reported blind after 4.7 s (mean luma 11) |
+| Motion watch | info | 288 frames, 226 counted as motion, the light guard fired 1 time, 24 blind |
+| Person detector | skipped | no --model given |
+
+#### Camera modes
+
+| Format | Size | Frame rates |
+|---|---|---|
+| YUYV | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 800x600 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 1024x576 | 15, 10, 7.5, 5 fps |
+| YUYV | 1280x720 | 10, 7.5, 5 fps |
+| YUYV | 1600x896 | 7.5, 5 fps |
+| YUYV | 1920x1080 | 5 fps |
+| YUYV | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 864x480 | 24, 20, 15, 10, 7.5, 5 fps |
+| YUYV | 960x720 | 15, 10, 7.5, 5 fps |
+| YUYV | 2304x1296 | 2 fps |
+| YUYV | 2304x1536 | 2 fps |
+| MJPG | 640x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x120 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 176x144 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x180 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 320x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 352x288 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 640x360 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x448 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 800x600 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1024x576 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1280x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1600x896 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 1920x1080 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 160x90 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 432x240 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 864x480 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x540 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 960x720 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+| MJPG | 480x270 | 30, 24, 20, 15, 10, 7.5, 5 fps |
+
+#### Capture
+
+| Mode | Got size | FPS | Read ms | Capture CPU % | Motion ms/frame | CPU % at 5 fps |
+|---|---|---|---|---|---|---|
+| YUYV 320x240@30 | 320x240 | 27.6 | 36.2 | 1 | 0.36 | 0.2 |
+| YUYV 640x480@30 | 640x480 | 17.1 | 58.5 | 2 | 0.91 | 0.5 |
+| MJPG 640x480@30 | 640x480 | 27.5 | 36.3 | 7 | 0.90 | 0.5 |
+| MJPG 1280x720@30 | 1280x720 | 27.4 | 36.4 | 17 | 2.04 | 1.0 |
+
+#### Motion
+
+| Step | Frames | Peak motion | Moving frames | Light-guard frames | Blind frames | Mean luma |
+|---|---|---|---|---|---|---|
+| Empty view | 81 | 0.000 | 0 | 0 (0 changes) | 0 | 124 |
+| Walk past | 97 | 0.324 | 90 | 0 (0 changes) | 0 | 122 |
+| Light | 96 | 0.217 | 49 | 6 (1 change) | 0 | 120 |
+| Cover | 97 | 0.254 | 8 | 40 (6 changes) | 74 | 11 |
+| Free watch | 288 | 0.404 | 226 | 8 (1 change) | 24 | 112 |
+
+- Idle: motion at 5 fps on YUYV 320x240@30 costs about 0.2 % of one core, within the plan's 5 % (capture itself 1 %).
+- No person detector model was given, so none was timed. The repo ships none: export YOLOv8n or YOLO11n to ONNX at 320 (Ultralytics, AGPL-3.0: whether that suits you is your call), or use YOLOX-Nano (Apache-2.0), and pass the file with --model. The probe never downloads a model.
+- For the agent's config (P.7), once it reads these: motion: {fps: 5}
+
+### Notes on the mounted camera, 2026-12-23
+
+The camera is in its final place on the wall. The run was over SSH with the kiosk running, by day, under an overcast sky.
+
+- **No mask is needed for this view by day.** The empty view had no motion at all (peak 0.000 in 81 frames, about 16 seconds), where the desk run counted every frame. A window in sunshine, a TV that is on and the room after dark have not been tried.
+- **Someone at the dinner table still counts as moving.** For the free watch someone stood in front of the screen, then sat at the table and mimed eating. 24 of its 288 frames were blind and 8 were the lighting guard, probably from uncovering the lens after the step before. That leaves about 256, of which 226 counted as motion. The still ones add up to about 6 seconds, well under the 30 seconds without movement the agent waits for before it says nobody is there. Someone sitting quite still was not tried.
+- **The light step is weak evidence.** The room was daylit, so switching the light changed little, and the lighting guard fired once for the light going off and on. It needs repeating after dark.
+- **The cost is unchanged.** Motion detection takes 0.2 % of a core at 320x240. The 13 % CPU use is the whole Pi with the kiosk drawing.
+- **The agent's default `motion` settings fit**, so there is nothing to change in its config yet.

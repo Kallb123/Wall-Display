@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  # Every pull request bumps the stack's one version (see "Versions" in README.md). Dependabot can't run the bump, so its
+  # Every pull request bumps the stack's one version (see "Versions" in docs/development.md). Dependabot can't run the bump, so its
   # pull requests go out under the version that is there.
   version:
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'

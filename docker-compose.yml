@@ -1,4 +1,4 @@
-# Wall Display on the home server. See "Running with Docker" in README.md.
+# Wall Display on the home server. See "Running with Docker" in docs/getting-started.md.
 #
 #   docker compose up -d                  the app
 #   docker compose --profile mqtt up -d   the app and Mosquitto

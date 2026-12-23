@@ -176,7 +176,7 @@ services:
 
   # The calendar app, for a Pi that is its own server. Only with the server profile (COMPOSE_PROFILES=server in .env).
   # It is the same image and the same folders as the home server's docker-compose.yml at the repo root, so the
-  # "Running with Docker" steps in the root README apply: config/ and data/ are the repo root's, not this folder's.
+  # "Running with Docker" steps in docs/getting-started.md apply: config/ and data/ are the repo root's, not this folder's.
   # The kiosk shows it at http://localhost:8080/display?id=<id>, and phones use http://<this Pi>:8080/remote.
   calendar-app:
     image: ghcr.io/kallb123/wall-display/calendar-app:${WALLCAL_TAG:-latest}

@@ -81,7 +81,7 @@ With it, the same `docker compose up -d` also runs two more services next to the
 - `calendar-app`: the app, from the same image as on a home server, on port 8080.
 - `mosquitto`: the broker (`eclipse-mosquitto:2`), on port 1883.
 
-They use the repo root's `config/`, `data/` and `mosquitto/` folders, the same as the home server's `docker-compose.yml`, so the set-up in the root README's [Running with Docker](../README.md#running-with-docker) applies as it is. From the repo root (`wall-display/`):
+They use the repo root's `config/`, `data/` and `mosquitto/` folders, the same as the home server's `docker-compose.yml`, so the set-up in [Running with Docker](../docs/getting-started.md#running-with-docker) applies as it is. From the repo root (`wall-display/`):
 
 ```sh
 mkdir config data

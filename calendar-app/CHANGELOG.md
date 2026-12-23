@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.8.2
+
+### Patch Changes
+
+- A simpler README with pictures; the technical detail moved to docs/
+
 ## 0.8.1
 
 ### Patch Changes

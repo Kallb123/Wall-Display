@@ -1,0 +1,29 @@
+# Config for the README's pictures (playwright.demo.config.ts): a made-up
+# family, with a light display and a dark one. The spec plays the events, the
+# weather, the tiles and the stars itself (demo-data.ts); the calendars here
+# only have to load.
+# A relative path or file: URL is resolved from the folder holding this file.
+
+timezone: Europe/London
+
+people:
+  - { id: mum, name: Mum, colour: "#C67139", aliases: [Mummy] }
+  - { id: dad, name: Dad, colour: "#7A8A5E", aliases: [Daddy] }
+  - { id: isla, name: Isla, colour: "#D27FA0" }
+  - { id: theo, name: Theo, colour: "#5F94C4" }
+  - { id: poppy, name: Poppy, colour: "#9A7BC4" }
+  - { id: home, name: Household, colour: "#D9A93F", initial: H, aliases: [Family] }
+
+calendars:
+  - id: family
+    name: Family
+    person: home
+    source: { type: ics, url: "file:../fixtures/ics/family.ics" }
+
+displays:
+  - { id: kitchen, name: Kitchen, theme: light, burn_in: false }
+  - { id: hallway, name: Hallway, theme: dark, burn_in: false }
+
+photos:
+  local:
+    path: ./photos

@@ -1,6 +1,6 @@
 {
   "name": "calendar-app",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.28.0",
@@ -19,6 +19,7 @@
     "test:visual": "playwright test",
     "test:visual:update": "playwright test --update-snapshots",
     "test:visual:browser": "sh scripts/visual-browser.sh",
+    "demo:images": "playwright test --config playwright.demo.config.ts",
     "db:generate": "drizzle-kit generate",
     "bump": "node scripts/version.mjs",
     "bump:check": "node scripts/version.mjs check"

@@ -33,7 +33,7 @@ The page needs Chromium to be running, so the first few seconds of a boot still 
 
 ## Reflashing a Pi
 
-You need a Pi 4 or 5, a microSD card, an HDMI display and the Wall Display server running (see the root [README](../README.md)).
+You need a Pi 4 or 5, a microSD card, an HDMI display and the Wall Display server running (see [Getting started](../docs/getting-started.md)).
 
 1. Open Raspberry Pi Imager and choose your Pi model.
 2. Choose **Raspberry Pi OS Lite (64-bit)**, Bookworm or later. It is under "Raspberry Pi OS (other)".

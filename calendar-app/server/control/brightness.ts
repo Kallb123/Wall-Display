@@ -1,4 +1,5 @@
-import type { DisplayState, View } from '../../shared/display'
+import type { DisplayState } from '../../shared/display'
+import { shownByChoice } from '../../shared/premade-layouts'
 import type { ControlCommand } from './commands'
 import type { PoliciesConfig } from '../config/schema'
 import type { EventBus } from '../events/bus'
@@ -6,8 +7,8 @@ import type { DisplayControl } from './service'
 
 // The auto brightness policy (architecture §7.7): the Pi agent's light sensor
 // sets the display's brightness from the room's light, and below a darkness
-// threshold it shows the night view or turns the screen off, as the config
-// says. It applies the same `set_brightness`, `set_view` and `set_screen`
+// threshold it shows a layout (the night view, unless `night_layout` names
+// another) or turns the screen off, as the config says. It applies the same `set_brightness`, `set_view` and `set_screen`
 // commands as the remote or Home Assistant, so the screen state, the Pi agent's
 // panel and the HA entities all follow without this knowing about them. HA's
 // "Auto brightness" switch (the display's `auto_brightness` setting) turns the
@@ -102,6 +103,8 @@ export interface BrightnessPolicyOptions {
   displays: readonly string[]
   control: Pick<DisplayControl, 'getState' | 'applyCommand'>
   bus: EventBus
+  /** Whether the user's layout with this id is in the library. The night view stands in for a `night_layout` that isn't. Default: every one is. */
+  hasLayout?: (id: string) => boolean
   /** For tests. Default: the real time. */
   now?: () => Date
   /** For tests. Default: the console. */
@@ -117,6 +120,14 @@ export interface BrightnessPolicy {
   stop: () => void
 }
 
+/** What is on the wall: the view, and which of the user's layouts for `custom`. `layout` is what the display's state has, whatever the view. */
+type Shown = Pick<DisplayState, 'view' | 'layout'>
+
+const isShowing = (state: DisplayState, shown: Shown): boolean => state.view === shown.view && (shown.view !== 'custom' || state.layout === shown.layout)
+
+/** What to call it in the log. */
+const describeShown = ({ view, layout }: Shown): string => view === 'custom' ? `layout ${layout}` : `${view} view`
+
 interface Watch {
   /** The readings so far, smoothed. Null until the first. */
   smoothed: SmoothedLux | null
@@ -124,8 +135,8 @@ interface Watch {
   dark: boolean | null
   /** The settings this policy last saw, to tell a change by someone else from its own and the policy coming on from any other change. Undefined until one is read. */
   seen: (Pick<DisplayState, 'auto_brightness' | 'screen' | 'view'> & { shared: Pick<NonNullable<DisplayState['shared']>, 'restore_view'> | null }) | undefined
-  /** The view to go back to when the room is light again: set while the policy has put the night view up over another. Null otherwise, and when someone else put the night view up, which is not the policy's to take down. */
-  returnView: View | null
+  /** What the policy did to the view for the dark: the layout it put up, and what to go back to when the room is light again. Null when it did nothing, and when someone else put the night layout up, which is not the policy's to take down. */
+  night: { shown: Shown, before: Shown } | null
   /** Whether the policy turned the screen off for the dark, and so turns it on again for the light. */
   turnedOff: boolean
 }
@@ -136,9 +147,9 @@ function formatLux(lux: number): string {
 }
 
 export function createBrightnessPolicy(options: BrightnessPolicyOptions): BrightnessPolicy {
-  const { control, bus, now = () => new Date(), log = console } = options
+  const { control, bus, hasLayout = () => true, now = () => new Date(), log = console } = options
   let config = options.config
-  const watches = new Map<string, Watch>(options.displays.map(id => [id, { smoothed: null, dark: null, seen: undefined, returnView: null, turnedOff: false }]))
+  const watches = new Map<string, Watch>(options.displays.map(id => [id, { smoothed: null, dark: null, seen: undefined, night: null, turnedOff: false }]))
   let stopped = false
 
   function describe(error: unknown): string {
@@ -179,18 +190,30 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
     return restore === null ? state.view === 'photo' : before.view === 'photo' && state.view === restore
   }
 
-  /** The room has just got dark, with the policy on: puts the night view up or turns the screen off, as the config says. */
+  /** The layout to show in the dark: its id among the choices (undefined for the night view), and what it is on the wall. */
+  function nightLayout(displayId: string): { id: string | undefined, shown: Shown } {
+    const id = config.night_layout
+    if (id !== undefined) {
+      const shown = shownByChoice(id)
+      if (shown.layout === null || hasLayout(shown.layout)) return { id, shown }
+      log.warn(`[brightness] ${displayId}: night_layout "${id}" is not a layout, so the night view stands in for it`)
+    }
+    return { id: undefined, shown: { view: 'night', layout: null } }
+  }
+
+  /** The room has just got dark, with the policy on: puts the night layout up or turns the screen off, as the config says. */
   function gotDark(displayId: string, watch: Watch, state: DisplayState): void {
     // Photos shared to the wall hold the night action off. It is taken when the share ends, if the room is still dark (see `onState`).
     if (state.shared !== null) return
     const lux = formatLux(watch.smoothed!.value)
     if (config.night_action === 'night_view') {
-      // Someone else's night view is theirs to take down.
-      if (state.view === 'night') return
+      const { id, shown } = nightLayout(displayId)
+      // Someone else's night layout is theirs to take down.
+      if (isShowing(state, shown)) return
       // Before it is applied: applying emits `state.updated` first, which `onState` reads.
-      watch.returnView = state.view
-      log.info(`[brightness] ${displayId}: the room is dark (${lux} lx), so the night view is shown`)
-      if (!apply(displayId, { type: 'night_view', on: true }, 'show the night view')) watch.returnView = null
+      watch.night = { shown, before: { view: state.view, layout: state.layout } }
+      log.info(`[brightness] ${displayId}: the room is dark (${lux} lx), so the ${describeShown(shown)} is shown`)
+      if (!apply(displayId, { type: 'night_view', on: true, ...(id !== undefined && { layout: id }) }, `show the ${describeShown(shown)}`)) watch.night = null
     } else if (config.night_action === 'screen_off') {
       if (state.screen !== 'on') return
       watch.turnedOff = true
@@ -202,15 +225,16 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
   /** The room is light again, with the policy on: undoes what it did for the dark, unless someone has changed it since. */
   function gotLight(displayId: string, watch: Watch, state: DisplayState): void {
     const lux = formatLux(watch.smoothed!.value)
-    const returnView = watch.returnView
+    const night = watch.night
     const turnedOff = watch.turnedOff
     // Cleared first, as applying the command emits `state.updated` before it returns.
-    watch.returnView = null
+    watch.night = null
     watch.turnedOff = false
-    if (returnView !== null && state.view === 'night') {
-      log.info(`[brightness] ${displayId}: the room is light again (${lux} lx), so the ${returnView} view is shown again`)
+    if (night !== null && isShowing(state, night.shown)) {
+      const { before } = night
+      log.info(`[brightness] ${displayId}: the room is light again (${lux} lx), so the ${describeShown(before)} is shown again`)
       // With a schedule paused for the night, its step due now shows instead.
-      apply(displayId, { type: 'night_view', on: false, return_view: returnView }, `show the ${returnView} view again`)
+      apply(displayId, { type: 'night_view', on: false, return_view: before.view, ...(before.layout !== null && { return_layout: before.layout }) }, `show the ${describeShown(before)} again`)
     }
     if (turnedOff && state.screen === 'off') {
       log.info(`[brightness] ${displayId}: the room is light again (${lux} lx), so the screen is turned on`)
@@ -226,7 +250,7 @@ export function createBrightnessPolicy(options: BrightnessPolicyOptions): Bright
     remember(watch, state)
 
     // Whatever the policy did stays as it is when it is switched off, and when the view or the screen is changed away from it.
-    if (!state.auto_brightness || state.view !== 'night') watch.returnView = null
+    if (!state.auto_brightness || (watch.night !== null && !isShowing(state, watch.night.shown))) watch.night = null
     if (!state.auto_brightness || state.screen === 'on') watch.turnedOff = false
 
     // A share has just ended by itself (its time was up, or it was ended) with the room still dark: the night action it held off is taken now, as if it had just got dark.

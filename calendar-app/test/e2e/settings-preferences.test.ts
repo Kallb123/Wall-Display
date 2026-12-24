@@ -68,6 +68,7 @@ describe('the preferences API', async () => {
       off_after_minutes: 10,
       quiet_hours: null,
       night_action: 'none',
+      night_layout: null,
       night_below_lux: null,
       night_above_lux: null,
       min_step: 5,
@@ -213,6 +214,7 @@ describe('the preferences API', async () => {
       [{ set: { quiet_hours: { from: '08:00', to: '08:00' } } }, { quiet_hours: expect.stringContaining('must differ') }],
       [{ set: { night_above_lux: 2 } }, { night_above_lux: expect.stringContaining('more than night_below_lux') }],
       [{ set: { night_below_lux: null } }, { night_below_lux: expect.stringContaining('night_action is night_view') }],
+      [{ set: { night_layout: 'gone' } }, { night_layout: expect.stringContaining('not a layout in the library') }],
       [{ set: { curve: [] } }, { curve: expect.any(String) }],
       [{ set: { min_step: 9 }, reset: ['min_step'] }, { reset: expect.stringContaining('use "set"') }],
     ]

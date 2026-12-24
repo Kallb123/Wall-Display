@@ -114,6 +114,12 @@ export function showLayoutCommand(id: string): { type: 'set_layout', layout: str
   return premade ? { type: 'set_view', view: premade.view } : { type: 'set_layout', layout: id }
 }
 
+/** What the layout with this id, from a list of choices, is on the wall: the state's `view` and, for a layout of the user's, its `layout`. */
+export function shownByChoice(id: string): { view: View, layout: string | null } {
+  const premade = premadeById(id)
+  return premade ? { view: premade.view, layout: null } : { view: 'custom', layout: id }
+}
+
 /** The id, in a list of choices, of what a state or a schedule's step shows. Null when it names no layout. */
 export function choiceIdOf(shown: { view: View, layout?: string | null }): string | null {
   return shown.view === 'custom' ? shown.layout ?? null : premadeId(shown.view)

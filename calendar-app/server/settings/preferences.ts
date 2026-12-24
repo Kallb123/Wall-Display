@@ -56,6 +56,7 @@ export function readSharedPreferences(config: AppConfig): SharedPreferences {
     off_after_minutes: presence.off_after_minutes,
     quiet_hours: presence.quiet_hours ? { from: presence.quiet_hours.from, to: presence.quiet_hours.to } : null,
     night_action: brightness.night_action,
+    night_layout: brightness.night_layout ?? null,
     night_below_lux: brightness.night_below_lux ?? null,
     night_above_lux: brightness.night_above_lux ?? null,
     min_step: brightness.min_step,
@@ -92,6 +93,7 @@ const sharedSchemas: Record<SharedPreferenceKey, z.ZodType> = {
   off_after_minutes: sharedFields.off_after_minutes,
   quiet_hours: sharedFields.quiet_hours.nullable(),
   night_action: sharedFields.night_action,
+  night_layout: sharedFields.night_layout.nullable(),
   night_below_lux: sharedFields.night_below_lux.nullable(),
   night_above_lux: sharedFields.night_above_lux.nullable(),
   min_step: sharedFields.min_step,
@@ -375,6 +377,7 @@ export function writeSharedPreferences(raw: Record<string, unknown>, values: Par
         setOrRemove(child(child(raw, 'policies'), 'auto_presence'), key, value)
         break
       case 'night_action':
+      case 'night_layout':
       case 'night_below_lux':
       case 'night_above_lux':
       case 'min_step':

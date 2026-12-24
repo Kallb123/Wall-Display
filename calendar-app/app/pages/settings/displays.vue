@@ -32,7 +32,7 @@ const now = useNow(30_000)
 const { data: displays, failed } = usePolledFetch<DisplayStatus[]>('/api/settings/displays', 5_000)
 const { data: behaviour } = useSettingsRead<BehaviourSettings>('/api/settings/behaviour-settings')
 
-const { nameOf: layoutNameOf } = useLayoutLibrary()
+const { choices: layoutChoices, nameOf: layoutNameOf } = useLayoutLibrary()
 const pin = usePinRequest(SERVER_UNREACHABLE)
 
 /** The schedule library, by name, for each display's Schedule choice. Read once, with the preferences. */
@@ -330,6 +330,7 @@ function overlayOf(display: DisplayStatus) {
         <SettingsSharedPreferencesForm
           :entry="sharedPreferences.shared"
           :mqtt-configured="sharedPreferences.mqtt_configured"
+          :layouts="layoutChoices"
           :saving="savingScopes[SHARED] ?? false"
           :errors="refusals[SHARED] ?? NO_ERRORS"
           @submit="savePreferences(SHARED, $event)"

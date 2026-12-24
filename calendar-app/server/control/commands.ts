@@ -3,6 +3,7 @@ import type { CameraSummary, Command, DaysStep, DisplayState, MonitorInput, Mont
 import { layoutShowsPhotos, viewShowsDays, viewShowsMonth, viewShowsWeek } from '../../shared/layouts'
 import type { LayoutSummary } from '../../shared/layouts'
 import { addDays, todayIn } from '../../shared/dates'
+import { premadeId, shownByChoice } from '../../shared/premade-layouts'
 
 import { applyScheduleTick } from '../../shared/schedule-tick'
 import type { ScheduleTick } from '../../shared/schedule-tick'
@@ -20,7 +21,7 @@ export type { ScheduleTick }
 export type ScheduleCommand =
   | { type: 'schedule_tick', tick: ScheduleTick }
   | { type: 'schedule_anchor', anchor: { window_start: string, at: string } }
-  | { type: 'night_view', on: boolean, return_view?: View }
+  | { type: 'night_view', on: boolean, layout?: string, return_view?: View, return_layout?: string }
 
 /**
  * The command only the MQTT bridge sends: the Pi agent saying which input the
@@ -327,14 +328,21 @@ function tickSchedule(state: DisplayState, tick: ScheduleTick, ctx: ControlConte
   return applyScheduleTick(state, tick, ctx.now)
 }
 
-/** `night_view`, the auto brightness policy's night action (§7.7): the night view goes up and the schedule pauses until the room is light; then the pause ends and the step due shows, or without a schedule the view the policy remembered. */
+/** `night_view`, the auto brightness policy's night action (§7.7): the night view, or the user's or pre-made layout that `layout` names, goes up and the schedule pauses until the room is light; then the pause ends and the step due shows, or without a schedule the view (and the user's layout) the policy remembered. */
 function nightView(state: DisplayState, command: Extract<ScheduleCommand, { type: 'night_view' }>, ctx: ControlContext): DisplayState {
   if (command.on) {
-    const shown = setView(state, 'night', ctx)
+    const shown = showOr(state, shownByChoice(command.layout ?? premadeId('night')), 'night', ctx)
     return shown.schedule === null ? shown : { ...shown, schedule: { ...shown.schedule, paused_until: null, paused_by: 'night', photo_feed: null, scene: null } }
   }
   if (state.schedule?.paused_by === 'night') return { ...state, schedule: { ...state.schedule, paused_until: null, paused_by: null } }
-  return command.return_view === undefined ? state : setView(state, command.return_view, ctx)
+  return command.return_view === undefined ? state : showOr(state, { view: command.return_view, layout: command.return_layout ?? null }, 'month', ctx)
+}
+
+/** Shows `shown`, with the user's layout it names, if any, as the display's. A layout that is not in the library gives way to `fallback`. */
+function showOr(state: DisplayState, shown: { view: View, layout: string | null }, fallback: View, ctx: ControlContext): DisplayState {
+  if (shown.layout === null) return setView(state, shown.view, ctx)
+  if (!ctx.layouts.some(layout => layout.id === shown.layout)) return setView(state, fallback, ctx)
+  return { ...state, view: shown.view, layout: shown.layout }
 }
 
 /**
@@ -523,12 +531,15 @@ function releaseShared(after: DisplayState, command: ControlCommand): DisplaySta
 
 /**
  * Forgets a `layout` that is not in the library any more, and puts the month view
- * in place of a custom view that has no layout to show.
+ * in place of a custom view that has no layout to show. A schedule that was paused
+ * for the night while the layout was up goes on, as nothing else would end the pause.
  */
 function dropDeadLayout(state: DisplayState, ctx: ControlContext): DisplayState {
   if (layoutOf(state, ctx) !== undefined) return state
   if (state.view !== 'custom' && state.layout === null) return state
-  return state.view === 'custom' ? { ...state, view: 'month' as const, layout: null } : { ...state, layout: null }
+  if (state.view !== 'custom') return { ...state, layout: null }
+  const schedule = state.schedule?.paused_by === 'night' ? { ...state.schedule, paused_until: null, paused_by: null } : state.schedule
+  return { ...state, view: 'month', layout: null, schedule }
 }
 
 /** When the pinned month goes back to following the current one, or null if nothing is pinned. */

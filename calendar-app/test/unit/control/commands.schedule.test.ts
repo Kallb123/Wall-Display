@@ -371,6 +371,28 @@ describe('night_view', () => {
     expect(run(state({ view: 'week' }), { type: 'night_view', on: true })).toMatchObject({ view: 'night', schedule: null })
   })
 
+  it('on shows the layout it names, the user\'s or a pre-made one, and pauses the schedule', () => {
+    expect(run(playing(), { type: 'night_view', on: true, layout: 'board' })).toMatchObject({ view: 'custom', layout: 'board', schedule: { paused_by: 'night' } })
+    expect(run(playing(), { type: 'night_view', on: true, layout: 'premade:month' })).toMatchObject({ view: 'month', schedule: { paused_by: 'night' } })
+  })
+
+  it('on shows the night view for a layout that is not in the library', () => {
+    expect(run(playing(), { type: 'night_view', on: true, layout: 'gone' })).toMatchObject({ view: 'night', layout: null })
+  })
+
+  it('off goes back to the layout the wall had, or the month for one that has gone', () => {
+    const night = run(state({ view: 'custom', layout: 'kitchen' }), { type: 'night_view', on: true, layout: 'board' })
+
+    expect(run(night, { type: 'night_view', on: false, return_view: 'custom', return_layout: 'kitchen' })).toMatchObject({ view: 'custom', layout: 'kitchen' })
+    expect(run(night, { type: 'night_view', on: false, return_view: 'custom', return_layout: 'gone' }).view).toBe('month')
+  })
+
+  it('ends the pause when the layout it put up is deleted', () => {
+    const night = run(playing(), { type: 'night_view', on: true, layout: 'board' })
+
+    expect(runAt(night, NOW, { type: 'refresh' }, { layouts: [KITCHEN] })).toMatchObject({ view: 'month', layout: null, schedule: { paused_by: null } })
+  })
+
   it('on replaces a pause by hand with the night\'s', () => {
     const paused = run(playing(), { type: 'set_view', view: 'week' })
 

@@ -13,18 +13,10 @@ export default defineEventHandler(async (event): Promise<PreferencesStatus> => {
   const id = getRouterParam(event, 'id') ?? ''
   const body = await readBody<unknown>(event)
   return answeringPreferenceErrors(() => {
-    const schedule = scheduleToSet(body)
+    const schedule = preferenceToSet(body, 'schedule')
     if (typeof schedule === 'string' && !useSchedules().get().some(candidate => candidate.id === schedule)) {
       throw new PreferencesRefusedError({ schedule: `is "${schedule}", which is not a schedule in the library` })
     }
     return useSettings().updateDisplay(id, body)
   })
 })
-
-/** The `schedule` the body sets, if it sets one. The store checks the rest of the body's shape. */
-function scheduleToSet(body: unknown): unknown {
-  if (typeof body !== 'object' || body === null) return undefined
-  const set = (body as { set?: unknown }).set
-  if (typeof set !== 'object' || set === null) return undefined
-  return (set as { schedule?: unknown }).schedule
-}

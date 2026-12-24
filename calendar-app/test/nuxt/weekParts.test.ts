@@ -66,6 +66,16 @@ describe('WeekPartsView', () => {
     expect(wrapper.find('[data-testid="week-title"] .year').text()).toBe('2026')
   })
 
+  it('starts from today when its pane asks for that, with no past days to veil', async () => {
+    const wrapper = await mountSuspended(WeekPartsView, { props: props({ paneOptions: { ...DEFAULT_PANE_OPTIONS, start_today: true } }) })
+
+    const rows = wrapper.findAll('[data-testid="day-row"]')
+    expect(rows.map(day => day.attributes('data-date'))).toEqual(['2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03'])
+    expect(rows[0]!.attributes('data-today')).toBe('true')
+    expect(wrapper.find('[data-testid="week-title"]').text()).toBe('28 October – 3 November 2026')
+    expect(wrapper.find('[data-testid="veil"]').exists()).toBe(false)
+  })
+
   it('shows the week of the date it is given, and starts on Sunday when asked to', async () => {
     const other = await mountSuspended(WeekPartsView, { props: props({ weekOf: '2026-12-02' }) })
 

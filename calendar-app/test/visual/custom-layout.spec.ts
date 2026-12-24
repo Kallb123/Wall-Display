@@ -104,6 +104,13 @@ const partsWithOptions = layout(
   { week_parts: { show_title: false, fill_events: true, wrap_titles: true } },
 )
 
+const partsFromToday = layout(
+  'parts-today',
+  { rows: [row(1, ['week_parts', 1])] },
+  { rows: [row(1, ['week_parts', 1])] },
+  { week_parts: { start_today: true } },
+)
+
 // The photo frame's overlays (PR 5.21): beside the agenda, the time and the
 // weather in the walking corner (the top left, as burn-in shifting is off) and
 // the date on its own at the bottom left; alone on the stage, the time and the
@@ -543,6 +550,14 @@ test.describe('pane options', () => {
 
     await expect(page.getByTestId('week-title')).toHaveCount(0)
     await expect(page).toHaveScreenshot('custom-parts-options-light.png')
+  })
+
+  test('the week by part of day starting from today', async ({ page }) => {
+    await open(page, 'hallway', partsFromToday)
+
+    await expect(page.getByTestId('day-row').first()).toHaveAttribute('data-today', 'true')
+    await expect(page.getByTestId('veil')).toHaveCount(0)
+    await expect(page).toHaveScreenshot('custom-parts-today-light.png')
   })
 })
 

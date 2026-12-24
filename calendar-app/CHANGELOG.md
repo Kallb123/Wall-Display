@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.9.0
+
+### Minor Changes
+
+- The week by part of day can start from today, with a Start from today option in the layout
+
 ## 0.8.3
 
 ### Patch Changes

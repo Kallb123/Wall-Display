@@ -632,6 +632,7 @@ describe('pane options', () => {
     expect(paneOptionLabel('agenda', 'wrap_titles')).toBe('Wrap long titles')
     expect(paneOptionLabel('agenda', 'show_initials')).toBe('Initials')
     expect(paneOptionLabel('month', 'weather_on_dates')).toBe('Weather on dates')
+    expect(paneOptionLabel('week_parts', 'start_today')).toBe('Start from today')
   })
 
   it('labels show_locations, and stores it only when it is off and only on the components that have it', () => {

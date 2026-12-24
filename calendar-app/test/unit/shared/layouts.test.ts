@@ -428,7 +428,7 @@ describe('pane options', () => {
   })
 
   it('knows which options each component has', () => {
-    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations'])
+    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today'])
     expect(PANE_OPTIONS.month).toEqual(['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'])
     for (const component of ['week_parts', 'agenda', 'days'] as const) expect(PANE_OPTIONS[component]).toContain('show_initials')
     expect(PANE_OPTIONS.week).not.toContain('show_initials')
@@ -439,6 +439,18 @@ describe('pane options', () => {
     expect(PANE_CORNERS.photo).toEqual(['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'])
     for (const component of LAYOUT_COMPONENTS.filter(component => component !== 'photo')) expect(PANE_CORNERS[component]).toEqual([])
     expect(Object.keys(PANE_CORNERS)).toEqual([...LAYOUT_COMPONENTS])
+  })
+
+  it('starts the week by part of day from today only when asked, and has that on no other component', () => {
+    const parts = (options: Record<string, unknown>) => {
+      const arrangement = { rows: [{ size: 1, panes: [{ component: 'week_parts', size: 1 }] }] }
+      return { name: 'Parts', landscape: arrangement, portrait: arrangement, options }
+    }
+    expect(paneOptions(null, 'week_parts').start_today).toBe(false)
+    const options = { week_parts: { start_today: true } }
+    expect(customLayoutInputSchema.parse(parts(options)).options).toEqual(options)
+    expect(LAYOUT_COMPONENTS.filter(component => PANE_OPTIONS[component].includes('start_today'))).toEqual(['week_parts'])
+    expect(customLayoutInputSchema.safeParse(withOptions({ week: { start_today: true } })).success).toBe(false)
   })
 
   it('shows the photo frame\'s time and weather in the walking corner and no date, unless the layout says otherwise', () => {

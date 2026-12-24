@@ -83,6 +83,7 @@ export function paneOptionLabel(component: LayoutComponent, key: PaneOptionKey):
     case 'rounded_corners': return 'Rounded corners'
     case 'weather_on_dates': return 'Weather on dates'
     case 'show_locations': return 'Locations'
+    case 'start_today': return 'Start from today'
   }
 }
 

@@ -1,5 +1,13 @@
 import { PreferencesRefusedError, UnknownDisplayError } from '../settings/store'
 
+/** The value a preferences body sets for `key`, if it sets one. The store checks the rest of the body's shape. */
+export function preferenceToSet(body: unknown, key: string): unknown {
+  if (typeof body !== 'object' || body === null) return undefined
+  const set = (body as { set?: unknown }).set
+  if (typeof set !== 'object' || set === null) return undefined
+  return (set as Record<string, unknown>)[key]
+}
+
 /**
  * Runs a preferences save and answers the errors the store throws as the HTTP
  * error they stand for: a refusal is a 400 with the message per key as

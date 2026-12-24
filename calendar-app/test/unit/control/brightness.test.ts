@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Command, DisplayState, ScheduleRun } from '../../../shared/display'
 import type { PoliciesConfig } from '../../../server/config/schema'
+import type { LayoutSummary } from '../../../shared/layouts'
 import { createBrightnessPolicy, curveBrightness, darkAfter, nextBrightness, smoothLux } from '../../../server/control/brightness'
 import type { BrightnessPolicy } from '../../../server/control/brightness'
 import { defaultDisplayState, reduceCommand } from '../../../server/control/commands'
@@ -237,7 +238,9 @@ describe('darkAfter', () => {
 
 type Overrides = Partial<Config>
 
-function setup(options: { config?: Overrides, state?: Partial<DisplayState>, displays?: string[] } = {}) {
+const LAYOUTS: LayoutSummary[] = ['bedtime', 'kitchen'].map(id => ({ id, name: id, components: ['agenda'], photo_feed: null }))
+
+function setup(options: { config?: Overrides, state?: Partial<DisplayState>, displays?: string[], hasLayout?: (id: string) => boolean } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -246,7 +249,7 @@ function setup(options: { config?: Overrides, state?: Partial<DisplayState>, dis
   const control = {
     getState: vi.fn((displayId: string): DisplayState => states.get(displayId)!),
     applyCommand: vi.fn((displayId: string, command: Command): DisplayState => {
-      const next = reduceCommand(states.get(displayId)!, command, { now: new Date(), timeZone: 'Europe/London', monthReturnMinutes: 15 })
+      const next = reduceCommand(states.get(displayId)!, command, { now: new Date(), timeZone: 'Europe/London', monthReturnMinutes: 15, layouts: LAYOUTS })
       states.set(displayId, next)
       bus.emit('state.updated', { displayId, state: next })
       return next
@@ -262,6 +265,7 @@ function setup(options: { config?: Overrides, state?: Partial<DisplayState>, dis
     control,
     bus,
     log,
+    ...(options.hasLayout && { hasLayout: options.hasLayout }),
   })
   policies.push(policy)
   const state = (displayId = 'hallway') => states.get(displayId)!
@@ -804,6 +808,71 @@ describe('the room getting dark: night_view', () => {
     policy.report('hallway', 100)
 
     expect(state('hallway').view).toBe('month')
+  })
+})
+
+describe('the room getting dark: night_view with a layout chosen', () => {
+  const config: Overrides = { night_below_lux: 3, night_action: 'night_view', night_layout: 'bedtime' }
+
+  it('shows the user\'s layout, and the view from before when it is light', () => {
+    const { policy, state, log } = setup({ config, state: { view: 'agenda' } })
+
+    policy.report('hallway', 1)
+    expect(state()).toMatchObject({ view: 'custom', layout: 'bedtime' })
+    expect(log.info).toHaveBeenCalledWith('[brightness] hallway: the room is dark (1.0 lx), so the layout bedtime is shown')
+
+    policy.report('hallway', 100)
+    expect(state().view).toBe('agenda')
+  })
+
+  it('goes back to another of the user\'s layouts', () => {
+    const { policy, state } = setup({ config, state: { view: 'custom', layout: 'kitchen' } })
+
+    policy.report('hallway', 1)
+    expect(state().layout).toBe('bedtime')
+    policy.report('hallway', 100)
+    expect(state()).toMatchObject({ view: 'custom', layout: 'kitchen' })
+  })
+
+  it('shows a pre-made layout', () => {
+    const { policy, state } = setup({ config: { ...config, night_layout: 'premade:month' }, state: { view: 'agenda' } })
+
+    policy.report('hallway', 1)
+    expect(state().view).toBe('month')
+    policy.report('hallway', 100)
+    expect(state().view).toBe('agenda')
+  })
+
+  it('leaves the wall alone when the layout is already up, or when someone picked another while it was dark', () => {
+    const already = setup({ config, state: { view: 'custom', layout: 'bedtime' } })
+    already.policy.report('hallway', 1)
+    already.policy.report('hallway', 100)
+    expect(already.viewsOf()).toEqual([])
+
+    const changed = setup({ config, state: { view: 'agenda' } })
+    changed.policy.report('hallway', 1)
+    changed.change({ type: 'set_layout', layout: 'kitchen' })
+    changed.policy.report('hallway', 100)
+    expect(changed.state()).toMatchObject({ view: 'custom', layout: 'kitchen' })
+  })
+
+  it('still goes back when another layout was chosen for the dark meanwhile', () => {
+    const { policy, state } = setup({ config, state: { view: 'agenda' } })
+
+    policy.report('hallway', 1)
+    policy.setConfig({ curve: CURVE, min_step: 5, smoothing_seconds: 0, ...config, night_action: 'night_view', night_layout: 'kitchen' })
+    policy.report('hallway', 100)
+    expect(state().view).toBe('agenda')
+  })
+
+  it('shows the night view, with a warning, when the layout is not in the library, and goes back from it', () => {
+    const { policy, state, log } = setup({ config, state: { view: 'agenda' }, hasLayout: () => false })
+
+    policy.report('hallway', 1)
+    expect(state().view).toBe('night')
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('night_layout "bedtime" is not a layout'))
+    policy.report('hallway', 100)
+    expect(state().view).toBe('agenda')
   })
 })
 

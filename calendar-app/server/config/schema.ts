@@ -9,6 +9,7 @@ import { weatherAnimationsSchema } from '../../shared/animations'
 import { STYLES } from '../../shared/styles'
 import { triggerSchema } from '../../shared/triggers'
 import type { TriggerWhenInput } from '../../shared/triggers'
+import { premadeById, PREMADE_LAYOUTS } from '../../shared/premade-layouts'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import type { Weekday } from '../../shared/schedule-windows'
 import { isSourceName, photoFeedIdsOf, resolveImmich } from '../photos/feeds'
@@ -500,6 +501,10 @@ export const sharedFields = {
   // Light again from here up. Left out, twice night_below_lux, so a room hovering around the threshold doesn't flip in and out of the night action.
   night_above_lux: z.number().positive(),
   night_action: z.enum(['none', 'night_view', 'screen_off']),
+  // The layout night_view shows: the id of one of the user's, or `premade:` and a pre-made one's view. Whether a layout of the user's is there is checked when it is saved, as the library isn't part of the config.
+  night_layout: z.string().refine(id => premadeById(id) !== undefined || layoutIdSchema.safeParse(id).success, {
+    message: `must be the id of a layout, such as bedtime, or a pre-made one (${PREMADE_LAYOUTS.map(layout => layout.id).join(', ')})`,
+  }),
 }
 
 const policies = z.strictObject({
@@ -514,6 +519,7 @@ const policies = z.strictObject({
     night_below_lux: sharedFields.night_below_lux.optional(),
     night_above_lux: sharedFields.night_above_lux.optional(),
     night_action: sharedFields.night_action.default('none'),
+    night_layout: sharedFields.night_layout.optional(),
   }).superRefine((value, ctx) => {
     if (value.night_action !== 'none' && value.night_below_lux === undefined) {
       ctx.addIssue({ code: 'custom', message: `is needed when night_action is ${value.night_action} (the room counts as dark below it)`, path: ['night_below_lux'] })

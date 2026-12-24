@@ -292,7 +292,7 @@ export interface QuietHours {
   to: string
 }
 
-/** What the auto brightness policy does when the room gets dark (`policies.auto_brightness.night_action`). */
+/** What the auto brightness policy does when the room gets dark (`policies.auto_brightness.night_action`). `night_view` shows the layout `night_layout` names. */
 export type NightAction = 'none' | 'night_view' | 'screen_off'
 
 /** The preferences every display shares: the photo frame's interval and the policies' thresholds. */
@@ -304,6 +304,8 @@ export interface SharedPreferences {
   /** `policies.auto_presence.quiet_hours`, or null for none. */
   quiet_hours: QuietHours | null
   night_action: NightAction
+  /** The layout `night_view` shows, by its id in the list of choices: one of the user's (`bedtime`) or a pre-made one (`premade:agenda`). Null for the pre-made Night. */
+  night_layout: string | null
   /** The room is dark below this many lux. Null for no threshold, which only goes with `night_action: none`. Positive. */
   night_below_lux: number | null
   /** Light again from here. Null means twice `night_below_lux`. More than `night_below_lux`, and null when that is. */
@@ -314,7 +316,7 @@ export interface SharedPreferences {
   smoothing_seconds: number
 }
 
-export const SHARED_PREFERENCE_KEYS = ['photo_interval_seconds', 'off_after_minutes', 'quiet_hours', 'night_action', 'night_below_lux', 'night_above_lux', 'min_step', 'smoothing_seconds'] as const satisfies readonly (keyof SharedPreferences)[]
+export const SHARED_PREFERENCE_KEYS = ['photo_interval_seconds', 'off_after_minutes', 'quiet_hours', 'night_action', 'night_layout', 'night_below_lux', 'night_above_lux', 'min_step', 'smoothing_seconds'] as const satisfies readonly (keyof SharedPreferences)[]
 export type SharedPreferenceKey = (typeof SHARED_PREFERENCE_KEYS)[number]
 
 /** A set of preferences: what is in force. They are part of the config, kept in the database (issue 207). */

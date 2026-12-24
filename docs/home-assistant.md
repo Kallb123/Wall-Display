@@ -620,7 +620,7 @@ The sensor is unknown while nobody is in a zone, and a numeric trigger doesn't m
 
 ### Brightness, driven by an automation (needs the Pi agent)
 
-The app has its own brightness policy (`policies.auto_brightness`): it follows the room's light along a curve, smooths the readings, and can switch to the night view or turn the screen off when the room is dark. To replace it with your own rules, turn the **Auto brightness** switch off first, then set the brightness from the Pi's illuminance sensor. This needs the Pi agent with the light sensor on (`sensors.light` in its config).
+The app has its own brightness policy (`policies.auto_brightness`): it follows the room's light along a curve, smooths the readings, and can switch to a layout for the dark (the night view, or one you choose on the Displays tab) or turn the screen off when the room is dark. To replace it with your own rules, turn the **Auto brightness** switch off first, then set the brightness from the Pi's illuminance sensor. This needs the Pi agent with the light sensor on (`sensors.light` in its config).
 
 ```yaml
 - alias: Wall calendar – brightness follows the room

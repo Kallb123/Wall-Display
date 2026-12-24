@@ -7,6 +7,7 @@ import { $fetch, fetch, setup, url } from '@nuxt/test-utils/e2e'
 import type { ServerMessage } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
 import { PIN_HEADER } from '../../shared/remote'
+import type { PreferencesStatus } from '../../shared/settings'
 import { builtApp } from '../helpers/builtApp'
 
 // The layouts API, on the dev config with `remote.pin` set: the writes need
@@ -254,6 +255,21 @@ describe('custom layouts', async () => {
     expect((await $fetch<CustomLayout[]>('/api/layouts')).map(layout => layout.id)).toContain('kitchen')
     // Leave the library as the tests after this one expect it.
     await send('DELETE', `/api/schedules/${schedule.id}`)
+  })
+
+  it('answers 409 when deleting the layout for a dark room, and forgets one that is chosen but not in use', async () => {
+    const shared = async () => (await $fetch<PreferencesStatus>('/api/settings/preferences')).shared.values
+    const layout = await send<CustomLayout>('POST', '/api/layouts/kitchen/duplicate')
+    await send('PUT', '/api/settings/preferences/shared', { set: { night_action: 'night_view', night_below_lux: 3, night_layout: layout.id } })
+    const refused = await raw('DELETE', `/api/layouts/${layout.id}`)
+
+    expect(refused.status).toBe(409)
+    expect(((await refused.json()) as { message: string }).message).toContain('When the room is dark')
+
+    await send('PUT', '/api/settings/preferences/shared', { set: { night_action: 'none' } })
+    expect((await shared()).night_layout).toBe(layout.id)
+    expect((await raw('DELETE', `/api/layouts/${layout.id}`)).status).toBe(204)
+    expect((await shared()).night_layout).toBeNull()
   })
 
   it('DELETE /api/layouts/:id answers 204 and the layout is gone', async () => {

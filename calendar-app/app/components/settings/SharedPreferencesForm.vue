@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { ChevronDown } from 'lucide-vue-next'
+import { premadeId } from '../../../shared/premade-layouts'
+import type { LayoutChoice } from '../../../shared/premade-layouts'
 import { SHARED_PREFERENCE_KEYS } from '../../../shared/settings'
 import type { NightAction, PreferencesEntry, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
 import {
@@ -24,6 +27,8 @@ const KEYS = SHARED_PREFERENCE_KEYS.filter(key => key !== 'photo_interval_second
 const props = defineProps<{
   entry: PreferencesEntry<SharedPreferences>
   mqttConfigured: boolean
+  /** The layouts to choose from for a dark room: the pre-made ones and the user's. */
+  layouts: readonly LayoutChoice[]
   saving: boolean
   errors: Record<string, string>
 }>()
@@ -80,6 +85,13 @@ function setQuiet(side: 'from' | 'to', event: Event) {
   const quiet = draft.value.quiet_hours
   if (quiet) quiet[side] = (event.target as HTMLInputElement).value
 }
+
+/** What the choice of layout for a dark room shows. The pre-made Night is what the server calls null. */
+const NIGHT = premadeId('night')
+const nightLayout = computed({
+  get: () => draft.value.night_layout ?? NIGHT,
+  set: (id) => { draft.value.night_layout = id === NIGHT ? null : id },
+})
 
 const NIGHT_ACTIONS = Object.keys(NIGHT_ACTION_LABELS) as NightAction[]
 const invalid = (key: string) => Boolean(props.errors[key])
@@ -190,6 +202,31 @@ const describedby = (key: string, hint = false) => [hint ? `pref-shared-${key}-h
                 <span class="face">{{ NIGHT_ACTION_LABELS[value] }}</span>
               </label>
             </div>
+          </SettingsPreferenceField>
+
+          <SettingsPreferenceField
+            v-if="draft.night_action === 'night_view'"
+            scope="shared"
+            name="night_layout"
+            label="Layout to show"
+            label-for="pref-night_layout"
+            hint="The layout from before comes back when the room is light."
+            :error="errors.night_layout"
+          >
+            <span class="sd-select">
+              <select
+                id="pref-night_layout"
+                v-model="nightLayout"
+                class="sd-input"
+                :aria-invalid="invalid('night_layout')"
+                :aria-describedby="describedby('night_layout', true)"
+                data-testid="night_layout"
+              >
+                <option v-if="!layouts.some(choice => choice.id === nightLayout)" :value="nightLayout" disabled>{{ nightLayout }}</option>
+                <option v-for="choice in layouts" :key="choice.id" :value="choice.id">{{ choice.name }}</option>
+              </select>
+              <AppIcon :icon="ChevronDown" :size="20" />
+            </span>
           </SettingsPreferenceField>
 
           <SettingsPreferenceField

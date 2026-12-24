@@ -58,6 +58,7 @@ describe('reading preferences from the config', () => {
       off_after_minutes: 10,
       quiet_hours: null,
       night_action: 'none',
+      night_layout: null,
       night_below_lux: null,
       night_above_lux: null,
       min_step: 5,
@@ -70,7 +71,7 @@ describe('reading preferences from the config', () => {
       ...PHOTOS,
       policies: {
         auto_presence: { off_after_minutes: 20, quiet_hours: { from: '22:00', to: '06:00' } },
-        auto_brightness: { night_action: 'night_view', night_below_lux: 3, night_above_lux: 8, min_step: 10, smoothing_seconds: 0 },
+        auto_brightness: { night_action: 'night_view', night_layout: 'bedtime', night_below_lux: 3, night_above_lux: 8, min_step: 10, smoothing_seconds: 0 },
       },
     })
 
@@ -79,6 +80,7 @@ describe('reading preferences from the config', () => {
       off_after_minutes: 20,
       quiet_hours: { from: '22:00', to: '06:00' },
       night_action: 'night_view',
+      night_layout: 'bedtime',
       night_below_lux: 3,
       night_above_lux: 8,
       min_step: 10,
@@ -88,6 +90,11 @@ describe('reading preferences from the config', () => {
 })
 
 describe('reading an update', () => {
+  it('takes a layout of the user\'s, a pre-made one or null for the dark, and nothing else', () => {
+    for (const layout of ['bedtime', 'premade:agenda', null]) expect(parseSharedUpdate({ set: { night_layout: layout } })).toEqual({ ok: true, set: { night_layout: layout } })
+    for (const layout of ['premade:nope', 'Bed time', '', 3]) expect(parseSharedUpdate({ set: { night_layout: layout } }), String(layout)).toMatchObject({ ok: false, fields: { night_layout: expect.any(String) } })
+  })
+
   it('takes set, and keeps the values the schema gives back', () => {
     expect(parseDisplayUpdate({ set: { theme: 'dark', week_hours: { from: 6, to: 22 } } })).toEqual({
       ok: true,
@@ -359,13 +366,14 @@ describe('writing preferences into the config as written', () => {
   })
 
   it('sets and clears the optional policy values, null meaning not set', () => {
-    const policies = { auto_presence: { quiet_hours: { from: '22:00', to: '06:00' } }, auto_brightness: { night_action: 'night_view', night_below_lux: 5, night_above_lux: 12 } }
+    const policies = { auto_presence: { quiet_hours: { from: '22:00', to: '06:00' } }, auto_brightness: { night_action: 'night_view', night_layout: 'bedtime', night_below_lux: 5, night_above_lux: 12 } }
 
-    const { config: cleared } = afterWriting(rawConfig({ policies }), raw => writeSharedPreferences(raw, { quiet_hours: null, night_action: 'none', night_below_lux: null, night_above_lux: null }))
+    const { config: cleared } = afterWriting(rawConfig({ policies }), raw => writeSharedPreferences(raw, { quiet_hours: null, night_action: 'none', night_layout: null, night_below_lux: null, night_above_lux: null }))
     expect(cleared.policies.auto_presence.quiet_hours).toBeUndefined()
     expect(cleared.policies.auto_brightness.night_below_lux).toBeUndefined()
     expect(cleared.policies.auto_brightness.night_above_lux).toBeUndefined()
     expect(cleared.policies.auto_brightness.night_action).toBe('none')
+    expect(cleared.policies.auto_brightness.night_layout).toBeUndefined()
 
     const { config: set } = afterWriting(rawConfig(), raw => writeSharedPreferences(raw, { quiet_hours: { from: '23:00', to: '05:00' }, night_below_lux: 2, min_step: 9, smoothing_seconds: 12, night_action: 'screen_off' }))
     expect(set.policies.auto_presence.quiet_hours).toEqual({ from: '23:00', to: '05:00' })

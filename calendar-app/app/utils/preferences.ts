@@ -18,7 +18,7 @@ export const NIGHT_TEXT_LABELS: Record<NightText, string> = { none: 'None', firs
 export const ORIENTATION_LABELS: Record<Orientation, string> = { auto: 'Auto', landscape: 'Landscape', portrait: 'Portrait' }
 export const MOTION_LABELS: Record<Motion, string> = { off: 'Off', subtle: 'Subtle' }
 export const TAKEOVER_ART_LABELS: Record<TakeoverArtPlace, string> = { behind: 'Behind', over_in_portrait: 'Over in portrait', over: 'Over' }
-export const NIGHT_ACTION_LABELS: Record<NightAction, string> = { none: 'Nothing', night_view: 'Night layout', screen_off: 'Screen off' }
+export const NIGHT_ACTION_LABELS: Record<NightAction, string> = { none: 'Nothing', night_view: 'Show a layout', screen_off: 'Screen off' }
 
 /** The two sections a display's preferences are split into on its card (issue 236), and the keys each edits. */
 export type DisplayPreferencePart = 'look' | 'timing'

@@ -38,6 +38,7 @@ const sharedValues: SharedPreferences = {
   off_after_minutes: 10,
   quiet_hours: null,
   night_action: 'none',
+  night_layout: null,
   night_below_lux: null,
   night_above_lux: null,
   min_step: 5,
@@ -92,6 +93,7 @@ function server(url: string, options: { method?: string, body?: unknown, headers
     if (library === null) throw new TypeError('Failed to fetch')
     return structuredClone(library).map(schedule => ({ ...schedule, entries: [] }))
   }
+  if (url === '/api/layouts') return [{ id: 'bedtime', name: 'Bedtime' }]
   if (url === '/api/remote') return { pin_required: pin !== null }
   if (url === '/api/remote/pin') {
     if (sentPin !== pin) throw refusal(401, PIN_ERRORS.wrong)
@@ -637,6 +639,29 @@ describe('the shared preferences', () => {
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/shared', body: { set: { night_action: 'none', night_below_lux: null, smoothing_seconds: 45 } }, pin: null }])
+  })
+
+  it('offers every layout for a dark room, only while a layout is what the dark shows', async () => {
+    const wrapper = await open()
+    const card = shared(wrapper)
+    expect(card.find('[data-testid="night_layout"]').exists()).toBe(false)
+
+    await card.find('[data-testid="night_action-night_view"]').setValue(true)
+    const select = card.find('[data-testid="night_layout"]')
+    expect((select.element as HTMLSelectElement).value).toBe('premade:night')
+    expect(select.findAll('option').map(option => option.text())).toEqual(['Month', 'Agenda', 'Week', 'Day parts', 'Week and photo', 'Photo frame', 'Night', 'Bedtime'])
+
+    await select.setValue('bedtime')
+    await card.find('[data-testid="night_below_lux"]').setValue('3')
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    expect(puts()[0]!.body).toEqual({ set: { night_action: 'night_view', night_layout: 'bedtime', night_below_lux: 3 } })
+
+    // The pre-made Night is what the server keeps as null.
+    await card.find('[data-testid="night_layout"]').setValue('premade:night')
+    await card.find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    expect(puts()[1]!.body).toEqual({ set: { night_layout: null } })
   })
 
   it('turns quiet hours on with times to edit, and sends the window', async () => {

@@ -53,6 +53,7 @@ export default defineNitroPlugin(async (nitroApp) => {
         displays: input.displays.map(display => display.id),
         control: useDisplayControl(),
         bus: useEventBus(),
+        hasLayout: id => useLayouts().summaries().some(layout => layout.id === id),
       })
       setBrightnessPolicy(brightness)
       const applyPolicies = () => {

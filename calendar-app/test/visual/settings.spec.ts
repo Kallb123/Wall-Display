@@ -176,11 +176,16 @@ const sharedPreferences: SharedPreferences = {
   off_after_minutes: 10,
   quiet_hours: null,
   night_action: 'none',
+  night_layout: null,
   night_below_lux: null,
   night_above_lux: null,
   min_step: 5,
   smoothing_seconds: 30,
 }
+
+/** The user's own layout for a dark room, for the choice on the Every display card. */
+const nightClock = { rows: [{ size: 1, panes: [{ component: 'night', size: 1 }] }] }
+const bedtime = { id: 'bedtime', name: 'Bedtime', landscape: nightClock, portrait: nightClock, options: {}, photo_feed: null, created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-01T10:00:00.000Z' }
 
 // The kitchen's values differ from the hallway's, so the shot shows both kinds of field.
 const preferences: PreferencesStatus = {
@@ -193,7 +198,7 @@ const preferences: PreferencesStatus = {
     },
   ],
   shared: {
-    values: { ...sharedPreferences, night_action: 'night_view', night_below_lux: 5, quiet_hours: { from: '22:00', to: '07:00' } },
+    values: { ...sharedPreferences, night_action: 'night_view', night_layout: 'bedtime', night_below_lux: 5, quiet_hours: { from: '22:00', to: '07:00' } },
   },
   photos_configured: true,
   alarm_configured: true,
@@ -273,6 +278,7 @@ async function playSettings(page: Page, status: ConnectionsStatus = connections,
     return file ? route.fulfill({ path: join(import.meta.dirname, '..', 'fixtures', 'photos', file), contentType: 'image/jpeg' }) : route.fulfill({ status: 404 })
   })
   await page.route('**/api/settings/calendars', route => route.fulfill({ json: calendars }))
+  await page.route('**/api/layouts', route => route.fulfill({ json: [bedtime] }))
   await page.route('**/api/settings/displays', route => route.fulfill({ json: displays }))
   await page.route('**/api/settings/display-settings', route => route.fulfill({ json: displaySetup }))
   await page.route('**/api/settings/connections', route => route.fulfill({ json: status }))

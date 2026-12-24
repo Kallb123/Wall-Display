@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.10.0
+
+### Minor Changes
+
+- The layout shown when the room is dark can be any layout, your own or pre-made, not only Night
+
 ## 0.9.0
 
 ### Minor Changes

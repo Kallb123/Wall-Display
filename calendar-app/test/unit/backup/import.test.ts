@@ -194,13 +194,14 @@ describe('planImport and applyImport', () => {
     const from = source()
     const zip = editManifest(from.zip, manifest => ({
       ...manifest,
-      config: { ...manifest.config, people: [{ id: 'dad', name: 'Dad', colour: '#3366AA' }], photos: undefined },
+      config: { ...manifest.config, people: [{ id: 'dad', name: 'Dad', colour: '#3366AA' }], photos: undefined, policies: { auto_brightness: { night_layout: 'bedtime' } } },
     }))
     const { plan: made } = plan(target(), readImportFile(zip), 'replace', { homeassistant_token: 'T' })
     expect(made.preview.problems).toEqual(expect.arrayContaining([
       expect.stringContaining('The layout Kitchen: '),
       expect.stringContaining('The special day Mum\'s birthday is for the person "mum"'),
       expect.stringContaining('The star chart settings are for the person "mum"'),
+      'The layout for a dark room is "bedtime", which there would not be',
     ]))
     const into = target()
     expect(refusal(() => applyImport(into.db, into.store, readSettingsState(into.db, into.store.raw()), made, into.artDir, NOW))).toEqual(made.preview.problems)

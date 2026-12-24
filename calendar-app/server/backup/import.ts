@@ -18,6 +18,7 @@ import type { RawConfig } from '../config/stored'
 import type { Db } from '../db/client'
 import { deleteDisplayState } from '../control/store'
 import { configSecrets, customLayouts, photoPools, schedules, specialDays, specialDayScenes, starChartPeople, starCounts, tiles } from '../db/schema'
+import { unknownNightLayout } from '../layouts/checks'
 import { configuredFeedIds, photoFeedRefusal } from '../layouts/feeds'
 import { listLayouts, storedFonts } from '../layouts/store'
 import { listPhotoPools } from '../photoPools/store'
@@ -309,6 +310,8 @@ export function settingsProblems(state: SettingsState, config: AppConfig): strin
   for (const settings of state.star_settings) {
     if (!personIds.has(settings.person_id)) problems.push(`The star chart settings are for the person "${settings.person_id}", who would not be in the config`)
   }
+  const night = unknownNightLayout(config.policies.auto_brightness.night_layout, state.layouts.map(layout => layout.id))
+  if (night !== undefined) problems.push(`The layout for a dark room is "${night}", which there would not be`)
   const scheduleIds = new Set(state.schedules.map(schedule => schedule.id))
   for (const display of config.displays) {
     if (display.schedule !== null && display.schedule !== undefined && !scheduleIds.has(display.schedule)) problems.push(`The display ${display.name} runs the schedule "${display.schedule}", which there would not be`)

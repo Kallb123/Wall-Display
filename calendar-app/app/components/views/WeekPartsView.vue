@@ -54,7 +54,10 @@ import { classicHeadBarEnds, classicHeadBarShape, classicPartsCapacity } from '~
 // The weather (PR 2.7) is the day's icon and high / low in its head. Any part
 // that is not known is left out.
 //
-// A custom layout can set three options (`paneOptions`, architecture §4.8).
+// A custom layout can set some options (`paneOptions`, architecture §4.8).
+// `start_today` puts today in the first row and the six days after it below, in
+// place of the week from its first day; a week pinned on the remote is still that
+// whole week, and a preview starts at its date.
 // `show_title: false` drops the title; the header then holds the takeover's
 // greeting alone, and is not drawn when there is none, so it takes no room. The
 // parts line stays. `fill_events` gives each cell line the fill the head's items
@@ -118,6 +121,7 @@ const capacity = computed(() => classic.value
 
 const layout = computed(() => weekPartsLayout({
   weekOf: props.weekOf,
+  startAtDate: options.value.start_today,
   now: props.now,
   timeZone: props.timezone,
   weekStart: props.weekStart,
@@ -385,7 +389,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
         </div>
       </div>
 
-      <!-- Last, so it is over the rows and what is on them. One veil across the past days, which always come first in the week. -->
+      <!-- Last, so it is over the rows and what is on them. One veil across the past days, which always come first. -->
       <div
         v-if="pastDays > 0"
         class="veil"

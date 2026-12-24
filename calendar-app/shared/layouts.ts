@@ -148,10 +148,12 @@ export interface LayoutArrangement {
  * calendar pane draws the day's forecast next to its dates, which for a
  * full-screen view is the display's preference of the same name. `show_locations` is
  * whether a calendar pane draws an event's location under its title where there
- * is room, which for a full-screen view is the display's `show_locations`. Not every option
+ * is room, which for a full-screen view is the display's `show_locations`. `start_today`
+ * is whether the week by part of day starts at today and runs seven days on, in
+ * place of showing the whole week that today is in (off unless turned on). Not every option
  * means something to every component (`PANE_OPTIONS`).
  */
-export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations'] as const
+export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today'] as const
 export type PaneOptionKey = (typeof PANE_OPTION_KEYS)[number]
 
 /**
@@ -273,6 +275,7 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   rounded_corners: true,
   weather_on_dates: true,
   show_locations: true,
+  start_today: false,
   time_corner: 'auto',
   date_corner: 'auto',
   forecast_corner: 'auto',
@@ -302,7 +305,7 @@ export const PHOTO_FRAME_OPTIONS: ResolvedPaneOptions = { ...DEFAULT_PANE_OPTION
 export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   month: ['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   week: ['show_title', 'show_hours', 'weather_on_dates', 'show_locations'],
-  week_parts: ['show_title', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
+  week_parts: ['show_title', 'start_today', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   agenda: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   days: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   stars: ['show_title'],
@@ -496,6 +499,7 @@ const paneOptionsSchema = z.strictObject({
   rounded_corners: optionFlag,
   weather_on_dates: optionFlag,
   show_locations: optionFlag,
+  start_today: optionFlag,
   time_corner: cornerOption,
   date_corner: cornerOption,
   forecast_corner: cornerOption,

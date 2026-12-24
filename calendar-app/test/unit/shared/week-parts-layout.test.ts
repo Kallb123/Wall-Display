@@ -87,6 +87,19 @@ describe('the week and its rows', () => {
     }
   })
 
+  it('starts at the date itself when asked to, and runs seven days on', () => {
+    const result = layout({ startAtDate: true, events: [at('2026-10-27', '10:00', 'Yesterday'), at('2026-11-03', '18:00', 'Last day'), at('2026-11-04', '10:00', 'Too late')] })
+
+    expect(result.title).toBe('28 October – 3 November 2026')
+    expect(result.rows.map(row => row.weekday)).toEqual(['Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue'])
+    expect(result.rows.map(row => row.row)).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(result.rows.some(row => row.past)).toBe(false)
+    expect(result.now).toEqual({ row: 0, part: 'morning' })
+    expect(result.rows.flatMap(row => row.cells.flatMap(cell => titles(cell.items)))).toEqual(['Last day'])
+    // A pinned week is given by its first day, so it is the whole of that week either way.
+    expect(layout({ startAtDate: true, weekOf: '2026-11-02' })).toEqual(layout({ weekOf: '2026-11-02' }))
+  })
+
   it('names both years when the week spans them', () => {
     expect(layout({ weekOf: '2026-12-30' }).title).toBe('28 December 2026 – 3 January 2027')
   })

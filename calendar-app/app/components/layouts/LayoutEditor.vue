@@ -617,7 +617,9 @@ function confirmDelete() {
             </div>
           </div>
           <p class="sd-hint option-hint">
-            These apply to the landscape and the portrait arrangement alike.<template v-if="cornerKeys.length > 0">
+            These apply to the landscape and the portrait arrangement alike.<template v-if="optionKeys.includes('start_today')">
+              Start from today shows the next seven days, not the whole of this week.
+            </template><template v-if="cornerKeys.length > 0">
               Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
             </template><template v-if="selected === 'photo'">
               Overlays sit on the theme's tile colour or on dark blurred glass.

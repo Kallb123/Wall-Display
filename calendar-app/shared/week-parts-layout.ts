@@ -35,8 +35,10 @@ const LABELS: Record<PartName, string> = { morning: 'Morning', afternoon: 'After
 const MINUTES_IN_DAY = 24 * 60
 
 export interface WeekPartsLayoutInput {
-  /** A date in the week to show, `YYYY-MM-DD`: today, or a previewed date. */
+  /** A date in the week to show, `YYYY-MM-DD`: today, the first day of a pinned week, or a previewed date. */
   weekOf: string
+  /** Start at `weekOf` itself and run seven days on, in place of the whole week it is in. A pinned week, whose `weekOf` is its first day, is the same either way. */
+  startAtDate?: boolean
   /** The current moment. Today (the highlight, past days and events, and the part we are in) comes from it, whatever week is shown. */
   now: Date
   /** The display's IANA zone; events are placed on days and given times in it. */
@@ -102,7 +104,7 @@ export interface WeekPartsRow {
   day: number
   /** `Mon`. */
   weekday: string
-  /** 0 to 6, from the week's first day. */
+  /** 0 to 6, from the first day shown. */
   row: number
   today: boolean
   /** Before today. */
@@ -122,7 +124,7 @@ export interface WeekPartsLayout {
   title: string
   /** The column headings. */
   parts: [PartHeading, PartHeading, PartHeading]
-  /** Seven, in order from the week's first day. */
+  /** Seven, in order from the first day shown. */
   rows: WeekPartsRow[]
   /** Where now is, or `null` unless today is one of the days shown. */
   now: { row: number, part: PartName } | null
@@ -136,13 +138,13 @@ interface Placed {
   span: EventSpan
 }
 
-/** Lays out the week of `weekOf`: the part headings, and for each day its head and three cells. */
-export function weekPartsLayout({ weekOf, now, timeZone, weekStart, dayParts, events, cellItems = LANDSCAPE_CELL_ITEMS, headItems: headLimit = HEAD_ITEMS }: WeekPartsLayoutInput): WeekPartsLayout {
+/** Lays out the week of `weekOf` (or the seven days from it, with `startAtDate`): the part headings, and for each day its head and three cells. */
+export function weekPartsLayout({ weekOf, startAtDate = false, now, timeZone, weekStart, dayParts, events, cellItems = LANDSCAPE_CELL_ITEMS, headItems: headLimit = HEAD_ITEMS }: WeekPartsLayoutInput): WeekPartsLayout {
   const limit = Math.max(1, Math.floor(cellItems))
   const headCap = Math.max(1, Math.floor(headLimit))
   const today = todayIn(now, timeZone)
   const nowInstant = now.getTime()
-  const first = addDays(weekOf, -((dayOfWeek(weekOf) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
+  const first = startAtDate ? weekOf : addDays(weekOf, -((dayOfWeek(weekOf) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
   const dates = Array.from({ length: 7 }, (_, index) => addDays(first, index))
 
   const bounds = [0, dayParts.afternoon * 60, dayParts.evening * 60, MINUTES_IN_DAY]

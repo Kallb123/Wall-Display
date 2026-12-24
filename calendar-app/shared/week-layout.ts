@@ -31,8 +31,10 @@ export const PORTRAIT_MAX_TRACKS = 2
 const MINUTES_IN_DAY = 24 * 60
 
 export interface WeekLayoutInput {
-  /** A date in the week to show, `YYYY-MM-DD`: today, or a previewed date. */
+  /** A date in the week to show, `YYYY-MM-DD`: today, the first day of a pinned week, or a previewed date. */
   weekOf: string
+  /** Start at `weekOf` itself and run seven days on, in place of the whole week it is in. A pinned week, whose `weekOf` is its first day, is the same either way. */
+  startAtDate?: boolean
   /** The current moment. Today (the highlight, past days, past blocks and the now line) comes from it, whatever week is shown. */
   now: Date
   /** The display's IANA zone; events are placed on days and given times in it. */
@@ -51,7 +53,7 @@ export interface WeekDay {
   date: string
   /** 1 to 31. */
   day: number
-  /** 0 to 6, from the week's first day. */
+  /** 0 to 6, from the first day shown. */
   column: number
   /** `Mon`. */
   weekday: string
@@ -346,10 +348,10 @@ function assignTracks(blocks: TimedBlock[], maxTracks: number): TimedBlock[] {
   return hidden
 }
 
-/** Lays out the week of `weekOf`: the strip, the blocks, the collapsed bands and the now line. */
-export function weekLayout({ weekOf, now, timeZone, weekStart, hours, events, maxTracks = Infinity }: WeekLayoutInput): WeekLayout {
+/** Lays out the week of `weekOf` (or the seven days from it, with `startAtDate`): the strip, the blocks, the collapsed bands and the now line. */
+export function weekLayout({ weekOf, startAtDate = false, now, timeZone, weekStart, hours, events, maxTracks = Infinity }: WeekLayoutInput): WeekLayout {
   const today = todayIn(now, timeZone)
-  const first = addDays(weekOf, -((dayOfWeek(weekOf) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
+  const first = startAtDate ? weekOf : addDays(weekOf, -((dayOfWeek(weekOf) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
   const days = Array.from({ length: 7 }, (_, column): WeekDay => {
     const date = addDays(first, column)
     return { date, day: Number(date.slice(8, 10)), column, weekday: SHORT_WEEKDAYS[dayOfWeek(date)]!, today: date === today, past: date < today }

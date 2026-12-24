@@ -111,6 +111,13 @@ const partsFromToday = layout(
   { week_parts: { start_today: true } },
 )
 
+const columnsFromToday = layout(
+  'columns-today',
+  { rows: [row(1, ['week', 1])] },
+  { rows: [row(1, ['week', 1])] },
+  { week: { start_today: true } },
+)
+
 // The photo frame's overlays (PR 5.21): beside the agenda, the time and the
 // weather in the walking corner (the top left, as burn-in shifting is off) and
 // the date on its own at the bottom left; alone on the stage, the time and the
@@ -558,6 +565,14 @@ test.describe('pane options', () => {
     await expect(page.getByTestId('day-row').first()).toHaveAttribute('data-today', 'true')
     await expect(page.getByTestId('veil')).toHaveCount(0)
     await expect(page).toHaveScreenshot('custom-parts-today-light.png')
+  })
+
+  test('the week by the hour starting from today', async ({ page }) => {
+    await open(page, 'hallway', columnsFromToday)
+
+    await expect(page.getByTestId('day-tile').first()).toHaveAttribute('data-today', 'true')
+    await expect(page.getByTestId('veil')).toHaveCount(0)
+    await expect(page).toHaveScreenshot('custom-week-today-light.png')
   })
 })
 

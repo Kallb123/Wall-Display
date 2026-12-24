@@ -4,7 +4,8 @@ import { personFill } from './themes'
 import { MAX_BADGE_INITIALS, shortWeekRange } from '../../shared/week-layout'
 import type { AllDayBar, TimedBlock, WeekLayout } from '../../shared/week-layout'
 import type { ItemPeople } from '../../shared/month-layout'
-import { currentWeek, weekDiff } from '../../shared/display'
+import { todayIn } from '../../shared/dates'
+import { currentWeek, firstDayOfWeek, weekDiff } from '../../shared/display'
 
 // The sums behind the Soft week view's drawing (`WeekView` and its parts under
 // `components/views/week/`): sizes, inline styles and the few bits of text that
@@ -114,9 +115,10 @@ export function splitTitle(title: string): { range: string, year: string } {
   return match ? { range: match[1]!, year: match[2]! } : { range: title, year: '' }
 }
 
-/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the week's first day. */
+/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the first day. Seven days that are not a whole week are "Next 7 days" from today, and otherwise have the year. */
 export function paneTitle(first: string, last: string, now: Date, timeZone: string, weekStart: 'monday' | 'sunday'): { range: string, label: string } {
   const range = shortWeekRange(first, last)
+  if (first !== firstDayOfWeek(first, weekStart)) return { range, label: first === todayIn(now, timeZone) ? 'Next 7 days' : first.slice(0, 4) }
   const offset = weekDiff(currentWeek(now, timeZone, weekStart), first)
   const label = offset === 0 ? 'This week' : offset === 1 ? 'Next week' : offset === -1 ? 'Last week' : first.slice(0, 4)
   return { range, label }

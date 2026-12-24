@@ -46,12 +46,12 @@ export const STYLE_LABELS: Record<Style, string> = { soft: 'Soft', classic: 'Cla
 /** What the settings page and the layout editor call a pane's style choice. */
 export const PANE_STYLE_LABELS: Record<PaneStyle, string> = { display: 'Display', soft: 'Soft', classic: 'Classic' }
 
-/** What the Displays tab calls each styled view. */
+/** What the Displays tab calls each styled component: the layout editor's names, but for the star chart's. */
 export const STYLED_COMPONENT_LABELS: Record<StyledComponent, string> = {
   month: 'Month',
-  week: 'Week',
-  week_parts: 'Day parts',
+  week: 'Day columns',
+  week_parts: 'Day parts rows',
   agenda: 'Agenda',
-  days: 'Day grid',
+  days: 'Day tiles',
   stars: 'Star chart',
 }

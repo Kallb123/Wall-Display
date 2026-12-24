@@ -83,7 +83,7 @@ const dayGrid = computed(() => paneGrid(draft.value, which.value, at.value))
 const starGrid = computed(() => paneStarGrid(draft.value, which.value, at.value))
 /** Whichever grid the selected pane has (the day grid's tiles or the star chart's cards), with the words and limits that go with it. Null for any other pane. */
 const gridShape = computed(() => {
-  if (dayGrid.value) return { name: 'Day grid', noun: 'day grid', ...dayGrid.value, minRows: MIN_DAY_GRID_ROWS, maxRows: MAX_DAY_GRID_ROWS, minColumns: MIN_DAY_GRID_COLUMNS, maxColumns: MAX_DAY_GRID_COLUMNS }
+  if (dayGrid.value) return { name: 'Day tiles', noun: 'day tiles', ...dayGrid.value, minRows: MIN_DAY_GRID_ROWS, maxRows: MAX_DAY_GRID_ROWS, minColumns: MIN_DAY_GRID_COLUMNS, maxColumns: MAX_DAY_GRID_COLUMNS }
   if (starGrid.value) return { name: 'Star chart', noun: 'star chart', ...starGrid.value, minRows: MIN_STAR_GRID_ROWS, maxRows: MAX_STAR_GRID_ROWS, minColumns: MIN_STAR_GRID_COLUMNS, maxColumns: MAX_STAR_GRID_COLUMNS }
   return null
 })

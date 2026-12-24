@@ -149,7 +149,7 @@ export interface LayoutArrangement {
  * full-screen view is the display's preference of the same name. `show_locations` is
  * whether a calendar pane draws an event's location under its title where there
  * is room, which for a full-screen view is the display's `show_locations`. `start_today`
- * is whether the week by part of day starts at today and runs seven days on, in
+ * is whether the week, by the hour or by part of day, starts at today and runs seven days on, in
  * place of showing the whole week that today is in (off unless turned on). Not every option
  * means something to every component (`PANE_OPTIONS`).
  */
@@ -304,7 +304,7 @@ export const PHOTO_FRAME_OPTIONS: ResolvedPaneOptions = { ...DEFAULT_PANE_OPTION
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
 export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   month: ['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
-  week: ['show_title', 'show_hours', 'weather_on_dates', 'show_locations'],
+  week: ['show_title', 'start_today', 'show_hours', 'weather_on_dates', 'show_locations'],
   week_parts: ['show_title', 'start_today', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   agenda: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   days: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],

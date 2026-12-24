@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { BAND_SHOWN, LANE, LANE_GAP, blockGapFor, coveredByNow, gridRowsOf, percentOf, splitTitle } from '../../../app/utils/weekView'
+import { BAND_SHOWN, LANE, LANE_GAP, blockGapFor, coveredByNow, gridRowsOf, percentOf, paneTitle, splitTitle } from '../../../app/utils/weekView'
 
 // The Soft week view's sums: row sizes, percentages and the title's year.
 
 describe('weekView', () => {
+  it('says which week a pane shows, and "Next 7 days" only from a today that does not start a week', () => {
+    const label = (first: string, last: string, now: string) => paneTitle(first, last, new Date(now), 'Europe/London', 'monday').label
+    const friday = '2026-10-30T10:00:00Z'
+
+    expect(label('2026-10-26', '2026-11-01', friday)).toBe('This week')
+    expect(label('2026-11-02', '2026-11-08', friday)).toBe('Next week')
+    expect(paneTitle('2026-10-30', '2026-11-05', new Date(friday), 'Europe/London', 'monday')).toEqual({ range: '30 Oct – 5 Nov', label: 'Next 7 days' })
+    expect(label('2026-10-26', '2026-11-01', '2026-10-26T10:00:00Z')).toBe('This week')
+    expect(label('2026-12-25', '2026-12-31', friday)).toBe('2026')
+  })
+
   it('splits the year off the title, and leaves one that has none', () => {
     expect(splitTitle('26 October – 1 November 2026')).toEqual({ range: '26 October – 1 November', year: '2026' })
     expect(splitTitle('28 December 2026 – 3 January 2027')).toEqual({ range: '28 December 2026 – 3 January', year: '2027' })

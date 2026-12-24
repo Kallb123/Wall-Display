@@ -73,6 +73,16 @@ describe('WeekView', () => {
     expect(wrapper.findAll('[data-testid="veil"]')).toHaveLength(0)
   })
 
+  it('starts from today when its pane asks for that, with no past days to veil', async () => {
+    const wrapper = await mountSuspended(WeekView, { props: props({ paneOptions: { ...DEFAULT_PANE_OPTIONS, start_today: true } }) })
+
+    const tiles = wrapper.findAll('[data-testid="day-tile"]')
+    expect(tiles.map(day => day.attributes('data-date'))).toEqual(['2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03'])
+    expect(tiles[0]!.attributes('data-today')).toBe('true')
+    expect(wrapper.find('[data-testid="week-title"]').text()).toBe('28 October – 3 November 2026')
+    expect(wrapper.find('[data-testid="veil"]').exists()).toBe(false)
+  })
+
   it('starts the week on Sunday when asked to', async () => {
     const wrapper = await mountSuspended(WeekView, { props: props({ weekStart: 'sunday' }) })
 

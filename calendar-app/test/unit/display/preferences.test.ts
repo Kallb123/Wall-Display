@@ -146,7 +146,7 @@ describe('preferenceFailure', () => {
 describe('per-view styles in words', () => {
   it('stylesText lists the views with a style of their own', () => {
     expect(stylesText({})).toBe('Same as display')
-    expect(stylesText({ month: 'classic', week_parts: 'soft' })).toBe('Month classic, Day parts soft')
+    expect(stylesText({ month: 'classic', week_parts: 'soft' })).toBe('Month classic, Day parts rows soft')
   })
 
   it('styleSummary says the display style, and which calendars differ', () => {

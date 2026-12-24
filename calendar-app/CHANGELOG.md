@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.11.0
+
+### Minor Changes
+
+- The week by the hour can start from today too, and the layout editor calls the week components Day columns, Day parts rows and Day tiles
+
 ## 0.10.0
 
 ### Minor Changes

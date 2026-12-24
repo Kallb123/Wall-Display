@@ -78,7 +78,7 @@ import WeekHeader from './week/WeekHeader.vue'
 // the rules, and which background a column has. A takeover's greeting is on a
 // line of its own under the title.
 //
-// A custom layout can switch two parts off (`paneOptions`, architecture §4.8):
+// A custom layout can switch two parts off and choose the first day (`paneOptions`, architecture §4.8):
 // the title, so a layout that shows the date elsewhere does not say it twice, and
 // the hour labels. Without the title the header holds the takeover's greeting
 // alone, and is not drawn at all when there is none, so it takes no room and
@@ -86,6 +86,9 @@ import WeekHeader from './week/WeekHeader.vue'
 // with no width (so the columns, the strip's subgrid and the veil keep their
 // numbers) and the grid is pulled back by the one gap after it; the seven days
 // take the width. The hour rules and the now line are in the columns, and stay.
+// `start_today` puts today in the first column and the six days after it beside
+// it, in place of the week from its first day; a week pinned on the remote is
+// still that whole week, and a preview starts at its date.
 //
 // A timed block shows its event's location (`eventLocation`, the first part of an
 // address) as a second, quieter line under the title, but only in a block with
@@ -125,6 +128,7 @@ provide(WEEK_CLASSIC, classic)
 
 const layout = computed(() => weekLayout({
   weekOf: props.weekOf,
+  startAtDate: options.value.start_today,
   now: props.now,
   timeZone: props.timezone,
   weekStart: props.weekStart,
@@ -136,7 +140,7 @@ const layout = computed(() => weekLayout({
 /** How many days of the shown week are before today: the columns the veil covers. */
 const pastDays = computed(() => layout.value.days.filter(day => day.past).length)
 
-/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the week's first day. */
+/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the week's first day; "Next 7 days" when it starts from today. */
 const shortTitle = computed(() => paneTitle(layout.value.days[0]!.date, layout.value.days[6]!.date, props.now, props.timezone, props.weekStart))
 
 /** `26 October – 1 November` and `2026`, so the year can be muted as in the month's title. */
@@ -290,7 +294,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
           :locations-on="locationsOn"
         />
 
-        <!-- Last, so it is over the tiles and what is on them. One strip across the past days, as in the month, so the gaps between them (where a bar runs on) are veiled too. Past days always come first in the week. -->
+        <!-- Last, so it is over the tiles and what is on them. One strip across the past days, as in the month, so the gaps between them (where a bar runs on) are veiled too. Past days always come first. -->
         <div
           v-if="pastDays > 0"
           class="veil"

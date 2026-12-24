@@ -50,13 +50,17 @@ function withHolder(input: CustomLayoutInput, which: Orientation, at: Place, cha
   return withArrangement(input, which, arrangement)
 }
 
-/** The words the editor and the previews use for each component. */
+/**
+ * The words the editor and the previews use for each component. They say how the
+ * days are drawn, which keeps them apart from the pre-made layouts' names (Week is
+ * a layout, made of Day columns). The ids are what is stored, and never change.
+ */
 export const COMPONENT_LABELS: Record<LayoutComponent, string> = {
   month: 'Month',
-  week: 'Week',
-  week_parts: 'Day parts',
+  week: 'Day columns',
+  week_parts: 'Day parts rows',
   agenda: 'Agenda',
-  days: 'Days',
+  days: 'Day tiles',
   stars: 'Stars',
   tiles: 'Tiles',
   photo: 'Photo',

@@ -1,5 +1,7 @@
 import { LAYER_COLUMNS, LAYER_ROWS, MAX_WEEK_DAYS } from '../../shared/layouts'
 import type { DayGrid, LayoutArrangement, LayoutComponent, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
+import { dayGridTopHeight } from './dayGrid'
+import type { DayGridTop } from './dayGrid'
 import type { Corner } from './burnIn'
 import type { Stage } from './views'
 
@@ -172,6 +174,9 @@ export const MONTH_MINIMUMS_NO_SIDEBAR: Record<'landscape' | 'portrait', Minimum
 /** The smallest a day grid's tile is drawn at: a pane with more tiles than fit at this size is drawn on a bigger stage and scaled down. Tall enough for one event card and the "+N more" line under its head (app/utils/dayGrid.ts). */
 export const MIN_DAY_TILE: Minimum = { width: 320, height: 264 }
 
+/** The same for a full month, whose tiles are compact. */
+export const MIN_MONTH_DAY_TILE: Minimum = { width: 184, height: 190 }
+
 /**
  * The smallest a star chart card is drawn at: a pane with more cards than fit
  * at this size is drawn on a bigger stage and scaled down. Wide and tall enough
@@ -207,19 +212,22 @@ export interface PaneFit {
  * stage of the box's shape that is just big enough, and shrunk uniformly. The
  * day grid and the star chart have no minimum of their own: its tiles are what must not get too
  * small, so its minimum is `grid.rows` by `grid.columns` tiles of `MIN_DAY_TILE`
- * (the star chart likewise, with `MIN_STAR_TILE`; without a grid, one tile, which is only a safe fallback). A month with its
+ * (`MIN_MONTH_DAY_TILE` in a full month, whose `grid` must be as `dayGridShape` gives it), under
+ * the title and the weekdays if it has them (the star chart likewise, with `MIN_STAR_TILE`; without a grid, one tile, which is only a safe fallback). A month with its
  * sidebar hidden (`options.show_sidebar` false) has the smaller
  * `MONTH_MINIMUMS_NO_SIDEBAR`, and a week of fewer than seven days
  * (`options.day_count`) needs less width for either of its layouts.
  */
-export function paneFit(component: LayoutComponent, box: { width: number, height: number }, grid?: DayGrid, options?: Partial<Pick<ResolvedPaneOptions, 'show_sidebar' | 'day_count'>>, starGrid?: StarGrid): PaneFit {
+export function paneFit(component: LayoutComponent, box: { width: number, height: number }, grid?: DayGrid, options?: Partial<Pick<ResolvedPaneOptions, 'show_sidebar' | 'day_count'> & DayGridTop>, starGrid?: StarGrid): PaneFit {
   const days = options?.day_count ?? MAX_WEEK_DAYS
   const narrowWeek = component === 'week' && box.width < weekWidth('landscape', WEEK_WIDE_MIN_WIDTH, days)
   const orientation = box.height > box.width || narrowWeek ? 'portrait' : 'landscape'
   // The photo frame draws to any box, and so do the tiles, which wrap to fit and leave out what does not.
   if (component === 'photo' || component === 'tiles') return { stage: { width: box.width, height: box.height, orientation }, scale: 1 }
   if (component === 'days') {
-    const scale = Math.min(1, box.width / ((grid?.columns ?? 1) * MIN_DAY_TILE.width), box.height / ((grid?.rows ?? 1) * MIN_DAY_TILE.height))
+    const tile = grid?.start === 'month' ? MIN_MONTH_DAY_TILE : MIN_DAY_TILE
+    const columns = grid?.columns ?? 1
+    const scale = Math.min(1, box.width / (columns * tile.width), box.height / ((grid?.rows ?? 1) * tile.height + dayGridTopHeight(options, columns)))
     return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation: box.height > box.width ? 'portrait' : 'landscape' }, scale }
   }
   if (component === 'stars') {

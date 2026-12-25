@@ -950,6 +950,17 @@ describe('the remote page', () => {
       ])
     })
 
+    it('starts out stepping by a month for a layout of full months', async () => {
+      const { wrapper, socket } = await mountGrid()
+      const pane = { component: 'days' as const, size: 1, grid: { rows: 2, columns: 4, start: 'month' as const } }
+      const arrangement = { rows: [{ size: 1, panes: [pane] }] }
+      socket!.pushLayouts([{ ...dayGridLayout, landscape: arrangement, portrait: arrangement }])
+      await flushPromises()
+
+      await wrapper.find('[data-testid="days-next"]').trigger('click')
+      expect(sent()).toEqual([{ type: 'set_days', days: 'next', by: 'month' }])
+    })
+
     it('sends a picked date, today as current, and offers the way back when a day is pinned', async () => {
       const { wrapper, socket } = await mountGrid()
       expect(wrapper.find('[data-testid="days-current"]').exists()).toBe(false)

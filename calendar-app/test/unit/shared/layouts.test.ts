@@ -313,7 +313,7 @@ describe('the day grid pane', () => {
     expect(problem(withDays({ ...grid, columns: 8 }, grid))).toBe('landscape.rows.0.panes.0.grid.columns: must be from 1 to 7')
     expect(problem(withDays({ ...grid, columns: 0 }, grid))).toBe('landscape.rows.0.panes.0.grid.columns: must be from 1 to 7')
     expect(problem(withDays({ ...grid, columns: 2.5 }, grid))).toBe('landscape.rows.0.panes.0.grid.columns: must be a whole number')
-    expect(problem(withDays({ ...grid, start: 'tomorrow' }, grid))).toBe('landscape.rows.0.panes.0.grid.start: must be today or week')
+    expect(problem(withDays({ ...grid, start: 'tomorrow' }, grid))).toBe('landscape.rows.0.panes.0.grid.start: must be today, week or month')
     expect(customLayoutInputSchema.safeParse(withDays({ rows: 6, columns: 7, start: 'week' }, { rows: 1, columns: 1, start: 'today' })).success).toBe(true)
   })
 
@@ -428,7 +428,7 @@ describe('pane options', () => {
   })
 
   it('knows which options each component has', () => {
-    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today'])
+    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today', 'show_dates_title', 'weekdays_on_top'])
     expect(PANE_OPTIONS.month).toEqual(['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'])
     for (const component of ['week_parts', 'agenda', 'days'] as const) expect(PANE_OPTIONS[component]).toContain('show_initials')
     expect(PANE_OPTIONS.week).not.toContain('show_initials')

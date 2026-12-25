@@ -133,6 +133,17 @@ const photoAndFourDays = layout(
   { week: { start_today: true, day_count: 4 } },
 )
 
+// Day tiles as a full month, with its title and the weekdays on top: alone, and in a pane beside the agenda.
+const monthTiles: LayoutArrangement['rows'][number]['panes'][number] = { component: 'days', size: 2, grid: { rows: 2, columns: 4, start: 'month' } }
+const monthTilesAlone: LayoutArrangement = { rows: [{ size: 1, panes: [monthTiles] }] }
+const fullMonth = layout('full-month', monthTilesAlone, monthTilesAlone, { days: { show_dates_title: true, weekdays_on_top: true } })
+const fullMonthAgenda = layout(
+  'full-month-agenda',
+  { rows: [{ size: 1, panes: [monthTiles, { component: 'agenda', size: 1 }] }] },
+  { rows: [{ size: 1, panes: [monthTiles] }, row(1, ['agenda', 1])] },
+  { days: { weekdays_on_top: true, fill_events: true } },
+)
+
 // The photo frame's overlays (PR 5.21): beside the agenda, the time and the
 // weather in the walking corner (the top left, as burn-in shifting is off) and
 // the date on its own at the bottom left; alone on the stage, the time and the
@@ -608,6 +619,38 @@ test.describe('pane options', () => {
     await open(page, 'kitchen', photoAndFourDays)
 
     await expect(page).toHaveScreenshot('custom-week-four-days-pane-dark.png')
+  })
+})
+
+test.describe('day tiles as a full month', () => {
+  test('with its title and the weekdays on top', async ({ page }) => {
+    await open(page, 'hallway', fullMonth)
+
+    await expect(page.getByTestId('day-grid-title')).toHaveText('October 2026')
+    await expect(page.getByTestId('day-tile')).toHaveCount(35)
+    await expect(page).toHaveScreenshot('custom-days-month-light.png')
+  })
+
+  test('in Classic', async ({ page }) => {
+    await open(page, 'hallway', { ...fullMonth, options: { days: { ...fullMonth.options.days, style: 'classic' } } })
+
+    await expect(page).toHaveScreenshot('custom-days-month-classic.png')
+  })
+
+  test('beside the agenda, with coloured events, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', fullMonthAgenda)
+
+    await expect(page).toHaveScreenshot('custom-days-month-agenda-dark.png')
+  })
+
+  test.describe('portrait', () => {
+    test.use({ viewport: { width: 1440, height: 2560 } })
+
+    test('with its title and the weekdays on top', async ({ page }) => {
+      await open(page, 'hallway', fullMonth)
+
+      await expect(page).toHaveScreenshot('custom-days-month-portrait-light.png')
+    })
   })
 })
 

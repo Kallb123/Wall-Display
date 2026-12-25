@@ -88,12 +88,14 @@ export function paneOptionLabel(component: LayoutComponent, key: PaneOptionKey):
     case 'weather_on_dates': return 'Weather on dates'
     case 'show_locations': return 'Locations'
     case 'start_today': return 'Start from today'
+    case 'show_dates_title': return 'Title'
+    case 'weekdays_on_top': return 'Day names on top'
   }
 }
 
-/** Whether the editor shows an option switched off and out of reach: the initials only matter on events that are coloured, the colon only where the time is shown, and the next event's location only with the next event. */
-export const paneOptionDisabled = (key: PaneOptionKey, options: ResolvedPaneOptions): boolean =>
-  (key === 'show_initials' && !options.fill_events) || (key === 'blink_colon' && !options.show_time) || (key === 'show_next_location' && !options.show_next_event)
+/** Whether the editor shows an option switched off and out of reach: the initials only matter on events that are coloured, the colon only where the time is shown, the next event's location only with the next event, and the day names only go on top of seven columns (`dayGrids` are the layout's). */
+export const paneOptionDisabled = (key: PaneOptionKey, options: ResolvedPaneOptions, dayGrids: readonly DayGrid[] = []): boolean =>
+  (key === 'weekdays_on_top' && !dayGrids.some(grid => grid.start === 'month' || grid.columns === 7)) || (key === 'show_initials' && !options.fill_events) || (key === 'blink_colon' && !options.show_time) || (key === 'show_next_location' && !options.show_next_event)
 
 /** The words the editor uses for each corner option. The weather sits beside the time, so it goes where the time goes. */
 export const PANE_CORNER_LABELS: Record<PaneCornerKey, string> = {
@@ -369,7 +371,7 @@ export function resizeGridColumns(input: CustomLayoutInput, which: Orientation, 
   return withGrid(input, which, at, grid => ({ ...grid, columns: Math.min(MAX_DAY_GRID_COLUMNS, Math.max(MIN_DAY_GRID_COLUMNS, grid.columns + delta)) }))
 }
 
-/** Sets where a day grid starts: today, or the first day of the week. */
+/** Sets where a day grid starts: today, the first day of the week, or the whole month, which keeps the grid's rows and columns for when it is changed back. */
 export function setGridStart(input: CustomLayoutInput, which: Orientation, at: Place, start: DayGridStart): CustomLayoutInput {
   return withGrid(input, which, at, grid => ({ ...grid, start }))
 }

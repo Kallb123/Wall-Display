@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayGridDays, dayGridFirst, dayGridLayout } from '../../../shared/day-grid-layout'
+import { dayGridDays, dayGridFirst, dayGridLayout, dayGridShape } from '../../../shared/day-grid-layout'
 import type { DayGridLayoutInput } from '../../../shared/day-grid-layout'
 import type { DayGrid } from '../../../shared/layouts'
 import type { CalendarEvent, EventPerson } from '../../../shared/types/events'
@@ -44,7 +44,46 @@ describe('dayGridFirst and dayGridDays', () => {
   })
 })
 
+describe('a full month', () => {
+  const month = grid(2, 4, 'month')
+
+  it('has seven columns and the weeks the month needs, whatever its own rows and columns', () => {
+    expect(dayGridShape(month, '2026-11-07', 'monday')).toEqual({ rows: 6, columns: 7, start: 'month' })
+    expect(dayGridShape(month, '2026-11-07', 'sunday').rows).toBe(5)
+    expect(dayGridShape(month, '2026-10-31', 'monday').rows).toBe(5)
+    // Four weeks exactly, from a Monday.
+    expect(dayGridShape(month, '2027-02-10', 'monday').rows).toBe(4)
+    expect(dayGridShape(grid(2, 4), '2026-11-07', 'monday')).toEqual(grid(2, 4))
+    // Its shape is what it is already.
+    expect(dayGridShape({ rows: 6, columns: 7, start: 'month' }, '2026-11-07', 'monday').rows).toBe(6)
+  })
+
+  it('runs from the first day of its first week to the last of its last, and holds every day of the month', () => {
+    expect(dayGridDays(month, '2026-11-07', 'monday')).toEqual({ first: '2026-10-26', last: '2026-12-06' })
+    for (let index = 1; index <= 12; index++) {
+      const key = `2026-${String(index).padStart(2, '0')}`
+      const { cells } = lay({ grid: month, from: `${key}-15` })
+      const inside = cells.filter(cell => !cell.outside)
+      expect(inside).toHaveLength(new Date(Date.UTC(2026, index, 0)).getUTCDate())
+      expect(inside.every(cell => cell.date.startsWith(key))).toBe(true)
+      // No week is wholly outside it.
+      for (let row = 0; row < cells.length; row += 7) expect(cells.slice(row, row + 7).some(cell => !cell.outside)).toBe(true)
+    }
+  })
+
+  it('is titled with the month, follows a pinned day, and has weekdays for its columns', () => {
+    expect(lay({ grid: month }).title).toBe('November 2026')
+    expect(lay({ grid: month, from: '2027-02-10' })).toMatchObject({ title: 'February 2027', weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] })
+  })
+})
+
 describe('dayGridLayout', () => {
+  it('is titled with its dates, and has weekdays for its columns only with seven of them', () => {
+    expect(lay({ grid: grid(2, 4) })).toMatchObject({ title: '7 – 14 November 2026', weekdays: null })
+    expect(lay({ grid: grid(2, 7) }).weekdays).toEqual(['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'])
+    expect(lay({ grid: grid(2, 7) }).cells.some(cell => cell.outside)).toBe(false)
+  })
+
   it('lays out rows times columns tiles in order from today', () => {
     const { cells } = lay({ grid: grid(2, 4) })
 

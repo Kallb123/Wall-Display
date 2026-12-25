@@ -3,7 +3,7 @@ import { entriesOn } from './event-days'
 import { itemPeople } from './month-layout'
 import type { ItemPeople } from './month-layout'
 import type { DayGrid } from './layouts'
-import { SHORT_WEEKDAYS } from './week-layout'
+import { SHORT_WEEKDAYS, weekTitle } from './week-layout'
 import type { CalendarEvent } from './types/events'
 
 // The day grid's layout (architecture §4.8a): a grid of day tiles, `rows` by
@@ -63,6 +63,8 @@ export interface DayGridCell {
   /** `Nov` on the first tile and on the 1st of a month, else `null`. */
   month: string | null
   today: boolean
+  /** In a full month: a day of the month before or after, which fills its first or last week. */
+  outside: boolean
   /** Before today. */
   past: boolean
   /** All-day first, then timed. At most `cellItems`; see `more`. */
@@ -76,15 +78,36 @@ export interface DayGridCell {
 export interface DayGridLayout {
   /** `rows * columns` tiles, in order. */
   cells: DayGridCell[]
+  /** What the grid shows, its year last: `October 2026` for a full month, else its first and last dates as the week's title has them. */
+  title: string
+  /** `Mon` and so on for each column, when every row has the same ones (seven columns), else `null`. */
+  weekdays: string[] | null
+}
+
+const LONG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+
+const startOfWeek = (date: string, weekStart: 'monday' | 'sunday'): string => addDays(date, -((dayOfWeek(date) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
+
+/**
+ * The rows and columns a grid is drawn with: its own, or for a full month seven
+ * columns and the weeks (four to six) that the month of `from` is in.
+ */
+export function dayGridShape(grid: DayGrid, from: string, weekStart: 'monday' | 'sunday'): DayGrid {
+  if (grid.start !== 'month') return grid
+  const first = startOfWeek(`${from.slice(0, 7)}-01`, weekStart)
+  let rows = 4
+  while (addDays(first, rows * 7).slice(0, 7) === from.slice(0, 7)) rows++
+  return { rows, columns: 7, start: 'month' }
 }
 
 /**
  * The first day of the grid: today, or the first day of the week that today is
- * in (a Monday or a Sunday, by `weekStart`).
+ * in (a Monday or a Sunday, by `weekStart`), or of the week that today's month
+ * starts in.
  */
 export function dayGridFirst(grid: Pick<DayGrid, 'start'>, today: string, weekStart: 'monday' | 'sunday'): string {
   if (grid.start === 'today') return today
-  return addDays(today, -((dayOfWeek(today) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
+  return startOfWeek(grid.start === 'month' ? `${today.slice(0, 7)}-01` : today, weekStart)
 }
 
 /**
@@ -93,7 +116,8 @@ export function dayGridFirst(grid: Pick<DayGrid, 'start'>, today: string, weekSt
  */
 export function dayGridDays(grid: DayGrid, today: string, weekStart: 'monday' | 'sunday'): { first: string, last: string } {
   const first = dayGridFirst(grid, today, weekStart)
-  return { first, last: addDays(first, grid.rows * grid.columns - 1) }
+  const { rows, columns } = dayGridShape(grid, today, weekStart)
+  return { first, last: addDays(first, rows * columns - 1) }
 }
 
 /**
@@ -107,9 +131,12 @@ export function dayGridLayout({ now, timeZone, weekStart, grid, from, events, ce
   const fullLimit = Math.min(limit, Math.max(0, Math.floor(overflowItems ?? limit - 1)))
   const today = todayIn(now, timeZone)
   const nowInstant = now.getTime()
-  const { first } = dayGridDays(grid, from ?? today, weekStart)
+  const start = from ?? today
+  const { first, last } = dayGridDays(grid, start, weekStart)
+  const { rows, columns } = dayGridShape(grid, start, weekStart)
+  const month = grid.start === 'month' ? start.slice(0, 7) : null
 
-  const cells = Array.from({ length: grid.rows * grid.columns }, (_, index): DayGridCell => {
+  const cells = Array.from({ length: rows * columns }, (_, index): DayGridCell => {
     const date = addDays(first, index)
     const found = entriesOn(events, date, timeZone)
     const all = [
@@ -125,6 +152,7 @@ export function dayGridLayout({ now, timeZone, weekStart, grid, from, events, ce
       weekday: SHORT_WEEKDAYS[dayOfWeek(date)]!,
       month: index === 0 || day === 1 ? SHORT_MONTHS[Number(date.slice(5, 7)) - 1]! : null,
       today: date === today,
+      outside: month !== null && !date.startsWith(month),
       past: date < today,
       items: shown.map(({ entry, allDay }): DayGridItem => ({
         event: entry.event,
@@ -138,6 +166,10 @@ export function dayGridLayout({ now, timeZone, weekStart, grid, from, events, ce
       count: all.length,
     }
   })
-  return { cells }
+  return {
+    cells,
+    title: month === null ? weekTitle(first, last) : `${LONG_MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`,
+    weekdays: columns === 7 ? cells.slice(0, 7).map(cell => cell.weekday) : null,
+  }
 }
 

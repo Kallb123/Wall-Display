@@ -309,6 +309,25 @@ describe('CustomLayoutView with a days pane', () => {
   })
 })
 
+describe('DayGridView as a full month', () => {
+  it('draws the month with the day names once on top, and the tiles without them', async () => {
+    const wrapper = await open({ dayGrid: grid({ start: 'month' }), paneOptions: { ...DEFAULT_PANE_OPTIONS, show_dates_title: true, weekdays_on_top: true } })
+
+    expect(wrapper.find('[data-testid="day-grid-title"]').text()).toBe('October 2026')
+    expect(wrapper.find('[data-testid="day-grid-weekdays"]').findAll('span').map(name => name.text())).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+    expect(wrapper.findAll('[data-testid="day-tile"]')).toHaveLength(35)
+    expect(wrapper.find('.weekday').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tile-count"]').exists()).toBe(false)
+  })
+
+  it('leaves the day names on the tiles of a grid that does not have seven columns', async () => {
+    const wrapper = await open({ dayGrid: grid({ rows: 2, columns: 4 }), paneOptions: { ...DEFAULT_PANE_OPTIONS, weekdays_on_top: true } })
+
+    expect(wrapper.find('[data-testid="day-grid-weekdays"]').exists()).toBe(false)
+    expect(wrapper.findAll('.weekday')).toHaveLength(8)
+  })
+})
+
 describe('DayGridView calendar icons', () => {
   it('puts the icon before the title of a card, and leaves an event without one bare', async () => {
     const wrapper = await open({ events: [event(1, { display_title: 'Dinner', icon: '🍽️' }), event(2, { display_title: 'Dentist', icon: null, start: '2026-10-28T09:00:00Z', end: '2026-10-28T10:00:00Z' })] })

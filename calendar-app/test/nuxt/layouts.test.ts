@@ -323,6 +323,15 @@ describe('the layouts editor', () => {
     expect(wrapper.find('[data-testid="start-week"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.find('[data-testid="preview-grid"]').findAll('i')).toHaveLength(9)
 
+    // The day names go on top only of seven columns, which a full month always has.
+    expect(disabled('option-weekdays_on_top')).toBe(true)
+    await click(wrapper, 'start-month')
+    expect(wrapper.find('[data-testid="grid-rows"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="preview-grid"]').findAll('i')).toHaveLength(35)
+    expect(disabled('option-weekdays_on_top')).toBe(false)
+    await click(wrapper, 'start-week')
+    expect(text('grid-rows')).toBe('Rows 3')
+
     for (let i = 0; i < 5; i++) await click(wrapper, 'columns-more')
     expect(text('grid-columns')).toBe('Columns 7')
     expect(disabled('columns-more')).toBe(true)

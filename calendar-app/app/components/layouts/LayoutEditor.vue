@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Play, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, paneOptions } from '../../../shared/layouts'
+import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, layoutDayGrids, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions, TimeAnimation } from '../../../shared/layouts'
 import LayoutFontPicker from './LayoutFontPicker.vue'
@@ -79,6 +79,8 @@ const rowSize = computed(() => paneAt.value ? arrangement.value.rows[paneAt.valu
 
 /** The selected pane's day grid in this arrangement, or null when it is not the days pane. */
 const dayGrid = computed(() => paneGrid(draft.value, which.value, at.value))
+/** Whether that grid is a full month, which decides its own rows and columns. */
+const fullMonth = computed(() => dayGrid.value?.start === 'month')
 /** The selected pane's star chart grid in this arrangement, or null when it is not the stars pane. */
 const starGrid = computed(() => paneStarGrid(draft.value, which.value, at.value))
 /** Whichever grid the selected pane has (the day grid's tiles or the star chart's cards), with the words and limits that go with it. Null for any other pane. */
@@ -87,7 +89,7 @@ const gridShape = computed(() => {
   if (starGrid.value) return { name: 'Star chart', noun: 'star chart', ...starGrid.value, minRows: MIN_STAR_GRID_ROWS, maxRows: MAX_STAR_GRID_ROWS, minColumns: MIN_STAR_GRID_COLUMNS, maxColumns: MAX_STAR_GRID_COLUMNS }
   return null
 })
-const START_LABELS: Record<DayGridStart, string> = { today: 'Today', week: 'Start of week' }
+const START_LABELS: Record<DayGridStart, string> = { today: 'Today', week: 'Start of week', month: 'Full month' }
 
 /** The options the selected pane has, with what they are set to. Shared by both arrangements. */
 const optionKeys = computed(() => PANE_OPTIONS[selected.value])
@@ -452,10 +454,10 @@ function confirmDelete() {
         <div v-if="gridShape" class="controls grid-controls" role="group" :aria-label="`${gridShape.name} for ${which}`" data-testid="grid-controls">
           <p class="selection">
             <strong>{{ gridShape.name }}</strong>
-            <span>{{ which }} only, {{ gridShape.rows }} × {{ gridShape.columns }}</span>
+            <span>{{ which }} only, {{ fullMonth ? 'as many rows as the month needs' : `${gridShape.rows} × ${gridShape.columns}` }}</span>
           </p>
 
-          <div class="group" role="group" aria-label="Rows">
+          <div v-if="!fullMonth" class="group" role="group" aria-label="Rows">
             <span class="group-label" data-testid="grid-rows">Rows {{ gridShape.rows }}</span>
             <button type="button" class="icon" :aria-label="`Fewer rows in the ${which} ${gridShape.noun}`" title="Fewer rows" :disabled="gridShape.rows <= gridShape.minRows" data-testid="rows-fewer" @click="gridRows(-1)">
               <AppIcon :icon="Minus" :size="22" />
@@ -465,7 +467,7 @@ function confirmDelete() {
             </button>
           </div>
 
-          <div class="group" role="group" aria-label="Columns">
+          <div v-if="!fullMonth" class="group" role="group" aria-label="Columns">
             <span class="group-label" data-testid="grid-columns">Columns {{ gridShape.columns }}</span>
             <button type="button" class="icon" :aria-label="`Fewer columns in the ${which} ${gridShape.noun}`" title="Fewer columns" :disabled="gridShape.columns <= gridShape.minColumns" data-testid="columns-fewer" @click="gridColumns(-1)">
               <AppIcon :icon="Minus" :size="22" />
@@ -546,7 +548,7 @@ function confirmDelete() {
               type="button"
               class="chip"
               :aria-pressed="optionValues[key]"
-              :disabled="paneOptionDisabled(key, optionValues)"
+              :disabled="paneOptionDisabled(key, optionValues, layoutDayGrids(draft))"
               :data-testid="`option-${key}`"
               @click="toggleOption(key)"
             >

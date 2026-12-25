@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
+import { todayIn } from '../../../shared/dates'
+import { dayGridShape } from '../../../shared/day-grid-layout'
 import type { View } from '../../../shared/display'
 import { paneOptions } from '../../../shared/layouts'
 import type { LayoutComponent, ResolvedPaneOptions } from '../../../shared/layouts'
@@ -91,7 +93,7 @@ const panes = computed(() => {
     // The pane's `style` option decides for its own component: `display` follows the wall, and the other components keep the wall's styles.
     const style = isStyledComponent(box.component) ? paneStyle(styleOf(props, box.component), options.style) : 'soft'
     const styles = isStyledComponent(box.component) ? { ...(props.styles ?? ALL_SOFT), [box.component]: style } : props.styles
-    return { box, options, bleed, styles, view: componentFor(box.component, style), fit: paneFit(box.component, box, box.grid, options, box.starGrid) }
+    return { box, options, bleed, styles, view: componentFor(box.component, style), fit: paneFit(box.component, box, box.grid && dayGridShape(box.grid, props.daysFrom ?? todayIn(props.now, props.timezone), props.weekStart), options, box.starGrid) }
   })
 })
 

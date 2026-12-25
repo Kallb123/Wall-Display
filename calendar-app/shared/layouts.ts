@@ -26,8 +26,13 @@ export { LAYOUT_ID_PATTERN, layoutIdSchema } from './display'
 export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo', 'night'] as const
 export type LayoutComponent = (typeof LAYOUT_COMPONENTS)[number]
 
-/** The first tile of a day grid: today, or the first day of the week that today is in (the display's `week_start`). */
-export const DAY_GRID_STARTS = ['today', 'week'] as const
+/**
+ * The first tile of a day grid: today, or the first day of the week that today
+ * is in (the display's `week_start`). `month` is the whole month that today is
+ * in, in weeks: seven columns, and as many rows as the month needs, whatever
+ * the grid's own `rows` and `columns` are (`dayGridShape`).
+ */
+export const DAY_GRID_STARTS = ['today', 'week', 'month'] as const
 export type DayGridStart = (typeof DAY_GRID_STARTS)[number]
 
 /** The most and the fewest rows and columns of tiles in a day grid. */
@@ -150,10 +155,13 @@ export interface LayoutArrangement {
  * whether a calendar pane draws an event's location under its title where there
  * is room, which for a full-screen view is the display's `show_locations`. `start_today`
  * is whether the week, by the hour or by part of day, starts at today and runs on from there, in
- * place of showing the whole week that today is in (off unless turned on). Not every option
+ * place of showing the whole week that today is in (off unless turned on). `show_dates_title`
+ * is whether the day grid has a title, the month or the dates it shows, and
+ * `weekdays_on_top` whether its weekdays are named once above the columns, in
+ * place of on every tile, which needs seven columns (both off unless turned on). Not every option
  * means something to every component (`PANE_OPTIONS`).
  */
-export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today'] as const
+export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today', 'show_dates_title', 'weekdays_on_top'] as const
 export type PaneOptionKey = (typeof PANE_OPTION_KEYS)[number]
 
 /**
@@ -283,6 +291,8 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   weather_on_dates: true,
   show_locations: true,
   start_today: false,
+  show_dates_title: false,
+  weekdays_on_top: false,
   time_corner: 'auto',
   date_corner: 'auto',
   forecast_corner: 'auto',
@@ -315,7 +325,7 @@ export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   week: ['show_title', 'start_today', 'show_hours', 'weather_on_dates', 'show_locations'],
   week_parts: ['show_title', 'start_today', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   agenda: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
-  days: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
+  days: ['show_dates_title', 'weekdays_on_top', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   stars: ['show_title'],
   tiles: [],
   photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners'],
@@ -406,7 +416,7 @@ const gridCount = (min: number, max: number) => z.number()
 const gridSchema = z.strictObject({
   rows: gridCount(MIN_DAY_GRID_ROWS, MAX_DAY_GRID_ROWS),
   columns: gridCount(MIN_DAY_GRID_COLUMNS, MAX_DAY_GRID_COLUMNS),
-  start: z.enum(DAY_GRID_STARTS, { error: `must be ${DAY_GRID_STARTS.join(' or ')}` }),
+  start: z.enum(DAY_GRID_STARTS, { error: `must be ${DAY_GRID_STARTS.slice(0, -1).join(', ')} or ${DAY_GRID_STARTS.at(-1)}` }),
 })
 
 const starGridSchema = z.strictObject({
@@ -508,6 +518,8 @@ const paneOptionsSchema = z.strictObject({
   weather_on_dates: optionFlag,
   show_locations: optionFlag,
   start_today: optionFlag,
+  show_dates_title: optionFlag,
+  weekdays_on_top: optionFlag,
   time_corner: cornerOption,
   date_corner: cornerOption,
   forecast_corner: cornerOption,

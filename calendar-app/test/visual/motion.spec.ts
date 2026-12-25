@@ -80,7 +80,7 @@ test('a grid of weeks rolls up by a row: the first week leaves, and the ones sti
 
   server.send({ days: '2026-11-04' })
   await expect(tile(page, '2026-11-23')).toHaveCount(1)
-  await expect(page.locator(`[data-testid="day-grid-view"] > ${GHOST}`)).toHaveCount(1)
+  await expect(page.locator(`[data-testid="day-grid-tiles"] > ${GHOST}`)).toHaveCount(1)
   await seek(page, 0)
   // Not a jump: the week that stays starts from the row it was in.
   expect(Math.abs((await boxOf(page, '2026-11-02')).y - second.y)).toBeLessThanOrEqual(1)

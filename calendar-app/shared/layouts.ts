@@ -149,7 +149,7 @@ export interface LayoutArrangement {
  * full-screen view is the display's preference of the same name. `show_locations` is
  * whether a calendar pane draws an event's location under its title where there
  * is room, which for a full-screen view is the display's `show_locations`. `start_today`
- * is whether the week, by the hour or by part of day, starts at today and runs seven days on, in
+ * is whether the week, by the hour or by part of day, starts at today and runs on from there, in
  * place of showing the whole week that today is in (off unless turned on). Not every option
  * means something to every component (`PANE_OPTIONS`).
  */
@@ -250,11 +250,18 @@ export type TimeAnimation = (typeof TIME_ANIMATIONS)[number]
 /** The pane option that is a time animation. It applies to the photo frame alone. */
 export type PaneTimeAnimationOption = { time_animation: TimeAnimation }
 
+/** The fewest and the most days side by side in a `week` pane, and how many it has unless told otherwise. */
+export const MIN_WEEK_DAYS = 1
+export const MAX_WEEK_DAYS = 7
+
+/** The pane option that is how many days a `week` pane shows, from the week's first day or, with `start_today`, from today. It applies to that component alone. */
+export type PaneDayCountOption = { day_count: number }
+
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption & PaneDayCountOption>
 
 /** The options a view draws by: every key present. `tile_ids` is null for every tile. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption & PaneDayCountOption
 
 /** What a pane looks like when nothing is set, and what every full-screen view uses, except that the full-screen photo frame adds the next event (`PHOTO_FRAME_OPTIONS`). The photo frame shows the time and the weather in the walking corner, at the middle size, on glass, with no animation, and no date, no forecast, no photo date and no next event. Tiles are drawn on the theme's cards. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
@@ -296,6 +303,7 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   card_style: 'theme',
   overlay_style: 'glass',
   time_animation: 'none',
+  day_count: MAX_WEEK_DAYS,
 }
 
 /** What the photo frame view (not a layout's photo pane) draws by: the defaults, and the next event, in the time's pill. */
@@ -526,6 +534,7 @@ const paneOptionsSchema = z.strictObject({
   card_style: cardStyleOption,
   overlay_style: cardStyleOption,
   time_animation: timeAnimationOption,
+  day_count: gridCount(MIN_WEEK_DAYS, MAX_WEEK_DAYS).optional(),
 })
 
 const optionsSchema = z.strictObject({
@@ -644,6 +653,9 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
     }
     if (set.time_animation !== undefined && component !== 'photo') {
       ctx.addIssue({ code: 'custom', path: ['options', component, 'time_animation'], message: `must not be set on a ${component} pane` })
+    }
+    if (set.day_count !== undefined && component !== 'week') {
+      ctx.addIssue({ code: 'custom', path: ['options', component, 'day_count'], message: `must not be set on a ${component} pane` })
     }
     for (const [key, owner] of Object.entries(PANE_CARD_STYLE_KEYS) as [PaneCardStyleKey, LayoutComponent][]) {
       if (set[key] !== undefined && component !== owner) {

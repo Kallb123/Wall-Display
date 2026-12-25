@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, customLayoutInputSchema } from '../../../shared/layouts'
 import type { CustomLayoutInput, LayoutArrangement, LayoutComponent } from '../../../shared/layouts'
-import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_SIZE_LABELS, paneSizeDisabled, setPaneSize, setPaneTimeAnimation } from '../../../app/utils/layoutEditor'
+import { NEW_TILE, componentsOf, editorErrors, findPane, findTile, layerOf, moveTile, moveToLayer, resizeTile, inputOf, movePane, moveRow, newLayoutInput, paneGrid, paneOptionDisabled, paneOptionLabel, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeStarGridRows, resizeWeekDays, sameInput, setGridStart, setPaneCorner, setPaneOption, setPaneStyle, setPhotoFeed, toggleComponent, paneCornerDisabled, PANE_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_SIZE_LABELS, paneSizeDisabled, setPaneSize, setPaneTimeAnimation } from '../../../app/utils/layoutEditor'
 
 const arrangement = (...rows: [number, ...[LayoutComponent, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component, size: paneSize })) })),
@@ -532,6 +532,19 @@ describe('pane options', () => {
     // Only the photo frame has corners, and only when it is shown.
     expect(setPaneCorner(input, 'week', 'time_corner', 'top-left')).toBe(input)
     expect(setPaneCorner(newLayoutInput('X'), 'photo', 'time_corner', 'top-left').options).toEqual({})
+  })
+
+  it('changes the week\'s days within 1 to 7, and keeps no seven', () => {
+    const input = newLayoutInput()
+    const start = input.landscape.rows.some(row => row.panes.some(pane => pane.component === 'week')) ? input : toggleComponent(input, 'week')
+    const six = resizeWeekDays(start, -1)
+
+    expect(six.options.week).toEqual({ day_count: 6 })
+    expect(resizeWeekDays(six, 1).options).toEqual(start.options)
+    expect(resizeWeekDays(start, 1)).toBe(start)
+    const one = Array.from({ length: 6 }).reduce<typeof start>(next => resizeWeekDays(next, -1), start)
+    expect(one.options.week).toEqual({ day_count: 1 })
+    expect(resizeWeekDays(one, -1)).toBe(one)
   })
 
   it('sets how big the photo frame\'s overlays are, keeping only what differs from the default', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BAND_SHOWN, LANE, LANE_GAP, blockGapFor, coveredByNow, gridRowsOf, percentOf, paneTitle, splitTitle } from '../../../app/utils/weekView'
+import { BAND_SHOWN, LANE, LANE_GAP, blockGapFor, coveredByNow, gridRowsOf, percentOf, paneTitle, portraitMaxTracks, splitTitle } from '../../../app/utils/weekView'
 
 // The Soft week view's sums: row sizes, percentages and the title's year.
 
@@ -12,7 +12,16 @@ describe('weekView', () => {
     expect(label('2026-11-02', '2026-11-08', friday)).toBe('Next week')
     expect(paneTitle('2026-10-30', '2026-11-05', new Date(friday), 'Europe/London', 'monday')).toEqual({ range: '30 Oct – 5 Nov', label: 'Next 7 days' })
     expect(label('2026-10-26', '2026-11-01', '2026-10-26T10:00:00Z')).toBe('This week')
+    expect(label('2026-10-30', '2026-11-02', friday)).toBe('Next 4 days')
+    expect(label('2026-10-30', '2026-10-30', friday)).toBe('Today')
     expect(label('2026-12-25', '2026-12-31', friday)).toBe('2026')
+  })
+
+  it('fits more side by side in the narrow layout only where fewer days leave wide columns', () => {
+    expect(portraitMaxTracks(1440, 7)).toBe(2)
+    expect(portraitMaxTracks(1799, 7)).toBe(2)
+    expect(portraitMaxTracks(850, 4)).toBe(2)
+    expect(portraitMaxTracks(1440, 4)).toBe(3)
   })
 
   it('splits the year off the title, and leaves one that has none', () => {

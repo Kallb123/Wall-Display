@@ -1,7 +1,7 @@
 import type { Component, InjectionKey, Ref } from 'vue'
 import { eventFill } from './eventFill'
 import { personFill } from './themes'
-import { MAX_BADGE_INITIALS, shortWeekRange } from '../../shared/week-layout'
+import { MAX_BADGE_INITIALS, PORTRAIT_MAX_TRACKS, shortWeekRange } from '../../shared/week-layout'
 import type { AllDayBar, TimedBlock, WeekLayout } from '../../shared/week-layout'
 import type { ItemPeople } from '../../shared/month-layout'
 import { todayIn } from '../../shared/dates'
@@ -30,6 +30,14 @@ export const BAND_SHOWN = 1
 
 /** The gap between side-by-side blocks, and at the tile's edge (px). Less in the narrow portrait columns. */
 export const blockGapFor = (portrait: boolean): number => portrait ? 4 : 6
+
+/** What the narrow layout has beside its columns (the margins, the gutter and its gap), and the least width a block needs beside others. */
+const PORTRAIT_SIDES = 154
+const PORTRAIT_TRACK_WIDTH = 100
+
+/** How many blocks fit side by side in the narrow layout: two in seven columns, and more where fewer days leave the columns wide enough. */
+export const portraitMaxTracks = (stageWidth: number, days: number): number =>
+  Math.max(PORTRAIT_MAX_TRACKS, Math.floor((stageWidth - PORTRAIT_SIDES) / days / PORTRAIT_TRACK_WIDTH))
 
 /** The badges an item gets: its first people, as many as the layout kept initials for. Keyed by person, as two can share an initial. */
 export function weekBadgesOf(item: ItemPeople): { id: string, initial: string, colour: string }[] {
@@ -115,10 +123,11 @@ export function splitTitle(title: string): { range: string, year: string } {
   return match ? { range: match[1]!, year: match[2]! } : { range: title, year: '' }
 }
 
-/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the first day. Seven days that are not a whole week are "Next 7 days" from today, and otherwise have the year. */
+/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the first day. Days that do not start with a week are "Next 4 days" (as many as there are) or "Today" from today, and otherwise have the year. */
 export function paneTitle(first: string, last: string, now: Date, timeZone: string, weekStart: 'monday' | 'sunday'): { range: string, label: string } {
   const range = shortWeekRange(first, last)
-  if (first !== firstDayOfWeek(first, weekStart)) return { range, label: first === todayIn(now, timeZone) ? 'Next 7 days' : first.slice(0, 4) }
+  const days = (Date.parse(last) - Date.parse(first)) / 86_400_000 + 1
+  if (first !== firstDayOfWeek(first, weekStart)) return { range, label: first === todayIn(now, timeZone) ? days === 1 ? 'Today' : `Next ${days} days` : first.slice(0, 4) }
   const offset = weekDiff(currentWeek(now, timeZone, weekStart), first)
   const label = offset === 0 ? 'This week' : offset === 1 ? 'Next week' : offset === -1 ? 'Last week' : first.slice(0, 4)
   return { range, label }

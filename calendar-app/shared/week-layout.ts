@@ -33,8 +33,10 @@ const MINUTES_IN_DAY = 24 * 60
 export interface WeekLayoutInput {
   /** A date in the week to show, `YYYY-MM-DD`: today, the first day of a pinned week, or a previewed date. */
   weekOf: string
-  /** Start at `weekOf` itself and run seven days on, in place of the whole week it is in. A pinned week, whose `weekOf` is its first day, is the same either way. */
+  /** Start at `weekOf` itself and run on from there, in place of the whole week it is in. A pinned week, whose `weekOf` is its first day, is the same either way. */
   startAtDate?: boolean
+  /** How many days to show, 1 to 7, from the first. Seven when left out. */
+  dayCount?: number
   /** The current moment. Today (the highlight, past days, past blocks and the now line) comes from it, whatever week is shown. */
   now: Date
   /** The display's IANA zone; events are placed on days and given times in it. */
@@ -136,7 +138,7 @@ export interface BandItem extends ItemPeople {
 export interface Band {
   /** `00–07` for the early band, `21–24` for the late one: zero-padded hours and an en dash. */
   label: string
-  /** One list per column (seven), by start time and then id. */
+  /** One list per column, by start time and then id. */
   items: BandItem[][]
 }
 
@@ -156,7 +158,7 @@ export interface WeekLayout {
    * `28 December 2026 – 3 January 2027` across two years.
    */
   title: string
-  /** Seven, in column order. */
+  /** As many as were asked for (seven unless told otherwise), in column order. */
   days: WeekDay[]
   /** The hour labels, `hours.from` to `hours.to - 1`. Each label sits at the top of its hour. */
   hours: number[]
@@ -207,21 +209,23 @@ export function wallMinutes(instant: number, timeZone: string): number {
 
 const pad = (hour: number) => String(hour).padStart(2, '0')
 
-/** `5 – 11 October 2026`, `26 October – 1 November 2026` or `28 December 2026 – 3 January 2027`, for the week's first and last dates. */
+/** `5 – 11 October 2026`, `26 October – 1 November 2026` or `28 December 2026 – 3 January 2027`, for the first and last dates shown; `5 October 2026` when they are the same day. */
 export function weekTitle(first: string, last: string): string {
   const part = (date: string) => ({ year: date.slice(0, 4), month: MONTHS[Number(date.slice(5, 7)) - 1]!, day: String(Number(date.slice(8, 10))) })
   const a = part(first)
   const b = part(last)
+  if (first === last) return `${a.day} ${a.month} ${a.year}`
   if (a.year !== b.year) return `${a.day} ${a.month} ${a.year} – ${b.day} ${b.month} ${b.year}`
   if (a.month !== b.month) return `${a.day} ${a.month} – ${b.day} ${b.month} ${b.year}`
   return `${a.day} – ${b.day} ${b.month} ${b.year}`
 }
 
-/** `26 Oct – 1 Nov`, `2 – 8 Nov` or `28 Dec – 3 Jan`, for the week's first and last dates: the short title of the week when it is a pane of a hybrid view. No year; the view says which week it is in words. */
+/** `26 Oct – 1 Nov`, `2 – 8 Nov` or `28 Dec – 3 Jan`, for the first and last dates shown (`2 Nov` when they are the same day): the short title of the week when it is a pane of a hybrid view. No year; the view says which week it is in words. */
 export function shortWeekRange(first: string, last: string): string {
   const part = (date: string) => ({ month: MONTHS[Number(date.slice(5, 7)) - 1]!.slice(0, 3), day: String(Number(date.slice(8, 10))) })
   const a = part(first)
   const b = part(last)
+  if (first === last) return `${a.day} ${a.month}`
   if (a.month !== b.month) return `${a.day} ${a.month} – ${b.day} ${b.month}`
   return `${a.day} – ${b.day} ${b.month}`
 }
@@ -250,7 +254,7 @@ function layoutAllDay(days: WeekDay[], bars: Placed[]): WeekLayout['allDay'] {
 
   // By start, then longest first, then id: a week away sits above a single day. A bar keeps one lane across all of its columns.
   const plans: BarPlan[] = bars
-    .filter(item => item.span.first <= days[6]!.date && item.span.last >= days[0]!.date)
+    .filter(item => item.span.first <= days.at(-1)!.date && item.span.last >= days[0]!.date)
     .sort((a, b) => a.span.first.localeCompare(b.span.first) || (b.span.end - b.span.start) - (a.span.end - a.span.start) || a.event.id - b.event.id)
     .map((placed) => {
       const columns = days.filter(day => placed.span.first <= day.date && day.date <= placed.span.last).map(day => day.column)
@@ -348,11 +352,11 @@ function assignTracks(blocks: TimedBlock[], maxTracks: number): TimedBlock[] {
   return hidden
 }
 
-/** Lays out the week of `weekOf` (or the seven days from it, with `startAtDate`): the strip, the blocks, the collapsed bands and the now line. */
-export function weekLayout({ weekOf, startAtDate = false, now, timeZone, weekStart, hours, events, maxTracks = Infinity }: WeekLayoutInput): WeekLayout {
+/** Lays out the week of `weekOf` (or the days from it, with `startAtDate`), `dayCount` days of it: the strip, the blocks, the collapsed bands and the now line. */
+export function weekLayout({ weekOf, startAtDate = false, dayCount = 7, now, timeZone, weekStart, hours, events, maxTracks = Infinity }: WeekLayoutInput): WeekLayout {
   const today = todayIn(now, timeZone)
   const first = startAtDate ? weekOf : addDays(weekOf, -((dayOfWeek(weekOf) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
-  const days = Array.from({ length: 7 }, (_, column): WeekDay => {
+  const days = Array.from({ length: dayCount }, (_, column): WeekDay => {
     const date = addDays(first, column)
     return { date, day: Number(date.slice(8, 10)), column, weekday: SHORT_WEEKDAYS[dayOfWeek(date)]!, today: date === today, past: date < today }
   })
@@ -461,7 +465,7 @@ export function weekLayout({ weekOf, startAtDate = false, now, timeZone, weekSta
   }
 
   return {
-    title: weekTitle(days[0]!.date, days[6]!.date),
+    title: weekTitle(days[0]!.date, days.at(-1)!.date),
     days,
     hours: Array.from({ length: hours.to - hours.from }, (_, index) => hours.from + index),
     rangeMinutes,

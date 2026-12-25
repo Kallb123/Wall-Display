@@ -285,6 +285,22 @@ describe('the layouts editor', () => {
     expect(wrapper.find('[data-testid="layout-id"]').text()).toContain('kitchen')
   })
 
+  it('sets how many days the week pane shows, from 1 to 7', async () => {
+    const wrapper = await mountManager()
+    const days = () => wrapper.find('[data-testid="week-days"]').text()
+    const disabled = (testid: string) => wrapper.find(`[data-testid="${testid}"]`).attributes('disabled') !== undefined
+
+    await wrapper.find('[data-testid="layout-editor"] [data-component="week"]').trigger('click')
+    expect(days()).toBe('Days 7')
+    expect(disabled('days-more')).toBe(true)
+    for (let i = 0; i < 3; i++) await click(wrapper, 'days-fewer')
+    expect(days()).toBe('Days 4')
+    expect(disabled('days-more')).toBe(false)
+    for (let i = 0; i < 3; i++) await click(wrapper, 'days-fewer')
+    expect(days()).toBe('Days 1')
+    expect(disabled('days-fewer')).toBe(true)
+  })
+
   it('edits the day grid of the selected days pane, per orientation', async () => {
     const wrapper = await mountManager()
     const text = (testid: string) => wrapper.find(`[data-testid="${testid}"]`).text()

@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- The week by the hour can start from today too, and the layout editor calls the week components Day columns, Day parts rows and Day tiles
+- Day columns (the week by the hour) can show 1 to 7 days and start from today, and the layout editor calls the week components Day columns, Day parts rows and Day tiles
 
 ## 0.10.0
 

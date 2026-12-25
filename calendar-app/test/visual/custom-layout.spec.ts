@@ -118,6 +118,21 @@ const columnsFromToday = layout(
   { week: { start_today: true } },
 )
 
+// Four days from today: alone on the stage, and beside a photo, where the pane is narrow.
+const fourDays = layout(
+  'four-days',
+  { rows: [row(1, ['week', 1])] },
+  { rows: [row(1, ['week', 1])] },
+  { week: { start_today: true, day_count: 4 } },
+)
+
+const photoAndFourDays = layout(
+  'photo-four-days',
+  { rows: [row(1, ['photo', 2], ['week', 1])] },
+  { rows: [row(1, ['photo', 1]), row(1, ['week', 1])] },
+  { week: { start_today: true, day_count: 4 } },
+)
+
 // The photo frame's overlays (PR 5.21): beside the agenda, the time and the
 // weather in the walking corner (the top left, as burn-in shifting is off) and
 // the date on its own at the bottom left; alone on the stage, the time and the
@@ -573,6 +588,26 @@ test.describe('pane options', () => {
     await expect(page.getByTestId('day-tile').first()).toHaveAttribute('data-today', 'true')
     await expect(page.getByTestId('veil')).toHaveCount(0)
     await expect(page).toHaveScreenshot('custom-week-today-light.png')
+  })
+
+  test('four days by the hour from today', async ({ page }) => {
+    await open(page, 'hallway', fourDays)
+
+    await expect(page.getByTestId('day-tile')).toHaveCount(4)
+    await expect(page).toHaveScreenshot('custom-week-four-days-light.png')
+  })
+
+  test('four days by the hour in a narrow pane, in Classic', async ({ page }) => {
+    await open(page, 'hallway', { ...photoAndFourDays, options: { week: { ...photoAndFourDays.options.week, style: 'classic' } } })
+
+    await expect(page.getByTestId('week-label')).toHaveText('Next 4 days')
+    await expect(page).toHaveScreenshot('custom-week-four-days-pane-classic.png')
+  })
+
+  test('four days by the hour in a narrow pane, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', photoAndFourDays)
+
+    await expect(page).toHaveScreenshot('custom-week-four-days-pane-dark.png')
   })
 })
 

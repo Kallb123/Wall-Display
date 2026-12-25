@@ -1,4 +1,4 @@
-import { LAYER_COLUMNS, LAYER_ROWS } from '../../shared/layouts'
+import { LAYER_COLUMNS, LAYER_ROWS, MAX_WEEK_DAYS } from '../../shared/layouts'
 import type { DayGrid, LayoutArrangement, LayoutComponent, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
 import type { Corner } from './burnIn'
 import type { Stage } from './views'
@@ -184,6 +184,15 @@ export const MIN_STAR_TILE: Minimum = { width: 540, height: 208 }
 /** The week's wide layout needs this much width; a narrower box gets the seven-column one, as the week and photo view's pane does. */
 export const WEEK_WIDE_MIN_WIDTH = 1800
 
+/** What each day fewer than seven takes off the week's widths: a column and its gap, at the width the seven have at the minimum. */
+const WEEK_DAY_WIDTH = { landscape: 229, portrait: 122 }
+/** The narrowest a week of few days is drawn: its title in a pane needs this much. */
+const WEEK_TITLE_WIDTH = 640
+
+/** The least width a week of `days` days needs for a layout, given what seven need. */
+const weekWidth = (orientation: 'landscape' | 'portrait', sevenDays: number, days: number): number =>
+  days >= MAX_WEEK_DAYS ? sevenDays : Math.max(WEEK_TITLE_WIDTH, sevenDays - (MAX_WEEK_DAYS - days) * WEEK_DAY_WIDTH[orientation])
+
 /** How a component is drawn in a pane: the virtual stage it lays out on, and the factor that shrinks that to the pane (1 for no shrinking). */
 export interface PaneFit {
   stage: Stage
@@ -200,10 +209,12 @@ export interface PaneFit {
  * small, so its minimum is `grid.rows` by `grid.columns` tiles of `MIN_DAY_TILE`
  * (the star chart likewise, with `MIN_STAR_TILE`; without a grid, one tile, which is only a safe fallback). A month with its
  * sidebar hidden (`options.show_sidebar` false) has the smaller
- * `MONTH_MINIMUMS_NO_SIDEBAR`.
+ * `MONTH_MINIMUMS_NO_SIDEBAR`, and a week of fewer than seven days
+ * (`options.day_count`) needs less width for either of its layouts.
  */
-export function paneFit(component: LayoutComponent, box: { width: number, height: number }, grid?: DayGrid, options?: Pick<ResolvedPaneOptions, 'show_sidebar'>, starGrid?: StarGrid): PaneFit {
-  const narrowWeek = component === 'week' && box.width < WEEK_WIDE_MIN_WIDTH
+export function paneFit(component: LayoutComponent, box: { width: number, height: number }, grid?: DayGrid, options?: Partial<Pick<ResolvedPaneOptions, 'show_sidebar' | 'day_count'>>, starGrid?: StarGrid): PaneFit {
+  const days = options?.day_count ?? MAX_WEEK_DAYS
+  const narrowWeek = component === 'week' && box.width < weekWidth('landscape', WEEK_WIDE_MIN_WIDTH, days)
   const orientation = box.height > box.width || narrowWeek ? 'portrait' : 'landscape'
   // The photo frame draws to any box, and so do the tiles, which wrap to fit and leave out what does not.
   if (component === 'photo' || component === 'tiles') return { stage: { width: box.width, height: box.height, orientation }, scale: 1 }
@@ -216,7 +227,8 @@ export function paneFit(component: LayoutComponent, box: { width: number, height
     return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation: box.height > box.width ? 'portrait' : 'landscape' }, scale }
   }
   const minimum = component === 'month' && options?.show_sidebar === false ? MONTH_MINIMUMS_NO_SIDEBAR[orientation] : COMPONENT_MINIMUMS[component][orientation]
-  const scale = Math.min(1, box.width / minimum.width, box.height / minimum.height)
+  const minimumWidth = component === 'week' ? weekWidth(orientation, minimum.width, days) : minimum.width
+  const scale = Math.min(1, box.width / minimumWidth, box.height / minimum.height)
   return {
     stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation },
     scale,

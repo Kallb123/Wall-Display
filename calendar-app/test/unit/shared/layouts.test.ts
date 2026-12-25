@@ -455,6 +455,14 @@ describe('pane options', () => {
     expect(customLayoutInputSchema.safeParse(withOptions({ month: { start_today: true } })).success).toBe(false)
   })
 
+  it('takes how many days a week pane shows, seven unless told otherwise, on that component alone', () => {
+    const week = (day_count: unknown) => customLayoutInputSchema.safeParse(withOptions({ week: { day_count } })).success
+    expect(paneOptions(null, 'week').day_count).toBe(7)
+    expect([1, 4, 7].map(week)).toEqual([true, true, true])
+    expect([0, 8, 2.5, '4'].map(week)).toEqual([false, false, false, false])
+    expect(customLayoutInputSchema.safeParse(withOptions({ month: { day_count: 4 } })).success).toBe(false)
+  })
+
   it('shows the photo frame\'s time and weather in the walking corner and no date, unless the layout says otherwise', () => {
     expect(paneOptions(null, 'photo')).toMatchObject({ show_time: true, show_date: false, show_weather: true, time_corner: 'auto', date_corner: 'auto' })
     const options = { photo: { show_date: true, show_weather: false, time_corner: 'bottom-left', date_corner: 'bottom-left' } }

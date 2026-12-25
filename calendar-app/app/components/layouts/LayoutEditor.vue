@@ -2,12 +2,12 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Play, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, paneOptions } from '../../../shared/layouts'
+import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions, TimeAnimation } from '../../../shared/layouts'
 import LayoutFontPicker from './LayoutFontPicker.vue'
 import LayoutPreview from './LayoutPreview.vue'
-import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
+import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, resizeWeekDays, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
 import { fontKeysFor, layoutFontStyle, setLayoutFont } from '~/utils/layoutFonts'
 import type { MoveDirection, Orientation, PaneAt, PaneTilesLookKey, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
@@ -103,6 +103,10 @@ const pickStyle = (value: PaneStyle) => {
 /** What the photo frame's overlay pills or the Tiles pane's cards are drawn on: the theme's tile colour, or glass. */
 const pickCardStyle = (key: PaneCardStyleKey, value: CardStyle) => {
   draft.value = setPaneCardStyle(draft.value, key, value)
+}
+/** How many days the week pane shows, in both arrangements. */
+const weekDays = (delta: 1 | -1) => {
+  draft.value = resizeWeekDays(draft.value, delta)
 }
 /** The selected pane's corner choices: where the photo frame's overlays sit. */
 const cornerKeys = computed(() => PANE_CORNERS[selected.value])
@@ -526,6 +530,15 @@ function confirmDelete() {
               </button>
             </div>
           </div>
+          <div v-if="selected === 'week'" class="group" role="group" aria-label="Days">
+            <span class="group-label" data-testid="week-days">Days {{ optionValues.day_count }}</span>
+            <button type="button" class="icon" aria-label="Fewer days" title="Fewer days" :disabled="optionValues.day_count <= MIN_WEEK_DAYS" data-testid="days-fewer" @click="weekDays(-1)">
+              <AppIcon :icon="Minus" :size="22" />
+            </button>
+            <button type="button" class="icon" aria-label="More days" title="More days" :disabled="optionValues.day_count >= MAX_WEEK_DAYS" data-testid="days-more" @click="weekDays(1)">
+              <AppIcon :icon="Plus" :size="22" />
+            </button>
+          </div>
           <div class="chips">
             <button
               v-for="key in optionKeys"
@@ -618,7 +631,7 @@ function confirmDelete() {
           </div>
           <p class="sd-hint option-hint">
             These apply to the landscape and the portrait arrangement alike.<template v-if="optionKeys.includes('start_today')">
-              Start from today shows the next seven days, not the whole of this week.
+              Start from today puts today first, in place of the first day of the week.
             </template><template v-if="cornerKeys.length > 0">
               Moving walks round the corners so none is lit for ever; two in the same corner share one pill.
             </template><template v-if="selected === 'photo'">

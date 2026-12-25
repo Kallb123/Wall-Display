@@ -8,7 +8,7 @@ export const STYLES = ['soft', 'classic'] as const
 export type Style = (typeof STYLES)[number]
 
 /** The views and layout components that have a style. `week_photo` draws its week in `styles.week`; `photo`, `night` and `custom` have none. */
-export const STYLED_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars'] as const
+export const STYLED_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars'] as const
 export type StyledComponent = (typeof STYLED_COMPONENTS)[number]
 
 /** Whether a layout component (or view) has a style: the photo has none. */
@@ -53,5 +53,6 @@ export const STYLED_COMPONENT_LABELS: Record<StyledComponent, string> = {
   week_parts: 'Day parts rows',
   agenda: 'Agenda',
   days: 'Day tiles',
+  today: 'Today',
   stars: 'Star chart',
 }

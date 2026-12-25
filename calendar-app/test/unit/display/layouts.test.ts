@@ -151,6 +151,12 @@ describe('paneFit with a week of fewer days', () => {
     // Only the week has a number of days.
     expect(paneFit('week_parts', { width: 850, height: 800 }, undefined, { day_count: 1 })).toEqual(paneFit('week_parts', { width: 850, height: 800 }))
   })
+
+  it('draws the Today panel at its own size, or shrinks it, stacked or wide by the pane\'s shape', () => {
+    expect(paneFit('today', { width: 853, height: 1440 })).toEqual({ stage: { width: 853, height: 1440, orientation: 'portrait' }, scale: 1 })
+    expect(paneFit('today', { width: 370, height: 1440 }).scale).toBe(0.5)
+    expect(paneFit('today', { width: 620, height: 400 }).scale).toBe(0.5)
+  })
 })
 
 describe('paneFit with the month\'s sidebar hidden', () => {

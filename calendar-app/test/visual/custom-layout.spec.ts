@@ -7,9 +7,10 @@ import type { StarChart } from '../../shared/stars'
 import { tileSchema } from '../../shared/tiles'
 import type { WallTiles } from '../../shared/tiles'
 import { fixtureEvents } from '../helpers/fixtureEvents'
-import { fontsReady, playServer, settle } from './helpers'
+import { fontsReady, playServer, settle, settleWithArt } from './helpers'
 import weather from './fixtures/weather.json' with { type: 'json' }
 import { ROOMY } from './fixtures/locations'
+import { specialDaysOn } from './fixtures/special-days'
 
 // Custom layouts at the frozen clock (PR 5.17, architecture §4.8): the existing
 // views arranged in panes, each drawn at its own size or, where its pane is
@@ -360,6 +361,16 @@ async function photoNamed(request: APIRequestContext, id: string): Promise<Photo
 }
 
 /** Opens `display` showing `shown` with `photo` in its photo pane, and waits for the photo to be drawn at full strength. */
+// The Today panel beside a full month of day tiles, as the month has it: a column at the
+// left in landscape, and in portrait a wide pane above, with the days beside the date.
+const todayAndMonth = (style?: 'classic') => layout(
+  'today-month',
+  { rows: [{ size: 1, panes: [{ component: 'today', size: 1 }, { ...monthTiles, size: 3 }] }] },
+  { rows: [row(1, ['today', 1]), { size: 4, panes: [monthTiles] }] },
+  { days: { show_dates_title: true, weekdays_on_top: true, style: style ?? 'display' }, ...(style && { today: { style } }) },
+)
+const todayAlone = layout('today-alone', { rows: [row(1, ['today', 1])] }, { rows: [row(1, ['today', 1])] }, { today: { panel_days: 7, fill_events: true } })
+
 async function openWithPhoto(page: Page, display: string, shown: CustomLayout, photo: PhotoInfo, tiles?: WallTiles, shownEvents = events) {
   await playServer(page, { view: 'custom', layout: shown.id }, shownEvents, weather, { layouts: [shown], tiles })
   // Routes added last are tried first, so this answers before the one `playServer` may have set.
@@ -650,6 +661,60 @@ test.describe('day tiles as a full month', () => {
       await open(page, 'hallway', fullMonth)
 
       await expect(page).toHaveScreenshot('custom-days-month-portrait-light.png')
+    })
+  })
+})
+
+test.describe('the Today panel', () => {
+  test('beside a full month of day tiles', async ({ page }) => {
+    await open(page, 'hallway', todayAndMonth())
+
+    await expect(page.getByTestId('today-view').getByTestId('panel-day')).toHaveCount(4)
+    await expect(page).toHaveScreenshot('custom-today-month-light.png')
+  })
+
+  test('in Classic, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', todayAndMonth('classic'))
+
+    await expect(page).toHaveScreenshot('custom-today-month-classic-dark.png')
+  })
+
+  test('on the whole wall, with coloured events', async ({ page }) => {
+    await open(page, 'hallway', todayAlone)
+
+    await expect(page).toHaveScreenshot('custom-today-alone-light.png')
+  })
+
+  test('greets on a takeover, only as tall as its content', async ({ page }) => {
+    const shown = todayAndMonth()
+    await playServer(page, { view: 'custom', layout: shown.id }, events, weather, { layouts: [shown], now: new Date('2026-10-31T09:41:00Z'), specialDays: specialDaysOn('2026-10-31') })
+    await page.goto('/display?id=hallway')
+    await settleWithArt(page)
+    await fontsReady(page)
+
+    await expect(page.getByTestId('today-view').getByTestId('greeting')).toBeVisible()
+    await expect(page).toHaveScreenshot('custom-today-takeover.png')
+  })
+
+  test.describe('portrait', () => {
+    test.use({ viewport: { width: 1440, height: 2560 } })
+
+    test('above a full month of day tiles', async ({ page }) => {
+      await open(page, 'hallway', todayAndMonth())
+
+      await expect(page).toHaveScreenshot('custom-today-month-portrait-light.png')
+    })
+
+    test('in Classic', async ({ page }) => {
+      await open(page, 'hallway', todayAndMonth('classic'))
+
+      await expect(page).toHaveScreenshot('custom-today-month-classic-portrait-light.png')
+    })
+
+    test('on the whole wall, with coloured events', async ({ page }) => {
+      await open(page, 'hallway', todayAlone)
+
+      await expect(page).toHaveScreenshot('custom-today-alone-portrait-light.png')
     })
   })
 })

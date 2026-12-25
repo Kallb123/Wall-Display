@@ -1,4 +1,4 @@
-import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, PANE_CARD_STYLE_KEYS, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
+import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_PANEL_DAYS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_PANEL_DAYS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, PANE_CARD_STYLE_KEYS, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
@@ -61,6 +61,7 @@ export const COMPONENT_LABELS: Record<LayoutComponent, string> = {
   week_parts: 'Day parts rows',
   agenda: 'Agenda',
   days: 'Day tiles',
+  today: 'Today',
   stars: 'Stars',
   tiles: 'Tiles',
   photo: 'Photo',
@@ -518,6 +519,22 @@ export function resizeWeekDays(input: CustomLayoutInput, delta: 1 | -1): CustomL
   if (value === days) return input
   const set: PaneOptions = value === DEFAULT_PANE_OPTIONS.day_count ? withoutKey(current, 'day_count') : { ...current, day_count: value }
   const options = Object.keys(set).length > 0 ? { ...input.options, week: set } : withoutKey(input.options, 'week')
+  return { ...input, options }
+}
+
+/**
+ * Gives the Today pane one more (`delta` 1) or one fewer (−1) day, as
+ * `resizeWeekDays` does for the week: the default is not kept, and a layout with
+ * no Today pane changes nothing.
+ */
+export function resizePanelDays(input: CustomLayoutInput, delta: 1 | -1): CustomLayoutInput {
+  if (!componentsOf(input).includes('today')) return input
+  const current = input.options.today ?? {}
+  const days = current.panel_days ?? DEFAULT_PANE_OPTIONS.panel_days
+  const value = Math.min(MAX_PANEL_DAYS, Math.max(MIN_PANEL_DAYS, days + delta))
+  if (value === days) return input
+  const set: PaneOptions = value === DEFAULT_PANE_OPTIONS.panel_days ? withoutKey(current, 'panel_days') : { ...current, panel_days: value }
+  const options = Object.keys(set).length > 0 ? { ...input.options, today: set } : withoutKey(input.options, 'today')
   return { ...input, options }
 }
 

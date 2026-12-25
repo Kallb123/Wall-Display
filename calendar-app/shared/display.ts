@@ -541,7 +541,7 @@ export const displaySettingsSchema = z.object({
   /** The style the wall is drawn in (PR 5.7a). The client takes settings cached before it existed as Soft. */
   style: z.enum(STYLES),
   /** The style of every view, with the display's per-view choices resolved by the server. Cached settings without it are `ALL_SOFT`. */
-  styles: z.object({ month: z.enum(STYLES), week: z.enum(STYLES), week_parts: z.enum(STYLES), agenda: z.enum(STYLES), days: z.enum(STYLES), stars: z.enum(STYLES) }),
+  styles: z.object({ month: z.enum(STYLES), week: z.enum(STYLES), week_parts: z.enum(STYLES), agenda: z.enum(STYLES), days: z.enum(STYLES), today: z.enum(STYLES), stars: z.enum(STYLES) }),
   week_start: z.enum(['monday', 'sunday']),
   timezone: z.string().min(1),
   /** Whether the wall shifts its content in a slow orbit and moves the photo frame's pill between corners, against burn-in (PR 5.3). */

@@ -16,7 +16,7 @@ import { splitTitle } from '../../utils/weekView'
 import { showsLocations, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { dayGridLayout, dayGridShape } from '../../../shared/day-grid-layout'
-import type { DayGridCell, DayGridItem } from '../../../shared/day-grid-layout'
+import type { DayGridBar, DayGridCell, DayGridItem } from '../../../shared/day-grid-layout'
 import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { eventLocation } from '../../../shared/location'
 import type { CalendarEvent } from '../../../shared/types/events'
@@ -66,6 +66,13 @@ import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 // so a Classic cell holds about twice the events (`dayGridCellItems`). In a pane
 // the grid is flush: the margin is only on a full stage, so a cell at
 // `MIN_DAY_TILE` is exactly that size.
+//
+// An event of a day or more is one bar across the tiles it is on, as in the
+// month, with its title once: the engine gives it a line that is free on all its
+// days, the tiles leave that line empty (`linesOf`), and the bar is drawn over
+// them and over the gaps between them, under the veils. It is broken only at the
+// end of a row, or by a full day that has no line for it. A bar's line is fixed,
+// so the events above one in a tile keep their height (`mayGrow`).
 //
 // Pane options (architecture §4.8), for a pane of a custom layout; without
 // them the view is as it always was. `fill_events` fills a card with its
@@ -167,7 +174,7 @@ function tileBackground(cell: DayGridCell): string {
   return special ? tileTint(special.accent, base) : base
 }
 
-/** Classic: a cell's place in the grid, set outright so the veils (which share the grid) don't push the cells aside. */
+/** A cell's place in the grid, set outright so the bars and the veils (which share the grid) don't push the cells aside. */
 const placement = (index: number) => ({ gridRow: Math.floor(index / grid.value.columns) + 1, gridColumn: (index % grid.value.columns) + 1 })
 
 /** Classic: the 2px rules above a cell (every row but the first) and beside it (every column but the first). */
@@ -181,9 +188,8 @@ function classicTint(cell: DayGridCell): string | undefined {
   return cell.today ? base : undefined
 }
 
-/** Classic: one veil for each run of consecutive past cells in a grid row, as grid areas. */
+/** One veil for each run of consecutive past cells in a grid row, as grid areas. They are over the bars, which cross from past days into today. */
 const veils = computed(() => {
-  if (!classic.value) return []
   const { columns } = grid.value
   const runs: { row: number, column: number, span: number }[] = []
   layout.value.cells.forEach((cell, index) => {
@@ -195,6 +201,36 @@ const veils = computed(() => {
   })
   return runs
 })
+
+/** A tile's lines: its own events, and a space (null) where a bar crosses it or a line above one is empty. */
+function linesOf(cell: DayGridCell): (DayGridItem | null)[] {
+  const lines: (DayGridItem | null)[] = Array.from({ length: (cell.items.at(-1)?.lane ?? -1) + 1 }, () => null)
+  for (const item of cell.items) if (!item.joined) lines[item.lane] = item
+  return lines
+}
+
+/** Whether a line may grow to wrap its title or show its location: only below the last bar in the tile, which it would otherwise push its neighbours away from. */
+const mayGrow = (cell: DayGridCell, lane: number): boolean => !cell.items.some(item => item.joined && item.lane > lane)
+
+/** Whether a bar is dimmed as over, as a card is. In Classic the veil alone dims past days. */
+const isDimmed = (bar: DayGridBar): boolean => bar.past && !(classic.value && layout.value.cells[bar.row * grid.value.columns + bar.column]!.past)
+
+/** A bar's place: its row and columns, down past the head and the lines above its own. Its ends are round where the event starts and ends; elsewhere they run to the edge of the tile. */
+function barStyle(bar: DayGridBar) {
+  const inset = classic.value ? '8px' : 'var(--tile-padding)'
+  const round = classic.value ? '999px' : 'var(--card-radius)'
+  const start = bar.startsHere ? round : 'var(--classic-bar-end)'
+  const end = bar.endsHere ? round : 'var(--classic-bar-end)'
+  return {
+    gridRow: `${bar.row + 1} / span 1`,
+    gridColumn: `${bar.column + 1} / span ${bar.span}`,
+    marginTop: `calc(var(--bars-top) + ${classic.value && bar.row > 0 ? 'var(--classic-rule-major)' : '0px'} + ${bar.lane} * (var(--card-height) + var(--card-gap)))`,
+    marginLeft: bar.startsHere ? inset : '0',
+    marginRight: bar.endsHere ? inset : '0',
+    borderRadius: `${start} ${end} ${end} ${start}`,
+    ...(classic.value ? { background: eventFill(bar.event.people).background } : cardStyle(bar.event)),
+  }
+}
 
 /** Classic: a line's own look where it is not the plain dot, time and title: an all-day bar (the person's fill, pill ends where the event starts or ends and 8px ones where it goes on), or, with `fill_events`, a flat strip. */
 function lineStyle(item: DayGridItem, cell: DayGridCell) {
@@ -233,6 +269,8 @@ const cssVars = computed(() => classic.value
       '--card-height': `${CLASSIC_DAY_LINE_HEIGHT}px`,
       '--card-gap': `${CLASSIC_DAY_LINE_GAP}px`,
       '--more-height': `${CLASSIC_DAY_MORE_HEIGHT}px`,
+      // The head's inset and its date row (and the "N events" line), each with its gap: see `CLASSIC_DAY_HEAD_HEIGHT`.
+      '--bars-top': `${compact.value ? 59 : 90}px`,
       '--rows': grid.value.rows,
       '--columns': grid.value.columns,
     }
@@ -245,6 +283,8 @@ const cssVars = computed(() => classic.value
       '--card-height': `${compact.value ? compactCardHeight(compact.value) : DAY_CARD_HEIGHT}px`,
       '--card-gap': `${compact.value ? COMPACT_CARD_GAP : DAY_CARD_GAP}px`,
       '--more-height': `${compact.value ? COMPACT_MORE_HEIGHT : DAY_MORE_HEIGHT}px`,
+      '--bars-top': 'calc(var(--tile-padding) + var(--head-height) + var(--head-gap))',
+      '--card-radius': compact.value ? '12px' : '22px',
       '--rows': grid.value.rows,
       '--columns': grid.value.columns,
     })
@@ -265,7 +305,7 @@ const cssVars = computed(() => classic.value
         :key="cell.date"
         class="tile"
         :class="[{ today: cell.today, outside: cell.outside }, classic ? ruled(position) : undefined]"
-        :style="classic ? placement(position) : { background: tileBackground(cell) }"
+        :style="classic ? placement(position) : { ...placement(position), background: tileBackground(cell) }"
         data-testid="day-tile"
         :data-date="cell.date"
         :data-today="cell.today"
@@ -309,13 +349,14 @@ const cssVars = computed(() => classic.value
 
         <div class="cards" data-wrap-box>
           <TileArtFill v-if="fillsTile(cell)" class="art-fill" :art="decorated.get(cell.date)!.art" />
+          <template v-for="(item, lane) in linesOf(cell)" :key="item?.event.id ?? `space-${lane}`">
+          <div v-if="!item" class="space" />
           <div
-            v-for="item in cell.items"
-            :key="item.event.id"
+            v-else
             class="card"
             :class="{ past: classic ? item.past && !cell.past : item.past, filled: options.fill_events && !(classic && item.allDay), bar: classic && item.allDay }"
             :style="classic ? lineStyle(item, cell) : cardStyle(item.event)"
-            data-wrap-item
+            :data-wrap-item="mayGrow(cell, lane) ? '' : undefined"
             data-motion="event"
             data-testid="event"
           >
@@ -336,20 +377,46 @@ const cssVars = computed(() => classic.value
               >{{ badge.initial }}</span>
             </span>
           </div>
+          </template>
           <div v-if="cell.more" class="more" data-motion="event" data-testid="more">
             +{{ cell.more }} more
           </div>
         </div>
-
-        <!-- Last, so it is over the tile and what is on it. The past days of a grid that starts at the week's beginning. -->
-        <div v-if="cell.past && !classic" class="veil" data-testid="veil" />
       </div>
 
-      <!-- Classic: a veil for each run of past days in a row, over the cells it covers. -->
+      <!-- An event of a day or more: one bar across its days. -->
+      <div
+        v-for="bar in layout.bars"
+        :key="`${bar.event.id}-${bar.row}-${bar.column}`"
+        class="card across"
+        :class="{ past: isDimmed(bar), filled: options.fill_events && !classic, bar: classic }"
+        :style="barStyle(bar)"
+        data-motion="event"
+        data-testid="event"
+        data-kind="bar"
+      >
+        <span v-if="classic" class="dots">
+          <span v-for="dot in dotsOf(bar)" :key="dot.id" class="dot" :style="{ background: dot.colour }" />
+        </span>
+        <span class="lines">
+          <span class="name">{{ eventLabel(bar.event) }}</span>
+          <span v-if="bar.time || !(classic || compact === true)" class="time">{{ bar.time ?? 'All day' }}</span>
+        </span>
+        <span v-if="!classic && bar.initials.length && showInitials" class="badges">
+          <span
+            v-for="badge in badgesOf(bar)"
+            :key="badge.id"
+            class="badge"
+            :style="{ background: badge.colour }"
+          >{{ badge.initial }}</span>
+        </span>
+      </div>
+
+      <!-- Last, so it is over the tiles and the bars: a veil for each run of past days in a row. -->
       <div
         v-for="run in veils"
         :key="`${run.row}-${run.column}`"
-        class="veil run"
+        class="veil"
         :style="{ gridRow: `${run.row} / span 1`, gridColumn: `${run.column} / span ${run.span}` }"
         data-testid="veil"
       />
@@ -570,9 +637,23 @@ const cssVars = computed(() => classic.value
   min-width: 0;
   height: var(--card-height);
   padding: 0 14px 0 18px;
-  border-radius: 22px;
+  border-radius: var(--card-radius);
   background: var(--card);
   color: var(--text);
+}
+
+/* The line a bar has in a tile it crosses, or an empty one above it. */
+.space {
+  flex: none;
+  height: var(--card-height);
+}
+
+/* An event of a day or more, over the tiles it crosses: the cards' colour, but solid, as it covers the gaps between them. */
+.card.across {
+  --card: color-mix(in oklch, var(--text) 8%, var(--tile));
+  --card-ring: var(--card);
+  position: relative;
+  align-self: start;
 }
 
 .card.filled {
@@ -698,6 +779,7 @@ const cssVars = computed(() => classic.value
 .veil {
   position: absolute;
   inset: 0;
+  border-radius: 36px;
   background: var(--veil);
   pointer-events: none;
 }
@@ -707,7 +789,8 @@ const cssVars = computed(() => classic.value
   color: var(--faint);
 }
 
-.compact .tile {
+.compact .tile,
+.compact .veil {
   border-radius: 24px;
 }
 
@@ -744,7 +827,6 @@ const cssVars = computed(() => classic.value
 .compact .card {
   gap: 6px;
   padding: 0 6px 0 12px;
-  border-radius: 12px;
 }
 
 .compact .lines {
@@ -992,8 +1074,8 @@ const cssVars = computed(() => classic.value
   line-height: var(--more-height);
 }
 
-/* One veil for a run of past days, the same shape as today's tint. */
-.veil.run {
+/* The veils are the shape of today's tint. */
+.view[data-style='classic'] .veil {
   margin: 6px 4px;
   border-radius: var(--classic-today-radius);
 }

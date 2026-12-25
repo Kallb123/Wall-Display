@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { CalendarDays, CalendarRange, Gauge, Images, LayoutGrid, ListTodo, Moon, Rows3, Star } from 'lucide-vue-next'
+import { CalendarDays, CalendarRange, Gauge, Images, LayoutGrid, ListTodo, Moon, Rows3, Star, Sun } from 'lucide-vue-next'
 import { LAYER_COLUMNS, LAYER_ROWS } from '../../../shared/layouts'
 import type { DayGrid, LayoutArrangement, LayoutComponent, LayoutPane, LayoutTile } from '../../../shared/layouts'
 import { COMPONENT_LABELS } from '~/utils/layoutEditor'
@@ -34,6 +34,7 @@ const ICONS: Record<LayoutComponent, Component> = {
   week_parts: Rows3,
   agenda: ListTodo,
   days: LayoutGrid,
+  today: Sun,
   stars: Star,
   tiles: Gauge,
   photo: Images,

@@ -285,7 +285,7 @@ describe('the day grid pane', () => {
   const grid = { rows: 2, columns: 4, start: 'today' }
 
   it('comes between the agenda and the photo, and is not a view', () => {
-    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo', 'night'])
+    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars', 'tiles', 'photo', 'night'])
     expect(layoutShowsCalendar({ components: ['days'] })).toBe(true)
   })
 
@@ -358,7 +358,7 @@ describe('the star chart pane', () => {
   const starGrid = { rows: 1, columns: 4 }
 
   it('comes between the day grid and the photo, and is not a calendar', () => {
-    expect(LAYOUT_COMPONENTS.indexOf('stars')).toBe(LAYOUT_COMPONENTS.indexOf('days') + 1)
+    expect(LAYOUT_COMPONENTS.indexOf('stars')).toBe(LAYOUT_COMPONENTS.indexOf('today') + 1)
     expect(layoutShowsCalendar({ components: ['stars'] })).toBe(false)
     expect(layoutShowsCalendar({ components: ['stars', 'photo'] })).toBe(false)
     expect(layoutShowsCalendar({ components: ['stars', 'agenda'] })).toBe(true)
@@ -461,6 +461,8 @@ describe('pane options', () => {
     expect([1, 4, 7].map(week)).toEqual([true, true, true])
     expect([0, 8, 2.5, '4'].map(week)).toEqual([false, false, false, false])
     expect(customLayoutInputSchema.safeParse(withOptions({ month: { day_count: 4 } })).success).toBe(false)
+    expect(paneOptions(null, 'today').panel_days).toBe(4)
+    expect(customLayoutInputSchema.safeParse(withOptions({ week: { panel_days: 4 } })).success).toBe(false)
   })
 
   it('shows the photo frame\'s time and weather in the walking corner and no date, unless the layout says otherwise', () => {
@@ -638,7 +640,7 @@ describe('the style pane option', () => {
     expect(refusal(everything({ week: { style: 'chunky' } }))).toBe('options.week.style: must be display, soft or classic')
   })
 
-  it('is allowed on all six styled components', () => {
+  it('is allowed on all the styled components', () => {
     for (const component of ['month', 'week', 'week_parts', 'agenda', 'days', 'stars'] as const) {
       expect(isStyledComponent(component)).toBe(true)
     }

@@ -104,10 +104,12 @@ test.describe('landscape', () => {
   test('a cell holds the lines its height allows', async ({ page }) => {
     await open(page, 'hallway', alone('days-week', 2, 7, 'week'))
 
-    // Wednesday has five events and a 696px cell holds 17 lines, so all five are drawn with no "+N more".
+    // Wednesday has five events and a 696px cell holds 17 lines, so all five are drawn with no "+N more":
+    // four in its own cell, and Half term as a bar across the days from Monday to Friday.
     const wednesday = page.locator('[data-testid="day-tile"][data-date="2026-10-28"]')
     await expect(wednesday.getByTestId('tile-count')).toHaveText('5 events')
-    await expect(wednesday.getByTestId('event')).toHaveCount(5)
+    await expect(wednesday.getByTestId('event')).toHaveCount(4)
+    await expect(page.locator('[data-kind="bar"]').filter({ hasText: 'Half term' })).toHaveCount(1)
     await expect(wednesday.getByTestId('more')).toHaveCount(0)
   })
 })
@@ -124,9 +126,10 @@ test.describe('smallest', () => {
     expect(box!.x).toBe(0)
     expect(box!.y).toBe(0)
     expect(Math.abs(box!.height - 264 * Number(await stage.getAttribute('data-scale')))).toBeLessThan(1)
-    // The cell holds four lines: today's five events are three and "+2 more".
+    // The cell holds four lines: today's five events are Half term's bar, two of its own and "+2 more".
     const today = page.locator('[data-testid="day-tile"][data-today="true"]')
-    await expect(today.getByTestId('event')).toHaveCount(3)
+    await expect(page.getByTestId('layout-pane-days').locator('[data-kind="bar"]').filter({ hasText: 'Half term' })).toHaveCount(1)
+    await expect(today.getByTestId('event')).toHaveCount(2)
     await expect(today.getByTestId('more')).toHaveText('+2 more')
     await expect(page.getByTestId('layout-pane-days')).toHaveScreenshot('classic-days-smallest.png')
   })

@@ -150,10 +150,10 @@ describe('per-view styles in words', () => {
   })
 
   it('styleSummary says the display style, and which calendars differ', () => {
-    const soft = { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' } as const
+    const soft = { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' } as const
 
     expect(styleSummary('soft', soft)).toBe('Soft style')
-    const classic = { month: 'classic', week: 'classic', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' } as const
+    const classic = { month: 'classic', week: 'classic', week_parts: 'classic', agenda: 'classic', days: 'classic', today: 'classic', stars: 'classic' } as const
     expect(styleSummary('classic', classic)).toBe('Classic style')
     expect(styleSummary('classic', { ...classic, month: 'soft' })).toBe('Classic style, Soft month')
     expect(styleSummary('soft', { ...soft, week: 'classic', agenda: 'classic' })).toBe('Soft style, 2 calendars differ')

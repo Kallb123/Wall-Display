@@ -158,14 +158,14 @@ describe('the preferences API', async () => {
     const status = await $fetch<PreferencesStatus>('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { style: 'classic', styles: { week: 'soft' } } } })
 
     expect(status.displays[0]).toMatchObject({ values: { style: 'classic', styles: { week: 'soft' } } })
-    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' } })
+    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', today: 'classic', stars: 'classic' } })
     expect((await $fetch<{ style: string, styles: object }[]>('/api/settings/displays'))[0]).toMatchObject({ style: 'classic', styles: { week: 'soft', month: 'classic' } })
 
     await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { styles: {} } } })
     expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]!.styles.week).toBe('classic')
 
     await $fetch('/api/settings/preferences/displays/hallway', { method: 'PUT', headers: right, body: { set: { style: 'soft' } } })
-    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' } })
+    expect((await $fetch<DisplaySettings[]>('/api/displays'))[0]).toMatchObject({ style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' } })
   })
 
   it('PUT .../displays/:id answers 404 for an unknown display, and 400 with data.fields for a bad body, saving nothing', async () => {

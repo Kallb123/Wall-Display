@@ -2,12 +2,12 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Play, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, layoutDayGrids, paneOptions } from '../../../shared/layouts'
+import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_PANEL_DAYS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_PANEL_DAYS, MIN_WEEK_DAYS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, layoutDayGrids, paneOptions } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
 import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions, TimeAnimation } from '../../../shared/layouts'
 import LayoutFontPicker from './LayoutFontPicker.vue'
 import LayoutPreview from './LayoutPreview.vue'
-import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, resizeWeekDays, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
+import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, resizePanelDays, resizeWeekDays, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
 import { fontKeysFor, layoutFontStyle, setLayoutFont } from '~/utils/layoutFonts'
 import type { MoveDirection, Orientation, PaneAt, PaneTilesLookKey, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
@@ -106,9 +106,14 @@ const pickStyle = (value: PaneStyle) => {
 const pickCardStyle = (key: PaneCardStyleKey, value: CardStyle) => {
   draft.value = setPaneCardStyle(draft.value, key, value)
 }
-/** How many days the week pane shows, in both arrangements. */
-const weekDays = (delta: 1 | -1) => {
-  draft.value = resizeWeekDays(draft.value, delta)
+/** How many days the selected pane shows, in both arrangements: the week's columns, or the Today panel's list. Null for any other pane. */
+const dayCount = computed(() => {
+  if (selected.value === 'week') return { days: optionValues.value.day_count, min: MIN_WEEK_DAYS, max: MAX_WEEK_DAYS, resize: resizeWeekDays }
+  if (selected.value === 'today') return { days: optionValues.value.panel_days, min: MIN_PANEL_DAYS, max: MAX_PANEL_DAYS, resize: resizePanelDays }
+  return null
+})
+const changeDays = (delta: 1 | -1) => {
+  if (dayCount.value) draft.value = dayCount.value.resize(draft.value, delta)
 }
 /** The selected pane's corner choices: where the photo frame's overlays sit. */
 const cornerKeys = computed(() => PANE_CORNERS[selected.value])
@@ -532,12 +537,12 @@ function confirmDelete() {
               </button>
             </div>
           </div>
-          <div v-if="selected === 'week'" class="group" role="group" aria-label="Days">
-            <span class="group-label" data-testid="week-days">Days {{ optionValues.day_count }}</span>
-            <button type="button" class="icon" aria-label="Fewer days" title="Fewer days" :disabled="optionValues.day_count <= MIN_WEEK_DAYS" data-testid="days-fewer" @click="weekDays(-1)">
+          <div v-if="dayCount" class="group" role="group" aria-label="Days">
+            <span class="group-label" data-testid="week-days">Days {{ dayCount.days }}</span>
+            <button type="button" class="icon" aria-label="Fewer days" title="Fewer days" :disabled="dayCount.days <= dayCount.min" data-testid="days-fewer" @click="changeDays(-1)">
               <AppIcon :icon="Minus" :size="22" />
             </button>
-            <button type="button" class="icon" aria-label="More days" title="More days" :disabled="optionValues.day_count >= MAX_WEEK_DAYS" data-testid="days-more" @click="weekDays(1)">
+            <button type="button" class="icon" aria-label="More days" title="More days" :disabled="dayCount.days >= dayCount.max" data-testid="days-more" @click="changeDays(1)">
               <AppIcon :icon="Plus" :size="22" />
             </button>
           </div>

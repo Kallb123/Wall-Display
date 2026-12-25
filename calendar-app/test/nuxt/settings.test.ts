@@ -51,7 +51,7 @@ const display = (changes: Partial<DisplayStatus> = {}): DisplayStatus => ({
   id: 'hallway',
   name: 'Hallway',
   theme: 'light',
-  style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' },
+  style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' },
   state: displayStateSchema.parse({ view: 'agenda', brightness: 80 }),
   sockets: { display: 1, remote: 2 },
   mqtt: 'connected',
@@ -244,7 +244,7 @@ async function server(url: string, options: Options = {}) {
     if (url === '/api/photo-pools') return { configured: true, unsplash_available: false, immich_available: true, immich_media: { videos: false, live_photos: 'still', animations: true }, feeds: structuredClone(photos.configured ? photos.feeds : []), pools: [] }
     if (url === '/api/special-days' || url === '/api/special-day-scenes' || url === '/api/layouts') return []
     if (url === '/api/schedules') return structuredClone(schedules)
-    if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }]
+    if (url === '/api/displays') return [{ id: 'hallway', name: 'Hallway', theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London' }]
     throw refusal(404, `Not found: ${url}`)
   }
   if (url === '/api/remote/pin') {

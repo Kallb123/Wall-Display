@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- Day columns can show 1 to 7 days and start from today; Day tiles can show a full month, with a title and the day names on top; clearer names for the week components in the layout editor
+- Day columns can show 1 to 7 days and start from today; Day tiles can show a full month, with a title, the day names on top and one bar for an event of several days; a Today panel for custom layouts; clearer names for the week components in the layout editor
 
 ## 0.10.0
 

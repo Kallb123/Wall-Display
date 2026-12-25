@@ -308,6 +308,7 @@ export const displayFields = {
     week_parts: z.enum(STYLES).optional(),
     agenda: z.enum(STYLES).optional(),
     days: z.enum(STYLES).optional(),
+    today: z.enum(STYLES).optional(),
     stars: z.enum(STYLES).optional(),
   }),
   month_return_minutes: z.number().int().min(1).max(1440),

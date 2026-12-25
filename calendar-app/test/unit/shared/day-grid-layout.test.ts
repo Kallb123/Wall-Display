@@ -227,3 +227,65 @@ describe('dayGridLayout', () => {
     expect(tokyo[0]!.today).toBe(true)
   })
 })
+
+describe('bars across days', () => {
+  const bars = (layout: ReturnType<typeof lay>) => layout.bars.map(bar => [bar.event.title, bar.row, bar.column, bar.span, bar.lane])
+
+  it('joins an all-day event over its days in a row, and splits it between rows', () => {
+    const layout = lay({ grid: grid(2, 4), events: [allDay('2026-11-09', '2026-11-13', 'Trip')] })
+
+    // Today is Sat 7th: Mon and Tue end the first row, Wed and Thu start the second.
+    expect(bars(layout)).toEqual([['Trip', 0, 2, 2, 0], ['Trip', 1, 0, 2, 0]])
+    expect(layout.bars.map(bar => [bar.startsHere, bar.endsHere])).toEqual([[true, false], [false, true]])
+    expect(layout.cells[2]!.items[0]).toMatchObject({ joined: true, lane: 0 })
+  })
+
+  it('leaves a single day, and a grid of one column, without bars', () => {
+    expect(lay({ grid: grid(1, 4), events: [allDay('2026-11-08', '2026-11-09')] }).bars).toEqual([])
+    const column = lay({ grid: grid(4, 1), events: [allDay('2026-11-07', '2026-11-10')] })
+    expect(column.bars).toEqual([])
+    expect(column.cells[1]!.items[0]).toMatchObject({ joined: false, allDay: true })
+  })
+
+  it('joins a timed event of a day or more, saying when it starts and ends, and not one that only runs past midnight', () => {
+    const camp = timed('2026-11-08T17:00:00Z', '2026-11-10T11:30:00Z', 'Camp')
+    expect(lay({ grid: grid(1, 5), events: [camp] }).bars).toMatchObject([{ column: 1, span: 3, time: '17:00 to Tue 11:30' }])
+    expect(lay({ grid: grid(2, 2), events: [camp] }).bars.map(bar => bar.time)).toEqual(['From 17:00', 'Until Tue 11:30'])
+    expect(lay({ grid: grid(1, 5), events: [timed('2026-11-08T22:00:00Z', '2026-11-09T02:30:00Z', 'Party')] }).bars).toEqual([])
+  })
+
+  it('gives each bar a line that is free on all its days, and fills the lines beside it with the days\' own events', () => {
+    const events = [
+      allDay('2026-11-07', '2026-11-09', 'First'),
+      allDay('2026-11-08', '2026-11-11', 'Second'),
+      timed('2026-11-10T09:00:00Z', '2026-11-10T10:00:00Z', 'Dentist'),
+      timed('2026-11-10T11:00:00Z', '2026-11-10T12:00:00Z', 'Lunch'),
+    ]
+    const layout = lay({ grid: grid(1, 5), events, cellItems: 5 })
+
+    expect(bars(layout)).toEqual([['First', 0, 0, 2, 0], ['Second', 0, 1, 3, 1]])
+    expect(layout.cells[3]!.items.map(item => [item.event.title, item.lane])).toEqual([['Dentist', 0], ['Second', 1], ['Lunch', 2]])
+  })
+
+  it('breaks a bar round a day that has no line for it, and counts it there', () => {
+    const busy = [8, 9].map(day => allDay('2026-11-07', '2026-11-12', `Long ${day}`))
+    const extra = allDay('2026-11-07', '2026-11-11', 'Third')
+    const meeting = timed('2026-11-08T09:00:00Z', '2026-11-08T10:00:00Z', 'Meeting')
+    const layout = lay({ grid: grid(1, 5), events: [...busy, extra, meeting], cellItems: 3 })
+
+    expect(bars(layout).filter(([title]) => title === 'Third')).toEqual([['Third', 0, 0, 1, 2], ['Third', 0, 2, 2, 2]])
+    expect(layout.cells[1]).toMatchObject({ more: 2, count: 4 })
+    expect(layout.cells[0]).toMatchObject({ more: 0, count: 3 })
+    // Cut by the full day, not where the event starts.
+    expect(layout.bars.filter(bar => bar.event.title === 'Third').map(bar => [bar.startsHere, bar.endsHere])).toEqual([[true, false], [false, true]])
+  })
+
+  it('marks a bar that is over, or whose days are, as past', () => {
+    const over = timed('2026-11-05T09:00:00Z', '2026-11-07T09:00:00Z', 'Over')
+    expect(lay({ grid: grid(1, 2), events: [over] }).bars).toMatchObject([{ past: true, span: 1 }])
+    const week = grid(1, 7, 'week')
+    expect(lay({ grid: week, events: [allDay('2026-11-03', '2026-11-06')] }).bars).toMatchObject([{ past: true }])
+    // Still going today.
+    expect(lay({ grid: week, events: [allDay('2026-11-03', '2026-11-08')] }).bars).toMatchObject([{ past: false }])
+  })
+})

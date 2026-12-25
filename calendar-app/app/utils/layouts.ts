@@ -2,6 +2,7 @@ import { LAYER_COLUMNS, LAYER_ROWS, MAX_WEEK_DAYS } from '../../shared/layouts'
 import type { DayGrid, LayoutArrangement, LayoutComponent, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
 import { dayGridTopHeight } from './dayGrid'
 import type { DayGridTop } from './dayGrid'
+import { todayIsWide } from './todayPanel'
 import type { Corner } from './burnIn'
 import type { Stage } from './views'
 
@@ -148,7 +149,7 @@ interface Minimum {
  * photo frame and the tiles have none: they draw to any box, and the day grid's depends on its
  * grid instead (`MIN_DAY_TILE`), and so does the star chart's (`MIN_STAR_TILE`).
  */
-export const COMPONENT_MINIMUMS: Record<Exclude<LayoutComponent, 'photo' | 'days' | 'stars' | 'tiles'>, Record<'landscape' | 'portrait', Minimum>> = {
+export const COMPONENT_MINIMUMS: Record<Exclude<LayoutComponent, 'photo' | 'days' | 'today' | 'stars' | 'tiles'>, Record<'landscape' | 'portrait', Minimum>> = {
   month: { landscape: { width: 2200, height: 1300 }, portrait: { width: 1300, height: 2300 } },
   week: { landscape: { width: 1800, height: 1000 }, portrait: { width: 1000, height: 1200 } },
   week_parts: { landscape: { width: 1700, height: 1000 }, portrait: { width: 1100, height: 1400 } },
@@ -185,6 +186,12 @@ export const MIN_MONTH_DAY_TILE: Minimum = { width: 184, height: 190 }
  * (`starWeekFits`), so it appears only where the pane gives the cards more room.
  */
 export const MIN_STAR_TILE: Minimum = { width: 540, height: 208 }
+
+/** The smallest the Today panel is drawn at, side by side in a wide pane and stacked in any other: room for the date, the weather and a day of a few events. */
+export const TODAY_MINIMUMS: Record<'wide' | 'stacked', Minimum> = {
+  wide: { width: 1240, height: 440 },
+  stacked: { width: 740, height: 640 },
+}
 
 /** The week's wide layout needs this much width; a narrower box gets the seven-column one, as the week and photo view's pane does. */
 export const WEEK_WIDE_MIN_WIDTH = 1800
@@ -233,6 +240,11 @@ export function paneFit(component: LayoutComponent, box: { width: number, height
   if (component === 'stars') {
     const scale = Math.min(1, box.width / ((starGrid?.columns ?? 1) * MIN_STAR_TILE.width), box.height / ((starGrid?.rows ?? 1) * MIN_STAR_TILE.height))
     return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation: box.height > box.width ? 'portrait' : 'landscape' }, scale }
+  }
+  if (component === 'today') {
+    const least = TODAY_MINIMUMS[todayIsWide(box) ? 'wide' : 'stacked']
+    const scale = Math.min(1, box.width / least.width, box.height / least.height)
+    return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation }, scale }
   }
   const minimum = component === 'month' && options?.show_sidebar === false ? MONTH_MINIMUMS_NO_SIDEBAR[orientation] : COMPONENT_MINIMUMS[component][orientation]
   const minimumWidth = component === 'week' ? weekWidth(orientation, minimum.width, days) : minimum.width

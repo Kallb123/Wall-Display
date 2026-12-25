@@ -23,6 +23,7 @@ import NightView from './NightView.vue'
 import PhotoView from './PhotoView.vue'
 import StarChartView from './StarChartView.vue'
 import TilesView from './TilesView.vue'
+import TodayView from './TodayView.vue'
 import WeekPartsView from './WeekPartsView.vue'
 import WeekView from './WeekView.vue'
 
@@ -67,6 +68,7 @@ const components: Record<LayoutComponent, Component> = {
   agenda: AgendaView,
   photo: PhotoView,
   days: DayGridView,
+  today: TodayView,
   stars: StarChartView,
   tiles: TilesView,
   night: NightView,
@@ -103,8 +105,8 @@ const anyBleed = computed(() => panes.value.some(({ bleed }) => bleeds(bleed)))
 /** A layout of one pane fills the stage, so its view is the full view and not a pane of one. */
 const single = computed(() => panes.value.length === 1)
 
-/** The view a pane tells its component it is: its own, or `custom` for a component that is not a view (the day grid, the star chart and the tiles). */
-const viewOf = (component: LayoutComponent): View => (component === 'days' || component === 'stars' || component === 'tiles' ? 'custom' : component)
+/** The view a pane tells its component it is: its own, or `custom` for a component that is not a view (the day grid, the Today panel, the star chart and the tiles). */
+const viewOf = (component: LayoutComponent): View => (component === 'days' || component === 'today' || component === 'stars' || component === 'tiles' ? 'custom' : component)
 
 const SQUARE: RoundedCorners = { topLeft: false, topRight: false, bottomRight: false, bottomLeft: false }
 

@@ -18,16 +18,22 @@ export { LAYOUT_ID_PATTERN, layoutIdSchema } from './display'
 
 /**
  * The components a layout can place. Each at most once per layout. Most are
- * also a `View` of their own, but `days` (the day grid), `stars` (the star
+ * also a `View` of their own, but `days` (the day grid), `today` (the month's
+ * today panel on its own), `stars` (the star
  * chart, PR 5.20) and `tiles` (Home Assistant entity tiles, issue 73) are layout
  * components only: they have no view to choose, and exist only inside a custom
  * layout.
  */
-export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo', 'night'] as const
+export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars', 'tiles', 'photo', 'night'] as const
 export type LayoutComponent = (typeof LAYOUT_COMPONENTS)[number]
 
-/** The first tile of a day grid: today, or the first day of the week that today is in (the display's `week_start`). */
-export const DAY_GRID_STARTS = ['today', 'week'] as const
+/**
+ * The first tile of a day grid: today, or the first day of the week that today
+ * is in (the display's `week_start`). `month` is the whole month that today is
+ * in, in weeks: seven columns, and as many rows as the month needs, whatever
+ * the grid's own `rows` and `columns` are (`dayGridShape`).
+ */
+export const DAY_GRID_STARTS = ['today', 'week', 'month'] as const
 export type DayGridStart = (typeof DAY_GRID_STARTS)[number]
 
 /** The most and the fewest rows and columns of tiles in a day grid. */
@@ -149,11 +155,14 @@ export interface LayoutArrangement {
  * full-screen view is the display's preference of the same name. `show_locations` is
  * whether a calendar pane draws an event's location under its title where there
  * is room, which for a full-screen view is the display's `show_locations`. `start_today`
- * is whether the week by part of day starts at today and runs seven days on, in
- * place of showing the whole week that today is in (off unless turned on). Not every option
+ * is whether the week, by the hour or by part of day, starts at today and runs on from there, in
+ * place of showing the whole week that today is in (off unless turned on). `show_dates_title`
+ * is whether the day grid has a title, the month or the dates it shows, and
+ * `weekdays_on_top` whether its weekdays are named once above the columns, in
+ * place of on every tile, which needs seven columns (both off unless turned on). Not every option
  * means something to every component (`PANE_OPTIONS`).
  */
-export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today'] as const
+export const PANE_OPTION_KEYS = ['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today', 'show_dates_title', 'weekdays_on_top'] as const
 export type PaneOptionKey = (typeof PANE_OPTION_KEYS)[number]
 
 /**
@@ -184,7 +193,7 @@ export type PaneSizeKey = (typeof PANE_SIZE_KEYS)[number]
 /**
  * The pane option that is a style (PR 5.7a): `display` follows the wall's
  * style for the pane's component, `soft` or `classic` fixes it. It applies to
- * the six styled components and not to the photo (`isStyledComponent`).
+ * the styled components and not to the photo (`isStyledComponent`).
  */
 export type PaneStyleOption = { style: PaneStyle }
 
@@ -250,11 +259,26 @@ export type TimeAnimation = (typeof TIME_ANIMATIONS)[number]
 /** The pane option that is a time animation. It applies to the photo frame alone. */
 export type PaneTimeAnimationOption = { time_animation: TimeAnimation }
 
+/** The fewest and the most days side by side in a `week` pane, and how many it has unless told otherwise. */
+export const MIN_WEEK_DAYS = 1
+export const MAX_WEEK_DAYS = 7
+
+/** The pane option that is how many days a `week` pane shows, from the week's first day or, with `start_today`, from today. It applies to that component alone. */
+export type PaneDayCountOption = { day_count: number }
+
+/** The fewest and the most days a `today` pane lists, counting today, and how many it has unless told otherwise. */
+export const MIN_PANEL_DAYS = 1
+export const MAX_PANEL_DAYS = 7
+export const DEFAULT_PANEL_DAYS = 4
+
+/** The pane option that is how many days a `today` pane lists: today and the ones after it, fewer where they do not fit. It applies to that component alone. */
+export type PanePanelDaysOption = { panel_days: number }
+
 /** The options set on a pane. A key that is left out has its default (`DEFAULT_PANE_OPTIONS`). */
-export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption>
+export type PaneOptions = Partial<Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & PaneTilesOption & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption & PaneDayCountOption & PanePanelDaysOption>
 
 /** The options a view draws by: every key present. `tile_ids` is null for every tile. */
-export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption
+export type ResolvedPaneOptions = Record<PaneOptionKey, boolean> & Record<PaneCornerKey, OverlayCorner> & Record<PaneSizeKey, OverlaySize> & PaneStyleOption & { tile_ids: string[] | null } & PaneTileStyleOptions & Record<PaneCardStyleKey, CardStyle> & PaneTimeAnimationOption & PaneDayCountOption & PanePanelDaysOption
 
 /** What a pane looks like when nothing is set, and what every full-screen view uses, except that the full-screen photo frame adds the next event (`PHOTO_FRAME_OPTIONS`). The photo frame shows the time and the weather in the walking corner, at the middle size, on glass, with no animation, and no date, no forecast, no photo date and no next event. Tiles are drawn on the theme's cards. */
 export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
@@ -276,6 +300,8 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   weather_on_dates: true,
   show_locations: true,
   start_today: false,
+  show_dates_title: false,
+  weekdays_on_top: false,
   time_corner: 'auto',
   date_corner: 'auto',
   forecast_corner: 'auto',
@@ -296,6 +322,8 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
   card_style: 'theme',
   overlay_style: 'glass',
   time_animation: 'none',
+  day_count: MAX_WEEK_DAYS,
+  panel_days: DEFAULT_PANEL_DAYS,
 }
 
 /** What the photo frame view (not a layout's photo pane) draws by: the defaults, and the next event, in the time's pill. */
@@ -304,10 +332,11 @@ export const PHOTO_FRAME_OPTIONS: ResolvedPaneOptions = { ...DEFAULT_PANE_OPTION
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
 export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   month: ['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
-  week: ['show_title', 'show_hours', 'weather_on_dates', 'show_locations'],
+  week: ['show_title', 'start_today', 'show_hours', 'weather_on_dates', 'show_locations'],
   week_parts: ['show_title', 'start_today', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   agenda: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
-  days: ['fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
+  days: ['show_dates_title', 'weekdays_on_top', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
+  today: ['fill_events', 'show_initials', 'wrap_titles', 'show_weather', 'show_locations'],
   stars: ['show_title'],
   tiles: [],
   photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners'],
@@ -321,6 +350,7 @@ export const PANE_CORNERS: Record<LayoutComponent, readonly PaneCornerKey[]> = {
   week_parts: [],
   agenda: [],
   days: [],
+  today: [],
   stars: [],
   tiles: [],
   photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'],
@@ -334,6 +364,7 @@ export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
   week_parts: [],
   agenda: [],
   days: [],
+  today: [],
   stars: [],
   tiles: [],
   photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size', 'next_event_size'],
@@ -398,7 +429,7 @@ const gridCount = (min: number, max: number) => z.number()
 const gridSchema = z.strictObject({
   rows: gridCount(MIN_DAY_GRID_ROWS, MAX_DAY_GRID_ROWS),
   columns: gridCount(MIN_DAY_GRID_COLUMNS, MAX_DAY_GRID_COLUMNS),
-  start: z.enum(DAY_GRID_STARTS, { error: `must be ${DAY_GRID_STARTS.join(' or ')}` }),
+  start: z.enum(DAY_GRID_STARTS, { error: `must be ${DAY_GRID_STARTS.slice(0, -1).join(', ')} or ${DAY_GRID_STARTS.at(-1)}` }),
 })
 
 const starGridSchema = z.strictObject({
@@ -500,6 +531,8 @@ const paneOptionsSchema = z.strictObject({
   weather_on_dates: optionFlag,
   show_locations: optionFlag,
   start_today: optionFlag,
+  show_dates_title: optionFlag,
+  weekdays_on_top: optionFlag,
   time_corner: cornerOption,
   date_corner: cornerOption,
   forecast_corner: cornerOption,
@@ -526,6 +559,8 @@ const paneOptionsSchema = z.strictObject({
   card_style: cardStyleOption,
   overlay_style: cardStyleOption,
   time_animation: timeAnimationOption,
+  day_count: gridCount(MIN_WEEK_DAYS, MAX_WEEK_DAYS).optional(),
+  panel_days: gridCount(MIN_PANEL_DAYS, MAX_PANEL_DAYS).optional(),
 })
 
 const optionsSchema = z.strictObject({
@@ -534,6 +569,7 @@ const optionsSchema = z.strictObject({
   week_parts: paneOptionsSchema.optional(),
   agenda: paneOptionsSchema.optional(),
   days: paneOptionsSchema.optional(),
+  today: paneOptionsSchema.optional(),
   stars: paneOptionsSchema.optional(),
   tiles: paneOptionsSchema.optional(),
   photo: paneOptionsSchema.optional(),
@@ -644,6 +680,12 @@ function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void
     }
     if (set.time_animation !== undefined && component !== 'photo') {
       ctx.addIssue({ code: 'custom', path: ['options', component, 'time_animation'], message: `must not be set on a ${component} pane` })
+    }
+    if (set.day_count !== undefined && component !== 'week') {
+      ctx.addIssue({ code: 'custom', path: ['options', component, 'day_count'], message: `must not be set on a ${component} pane` })
+    }
+    if (set.panel_days !== undefined && component !== 'today') {
+      ctx.addIssue({ code: 'custom', path: ['options', component, 'panel_days'], message: `must not be set on a ${component} pane` })
     }
     for (const [key, owner] of Object.entries(PANE_CARD_STYLE_KEYS) as [PaneCardStyleKey, LayoutComponent][]) {
       if (set[key] !== undefined && component !== owner) {

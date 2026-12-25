@@ -22,7 +22,7 @@ mockNuxtImport('$fetch', () => fetchMock)
 const NOW = new Date('2026-10-28T09:41:00Z')
 const STAMP = '2026-10-01T10:00:00.000Z'
 
-const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } }
+const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } }
 
 const arrangement = (...rows: [number, ...[string, number][]][]): LayoutArrangement => ({
   rows: rows.map(([size, ...panes]) => ({ size, panes: panes.map(([component, paneSize]) => ({ component: component as 'week', size: paneSize })) })),
@@ -285,6 +285,37 @@ describe('the layouts editor', () => {
     expect(wrapper.find('[data-testid="layout-id"]').text()).toContain('kitchen')
   })
 
+  it('sets how many days the week pane shows, from 1 to 7', async () => {
+    const wrapper = await mountManager()
+    const days = () => wrapper.find('[data-testid="week-days"]').text()
+    const disabled = (testid: string) => wrapper.find(`[data-testid="${testid}"]`).attributes('disabled') !== undefined
+
+    await wrapper.find('[data-testid="layout-editor"] [data-component="week"]').trigger('click')
+    expect(days()).toBe('Days 7')
+    expect(disabled('days-more')).toBe(true)
+    for (let i = 0; i < 3; i++) await click(wrapper, 'days-fewer')
+    expect(days()).toBe('Days 4')
+    expect(disabled('days-more')).toBe(false)
+    for (let i = 0; i < 3; i++) await click(wrapper, 'days-fewer')
+    expect(days()).toBe('Days 1')
+    expect(disabled('days-fewer')).toBe(true)
+  })
+
+  it('adds the Today panel, and sets how many days it lists', async () => {
+    const wrapper = await mountManager()
+    const days = () => wrapper.find('[data-testid="week-days"]').text()
+
+    await click(wrapper, 'toggle-today')
+    await wrapper.find('[data-testid="layout-editor"] [data-component="today"]').trigger('click')
+    expect(days()).toBe('Days 4')
+    await click(wrapper, 'days-fewer')
+    expect(days()).toBe('Days 3')
+    for (let i = 0; i < 4; i++) await click(wrapper, 'days-more')
+    expect(days()).toBe('Days 7')
+    expect(wrapper.find('[data-testid="days-more"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="option-show_weather"]').text()).toBe('Weather')
+  })
+
   it('edits the day grid of the selected days pane, per orientation', async () => {
     const wrapper = await mountManager()
     const text = (testid: string) => wrapper.find(`[data-testid="${testid}"]`).text()
@@ -306,6 +337,15 @@ describe('the layouts editor', () => {
     expect(text('grid-columns')).toBe('Columns 3')
     expect(wrapper.find('[data-testid="start-week"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.find('[data-testid="preview-grid"]').findAll('i')).toHaveLength(9)
+
+    // The day names go on top only of seven columns, which a full month always has.
+    expect(disabled('option-weekdays_on_top')).toBe(true)
+    await click(wrapper, 'start-month')
+    expect(wrapper.find('[data-testid="grid-rows"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="preview-grid"]').findAll('i')).toHaveLength(35)
+    expect(disabled('option-weekdays_on_top')).toBe(false)
+    await click(wrapper, 'start-week')
+    expect(text('grid-rows')).toBe('Rows 3')
 
     for (let i = 0; i < 5; i++) await click(wrapper, 'columns-more')
     expect(text('grid-columns')).toBe('Columns 7')

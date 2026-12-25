@@ -4,14 +4,14 @@ import { PORTRAIT_WEEK_TILE_TINT, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
-import { blockGapFor, gridRowsOf, paneTitle, percentOf, splitTitle, WEEK_CLASSIC } from '~/utils/weekView'
+import { blockGapFor, gridRowsOf, paneTitle, percentOf, portraitMaxTracks, splitTitle, WEEK_CLASSIC } from '~/utils/weekView'
 import type { DayForecast } from '~/utils/weekView'
 import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { todayIn } from '../../../shared/dates'
 import { forecastOn } from '../../../shared/weather'
-import { PORTRAIT_MAX_TRACKS, weekLayout } from '../../../shared/week-layout'
+import { weekLayout } from '../../../shared/week-layout'
 import type { WeekDay } from '../../../shared/week-layout'
 import WeekAllDayStrip from './week/WeekAllDayStrip.vue'
 import WeekBand from './week/WeekBand.vue'
@@ -78,7 +78,7 @@ import WeekHeader from './week/WeekHeader.vue'
 // the rules, and which background a column has. A takeover's greeting is on a
 // line of its own under the title.
 //
-// A custom layout can switch two parts off (`paneOptions`, architecture §4.8):
+// A custom layout can switch two parts off and choose the first day (`paneOptions`, architecture §4.8):
 // the title, so a layout that shows the date elsewhere does not say it twice, and
 // the hour labels. Without the title the header holds the takeover's greeting
 // alone, and is not drawn at all when there is none, so it takes no room and
@@ -86,6 +86,10 @@ import WeekHeader from './week/WeekHeader.vue'
 // with no width (so the columns, the strip's subgrid and the veil keep their
 // numbers) and the grid is pulled back by the one gap after it; the seven days
 // take the width. The hour rules and the now line are in the columns, and stay.
+// `start_today` puts today in the first column and the six days after it beside
+// it, in place of the week from its first day; a week pinned on the remote still
+// starts at its first day, and a preview at its date. `day_count` draws fewer
+// days than seven, in wider columns.
 //
 // A timed block shows its event's location (`eventLocation`, the first part of an
 // address) as a second, quieter line under the title, but only in a block with
@@ -125,19 +129,21 @@ provide(WEEK_CLASSIC, classic)
 
 const layout = computed(() => weekLayout({
   weekOf: props.weekOf,
+  startAtDate: options.value.start_today,
+  dayCount: options.value.day_count,
   now: props.now,
   timeZone: props.timezone,
   weekStart: props.weekStart,
   hours: props.weekHours,
   events: props.events,
-  maxTracks: portrait.value ? PORTRAIT_MAX_TRACKS : undefined,
+  maxTracks: portrait.value ? portraitMaxTracks(props.stage.width, options.value.day_count) : undefined,
 }))
 
 /** How many days of the shown week are before today: the columns the veil covers. */
 const pastDays = computed(() => layout.value.days.filter(day => day.past).length)
 
-/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the week's first day. */
-const shortTitle = computed(() => paneTitle(layout.value.days[0]!.date, layout.value.days[6]!.date, props.now, props.timezone, props.weekStart))
+/** The pane's title: `26 Oct – 1 Nov` and, muted, "This week", "Next week", "Last week" or else the year of the week's first day; "Next 7 days" and the like when it starts from today. */
+const shortTitle = computed(() => paneTitle(layout.value.days[0]!.date, layout.value.days.at(-1)!.date, props.now, props.timezone, props.weekStart))
 
 /** `26 October – 1 November` and `2026`, so the year can be muted as in the month's title. */
 const title = computed(() => splitTitle(layout.value.title))
@@ -209,7 +215,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
       :person="specialDays.takeover?.person ?? null"
     />
 
-    <div class="grid" :style="{ gridTemplateRows: gridRows }">
+    <div class="grid" :style="{ 'gridTemplateRows': gridRows, '--days': layout.days.length }">
       <!-- The gutter, which stays where it is when the week changes: the hours, and a label for each folded band. -->
       <template v-if="options.show_hours">
         <WeekGutter
@@ -290,7 +296,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
           :locations-on="locationsOn"
         />
 
-        <!-- Last, so it is over the tiles and what is on them. One strip across the past days, as in the month, so the gaps between them (where a bar runs on) are veiled too. Past days always come first in the week. -->
+        <!-- Last, so it is over the tiles and what is on them. One strip across the past days, as in the month, so the gaps between them (where a bar runs on) are veiled too. Past days always come first. -->
         <div
           v-if="pastDays > 0"
           class="veil"
@@ -317,12 +323,12 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
   container-type: size;
 }
 
-/* A gutter for the hour labels, then seven equal columns. Everything in the week is placed on this one grid; its rows are set from the layout. */
+/* A gutter for the hour labels, then an equal column for each day. Everything in the week is placed on this one grid; its rows are set from the layout. */
 .grid {
   position: relative;
   display: grid;
   flex: 1;
-  grid-template-columns: 96px repeat(7, minmax(0, 1fr));
+  grid-template-columns: 96px repeat(var(--days), minmax(0, 1fr));
   column-gap: 14px;
   min-height: 0;
 }
@@ -359,7 +365,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
 }
 
 .portrait .grid {
-  grid-template-columns: 64px repeat(7, minmax(0, 1fr));
+  grid-template-columns: 64px repeat(var(--days), minmax(0, 1fr));
   column-gap: 10px;
 }
 
@@ -370,7 +376,7 @@ const gridRows = computed(() => gridRowsOf(layout.value, portrait.value, anyWeat
 
 /* No hour labels: the gutter column has no width and the grid is pulled back by the gap after it, so the days start at the grid's edge. */
 .view.no-hours .grid {
-  grid-template-columns: 0 repeat(7, minmax(0, 1fr));
+  grid-template-columns: 0 repeat(var(--days), minmax(0, 1fr));
   margin-left: -14px;
 }
 

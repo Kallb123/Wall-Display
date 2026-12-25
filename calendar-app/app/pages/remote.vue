@@ -2,7 +2,7 @@
 import { DEFAULT_SHARE_MINUTES, showsPhotos } from '../../shared/display'
 import type { DisplaySettings, DisplayState, PhotoSource } from '../../shared/display'
 import { todayIn } from '../../shared/dates'
-import { layoutShowsPhotos, layoutSummary, viewShowsDays, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
+import { layoutDayGrids, layoutShowsPhotos, layoutSummary, viewShowsDays, viewShowsMonth, viewShowsPhotos, viewShowsWeek } from '../../shared/layouts'
 import type { CustomLayout } from '../../shared/layouts'
 import { choiceIdOf, layoutChoices, showLayoutCommand } from '../../shared/premade-layouts'
 import type { Schedule } from '../../shared/schedules'
@@ -140,9 +140,13 @@ const view = computed(() => state.value?.view)
 // whenever it changes; until it has, or if it never does, ask for it.
 const fetchedLayouts = ref<CustomLayout[]>([])
 const layouts = computed(() => socket.layouts.value ?? fetchedLayouts.value)
-const currentLayout = computed(() => {
-  const found = state.value?.view === 'custom' ? layouts.value.find(layout => layout.id === state.value?.layout) : undefined
-  return found ? layoutSummary(found) : null
+const shownCustom = computed(() => state.value?.view === 'custom' ? layouts.value.find(layout => layout.id === state.value?.layout) : undefined)
+const currentLayout = computed(() => shownCustom.value ? layoutSummary(shownCustom.value) : null)
+/** Whether all that counts from the day on the wall is full months, which a step of a day would not change. */
+const fullMonths = computed(() => {
+  if (!shownCustom.value || currentLayout.value!.components.includes('agenda')) return false
+  const grids = layoutDayGrids(shownCustom.value)
+  return grids.length > 0 && grids.every(grid => grid.start === 'month')
 })
 const monthViewOn = computed(() => view.value !== undefined && viewShowsMonth(view.value, currentLayout.value))
 const weekViewOn = computed(() => view.value !== undefined && viewShowsWeek(view.value, currentLayout.value))
@@ -406,6 +410,7 @@ function hideCamera() {
           :min="pickers.days.min.value"
           :max="pickers.days.max.value"
           :pinned="pickers.days.pinned.value"
+          :months="fullMonths"
           @step="pickers.days.step"
           @pick="pickers.days.pick"
         />

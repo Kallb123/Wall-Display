@@ -46,7 +46,7 @@ const refused = (fields: Record<string, string>, problems: string[] = []) => fai
 
 const card = (id: string, name: string) => ({
   id, name, theme: 'light', style: 'soft',
-  styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' },
+  styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' },
   state: displayStateSchema.parse({}), sockets: { display: 1, remote: 0 }, mqtt: 'connected', mqtt_error: null, monitor: null, pi_screen_backend: null,
 })
 

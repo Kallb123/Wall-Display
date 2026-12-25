@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
+import { todayIn } from '../../../shared/dates'
+import { dayGridShape } from '../../../shared/day-grid-layout'
 import type { View } from '../../../shared/display'
 import { paneOptions } from '../../../shared/layouts'
 import type { LayoutComponent, ResolvedPaneOptions } from '../../../shared/layouts'
@@ -21,6 +23,7 @@ import NightView from './NightView.vue'
 import PhotoView from './PhotoView.vue'
 import StarChartView from './StarChartView.vue'
 import TilesView from './TilesView.vue'
+import TodayView from './TodayView.vue'
 import WeekPartsView from './WeekPartsView.vue'
 import WeekView from './WeekView.vue'
 
@@ -65,6 +68,7 @@ const components: Record<LayoutComponent, Component> = {
   agenda: AgendaView,
   photo: PhotoView,
   days: DayGridView,
+  today: TodayView,
   stars: StarChartView,
   tiles: TilesView,
   night: NightView,
@@ -91,7 +95,7 @@ const panes = computed(() => {
     // The pane's `style` option decides for its own component: `display` follows the wall, and the other components keep the wall's styles.
     const style = isStyledComponent(box.component) ? paneStyle(styleOf(props, box.component), options.style) : 'soft'
     const styles = isStyledComponent(box.component) ? { ...(props.styles ?? ALL_SOFT), [box.component]: style } : props.styles
-    return { box, options, bleed, styles, view: componentFor(box.component, style), fit: paneFit(box.component, box, box.grid, options, box.starGrid) }
+    return { box, options, bleed, styles, view: componentFor(box.component, style), fit: paneFit(box.component, box, box.grid && dayGridShape(box.grid, props.daysFrom ?? todayIn(props.now, props.timezone), props.weekStart), options, box.starGrid) }
   })
 })
 
@@ -101,8 +105,8 @@ const anyBleed = computed(() => panes.value.some(({ bleed }) => bleeds(bleed)))
 /** A layout of one pane fills the stage, so its view is the full view and not a pane of one. */
 const single = computed(() => panes.value.length === 1)
 
-/** The view a pane tells its component it is: its own, or `custom` for a component that is not a view (the day grid, the star chart and the tiles). */
-const viewOf = (component: LayoutComponent): View => (component === 'days' || component === 'stars' || component === 'tiles' ? 'custom' : component)
+/** The view a pane tells its component it is: its own, or `custom` for a component that is not a view (the day grid, the Today panel, the star chart and the tiles). */
+const viewOf = (component: LayoutComponent): View => (component === 'days' || component === 'today' || component === 'stars' || component === 'tiles' ? 'custom' : component)
 
 const SQUARE: RoundedCorners = { topLeft: false, topRight: false, bottomRight: false, bottomLeft: false }
 

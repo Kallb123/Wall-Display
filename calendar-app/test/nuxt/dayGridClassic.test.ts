@@ -70,13 +70,15 @@ describe('Classic DayGridView', () => {
 
   it('draws an all-day event as a bar with pill ends where it starts and ends and flat ones where it goes on', async () => {
     const wrapper = await open({ events: [event(1, { all_day: true, start_date: '2026-10-29', end_date: '2026-10-31', start: '2026-10-29T00:00:00Z', end: '2026-10-31T00:00:00Z' })] })
-    const first = tile(wrapper, '2026-10-29').find('[data-testid="event"]')
-    const last = tile(wrapper, '2026-10-30').find('[data-testid="event"]')
+    // Thursday ends the first row and Friday starts the next, so there is a part in each.
+    const [bar, rest] = wrapper.findAll('[data-testid="event"]')
 
-    expect(first.classes()).toContain('bar')
-    expect(first.find('.time').exists()).toBe(false)
-    expect(first.attributes('style')).toContain('border-radius: 999px var(--classic-bar-end) var(--classic-bar-end) 999px')
-    expect(last.attributes('style')).toContain('border-radius: var(--classic-bar-end) 999px 999px var(--classic-bar-end)')
+    expect(bar!.classes()).toContain('bar')
+    expect(bar!.find('.time').exists()).toBe(false)
+    expect(bar!.attributes('style')).toContain('grid-column: 4 / span 1')
+    expect(bar!.attributes('style')).toContain('border-radius: 999px var(--classic-bar-end) var(--classic-bar-end) 999px')
+    expect(rest!.attributes('style')).toContain('grid-column: 1 / span 1')
+    expect(rest!.attributes('style')).toContain('border-radius: var(--classic-bar-end) 999px 999px var(--classic-bar-end)')
   })
 
   it('draws one veil for a run of past days, and none inside the cells', async () => {

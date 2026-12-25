@@ -44,7 +44,7 @@ defineProps<{
 
 <style scoped>
 /* `.portrait` is a class of the week's root. */
-/* The strip shares the seven columns (a subgrid), so a bar can run across tiles. */
+/* The strip shares the days' columns (a subgrid), so a bar can run across tiles. */
 .strip {
   display: grid;
   grid-column: 1 / -1;
@@ -92,8 +92,9 @@ defineProps<{
   font-size: 19px;
 }
 
-/* Classic: a dot in place of the badge, so the bar is padded as a plain one; text is 20px in both orientations. */
+/* Classic: a dot in place of the badge, so the bar is padded as a plain one; text is 20px in both orientations. The strip is positioned so that it is over today's tint, which is. */
 [data-style='classic'] .strip {
+  position: relative;
   padding-top: 6px;
 }
 

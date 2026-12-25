@@ -265,7 +265,7 @@ describe('useDisplaySocket settings', () => {
     name: 'Hallway',
     theme: 'dark',
     highlight_font: 'caprasimo',
-    style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' },
+    style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' },
     week_start: 'sunday',
     timezone: 'Europe/London',
     burn_in: false,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DAY_CARD_GAP, DAY_CARD_HEIGHT, DAY_GRID_GAP, DAY_GRID_PADDING, DAY_HEAD_GAP, DAY_HEAD_HEIGHT, DAY_MORE_HEIGHT, DAY_TILE_PADDING,
-  dayGridCellItems, dayGridOverflowItems, dayTileHeight, dayTileWidth,
+  dayGridCellItems, dayGridOverflowItems, dayTileHeight, compactFor, dayGridTopHeight, DAY_TITLE_HEIGHT, DAY_WEEKDAYS_HEIGHT, dayTileWidth,
 } from '../../../app/utils/dayGrid'
 import { MIN_DAY_TILE } from '../../../app/utils/layouts'
 import { MAX_DAY_GRID_ROWS } from '../../../shared/layouts'
@@ -47,6 +47,31 @@ describe('dayGridCellItems', () => {
         if (items > 1) expect(used).toBeLessThanOrEqual(tile)
       }
     }
+  })
+})
+
+describe('a full month\'s compact tiles', () => {
+  it('hold four lines on a landscape wall under the title and the weekdays, in either style', () => {
+    const top = dayGridTopHeight({ show_dates_title: true, weekdays_on_top: true }, 7)
+    for (const style of ['soft', 'classic'] as const) {
+      expect(dayGridCellItems(dayTileHeight(1440 - top, 5, style), style, true)).toBeGreaterThanOrEqual(4)
+      expect(dayGridOverflowItems(dayTileHeight(1440 - top, 5, style), style, true)).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('stack the time under the title only where they are narrow and tall', () => {
+    expect(compactFor(340, 240)).toBe(true)
+    expect(compactFor(186, 460)).toBe('stacked')
+    expect(compactFor(186, 240)).toBe(true)
+    expect(dayGridCellItems(460, 'soft', 'stacked')).toBeLessThan(dayGridCellItems(460, 'soft', true))
+    expect(dayGridOverflowItems(460, 'soft', 'stacked')).toBeGreaterThanOrEqual(5)
+  })
+
+  it('leaves room above for what is switched on, and for the weekdays only over seven columns', () => {
+    expect(dayGridTopHeight(undefined, 7)).toBe(0)
+    expect(dayGridTopHeight({ show_dates_title: true }, 4)).toBe(DAY_TITLE_HEIGHT)
+    expect(dayGridTopHeight({ weekdays_on_top: true }, 7)).toBe(DAY_WEEKDAYS_HEIGHT)
+    expect(dayGridTopHeight({ weekdays_on_top: true }, 4)).toBe(0)
   })
 })
 

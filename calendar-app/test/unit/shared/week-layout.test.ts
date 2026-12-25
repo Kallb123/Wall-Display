@@ -80,6 +80,39 @@ describe('the week and its title', () => {
     expect(layout({ weekStart: 'sunday', weekOf: '2026-11-01' }).days[0]!.date).toBe('2026-11-01')
   })
 
+  it('starts at the date itself when asked to, and runs seven days on', () => {
+    const result = layout({ startAtDate: true, events: [
+      between('2026-10-27', '10:00', '11:00', 'Yesterday'),
+      between('2026-11-03', '18:00', '19:00', 'Last day'),
+      between('2026-11-04', '10:00', '11:00', 'Too late'),
+      allDay('2026-10-26', '2026-10-30', 'Away'),
+    ] })
+
+    expect(result.title).toBe('28 October – 3 November 2026')
+    expect(result.days.map(day => day.weekday)).toEqual(['Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue'])
+    expect(result.days.some(day => day.past)).toBe(false)
+    expect(result.now!.column).toBe(0)
+    expect(titles(result.blocks)).toEqual(['Last day'])
+    expect(barsOf(result, 'Away').map(shape)).toEqual([{ lane: 0, column: 0, span: 2, roundStart: false, roundEnd: true }])
+    // A pinned week is given by its first day, so it is the whole of that week either way.
+    expect(layout({ startAtDate: true, weekOf: '2026-11-02' })).toEqual(layout({ weekOf: '2026-11-02' }))
+  })
+
+  it('shows as many days as asked for, from the start of the week or from the date', () => {
+    const events = [allDay('2026-10-26', '2026-11-02', 'Away'), between('2026-10-31', '10:00', '11:00', 'Saturday'), between('2026-11-01', '10:00', '11:00', 'Sunday')]
+    const four = layout({ startAtDate: true, dayCount: 4, events })
+
+    expect(four.title).toBe('28 – 31 October 2026')
+    expect(four.days.map(day => day.weekday)).toEqual(['Wed', 'Thu', 'Fri', 'Sat'])
+    expect(titles(four.blocks)).toEqual(['Saturday'])
+    expect(barsOf(four, 'Away').map(shape)).toEqual([{ lane: 0, column: 0, span: 4, roundStart: false, roundEnd: false }])
+    expect(four.early!.items).toHaveLength(4)
+    expect(layout({ dayCount: 5 }).days.map(day => day.weekday)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri'])
+    // Today is not one of the days, so there is no now line.
+    expect(layout({ dayCount: 2 }).now).toBeNull()
+    expect(layout({ startAtDate: true, dayCount: 1 }).title).toBe('28 October 2026')
+  })
+
   it('names both years when the week spans them', () => {
     expect(layout({ weekOf: '2026-12-30' }).title).toBe('28 December 2026 – 3 January 2027')
   })
@@ -638,6 +671,7 @@ describe('the short range of a week', () => {
 
   it('names the month once when the week is inside it', () => {
     expect(shortWeekRange('2026-11-02', '2026-11-08')).toBe('2 – 8 Nov')
+    expect(shortWeekRange('2026-11-02', '2026-11-02')).toBe('2 Nov')
   })
 
   it('has no year, even across New Year', () => {

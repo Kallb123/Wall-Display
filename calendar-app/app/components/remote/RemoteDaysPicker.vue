@@ -19,6 +19,8 @@ const props = defineProps<{
   max: string
   /** Whether a day is pinned, and so there is a way back to today. */
   pinned: boolean
+  /** Whether the wall shows whole months from the day, so an arrow starts out moving by a month. */
+  months?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -29,7 +31,10 @@ const emit = defineEmits<{
 const STEP_LABELS: Record<DaysStep, string> = { day: 'Day', week: 'Week', month: 'Month' }
 
 /** What an arrow moves by. The phone keeps it while the page is open. */
-const by = ref<DaysStep>('day')
+const by = ref<DaysStep>(props.months ? 'month' : 'day')
+watch(() => props.months, (months) => {
+  by.value = months ? 'month' : 'day'
+})
 
 const label = computed(() => daysShownLabel(props.value, props.today))
 

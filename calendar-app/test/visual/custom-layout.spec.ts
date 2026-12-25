@@ -7,9 +7,10 @@ import type { StarChart } from '../../shared/stars'
 import { tileSchema } from '../../shared/tiles'
 import type { WallTiles } from '../../shared/tiles'
 import { fixtureEvents } from '../helpers/fixtureEvents'
-import { fontsReady, playServer, settle } from './helpers'
+import { fontsReady, playServer, settle, settleWithArt } from './helpers'
 import weather from './fixtures/weather.json' with { type: 'json' }
 import { ROOMY } from './fixtures/locations'
+import { specialDaysOn } from './fixtures/special-days'
 
 // Custom layouts at the frozen clock (PR 5.17, architecture §4.8): the existing
 // views arranged in panes, each drawn at its own size or, where its pane is
@@ -109,6 +110,39 @@ const partsFromToday = layout(
   { rows: [row(1, ['week_parts', 1])] },
   { rows: [row(1, ['week_parts', 1])] },
   { week_parts: { start_today: true } },
+)
+
+const columnsFromToday = layout(
+  'columns-today',
+  { rows: [row(1, ['week', 1])] },
+  { rows: [row(1, ['week', 1])] },
+  { week: { start_today: true } },
+)
+
+// Four days from today: alone on the stage, and beside a photo, where the pane is narrow.
+const fourDays = layout(
+  'four-days',
+  { rows: [row(1, ['week', 1])] },
+  { rows: [row(1, ['week', 1])] },
+  { week: { start_today: true, day_count: 4 } },
+)
+
+const photoAndFourDays = layout(
+  'photo-four-days',
+  { rows: [row(1, ['photo', 2], ['week', 1])] },
+  { rows: [row(1, ['photo', 1]), row(1, ['week', 1])] },
+  { week: { start_today: true, day_count: 4 } },
+)
+
+// Day tiles as a full month, with its title and the weekdays on top: alone, and in a pane beside the agenda.
+const monthTiles: LayoutArrangement['rows'][number]['panes'][number] = { component: 'days', size: 2, grid: { rows: 2, columns: 4, start: 'month' } }
+const monthTilesAlone: LayoutArrangement = { rows: [{ size: 1, panes: [monthTiles] }] }
+const fullMonth = layout('full-month', monthTilesAlone, monthTilesAlone, { days: { show_dates_title: true, weekdays_on_top: true } })
+const fullMonthAgenda = layout(
+  'full-month-agenda',
+  { rows: [{ size: 1, panes: [monthTiles, { component: 'agenda', size: 1 }] }] },
+  { rows: [{ size: 1, panes: [monthTiles] }, row(1, ['agenda', 1])] },
+  { days: { weekdays_on_top: true, fill_events: true } },
 )
 
 // The photo frame's overlays (PR 5.21): beside the agenda, the time and the
@@ -327,6 +361,16 @@ async function photoNamed(request: APIRequestContext, id: string): Promise<Photo
 }
 
 /** Opens `display` showing `shown` with `photo` in its photo pane, and waits for the photo to be drawn at full strength. */
+// The Today panel beside a full month of day tiles, as the month has it: a column at the
+// left in landscape, and in portrait a wide pane above, with the days beside the date.
+const todayAndMonth = (style?: 'classic') => layout(
+  'today-month',
+  { rows: [{ size: 1, panes: [{ component: 'today', size: 1 }, { ...monthTiles, size: 3 }] }] },
+  { rows: [row(1, ['today', 1]), { size: 4, panes: [monthTiles] }] },
+  { days: { show_dates_title: true, weekdays_on_top: true, style: style ?? 'display' }, ...(style && { today: { style } }) },
+)
+const todayAlone = layout('today-alone', { rows: [row(1, ['today', 1])] }, { rows: [row(1, ['today', 1])] }, { today: { panel_days: 7, fill_events: true } })
+
 async function openWithPhoto(page: Page, display: string, shown: CustomLayout, photo: PhotoInfo, tiles?: WallTiles, shownEvents = events) {
   await playServer(page, { view: 'custom', layout: shown.id }, shownEvents, weather, { layouts: [shown], tiles })
   // Routes added last are tried first, so this answers before the one `playServer` may have set.
@@ -558,6 +602,120 @@ test.describe('pane options', () => {
     await expect(page.getByTestId('day-row').first()).toHaveAttribute('data-today', 'true')
     await expect(page.getByTestId('veil')).toHaveCount(0)
     await expect(page).toHaveScreenshot('custom-parts-today-light.png')
+  })
+
+  test('the week by the hour starting from today', async ({ page }) => {
+    await open(page, 'hallway', columnsFromToday)
+
+    await expect(page.getByTestId('day-tile').first()).toHaveAttribute('data-today', 'true')
+    await expect(page.getByTestId('veil')).toHaveCount(0)
+    await expect(page).toHaveScreenshot('custom-week-today-light.png')
+  })
+
+  test('four days by the hour from today', async ({ page }) => {
+    await open(page, 'hallway', fourDays)
+
+    await expect(page.getByTestId('day-tile')).toHaveCount(4)
+    await expect(page).toHaveScreenshot('custom-week-four-days-light.png')
+  })
+
+  test('four days by the hour in a narrow pane, in Classic', async ({ page }) => {
+    await open(page, 'hallway', { ...photoAndFourDays, options: { week: { ...photoAndFourDays.options.week, style: 'classic' } } })
+
+    await expect(page.getByTestId('week-label')).toHaveText('Next 4 days')
+    await expect(page).toHaveScreenshot('custom-week-four-days-pane-classic.png')
+  })
+
+  test('four days by the hour in a narrow pane, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', photoAndFourDays)
+
+    await expect(page).toHaveScreenshot('custom-week-four-days-pane-dark.png')
+  })
+})
+
+test.describe('day tiles as a full month', () => {
+  test('with its title and the weekdays on top', async ({ page }) => {
+    await open(page, 'hallway', fullMonth)
+
+    await expect(page.getByTestId('day-grid-title')).toHaveText('October 2026')
+    await expect(page.getByTestId('day-tile')).toHaveCount(35)
+    await expect(page).toHaveScreenshot('custom-days-month-light.png')
+  })
+
+  test('in Classic', async ({ page }) => {
+    await open(page, 'hallway', { ...fullMonth, options: { days: { ...fullMonth.options.days, style: 'classic' } } })
+
+    await expect(page).toHaveScreenshot('custom-days-month-classic.png')
+  })
+
+  test('beside the agenda, with coloured events, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', fullMonthAgenda)
+
+    await expect(page).toHaveScreenshot('custom-days-month-agenda-dark.png')
+  })
+
+  test.describe('portrait', () => {
+    test.use({ viewport: { width: 1440, height: 2560 } })
+
+    test('with its title and the weekdays on top', async ({ page }) => {
+      await open(page, 'hallway', fullMonth)
+
+      await expect(page).toHaveScreenshot('custom-days-month-portrait-light.png')
+    })
+  })
+})
+
+test.describe('the Today panel', () => {
+  test('beside a full month of day tiles', async ({ page }) => {
+    await open(page, 'hallway', todayAndMonth())
+
+    await expect(page.getByTestId('today-view').getByTestId('panel-day')).toHaveCount(4)
+    await expect(page).toHaveScreenshot('custom-today-month-light.png')
+  })
+
+  test('in Classic, dark theme', async ({ page }) => {
+    await open(page, 'kitchen', todayAndMonth('classic'))
+
+    await expect(page).toHaveScreenshot('custom-today-month-classic-dark.png')
+  })
+
+  test('on the whole wall, with coloured events', async ({ page }) => {
+    await open(page, 'hallway', todayAlone)
+
+    await expect(page).toHaveScreenshot('custom-today-alone-light.png')
+  })
+
+  test('greets on a takeover, only as tall as its content', async ({ page }) => {
+    const shown = todayAndMonth()
+    await playServer(page, { view: 'custom', layout: shown.id }, events, weather, { layouts: [shown], now: new Date('2026-10-31T09:41:00Z'), specialDays: specialDaysOn('2026-10-31') })
+    await page.goto('/display?id=hallway')
+    await settleWithArt(page)
+    await fontsReady(page)
+
+    await expect(page.getByTestId('today-view').getByTestId('greeting')).toBeVisible()
+    await expect(page).toHaveScreenshot('custom-today-takeover.png')
+  })
+
+  test.describe('portrait', () => {
+    test.use({ viewport: { width: 1440, height: 2560 } })
+
+    test('above a full month of day tiles', async ({ page }) => {
+      await open(page, 'hallway', todayAndMonth())
+
+      await expect(page).toHaveScreenshot('custom-today-month-portrait-light.png')
+    })
+
+    test('in Classic', async ({ page }) => {
+      await open(page, 'hallway', todayAndMonth('classic'))
+
+      await expect(page).toHaveScreenshot('custom-today-month-classic-portrait-light.png')
+    })
+
+    test('on the whole wall, with coloured events', async ({ page }) => {
+      await open(page, 'hallway', todayAlone)
+
+      await expect(page).toHaveScreenshot('custom-today-alone-portrait-light.png')
+    })
   })
 })
 

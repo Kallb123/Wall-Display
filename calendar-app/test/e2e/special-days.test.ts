@@ -37,6 +37,17 @@ describe('special days', async () => {
   const update = (id: string, body: unknown, headers: Record<string, string> = right) => $fetch<SpecialDay>(`/api/special-days/${id}`, { method: 'PUT', body: body as Record<string, unknown>, headers })
   const remove = (id: string, headers: Record<string, string> = right) => fetch(`/api/special-days/${id}`, { method: 'DELETE', headers })
 
+  /** Runs `check` with the Christmas made below moved to 2030, so a test that puts a day on today has today to itself on 25 December too. */
+  async function withChristmasAway(check: () => Promise<void>) {
+    const { name } = await $fetch<SpecialDay>('/api/special-days/christmas')
+    await update('christmas', { ...christmas, name, repeat: 'once', year: 2030 })
+    try {
+      await check()
+    } finally {
+      await update('christmas', { ...christmas, name })
+    }
+  }
+
   /** A socket that collects what the server sends. */
   function connect(query: string) {
     const socket = new WebSocket(url(`/_ws?${query}`).replace(/^http/, 'ws'))
@@ -181,7 +192,7 @@ describe('special days', async () => {
     await remove('resolved-2')
   })
 
-  it('GET /api/special-days/resolved follows an edit: tiles, today\'s special day and the takeover', async () => {
+  it('GET /api/special-days/resolved follows an edit: tiles, today\'s special day and the takeover', () => withChristmasAway(async () => {
     const today = todayIn(new Date(), 'Europe/London')
     const [, month, day] = today.split('-').map(Number)
 
@@ -199,9 +210,9 @@ describe('special days', async () => {
     const after = (await $fetch<SpecialDaysResponse>('/api/special-days/resolved')).special_days
     expect(after).toMatchObject({ current: null, takeover: null })
     expect(after!.tiles.map(tile => tile.days.map(d => d.id)).flat()).not.toContain('today-only')
-  })
+  }))
 
-  it('sends the resolution on connect, and again after an edit', async () => {
+  it('sends the resolution on connect, and again after an edit', () => withChristmasAway(async () => {
     const { socket, messages, opened, next } = connect('display=hallway&role=display')
     await opened
     const first = await next(message => message.type === 'special_days.updated')
@@ -216,7 +227,7 @@ describe('special days', async () => {
     expect(pushed).toMatchObject({ special_days: { today, current: { id: 'pushed' }, takeover: null } })
     socket.close()
     await remove('pushed')
-  })
+  }))
 
   describe('linked to a person', () => {
     const isla = { id: 'isla', name: 'Isla', initial: 'I', colour: '#D27FA0' }

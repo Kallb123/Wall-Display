@@ -182,7 +182,7 @@ describe('CustomLayoutView with pane options', () => {
 describe('CustomLayoutView with styles', () => {
   const all = { rows: [{ size: 1, panes: [{ component: 'month' as const, size: 2 }, { component: 'week' as const, size: 2 }, { component: 'agenda' as const, size: 1 }] }] }
   const styled = (options: CustomLayout['options']) => layout({ landscape: all, portrait: all, options })
-  const classicWall = { month: 'classic', week: 'classic', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' } as const
+  const classicWall = { month: 'classic', week: 'classic', week_parts: 'classic', agenda: 'classic', days: 'classic', today: 'classic', stars: 'classic' } as const
   const styleOfPane = (wrapper: Awaited<ReturnType<typeof open>>, component: string, view: string) => wrapper.find(`[data-testid="layout-pane-${component}"] [data-testid="${view}"]`).attributes('data-style')
 
   it('draws every pane in Soft when the page gives no styles', async () => {

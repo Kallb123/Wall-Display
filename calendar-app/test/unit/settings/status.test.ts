@@ -113,8 +113,8 @@ describe('displayStatuses', () => {
     ]
 
     expect(displayStatuses({ displays, getState, counts, mqtt })).toEqual([
-      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null, monitor: null, pi_screen_backend: 'cec' },
-      { id: 'kitchen', name: 'Kitchen', theme: 'dark', style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', stars: 'classic' }, state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883', monitor: null, pi_screen_backend: null },
+      { id: 'hallway', name: 'Hallway', theme: 'light', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' }, state: getState('hallway'), sockets: { display: 1, remote: 2 }, mqtt: 'connected', mqtt_error: null, monitor: null, pi_screen_backend: 'cec' },
+      { id: 'kitchen', name: 'Kitchen', theme: 'dark', style: 'classic', styles: { month: 'classic', week: 'soft', week_parts: 'classic', agenda: 'classic', days: 'classic', today: 'classic', stars: 'classic' }, state: getState('kitchen'), sockets: { display: 0, remote: 0 }, mqtt: 'connecting', mqtt_error: 'connect ECONNREFUSED 10.0.0.2:1883', monitor: null, pi_screen_backend: null },
     ])
   })
 

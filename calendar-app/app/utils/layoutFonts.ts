@@ -38,7 +38,7 @@ export const LAYOUT_FONT_KEY_LABELS: Record<LayoutFontKey, string> = {
 /** The components that draw a clock, and those that draw day numbers: what each font has any effect on. */
 const FONT_COMPONENTS: Record<LayoutFontKey, readonly LayoutComponent[]> = {
   clock: ['photo', 'agenda', 'night'],
-  day_numbers: ['month', 'week', 'week_parts', 'days'],
+  day_numbers: ['month', 'week', 'week_parts', 'days', 'today'],
 }
 
 /** The fonts worth choosing for a layout of these components, in order. */

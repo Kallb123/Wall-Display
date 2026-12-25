@@ -332,9 +332,9 @@ function layoutRow(cells: DayCell[], placed: Placed[], timeZone: string, laneCou
   return { cells, bars: pieces, timed: timedRows, more, veils }
 }
 
-/** Today and the next three days, whatever month the grid shows. */
-function panelDays(today: string, events: CalendarEvent[], timeZone: string): PanelDay[] {
-  return Array.from({ length: PANEL_DAYS }, (_, index): PanelDay => {
+/** Today and the days after it, `count` in all, whatever month the grid shows. The Today panel of a custom layout lists them too. */
+export function panelDays(today: string, events: CalendarEvent[], timeZone: string, count = PANEL_DAYS): PanelDay[] {
+  return Array.from({ length: count }, (_, index): PanelDay => {
     const date = addDays(today, index)
     const found = entriesOn(events, date, timeZone)
     const item = (entry: { event: CalendarEvent, time: string | null }): PanelItem => ({ event: entry.event, time: entry.time, ...itemPeople(entry.event) })

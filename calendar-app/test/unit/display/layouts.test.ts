@@ -139,6 +139,26 @@ describe('paneFit', () => {
   })
 })
 
+describe('paneFit with a week of fewer days', () => {
+  it('needs less width for either layout, and no less than its title', () => {
+    const box = { width: 1280, height: 1000 }
+    expect(paneFit('week', box, undefined, { day_count: 7 })).toEqual(paneFit('week', box))
+    expect(paneFit('week', box, undefined, { day_count: 7 }).stage.orientation).toBe('portrait')
+    expect(paneFit('week', { width: 1280, height: 1200 }, undefined, { day_count: 4 })).toEqual({ stage: { width: 1280, height: 1200, orientation: 'landscape' }, scale: 1 })
+    expect(paneFit('week', { width: 640, height: 1440 }).scale).toBe(0.64)
+    expect(paneFit('week', { width: 640, height: 1440 }, undefined, { day_count: 4 }).scale).toBe(1)
+    expect(paneFit('week', { width: 320, height: 1440 }, undefined, { day_count: 1 }).scale).toBe(0.5)
+    // Only the week has a number of days.
+    expect(paneFit('week_parts', { width: 850, height: 800 }, undefined, { day_count: 1 })).toEqual(paneFit('week_parts', { width: 850, height: 800 }))
+  })
+
+  it('draws the Today panel at its own size, or shrinks it, stacked or wide by the pane\'s shape', () => {
+    expect(paneFit('today', { width: 853, height: 1440 })).toEqual({ stage: { width: 853, height: 1440, orientation: 'portrait' }, scale: 1 })
+    expect(paneFit('today', { width: 370, height: 1440 }).scale).toBe(0.5)
+    expect(paneFit('today', { width: 620, height: 400 }).scale).toBe(0.5)
+  })
+})
+
 describe('paneFit with the month\'s sidebar hidden', () => {
   const hidden = { show_sidebar: false }
 

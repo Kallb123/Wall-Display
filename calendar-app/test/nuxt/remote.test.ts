@@ -37,7 +37,7 @@ mockNuxtImport('$fetch', () => fetchMock)
 // Switching display is a full page load, which a test only needs to see asked for.
 mockNuxtImport('navigateTo', () => navigateMock)
 
-const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } }
+const settings: DisplaySettings = { id: 'hallway', name: 'Hallway', theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: { month: 'soft', week: 'soft', week_parts: 'soft', agenda: 'soft', days: 'soft', today: 'soft', stars: 'soft' }, week_start: 'monday', timezone: 'Europe/London', burn_in: true, motion: 'off', takeover_art: 'behind', orientation: 'auto', night_text: 'none', week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, photo_sources: [], cameras: [], share: { enabled: true, hold_minutes: 5 } }
 const NOW = new Date('2026-10-28T09:41:00Z')
 
 class FakeSocket {
@@ -948,6 +948,17 @@ describe('the remote page', () => {
         { type: 'set_days', days: 'prev', by: 'week' },
         { type: 'set_days', days: 'next', by: 'month' },
       ])
+    })
+
+    it('starts out stepping by a month for a layout of full months', async () => {
+      const { wrapper, socket } = await mountGrid()
+      const pane = { component: 'days' as const, size: 1, grid: { rows: 2, columns: 4, start: 'month' as const } }
+      const arrangement = { rows: [{ size: 1, panes: [pane] }] }
+      socket!.pushLayouts([{ ...dayGridLayout, landscape: arrangement, portrait: arrangement }])
+      await flushPromises()
+
+      await wrapper.find('[data-testid="days-next"]').trigger('click')
+      expect(sent()).toEqual([{ type: 'set_days', days: 'next', by: 'month' }])
     })
 
     it('sends a picked date, today as current, and offers the way back when a day is pinned', async () => {

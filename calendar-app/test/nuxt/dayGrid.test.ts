@@ -151,11 +151,27 @@ describe('DayGridView', () => {
     })
 
     expect(wrapper.findAll('[data-testid="day-tile"]')[0]!.attributes('data-date')).toBe('2026-10-26')
-    expect(wrapper.findAll('[data-testid="veil"]')).toHaveLength(2)
-    expect(tile(wrapper, '2026-10-27').find('[data-testid="veil"]').exists()).toBe(true)
-    expect(tile(wrapper, '2026-10-28').find('[data-testid="veil"]').exists()).toBe(false)
+    // One over Monday and Tuesday, over the bars that cross them too.
+    expect(wrapper.findAll('[data-testid="veil"]').map(veil => veil.attributes('style'))).toEqual([expect.stringMatching(/grid-row: 1.*grid-column: 1 \/ span 2|grid-area: 1 \/ 1/)])
     const today = tile(wrapper, '2026-10-28').findAll('[data-testid="event"]')
     expect(today.map(card => card.classes('past'))).toEqual([true, false])
+  })
+
+  it('draws an event of several days as one bar across its tiles, which keep its line free', async () => {
+    const trip = event(1, { all_day: true, start_date: '2026-10-29', end_date: '2026-10-31', start: '2026-10-29T00:00:00Z', end: '2026-10-31T00:00:00Z' })
+    const wrapper = await open({ events: [trip, event(2, { start: '2026-10-30T09:00:00Z', end: '2026-10-30T10:00:00Z' })] })
+    const bars = wrapper.findAll('[data-kind="bar"]')
+
+    expect(bars).toHaveLength(1)
+    expect(bars[0]!.find('.name').text()).toBe('Event 1')
+    expect(bars[0]!.find('.time').text()).toBe('All day')
+    expect(bars[0]!.findAll('.badge')).toHaveLength(1)
+    expect(bars[0]!.attributes('style')).toContain('grid-column: 2 / span 2')
+    expect(tile(wrapper, '2026-10-29').findAll('[data-testid="event"]')).toHaveLength(0)
+    // The next day's own event is under the bar, and both are counted.
+    expect(tile(wrapper, '2026-10-30').findAll('.space')).toHaveLength(1)
+    expect(tile(wrapper, '2026-10-30').findAll('[data-testid="event"]')).toHaveLength(1)
+    expect(tile(wrapper, '2026-10-30').find('[data-testid="tile-count"]').text()).toBe('2 events')
   })
 
   it('tints and decorates a special day\'s tile', async () => {
@@ -306,6 +322,25 @@ describe('CustomLayoutView with a days pane', () => {
       expect(wrapper.find('[data-testid="layout-pane-days"] [data-testid="day-grid-view"]').exists()).toBe(true)
       expect(wrapper.findAll('[data-testid="day-tile"]')).toHaveLength(count)
     }
+  })
+})
+
+describe('DayGridView as a full month', () => {
+  it('draws the month with the day names once on top, and the tiles without them', async () => {
+    const wrapper = await open({ dayGrid: grid({ start: 'month' }), paneOptions: { ...DEFAULT_PANE_OPTIONS, show_dates_title: true, weekdays_on_top: true } })
+
+    expect(wrapper.find('[data-testid="day-grid-title"]').text()).toBe('October 2026')
+    expect(wrapper.find('[data-testid="day-grid-weekdays"]').findAll('span').map(name => name.text())).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+    expect(wrapper.findAll('[data-testid="day-tile"]')).toHaveLength(35)
+    expect(wrapper.find('.weekday').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tile-count"]').exists()).toBe(false)
+  })
+
+  it('leaves the day names on the tiles of a grid that does not have seven columns', async () => {
+    const wrapper = await open({ dayGrid: grid({ rows: 2, columns: 4 }), paneOptions: { ...DEFAULT_PANE_OPTIONS, weekdays_on_top: true } })
+
+    expect(wrapper.find('[data-testid="day-grid-weekdays"]').exists()).toBe(false)
+    expect(wrapper.findAll('.weekday')).toHaveLength(8)
   })
 })
 

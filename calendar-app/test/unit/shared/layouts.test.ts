@@ -285,7 +285,7 @@ describe('the day grid pane', () => {
   const grid = { rows: 2, columns: 4, start: 'today' }
 
   it('comes between the agenda and the photo, and is not a view', () => {
-    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'stars', 'tiles', 'photo', 'night'])
+    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars', 'tiles', 'photo', 'night'])
     expect(layoutShowsCalendar({ components: ['days'] })).toBe(true)
   })
 
@@ -313,7 +313,7 @@ describe('the day grid pane', () => {
     expect(problem(withDays({ ...grid, columns: 8 }, grid))).toBe('landscape.rows.0.panes.0.grid.columns: must be from 1 to 7')
     expect(problem(withDays({ ...grid, columns: 0 }, grid))).toBe('landscape.rows.0.panes.0.grid.columns: must be from 1 to 7')
     expect(problem(withDays({ ...grid, columns: 2.5 }, grid))).toBe('landscape.rows.0.panes.0.grid.columns: must be a whole number')
-    expect(problem(withDays({ ...grid, start: 'tomorrow' }, grid))).toBe('landscape.rows.0.panes.0.grid.start: must be today or week')
+    expect(problem(withDays({ ...grid, start: 'tomorrow' }, grid))).toBe('landscape.rows.0.panes.0.grid.start: must be today, week or month')
     expect(customLayoutInputSchema.safeParse(withDays({ rows: 6, columns: 7, start: 'week' }, { rows: 1, columns: 1, start: 'today' })).success).toBe(true)
   })
 
@@ -358,7 +358,7 @@ describe('the star chart pane', () => {
   const starGrid = { rows: 1, columns: 4 }
 
   it('comes between the day grid and the photo, and is not a calendar', () => {
-    expect(LAYOUT_COMPONENTS.indexOf('stars')).toBe(LAYOUT_COMPONENTS.indexOf('days') + 1)
+    expect(LAYOUT_COMPONENTS.indexOf('stars')).toBe(LAYOUT_COMPONENTS.indexOf('today') + 1)
     expect(layoutShowsCalendar({ components: ['stars'] })).toBe(false)
     expect(layoutShowsCalendar({ components: ['stars', 'photo'] })).toBe(false)
     expect(layoutShowsCalendar({ components: ['stars', 'agenda'] })).toBe(true)
@@ -428,12 +428,12 @@ describe('pane options', () => {
   })
 
   it('knows which options each component has', () => {
-    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today'])
+    expect(PANE_OPTION_KEYS).toEqual(['show_title', 'show_sidebar', 'show_hours', 'fill_events', 'show_initials', 'wrap_titles', 'show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners', 'weather_on_dates', 'show_locations', 'start_today', 'show_dates_title', 'weekdays_on_top'])
     expect(PANE_OPTIONS.month).toEqual(['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'])
     for (const component of ['week_parts', 'agenda', 'days'] as const) expect(PANE_OPTIONS[component]).toContain('show_initials')
     expect(PANE_OPTIONS.week).not.toContain('show_initials')
     expect(DEFAULT_PANE_OPTIONS.show_initials).toBe(true)
-    expect(PANE_OPTIONS.week).toEqual(['show_title', 'show_hours', 'weather_on_dates', 'show_locations'])
+    expect(PANE_OPTIONS.week).toEqual(['show_title', 'start_today', 'show_hours', 'weather_on_dates', 'show_locations'])
     expect(PANE_OPTIONS.photo).toEqual(['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners'])
     expect(Object.keys(PANE_OPTIONS)).toEqual([...LAYOUT_COMPONENTS])
     expect(PANE_CORNERS.photo).toEqual(['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'])
@@ -441,7 +441,7 @@ describe('pane options', () => {
     expect(Object.keys(PANE_CORNERS)).toEqual([...LAYOUT_COMPONENTS])
   })
 
-  it('starts the week by part of day from today only when asked, and has that on no other component', () => {
+  it('starts the week, by the hour or by part of day, from today only when asked, and has that on no other component', () => {
     const parts = (options: Record<string, unknown>) => {
       const arrangement = { rows: [{ size: 1, panes: [{ component: 'week_parts', size: 1 }] }] }
       return { name: 'Parts', landscape: arrangement, portrait: arrangement, options }
@@ -449,8 +449,20 @@ describe('pane options', () => {
     expect(paneOptions(null, 'week_parts').start_today).toBe(false)
     const options = { week_parts: { start_today: true } }
     expect(customLayoutInputSchema.parse(parts(options)).options).toEqual(options)
-    expect(LAYOUT_COMPONENTS.filter(component => PANE_OPTIONS[component].includes('start_today'))).toEqual(['week_parts'])
-    expect(customLayoutInputSchema.safeParse(withOptions({ week: { start_today: true } })).success).toBe(false)
+    expect(LAYOUT_COMPONENTS.filter(component => PANE_OPTIONS[component].includes('start_today'))).toEqual(['week', 'week_parts'])
+    expect(paneOptions(null, 'week').start_today).toBe(false)
+    expect(customLayoutInputSchema.parse(withOptions({ week: { start_today: true } })).options).toEqual({ week: { start_today: true } })
+    expect(customLayoutInputSchema.safeParse(withOptions({ month: { start_today: true } })).success).toBe(false)
+  })
+
+  it('takes how many days a week pane shows, seven unless told otherwise, on that component alone', () => {
+    const week = (day_count: unknown) => customLayoutInputSchema.safeParse(withOptions({ week: { day_count } })).success
+    expect(paneOptions(null, 'week').day_count).toBe(7)
+    expect([1, 4, 7].map(week)).toEqual([true, true, true])
+    expect([0, 8, 2.5, '4'].map(week)).toEqual([false, false, false, false])
+    expect(customLayoutInputSchema.safeParse(withOptions({ month: { day_count: 4 } })).success).toBe(false)
+    expect(paneOptions(null, 'today').panel_days).toBe(4)
+    expect(customLayoutInputSchema.safeParse(withOptions({ week: { panel_days: 4 } })).success).toBe(false)
   })
 
   it('shows the photo frame\'s time and weather in the walking corner and no date, unless the layout says otherwise', () => {
@@ -628,7 +640,7 @@ describe('the style pane option', () => {
     expect(refusal(everything({ week: { style: 'chunky' } }))).toBe('options.week.style: must be display, soft or classic')
   })
 
-  it('is allowed on all six styled components', () => {
+  it('is allowed on all the styled components', () => {
     for (const component of ['month', 'week', 'week_parts', 'agenda', 'days', 'stars'] as const) {
       expect(isStyledComponent(component)).toBe(true)
     }

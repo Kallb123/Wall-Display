@@ -8,7 +8,7 @@ export const STYLES = ['soft', 'classic'] as const
 export type Style = (typeof STYLES)[number]
 
 /** The views and layout components that have a style. `week_photo` draws its week in `styles.week`; `photo`, `night` and `custom` have none. */
-export const STYLED_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'stars'] as const
+export const STYLED_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars'] as const
 export type StyledComponent = (typeof STYLED_COMPONENTS)[number]
 
 /** Whether a layout component (or view) has a style: the photo has none. */
@@ -46,12 +46,13 @@ export const STYLE_LABELS: Record<Style, string> = { soft: 'Soft', classic: 'Cla
 /** What the settings page and the layout editor call a pane's style choice. */
 export const PANE_STYLE_LABELS: Record<PaneStyle, string> = { display: 'Display', soft: 'Soft', classic: 'Classic' }
 
-/** What the Displays tab calls each styled view. */
+/** What the Displays tab calls each styled component: the layout editor's names, but for the star chart's. */
 export const STYLED_COMPONENT_LABELS: Record<StyledComponent, string> = {
   month: 'Month',
-  week: 'Week',
-  week_parts: 'Day parts',
+  week: 'Day columns',
+  week_parts: 'Day parts rows',
   agenda: 'Agenda',
-  days: 'Day grid',
+  days: 'Day tiles',
+  today: 'Today',
   stars: 'Star chart',
 }

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { CalendarDays, CalendarRange, Gauge, Images, LayoutGrid, ListTodo, Moon, Rows3, Star } from 'lucide-vue-next'
+import { CalendarDays, CalendarRange, Gauge, Images, LayoutGrid, ListTodo, Moon, Rows3, Star, Sun } from 'lucide-vue-next'
 import { LAYER_COLUMNS, LAYER_ROWS } from '../../../shared/layouts'
-import type { LayoutArrangement, LayoutComponent, LayoutPane, LayoutTile } from '../../../shared/layouts'
+import type { DayGrid, LayoutArrangement, LayoutComponent, LayoutPane, LayoutTile } from '../../../shared/layouts'
 import { COMPONENT_LABELS } from '~/utils/layoutEditor'
 
 // A small picture of one arrangement, in the proportions of the wall (16:9, or
@@ -34,14 +34,17 @@ const ICONS: Record<LayoutComponent, Component> = {
   week_parts: Rows3,
   agenda: ListTodo,
   days: LayoutGrid,
+  today: Sun,
   stars: Star,
   tiles: Gauge,
   photo: Images,
   night: Moon,
 }
 
-/** The rows and columns of tiles a pane's sketch draws faintly: the day grid's, or the star chart's cards. */
-const shapeOf = (pane: LayoutPane | LayoutTile): { rows: number, columns: number } | undefined => pane.grid ?? pane.star_grid
+/** The rows and columns of tiles a pane's sketch draws faintly: the day grid's (five weeks for a full month, as most have), or the star chart's cards. */
+const shapeOf = (pane: LayoutPane | LayoutTile): { rows: number, columns: number } | undefined => pane.grid?.start === 'month' ? { rows: 5, columns: 7 } : pane.grid ?? pane.star_grid
+
+const gridCaption = (grid: DayGrid): string => grid.start === 'month' ? 'Full month' : `${grid.rows}×${grid.columns}`
 
 /** Every layer's tiles, with the layer they are on (1 for the lowest). */
 const tiles = computed(() => (props.arrangement.layers ?? []).flatMap((layer, index) => layer.tiles.map(tile => ({ tile, layer: index + 1 }))))
@@ -90,7 +93,7 @@ const summary = computed(() => {
         </span>
         <AppIcon :icon="ICONS[pane.component]" :size="labels ? 20 : 12" />
         <span v-if="labels" class="name">{{ COMPONENT_LABELS[pane.component] }}</span>
-        <span v-if="labels && pane.grid" class="caption">{{ pane.grid.rows }}×{{ pane.grid.columns }}</span>
+        <span v-if="labels && pane.grid" class="caption">{{ gridCaption(pane.grid) }}</span>
         <span v-else-if="labels && pane.star_grid" class="caption">{{ pane.star_grid.rows }} × {{ pane.star_grid.columns }} people</span>
       </component>
     </div>

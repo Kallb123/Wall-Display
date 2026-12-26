@@ -4,7 +4,7 @@ import {
   Mail, Moon, Music, Package, Plug, Power, Recycle, Shirt, ShoppingCart, Snowflake, Sun, Thermometer, Trash2, Tv, Umbrella,
   WashingMachine, Wifi, Wind, Zap,
 } from 'lucide-vue-next'
-import { isTileIcon, tileValue, tileVisible } from '../../shared/tiles'
+import { isTileIcon, tileValueAt, tileVisible } from '../../shared/tiles'
 import type { Tile, TileIcon, TileValue, WallTiles } from '../../shared/tiles'
 import type { CardStyle, ResolvedPaneOptions } from '../../shared/layouts'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
@@ -103,7 +103,7 @@ export function shownTiles(tiles: WallTiles, now: Date, timeZone: string): Shown
       label: tile.label,
       icon: iconOf(tile),
       colour: tile.colour ?? null,
-      value: tileValue(tile, tiles.readings),
+      value: tileValueAt(tile, tiles.readings, now),
     }))
 }
 

@@ -50,6 +50,19 @@ async function open(overrides: Partial<ViewProps> = {}) {
 const ids = (wrapper: Awaited<ReturnType<typeof open>>) => wrapper.findAll('article').map(article => article.attributes('data-testid'))
 
 describe('TilesView', () => {
+  it('counts a countdown down with the wall\'s clock, and drops it at the end', async () => {
+    const wall: WallTiles = {
+      tiles: [tile({ id: 'washing', label: 'Washing', entity_id: 'timer.washing', countdown: {} })],
+      readings: { 'timer.washing': reading('active', { attributes: { finishes_at: '2026-12-15T12:42:00+00:00' } }) },
+    }
+    const wrapper = await open({ tiles: wall })
+    expect(wrapper.get('[data-testid="tile-value"]').text()).toBe('42 min')
+    await wrapper.setProps({ now: new Date('2026-12-15T12:41:30Z') })
+    expect(wrapper.get('[data-testid="tile-value"]').text()).toBe('1 min')
+    await wrapper.setProps({ now: new Date('2026-12-15T12:42:00Z') })
+    expect(ids(wrapper)).toEqual([])
+  })
+
   it('draws the tiles whose conditions hold, in order, with label, value and unit', async () => {
     const wrapper = await open()
 

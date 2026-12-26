@@ -45,6 +45,9 @@ export const MAX_TILE_LABEL = 40
 /** The most decimal places a number may be shown with. */
 export const MAX_TILE_DECIMALS = 4
 
+/** The longest a countdown's run may be, in minutes: two days. */
+export const MAX_COUNTDOWN_MINUTES = 2880
+
 /** A Home Assistant entity id, such as `sensor.outside_temperature`. */
 export const entityIdSchema = z.string().regex(/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/, 'must be an entity id like "sensor.outside_temperature"')
 
@@ -124,6 +127,17 @@ export const tileSchema = z.strictObject({
   unit: z.string().max(12, 'must be at most 12 characters').optional(),
   /** Friendly words for raw states, such as `on: Running`. A state that is not listed is shown as it is. */
   states: z.record(z.string().min(1, 'must not be an empty state'), z.string().min(1, 'must not be empty').max(MAX_TILE_LABEL, `must be at most ${MAX_TILE_LABEL} characters`)).optional(),
+  /**
+   * Show the time left until what the entity says ends, such as the washing
+   * machine, in place of its value. The entity is a `timer.*` helper, or its
+   * state (or `attribute`) is a time: when it ends or, with `minutes`, when it
+   * started, that many minutes before it ends. The tile then shows only while
+   * there is time left (or the timer is paused), and `decimals`, `unit` and
+   * `states` are not used.
+   */
+  countdown: z.strictObject({
+    minutes: z.number().int().min(1).max(MAX_COUNTDOWN_MINUTES).optional(),
+  }).optional(),
   /** Every one must hold for the tile to show. None: it always shows. */
   conditions: z.array(tileConditionSchema).max(MAX_TILE_CONDITIONS, `must have at most ${MAX_TILE_CONDITIONS} conditions`).default([]),
 })
@@ -239,8 +253,19 @@ export function tileEntities(tile: Pick<Tile, 'entity_id' | 'conditions'>): stri
   return [...new Set(ids)]
 }
 
+/**
+ * The attribute that holds the time a countdown goes by, or undefined for the
+ * entity's state: the tile's own, else the end of a `timer.*` helper, or the
+ * epoch seconds of an `input_datetime`, whose state has no time zone.
+ */
+export function countdownAttribute(tile: Pick<Tile, 'entity_id' | 'attribute'>): string | undefined {
+  if (tile.attribute !== undefined) return tile.attribute
+  if (tile.entity_id.startsWith('timer.')) return 'finishes_at'
+  return tile.entity_id.startsWith('input_datetime.') ? 'timestamp' : undefined
+}
+
 /** The attributes of each entity that the tiles read, by entity id. */
-export function tileAttributes(tiles: readonly Pick<Tile, 'entity_id' | 'attribute' | 'conditions'>[]): Map<string, Set<string>> {
+export function tileAttributes(tiles: readonly Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'conditions'>[]): Map<string, Set<string>> {
   const wanted = new Map<string, Set<string>>()
   const want = (entityId: string, attribute: string | undefined) => {
     const set = wanted.get(entityId) ?? new Set<string>()
@@ -249,6 +274,7 @@ export function tileAttributes(tiles: readonly Pick<Tile, 'entity_id' | 'attribu
   }
   for (const tile of tiles) {
     want(tile.entity_id, tile.attribute)
+    if (tile.countdown) want(tile.entity_id, countdownAttribute(tile))
     for (const condition of tile.conditions) {
       if (condition.type !== 'time') want(condition.entity_id ?? tile.entity_id, condition.attribute)
     }
@@ -328,8 +354,9 @@ export function conditionHolds(condition: TileCondition, tile: Pick<Tile, 'entit
   return true
 }
 
-/** Whether a tile shows now: every condition holds (a tile with none always shows). */
-export function tileVisible(tile: Pick<Tile, 'entity_id' | 'conditions'>, readings: WallTiles['readings'], now: Date, timeZone: string): boolean {
+/** Whether a tile shows now: every condition holds (a tile with none always shows), and a countdown has something to count. */
+export function tileVisible(tile: Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'conditions'>, readings: WallTiles['readings'], now: Date, timeZone: string): boolean {
+  if (tile.countdown && !countdownValue(tile, readings, now).known) return false
   return tile.conditions.every(condition => conditionHolds(condition, tile, readings, now, timeZone))
 }
 
@@ -362,6 +389,52 @@ export function tileValue(tile: Pick<Tile, 'entity_id' | 'attribute' | 'decimals
     return { text: formatNumber(number, tile.decimals), unit: unitOf(), stale, known: true }
   }
   return { text: value, unit: number === null && tile.unit === undefined ? null : unitOf(), stale, known: true }
+}
+
+/** What a tile says at `now`: the time left for a countdown, otherwise its value. */
+export function tileValueAt(tile: Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'decimals' | 'unit' | 'states'>, readings: WallTiles['readings'], now: Date): TileValue {
+  return tile.countdown ? countdownValue(tile, readings, now) : tileValue(tile, readings)
+}
+
+/** An ISO 8601 date and time with an offset. Without one it would be read in the browser's zone, which means nothing here. */
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
+
+/** The least number read as epoch seconds (September 2001), so an `input_datetime` with no date, whose timestamp is seconds since midnight, is not a time. */
+const MIN_EPOCH_SECONDS = 1e9
+
+/** The time a value stands for in epoch milliseconds, or null when it is not one. */
+function timeOf(value: string | null): number | null {
+  const number = numberOf(value)
+  if (number !== null) return number >= MIN_EPOCH_SECONDS ? number * 1000 : null
+  if (value === null || !ISO_WITH_OFFSET.test(value.trim())) return null
+  const ms = Date.parse(value.trim())
+  return Number.isNaN(ms) ? null : ms
+}
+
+/** How a countdown reads: the time left, "Paused" for a paused timer, or a dash (and not `known`) when nothing is running. */
+function countdownValue(tile: Pick<Tile, 'entity_id' | 'attribute' | 'countdown'>, readings: WallTiles['readings'], now: Date): TileValue {
+  const reading = readings[tile.entity_id]
+  const stale = reading?.stale ?? false
+  if (tile.attribute === undefined && tile.entity_id.startsWith('timer.') && reading?.state === 'paused') {
+    return { text: 'Paused', unit: null, stale, known: true }
+  }
+  const time = timeOf(rawValue(readings, tile.entity_id, countdownAttribute(tile)))
+  const minutes = tile.countdown?.minutes
+  // A start still to come has not started: a wrong clock, or a delayed start, whose run is not under way.
+  const left = time === null || (minutes !== undefined && time - now.getTime() > CLOCK_SLACK_MS) ? 0 : time + (minutes ?? 0) * 60_000 - now.getTime()
+  if (left <= 0) return { text: NO_VALUE, unit: null, stale, known: false }
+  return { text: formatTimeLeft(left), unit: null, stale, known: true }
+}
+
+/** How far Home Assistant's clock may be ahead of the wall's before a start counts as still to come. */
+const CLOCK_SLACK_MS = 60_000
+
+/** The time left in whole minutes, rounded up so it never says 0 while there is some: `42 min`, `1 h 5 min`, `2 h`. */
+export function formatTimeLeft(ms: number): string {
+  const total = Math.ceil(ms / 60_000)
+  const hours = Math.floor(total / 60)
+  const minutes = total % 60
+  return [hours > 0 && `${hours} h`, (minutes > 0 || hours === 0) && `${minutes} min`].filter(Boolean).join(' ')
 }
 
 /** A number with exactly `decimals` places, with a true minus sign, and never `-0`. */

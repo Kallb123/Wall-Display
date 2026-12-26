@@ -2,8 +2,8 @@ import type { Component } from 'vue'
 import {
   Cloud, CloudFog, CloudHail, CloudLightning, CloudRain, CloudRainWind, CloudSnow, CloudSun, Moon, Sun, TriangleAlert, Wind,
 } from 'lucide-vue-next'
-import { formatTemperature, weatherLabel } from '../../shared/weather'
-import type { WeatherCondition, WeatherCurrent, WeatherDay } from '../../shared/weather'
+import { formatTemperature, formatWind, weatherLabel, windOf } from '../../shared/weather'
+import type { WeatherCondition, WeatherCurrent, WeatherDay, WeatherSnapshot } from '../../shared/weather'
 
 // What the views need to draw the weather (PR 2.7): an icon for each of Home
 // Assistant's conditions, and a day's high and low as text. The icons are
@@ -48,6 +48,18 @@ export function formatHighLowWords(day: Pick<WeatherDay, 'high' | 'low'>): strin
     day.high === null ? null : `High ${formatTemperature(day.high)}`,
     day.low === null ? null : `Low ${formatTemperature(day.low)}`,
   ].filter(part => part !== null)
+  return parts.length ? parts.join(' · ') : null
+}
+
+/** `Wind 32 mph` for the card's line under the high and low, or null when there is none to show. */
+export function formatWindWords(weather: WeatherSnapshot | null, day: WeatherDay | null): string | null {
+  const wind = windOf(weather, day?.wind_speed)
+  return wind && `Wind ${formatWind(wind)}`
+}
+
+/** `High 14° · Low 8° · Wind 32 mph`: `formatHighLowWords` with the day's wind, when there is one to show. */
+export function formatDayWords(weather: WeatherSnapshot | null, day: WeatherDay): string | null {
+  const parts = [formatHighLowWords(day), formatWindWords(weather, day)].filter(part => part !== null)
   return parts.length ? parts.join(' · ') : null
 }
 

@@ -368,6 +368,8 @@ export const displayFields = {
   }),
   /** The full-screen animation the wall plays while the weather is each condition, such as `{ rainy: raindrops }`. A condition left out plays none. */
   weather_animations: weatherAnimationsSchema,
+  /** The forecast's wind is drawn when it is above this, in the unit Home Assistant gives it in. Null never draws it. */
+  wind_above: z.number().min(0, 'must be from 0 to 200').max(200, 'must be from 0 to 200').nullable(),
   /**
    * Whether the views show an event's location as a quieter second line under
    * its title, where there is room left over once every title has what it needs.
@@ -428,6 +430,7 @@ const display = z.strictObject({
   day_parts: displayFields.day_parts.default({ afternoon: 12, evening: 17 }),
   weather_on_dates: displayFields.weather_on_dates.default({ month: true, week: true, week_parts: true, agenda: true }),
   weather_animations: displayFields.weather_animations.default({}),
+  wind_above: displayFields.wind_above.default(null),
   show_locations: displayFields.show_locations.default(true),
   /**
    * Only read to be copied into the schedule library, once, on the first start (`server/schedules/import.ts`).

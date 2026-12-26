@@ -10,9 +10,13 @@ import {
   formatRain,
   rainIntensity,
   formatTemperature,
+  formatWind,
+  hasWind,
   weatherLabel,
   weatherOn,
   weatherSnapshotSchema,
+  windOf,
+  withWindAbove,
 } from '../../../shared/weather'
 import type { WeatherHour, WeatherSnapshot } from '../../../shared/weather'
 
@@ -274,5 +278,39 @@ describe('formatRain', () => {
 
   it('is null when neither is known', () => {
     expect(rain(null, null)).toBeNull()
+  })
+})
+
+describe('wind', () => {
+  const windy: WeatherSnapshot = {
+    ...snapshot(),
+    daily: [32.4, 20.4, 20.6, null].map((wind_speed, index) => ({ date: `2026-10-2${index + 5}`, condition: 'windy', high: 10, low: 5, wind_speed })),
+    hourly: [],
+    wind_speed_unit: 'mph',
+  }
+  const speeds = (threshold: number | null) => withWindAbove(windy, threshold)!.daily.map(day => windOf(windy, day.wind_speed)?.speed ?? null)
+
+  it('keeps only the speeds above the threshold, as they are drawn', () => {
+    expect(speeds(20)).toEqual(['32', null, '21', null])
+    expect(speeds(32)).toEqual([null, null, null, null])
+    expect(speeds(0)).toEqual(['32', '20', '21', null])
+  })
+
+  it('shows none with no threshold, and copes with no weather or a snapshot from before the wind', () => {
+    expect(speeds(null)).toEqual([null, null, null, null])
+    expect(withWindAbove(null, 20)).toBeNull()
+    expect(weatherSnapshotSchema.safeParse(snapshot()).success).toBe(true)
+    expect(hasWind(snapshot())).toBe(false)
+    expect(hasWind(windy)).toBe(true)
+  })
+
+  it('is written with its unit when there is one', () => {
+    expect(formatWind(windOf(windy, 32.4)!)).toBe('32 mph')
+    expect(formatWind(windOf(snapshot(), 32.4)!)).toBe('32')
+  })
+
+  it('gives a part of the day its strongest hour', () => {
+    const hourly = [12, 41, null].map((wind_speed, index) => hourAt(`2026-10-28T0${7 + index}:00:00Z`, { wind_speed }))
+    expect(dayForecast({ ...windy, hourly }, new Date('2026-10-28T05:00:00Z'), LONDON)?.parts[0]?.wind_speed).toBe(41)
   })
 })

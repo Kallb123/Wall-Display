@@ -11,7 +11,7 @@ const ENTITY = 'weather.home'
 const STATE = {
   entity_id: ENTITY,
   state: 'rainy',
-  attributes: { temperature: 12.4, temperature_unit: '°C', humidity: 90, friendly_name: 'Home' },
+  attributes: { temperature: 12.4, temperature_unit: '°C', wind_speed_unit: 'km/h', humidity: 90, friendly_name: 'Home' },
   last_updated: '2026-10-28T11:00:00+00:00',
 }
 const FORECAST = {
@@ -19,7 +19,7 @@ const FORECAST = {
   service_response: {
     [ENTITY]: {
       forecast: [
-        { datetime: '2026-10-28T11:00:00+00:00', condition: 'rainy', temperature: 14, templow: 8, precipitation: 2.1 },
+        { datetime: '2026-10-28T11:00:00+00:00', condition: 'rainy', temperature: 14, templow: 8, precipitation: 2.1, wind_speed: 31.4 },
         { datetime: '2026-10-29T11:00:00+00:00', condition: 'cloudy', temperature: 11, templow: 6 },
       ],
     },
@@ -182,14 +182,14 @@ describe('fetchHaWeather response', () => {
 
     expect(await fetchHaWeather({ url: base, token: TOKEN }, ENTITY)).toEqual({
       state: 'rainy',
-      attributes: { temperature: 12.4, temperature_unit: '°C' },
+      attributes: { temperature: 12.4, temperature_unit: '°C', wind_speed_unit: 'km/h' },
       forecast: [
-        { datetime: '2026-10-28T11:00:00+00:00', condition: 'rainy', temperature: 14, templow: 8 },
-        { datetime: '2026-10-29T11:00:00+00:00', condition: 'cloudy', temperature: 11, templow: 6 },
+        { datetime: '2026-10-28T11:00:00+00:00', condition: 'rainy', temperature: 14, templow: 8, wind_speed: 31.4 },
+        { datetime: '2026-10-29T11:00:00+00:00', condition: 'cloudy', temperature: 11, templow: 6, wind_speed: null },
       ],
       hourly: [
-        { datetime: '2026-10-28T12:00:00+00:00', condition: 'rainy', temperature: 13, precipitation: 0.4, precipitation_probability: 60 },
-        { datetime: '2026-10-28T13:00:00+00:00', condition: 'cloudy', temperature: 12, precipitation: null, precipitation_probability: null },
+        { datetime: '2026-10-28T12:00:00+00:00', condition: 'rainy', temperature: 13, precipitation: 0.4, precipitation_probability: 60, wind_speed: 9 },
+        { datetime: '2026-10-28T13:00:00+00:00', condition: 'cloudy', temperature: 12, precipitation: null, precipitation_probability: null, wind_speed: null },
       ],
     })
   })
@@ -209,7 +209,7 @@ describe('fetchHaWeather response', () => {
 
     expect((await fetchHaWeather({ url: missing.base, token: TOKEN }, ENTITY)).hourly).toEqual([])
     expect((await fetchHaWeather({ url: odd.base, token: TOKEN }, ENTITY)).hourly).toEqual([
-      { datetime: '2026-10-28T12:00:00Z', condition: null, temperature: null, precipitation: null, precipitation_probability: null },
+      { datetime: '2026-10-28T12:00:00Z', condition: null, temperature: null, precipitation: null, precipitation_probability: null, wind_speed: null },
     ])
   })
 
@@ -222,10 +222,10 @@ describe('fetchHaWeather response', () => {
 
     expect(await fetchHaWeather({ url: base, token: TOKEN }, ENTITY)).toEqual({
       state: 'unavailable',
-      attributes: { temperature: null, temperature_unit: null },
+      attributes: { temperature: null, temperature_unit: null, wind_speed_unit: null },
       forecast: [
-        { datetime: '2026-10-28T11:00:00+00:00', condition: null, temperature: null, templow: null },
-        { datetime: '2026-10-29', condition: null, temperature: null, templow: null },
+        { datetime: '2026-10-28T11:00:00+00:00', condition: null, temperature: null, templow: null, wind_speed: null },
+        { datetime: '2026-10-29', condition: null, temperature: null, templow: null, wind_speed: null },
       ],
       hourly: [],
     })
@@ -240,8 +240,8 @@ describe('fetchHaWeather response', () => {
 
     expect(await fetchHaWeather({ url: base, token: TOKEN }, ENTITY)).toEqual({
       state: 'sunny',
-      attributes: { temperature: null, temperature_unit: null },
-      forecast: [{ datetime: '2026-10-28', condition: null, temperature: null, templow: null }],
+      attributes: { temperature: null, temperature_unit: null, wind_speed_unit: null },
+      forecast: [{ datetime: '2026-10-28', condition: null, temperature: null, templow: null, wind_speed: null }],
       hourly: [],
     })
   })
@@ -251,7 +251,7 @@ describe('fetchHaWeather response', () => {
 
     expect(await fetchHaWeather({ url: base, token: TOKEN }, ENTITY)).toEqual({
       state: 'sunny',
-      attributes: { temperature: null, temperature_unit: null },
+      attributes: { temperature: null, temperature_unit: null, wind_speed_unit: null },
       forecast: [],
       hourly: [],
     })

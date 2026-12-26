@@ -46,7 +46,7 @@ describe('weather from Home Assistant', async () => {
       }
       response.writeHead(200, { 'Content-Type': 'application/json' })
       if (request.method === 'GET' && request.url === '/api/states/weather.home') {
-        response.end(JSON.stringify({ entity_id: 'weather.home', state: condition, attributes: { temperature: 12.4, temperature_unit: '°C', humidity: 90 }, last_updated: '2026-10-28T11:00:00+00:00' }))
+        response.end(JSON.stringify({ entity_id: 'weather.home', state: condition, attributes: { temperature: 12.4, temperature_unit: '°C', wind_speed_unit: 'km/h', humidity: 90 }, last_updated: '2026-10-28T11:00:00+00:00' }))
       } else if (request.method === 'POST' && request.url === '/api/services/weather/get_forecasts?return_response' && JSON.parse(Buffer.concat(chunks).toString()).type === 'hourly') {
         response.end(JSON.stringify({
           changed_states: [],
@@ -58,6 +58,7 @@ describe('weather from Home Assistant', async () => {
                 temperature: 12 + index,
                 precipitation: 0.5,
                 precipitation_probability: 40,
+                wind_speed: 20 + index,
               })),
             },
           },
@@ -69,7 +70,7 @@ describe('weather from Home Assistant', async () => {
           service_response: {
             'weather.home': {
               forecast: [
-                { datetime: '2026-10-29T00:00:00+00:00', condition: 'rainy', temperature: 14, templow: 8, precipitation: 2.1 },
+                { datetime: '2026-10-29T00:00:00+00:00', condition: 'rainy', temperature: 14, templow: 8, precipitation: 2.1, wind_speed: 31.4 },
                 { datetime: '2026-10-30T00:00:00+00:00', condition: 'partlycloudy', temperature: 11 },
                 { datetime: '2026-10-31T00:00:00+00:00', condition: 'drizzle', temperature: 10, templow: 5 },
               ],
@@ -146,10 +147,10 @@ describe('weather from Home Assistant', async () => {
     expect(response).toEqual({
       current: { condition: 'rainy', temperature: 12.4 },
       daily: [
-        { date: '2026-10-29', condition: 'rainy', high: 14, low: 8 },
-        { date: '2026-10-30', condition: 'partlycloudy', high: 11, low: null },
+        { date: '2026-10-29', condition: 'rainy', high: 14, low: 8, wind_speed: 31.4 },
+        { date: '2026-10-30', condition: 'partlycloudy', high: 11, low: null, wind_speed: null },
         // A condition the wall has no word for is read as none, and the day is kept.
-        { date: '2026-10-31', condition: null, high: 10, low: 5 },
+        { date: '2026-10-31', condition: null, high: 10, low: 5, wind_speed: null },
       ],
       hourly: [0, 1].map(index => ({
         time: new Date(hourStart.getTime() + (index + 1) * 3_600_000).toISOString(),
@@ -157,8 +158,10 @@ describe('weather from Home Assistant', async () => {
         temperature: 12 + index,
         precipitation: 0.5,
         precipitation_probability: 40,
+        wind_speed: 20 + index,
       })),
       temperature_unit: '°C',
+      wind_speed_unit: 'km/h',
       updated_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
     })
     const text = JSON.stringify(response)

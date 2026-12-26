@@ -12,17 +12,20 @@ defineProps<{
 
 <template>
   <div class="card" data-testid="weather-card">
-    <div v-if="card.icon || card.temperature || card.condition || card.range" class="now" data-testid="weather-now">
+    <div v-if="card.icon || card.temperature || card.condition || card.range || card.wind" class="now" data-testid="weather-now">
       <AppIcon v-if="card.icon" class="icon" :icon="card.icon" :size="96" />
       <div v-if="card.temperature" class="temperature" data-testid="weather-temperature">
         {{ card.temperature }}
       </div>
-      <div v-if="card.condition || card.range" class="words">
+      <div v-if="card.condition || card.range || card.wind" class="words">
         <div v-if="card.condition" class="condition" data-testid="weather-condition">
           {{ card.condition }}
         </div>
         <div v-if="card.range" class="range" data-testid="weather-range">
           {{ card.range }}
+        </div>
+        <div v-if="card.wind" class="range" data-testid="weather-wind">
+          {{ card.wind }}
         </div>
       </div>
     </div>
@@ -50,10 +53,12 @@ defineProps<{
   background: var(--surface);
 }
 
+/* No taller than the temperature: the lists beside it are fitted to that (`agendaCardHeight`). A third line of words uses the card's padding. */
 .now {
   display: flex;
   align-items: center;
   gap: 28px;
+  max-height: 108px;
 }
 
 .icon {

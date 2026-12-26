@@ -1,3 +1,4 @@
+import type { Wind } from '../../shared/weather'
 import type { Component, InjectionKey, Ref } from 'vue'
 import { eventFill } from './eventFill'
 import { personFill } from './themes'
@@ -137,4 +138,6 @@ export function paneTitle(first: string, last: string, now: Date, timeZone: stri
 export interface DayForecast {
   icon: Component | null
   text: string | null
+  /** The day's wind, when it is above what the display asks for. */
+  wind: Wind | null
 }

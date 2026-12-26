@@ -60,7 +60,7 @@ describe('the preferences API', async () => {
       {
         id: 'hallway',
         name: 'Hallway',
-        values: { theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', schedule: null, resume_after_minutes: 30 },
+        values: { theme: 'light', highlight_font: 'caprasimo', style: 'soft', styles: {}, week_start: 'monday', month_return_minutes: 15, week_hours: { from: 7, to: 21 }, day_parts: { afternoon: 12, evening: 17 }, weather_on_dates: { month: true, week: true, week_parts: true, agenda: true }, weather_animations: {}, wind_above: null, show_locations: true, burn_in: true, motion: 'off', takeover_art: 'behind', night_text: 'none', orientation: 'auto', schedule: null, resume_after_minutes: 30 },
       },
     ])
     expect(status.shared.values).toEqual({

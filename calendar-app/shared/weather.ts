@@ -51,6 +51,8 @@ export const CURRENT_MAX_AGE_MS = 3 * 60 * 60 * 1000
 
 const condition = z.enum(WEATHER_CONDITIONS).nullable()
 const temperature = z.number().finite().nullable()
+/** In the snapshot's `wind_speed_unit`. Null, or left out by a snapshot cached before it existed, when the integration doesn't say. */
+const windSpeed = z.number().finite().nonnegative().nullish()
 
 export const weatherDaySchema = z.object({
   /** `YYYY-MM-DD` in the display's time zone. */
@@ -58,6 +60,7 @@ export const weatherDaySchema = z.object({
   condition,
   high: temperature,
   low: temperature,
+  wind_speed: windSpeed,
 })
 
 export const weatherCurrentSchema = z.object({
@@ -74,6 +77,7 @@ export const weatherHourSchema = z.object({
   precipitation: z.number().finite().nonnegative().nullable(),
   /** The chance of rain in the hour, from 0 to 100, or null. */
   precipitation_probability: z.number().finite().min(0).max(100).nullable(),
+  wind_speed: windSpeed,
 })
 
 export const weatherSnapshotSchema = z.object({
@@ -88,6 +92,8 @@ export const weatherSnapshotSchema = z.object({
   hourly: z.array(weatherHourSchema).default([]),
   /** As Home Assistant gives it (`°C`, `°F`), or null. The wall shows only `°`. */
   temperature_unit: z.string().nullable(),
+  /** The unit of every wind speed here, as Home Assistant gives it (`km/h`, `mph`, `m/s`, `kn`, `ft/s`), or null. */
+  wind_speed_unit: z.string().nullish(),
   /** When the server last fetched it successfully, as an ISO 8601 instant. */
   updated_at: z.iso.datetime(),
 })
@@ -111,6 +117,44 @@ export function weatherOn(snapshot: WeatherSnapshot | null, date: string): Weath
  */
 export function forecastOn(snapshot: WeatherSnapshot | null, date: string, today: string): WeatherDay | null {
   return date < today ? null : weatherOn(snapshot, date)
+}
+
+/** A wind speed as the wall draws it: a whole number, and its unit when Home Assistant gave one. */
+export interface Wind {
+  speed: string
+  unit: string | null
+}
+
+/** A speed of `snapshot`'s forecast to draw, or null for none. */
+export function windOf(snapshot: WeatherSnapshot | null, speed: number | null | undefined): Wind | null {
+  return speed == null ? null : { speed: String(Math.round(speed)), unit: snapshot?.wind_speed_unit ?? null }
+}
+
+/** `32 mph`, or `32` when the unit isn't known. */
+export function formatWind(wind: Wind): string {
+  return wind.unit === null ? wind.speed : `${wind.speed} ${wind.unit}`
+}
+
+/**
+ * The snapshot with only the winds a display wants to show: those above
+ * `threshold` (its `wind_above`, in the snapshot's own unit), or none when that
+ * is null. The page does this once, so a view draws any wind it is given. The
+ * rounded speed is compared, so a wall set to 20 never shows a "20".
+ */
+export function withWindAbove(snapshot: WeatherSnapshot | null, threshold: number | null): WeatherSnapshot | null {
+  if (!snapshot) return null
+  const kept = (speed: number | null | undefined): number | null =>
+    speed != null && threshold !== null && Math.round(speed) > threshold ? speed : null
+  return {
+    ...snapshot,
+    daily: snapshot.daily.map(day => ({ ...day, wind_speed: kept(day.wind_speed) })),
+    hourly: snapshot.hourly.map(hour => ({ ...hour, wind_speed: kept(hour.wind_speed) })),
+  }
+}
+
+/** Whether the forecast says anything about the wind: some integrations leave it out. */
+export function hasWind(snapshot: WeatherSnapshot): boolean {
+  return [...snapshot.daily, ...snapshot.hourly].some(entry => entry.wind_speed != null)
 }
 
 /** The current conditions, or null when there are none or they are older than `CURRENT_MAX_AGE_MS` at `now`. */
@@ -164,6 +208,8 @@ export interface ForecastPart {
   wettest_hour: number | null
   /** Highest chance of rain among the hours, %, or null when none has one. */
   precipitation_probability: number | null
+  /** The strongest wind among the hours, or null when none has one. */
+  wind_speed: number | null
 }
 
 export interface DayForecast {
@@ -224,11 +270,12 @@ export function dayForecast(snapshot: WeatherSnapshot | null, now: Date, timeZon
 }
 
 function summarise(id: ForecastPartId, label: string, hours: WeatherHour[]): ForecastPart {
-  const known = <Key extends 'temperature' | 'precipitation' | 'precipitation_probability'>(key: Key): number[] =>
-    hours.map(hour => hour[key]).filter((value): value is number => value !== null)
+  const known = <Key extends 'temperature' | 'precipitation' | 'precipitation_probability' | 'wind_speed'>(key: Key): number[] =>
+    hours.map(hour => hour[key]).filter((value): value is number => value != null)
   const temperatures = known('temperature')
   const rain = known('precipitation')
   const chances = known('precipitation_probability')
+  const winds = known('wind_speed')
   return {
     id,
     label,
@@ -237,6 +284,7 @@ function summarise(id: ForecastPartId, label: string, hours: WeatherHour[]): For
     precipitation: rain.length > 0 ? rain.reduce((sum, value) => sum + value, 0) : null,
     wettest_hour: rain.length > 0 ? Math.max(...rain) : null,
     precipitation_probability: chances.length > 0 ? Math.max(...chances) : null,
+    wind_speed: winds.length > 0 ? Math.max(...winds) : null,
   }
 }
 

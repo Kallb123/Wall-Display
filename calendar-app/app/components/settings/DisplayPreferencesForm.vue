@@ -6,8 +6,8 @@ import { WALL_FONTS } from '../../../shared/fonts'
 import { MOTIONS, NIGHT_TEXTS, ORIENTATIONS, TAKEOVER_ART_PLACES } from '../../../shared/display'
 import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS, STYLES } from '../../../shared/styles'
 import type { Style, StyledComponent } from '../../../shared/styles'
-import { WEATHER_LABELS } from '../../../shared/weather'
-import type { WeatherCondition } from '../../../shared/weather'
+import { hasWind, WEATHER_LABELS } from '../../../shared/weather'
+import type { WeatherCondition, WeatherSnapshot } from '../../../shared/weather'
 import type { DisplayPreferences, DisplayPreferencesEntry, PreferencesUpdate } from '../../../shared/settings'
 import type { DisplayPreferencePart } from '~/utils/preferences'
 import {
@@ -49,6 +49,8 @@ const props = defineProps<{
   errors: Record<string, string>
   /** The schedule library, for the Schedule choice. Null or left out while it is not known. */
   schedules?: readonly { id: string, name: string }[] | null
+  /** The weather now, for the unit of the wind and whether the forecast has any. Null or left out when there is none or it is not known. */
+  weather?: WeatherSnapshot | null
 }>()
 
 const emit = defineEmits<{
@@ -130,6 +132,18 @@ const scheduleOptions = computed(() => {
 
 function setSchedule(value: string) {
   draft.value.schedule = value === '' ? null : value
+}
+
+const windLabel = computed(() => props.weather?.wind_speed_unit ? `Show wind above (${props.weather.wind_speed_unit})` : 'Show wind above')
+const windHint = computed(() => {
+  if (props.weather && !hasWind(props.weather)) return 'Your weather in Home Assistant gives no wind speed in its forecast, so none can be shown.'
+  const unit = props.weather?.wind_speed_unit ? '' : ' The number is in the unit Home Assistant uses.'
+  return `Adds the wind speed to a day's forecast when it is above this. Leave it empty to never show it.${unit}`
+})
+
+function setWindAbove(event: Event) {
+  // A blank box is null: no wind.
+  draft.value.wind_above = numberOrNull((event.target as HTMLInputElement).value)
 }
 
 function setResumeMinutes(event: Event) {
@@ -347,6 +361,30 @@ function setMinutes(event: Event) {
                 <span class="face">{{ WEATHER_ON_DATES_LABELS[key] }}</span>
               </label>
             </div>
+          </SettingsPreferenceField>
+
+          <SettingsPreferenceField
+            :scope="entry.id"
+            name="wind_above"
+            :label="windLabel"
+            :label-for="id('wind_above')"
+            :hint="windHint"
+            :error="errors.wind_above"
+          >
+            <input
+              :id="id('wind_above')"
+              class="sd-input"
+              type="number"
+              inputmode="numeric"
+              min="0"
+              max="200"
+              placeholder="Never"
+              :value="draft.wind_above ?? ''"
+              :aria-invalid="invalid('wind_above')"
+              :aria-describedby="describedby('wind_above', true)"
+              data-testid="wind_above"
+              @input="setWindAbove"
+            >
           </SettingsPreferenceField>
 
           <SettingsPreferenceField

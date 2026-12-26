@@ -90,6 +90,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
         <span v-if="weatherOf(cell)" class="cell-weather" data-testid="cell-weather" :data-date="cell.date">
           <AppIcon v-if="weatherOf(cell)!.icon" :icon="weatherOf(cell)!.icon!" :size="26" />
           <span v-if="weatherOf(cell)!.text">{{ weatherOf(cell)!.text }}</span>
+          <WindMark v-if="weatherOf(cell)!.wind" :wind="weatherOf(cell)!.wind!" short />
         </span>
       </div>
     </template>

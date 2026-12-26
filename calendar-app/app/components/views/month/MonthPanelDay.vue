@@ -21,9 +21,10 @@ defineProps<{
       <h2 class="day-label">
         {{ day.label }}
       </h2>
-      <div v-if="day.weather" class="day-weather" data-testid="day-weather">
+      <div v-if="day.weather" class="day-weather" :class="{ windy: day.weather.wind }" data-testid="day-weather">
         <AppIcon v-if="day.weather.icon" :icon="day.weather.icon" :size="34" />
-        <span v-if="day.weather.text">{{ day.weather.text }}</span>
+        <span v-if="day.weather.text">{{ day.weather.text.split(' / ')[0] }}<span v-if="day.weather.text.includes(' / ')" class="low"> / {{ day.weather.text.split(' / ')[1] }}</span></span>
+        <WindMark v-if="day.weather.wind" :wind="day.weather.wind" />
       </div>
     </header>
 
@@ -39,6 +40,7 @@ defineProps<{
 }
 
 .day-head {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -68,5 +70,23 @@ defineProps<{
 
 .day-weather svg {
   flex: none;
+}
+
+/* The wind beside a long weekday: a narrow heading drops its unit, and a very narrow one the low too. */
+@container (max-width: 510px) {
+  .windy :deep(.unit) {
+    display: none;
+  }
+}
+
+@container (max-width: 435px) {
+  .windy {
+    gap: 7px;
+    font-size: 24px;
+  }
+
+  .windy .low {
+    display: none;
+  }
 }
 </style>

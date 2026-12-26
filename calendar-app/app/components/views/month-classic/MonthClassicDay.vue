@@ -28,6 +28,7 @@ defineProps<{
         <span v-if="day.weather" class="day-weather" data-testid="day-weather">
           <AppIcon v-if="day.weather.icon" :icon="day.weather.icon" :size="26" />
           <span v-if="day.weather.text">{{ day.weather.text }}</span>
+          <WindMark v-if="day.weather.wind" :wind="day.weather.wind" short />
         </span>
       </template>
     </header>

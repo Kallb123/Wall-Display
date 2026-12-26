@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.13.0
+
+### Minor Changes
+
+- The forecast can show the wind speed when it is above a speed you choose: Show wind above, in a display's Look settings
+
 ## 0.12.0
 
 ### Minor Changes

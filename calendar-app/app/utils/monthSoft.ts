@@ -7,8 +7,8 @@ import { personFill, tileTint } from './themes'
 import { formatHighLow, weatherIcon } from './weather'
 import type { DayCell, WeekRow } from '../../shared/month-layout'
 import type { SpecialDayPerson, SpecialDaysResolution } from '../../shared/special-days'
-import { forecastOn, formatTemperature, weatherOn } from '../../shared/weather'
-import type { WeatherSnapshot } from '../../shared/weather'
+import { forecastOn, formatTemperature, weatherOn, windOf } from '../../shared/weather'
+import type { WeatherSnapshot, Wind } from '../../shared/weather'
 
 // The sums and styles behind the Soft month view (MonthSoftView and the pieces
 // in components/views/month): where the tiles are on the stage, what a day's
@@ -63,27 +63,30 @@ export function numberColours(cell: DayCell): { background: string, color: strin
   return { background: 'transparent', color: cell.inMonth ? 'var(--text)' : 'var(--faint)' }
 }
 
-/** The mark in a day's date row: an icon and/or a high. */
+/** The mark in a day's date row: an icon, a high and/or the wind. */
 export interface CellWeather {
   icon: Component | null
   text: string | null
+  /** The day's wind, when it is above what the display asks for. */
+  wind: Wind | null
 }
 
-/** The mark in a day's date row: the icon and the high (the high is left out when the tiles are compact); null for a day that is over or has no forecast, or where the art (or the person's badge) of a special day holds that end of the row. */
+/** The mark in a day's date row: the icon and the high (the high and the wind are left out when the tiles are compact); null for a day that is over or has no forecast, or where the art (or the person's badge) of a special day holds that end of the row. */
 export function cellWeatherOf(date: string, weather: WeatherSnapshot | null, today: string, options: { shown: boolean, compact: boolean, hasArt: boolean }): CellWeather | null {
   if (!options.shown || options.hasArt) return null
   const day = forecastOn(weather, date, today)
   if (!day) return null
   const icon = weatherIcon(day.condition)
   const text = options.compact || day.high === null ? null : formatTemperature(day.high)
-  return icon || text ? { icon, text } : null
+  const wind = options.compact ? null : windOf(weather, day.wind_speed)
+  return icon || text || wind ? { icon, text, wind } : null
 }
 
 /** A panel day's icon and `14° / 8°`, either of which can be missing; null when the forecast has neither. */
 export function dayWeatherOf(weather: WeatherSnapshot | null, date: string): CellWeather | null {
   const day = weatherOn(weather, date)
   if (!day) return null
-  return { icon: weatherIcon(day.condition), text: formatHighLow(day) }
+  return { icon: weatherIcon(day.condition), text: formatHighLow(day), wind: windOf(weather, day.wind_speed) }
 }
 
 /** A fitted panel day with its forecast: what the panel's days and the strip's cards draw. */

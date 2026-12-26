@@ -17,6 +17,7 @@ import {
   weatherSnapshotSchema,
   windOf,
   withWindAbove,
+  withWindIn,
 } from '../../../shared/weather'
 import type { WeatherHour, WeatherSnapshot } from '../../../shared/weather'
 
@@ -307,6 +308,31 @@ describe('wind', () => {
   it('is written with its unit when there is one', () => {
     expect(formatWind(windOf(windy, 32.4)!)).toBe('32 mph')
     expect(formatWind(windOf(snapshot(), 32.4)!)).toBe('32')
+  })
+
+  it.each([
+    ['km/h', 'mph', 100, '62'],
+    ['mph', 'm/s', 30, '13'],
+    ['m/s', 'km/h', 10, '36'],
+    ['kn', 'mph', 20, '23'],
+    ['ft/s', 'kn', 50, '30'],
+  ] as const)('converts %s to %s, for days and hours', (from, to, speed, shown) => {
+    const day = { date: '2026-10-28', condition: 'windy' as const, high: 10, low: 5, wind_speed: speed }
+    const converted = withWindIn({ ...snapshot(), daily: [day], hourly: [hourAt('2026-10-28T07:00:00Z', { wind_speed: speed })], wind_speed_unit: from }, to)
+    expect(windOf(converted, converted.daily[0]!.wind_speed)).toEqual({ speed: shown, unit: to })
+    expect(windOf(converted, converted.hourly[0]!.wind_speed)).toEqual({ speed: shown, unit: to })
+  })
+
+  it('compares the threshold in the chosen unit', () => {
+    // 32.4 mph is 52 km/h, 20.4 is 33 and 20.6 is 33.
+    const shown = withWindAbove(windy, 40, 'km/h')!
+    expect(shown.wind_speed_unit).toBe('km/h')
+    expect(shown.daily.map(day => windOf(shown, day.wind_speed)?.speed ?? null)).toEqual(['52', null, null, null])
+  })
+
+  it('leaves a wind whose unit it does not know as it is', () => {
+    expect(withWindIn({ ...windy, wind_speed_unit: null }, 'mph').wind_speed_unit).toBeNull()
+    expect(withWindIn({ ...windy, wind_speed_unit: 'Beaufort' }, 'mph').daily[0]!.wind_speed).toBe(32.4)
   })
 
   it('gives a part of the day its strongest hour', () => {

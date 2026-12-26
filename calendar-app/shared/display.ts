@@ -8,6 +8,7 @@ import type { WallTiles } from './tiles'
 import { weatherAnimationsSchema } from './animations'
 import { WALL_FONTS } from './fonts'
 import { STYLES } from './styles'
+import { WIND_UNITS } from './weather'
 import type { WeatherSnapshot } from './weather'
 
 // What a display is showing (the state document) and the commands that change
@@ -562,8 +563,10 @@ export const displaySettingsSchema = z.object({
   weather_on_dates: z.object({ month: z.boolean(), week: z.boolean(), week_parts: z.boolean(), agenda: z.boolean() }),
   /** The full-screen animation the wall plays while the weather is each condition; a condition left out plays none. The client takes settings cached before it existed as none at all. */
   weather_animations: weatherAnimationsSchema,
-  /** The forecast's wind is drawn when it is above this, in the weather's `wind_speed_unit`; null never draws it. The client takes settings cached before it existed as null. */
+  /** The forecast's wind is drawn when it is above this, in `wind_unit`; null never draws it. The client takes settings cached before it existed as null. */
   wind_above: z.number().min(0).max(200).nullable(),
+  /** The unit the wind is shown in, or null for the one Home Assistant gives it in. The client takes settings cached before it existed as null. */
+  wind_unit: z.enum(WIND_UNITS).nullable(),
   /** Whether the views show an event's location under its title where there is room. The client takes settings cached before it existed as on. */
   show_locations: z.boolean(),
   /**

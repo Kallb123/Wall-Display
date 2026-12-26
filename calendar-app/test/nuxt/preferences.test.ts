@@ -22,7 +22,7 @@ const displayValues: DisplayPreferences = {
   week_hours: { from: 7, to: 21 },
   day_parts: { afternoon: 12, evening: 17 },
   weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
-  weather_animations: {}, wind_above: null,
+  weather_animations: {}, wind_above: null, wind_unit: null,
   show_locations: true,
   burn_in: true,
   motion: 'off',
@@ -224,6 +224,15 @@ describe('the display preferences', () => {
     expect(puts()[1]!.body).toEqual({ set: { wind_above: null } })
   })
 
+  it('saves the unit of the wind, and leaves the number as it was typed', async () => {
+    const wrapper = await open()
+    await hallway(wrapper).find('[data-testid="wind_above"]').setValue('25')
+    await hallway(wrapper).find('[data-testid="wind_unit"]').setValue('m/s')
+    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    expect(puts()[0]!.body).toEqual({ set: { wind_above: 25, wind_unit: 'm/s' } })
+  })
+
   it('says the unit of the wind, and when the forecast has none', async () => {
     const forecast = (wind_speed: number | null) => ({ weather: { current: { condition: null, temperature: null }, daily: [{ date: '2026-10-28', condition: 'windy', high: 9, low: 4, wind_speed }], hourly: [], temperature_unit: '°C', wind_speed_unit: 'mph', updated_at: '2026-10-28T09:00:00.000Z' } })
     const field = async (wind: number | null) => {
@@ -231,7 +240,7 @@ describe('the display preferences', () => {
       return hallway(await open()).find('[data-pref="wind_above"]').text()
     }
 
-    expect(await field(31)).toContain('Show wind above (mph)')
+    expect(await field(31)).toContain('As Home Assistant (mph)')
     expect(await field(null)).toContain('gives no wind speed')
   })
 

@@ -37,6 +37,7 @@ export function displaySettings(config: Pick<AppConfig, 'timezone' | 'displays' 
     weather_on_dates: { month: display.weather_on_dates.month, week: display.weather_on_dates.week, week_parts: display.weather_on_dates.week_parts, agenda: display.weather_on_dates.agenda },
     weather_animations: { ...display.weather_animations },
     wind_above: display.wind_above,
+    wind_unit: display.wind_unit,
     show_locations: display.show_locations,
     photo_sources: photoSources,
     cameras: config.cameras.map(({ id, name }) => ({ id, name })),

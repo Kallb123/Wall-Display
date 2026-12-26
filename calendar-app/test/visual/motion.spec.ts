@@ -55,11 +55,21 @@ test('the next week comes in from the right as the old one leaves, clear of the 
   expect((await page.locator(`.days > ${GHOST}`).boundingBox())!.x).toBeCloseTo(monday.x, 0)
   expect((await boxOf(page, '2026-11-02')).x).toBeGreaterThan(monday.x + monday.width * 7)
 
-  await seek(page, 450)
-  const old = (await page.locator(`.days > ${GHOST}`).boundingBox())!
+  // Seek and measure in one go: the new week's events may arrive after the seek, and put its slide back on the stopped clock, at the start.
+  const { old, next } = await page.evaluate((ghost) => {
+    for (const animation of document.getAnimations()) {
+      animation.pause()
+      animation.currentTime = 450
+    }
+    const box = (selector: string) => {
+      const { x, width } = document.querySelector(selector)!.getBoundingClientRect()
+      return { x, width }
+    }
+    return { old: box(`.days > ${ghost}`), next: box('[data-testid="day-tile"][data-date="2026-11-02"]') }
+  }, GHOST)
   expect(old.x).toBeLessThan(monday.x)
   // The two are side by side: the new week starts where the old one ends, after the gap between two days.
-  expect(Math.abs((await boxOf(page, '2026-11-02')).x - (old.x + old.width + 14))).toBeLessThanOrEqual(1)
+  expect(Math.abs(next.x - (old.x + old.width + 14))).toBeLessThanOrEqual(1)
   // The labels stay in their column. They may glide up or down, as the all-day strip above them is as tall as the week needs.
   expect((await page.getByTestId('gutter').boundingBox())!.x).toBe(gutter!.x)
   expect(await page.locator('[data-motion-dates="x"]').evaluate(element => getComputedStyle(element).overflowX)).toBe('clip')

@@ -1,4 +1,5 @@
 import type { WeatherAnimations } from './animations'
+import type { WindUnit } from './weather'
 import type { WallFont } from './fonts'
 import type { StyleOverrides, Style, ViewStyles } from './styles'
 import type { CameraKind, Command, DayParts, DisplayState, Motion, NightText, Orientation, PhotoSource, SocketRole, TakeoverArtPlace, Theme, View, WeatherOnDates, WeekHours } from './display'
@@ -266,8 +267,10 @@ export interface DisplayPreferences {
   weather_on_dates: WeatherOnDates
   /** The full-screen animation played while the weather is each condition. `{}` for none, and a condition left out plays none. */
   weather_animations: WeatherAnimations
-  /** The forecast's wind is shown when it is above this, 0 to 200 in Home Assistant's unit for it. Null for never. */
+  /** The forecast's wind is shown when it is above this, 0 to 200 in `wind_unit`. Null for never. */
   wind_above: number | null
+  /** The unit the wind is shown in, converted from Home Assistant's. Null for Home Assistant's own. */
+  wind_unit: WindUnit | null
   /** Whether the views show an event's location under its title where there is room. */
   show_locations: boolean
   burn_in: boolean
@@ -285,7 +288,7 @@ export interface DisplayPreferences {
   resume_after_minutes: number
 }
 
-export const DISPLAY_PREFERENCE_KEYS = ['theme', 'highlight_font', 'style', 'styles', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'weather_animations', 'wind_above', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation', 'schedule', 'resume_after_minutes'] as const satisfies readonly (keyof DisplayPreferences)[]
+export const DISPLAY_PREFERENCE_KEYS = ['theme', 'highlight_font', 'style', 'styles', 'week_start', 'month_return_minutes', 'week_hours', 'day_parts', 'weather_on_dates', 'weather_animations', 'wind_above', 'wind_unit', 'show_locations', 'burn_in', 'motion', 'takeover_art', 'night_text', 'orientation', 'schedule', 'resume_after_minutes'] as const satisfies readonly (keyof DisplayPreferences)[]
 export type DisplayPreferenceKey = (typeof DISPLAY_PREFERENCE_KEYS)[number]
 
 /** A quiet hours window: `HH:MM` times in the config's time zone, which must differ and may wrap midnight. */

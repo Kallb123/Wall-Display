@@ -135,20 +135,52 @@ export function formatWind(wind: Wind): string {
   return wind.unit === null ? wind.speed : `${wind.speed} ${wind.unit}`
 }
 
+/** The units a display can show the wind in. */
+export const WIND_UNITS = ['mph', 'km/h', 'm/s', 'kn'] as const
+export type WindUnit = (typeof WIND_UNITS)[number]
+
+/** Metres per second in one of each unit Home Assistant gives a weather's wind in. */
+const METRES_PER_SECOND: Readonly<Record<string, number>> = {
+  'mph': 0.44704,
+  'km/h': 1 / 3.6,
+  'm/s': 1,
+  'kn': 1852 / 3600,
+  'ft/s': 0.3048,
+}
+
 /**
- * The snapshot with only the winds a display wants to show: those above
- * `threshold` (its `wind_above`, in the snapshot's own unit), or none when that
- * is null. The page does this once, so a view draws any wind it is given. The
+ * The snapshot with its winds in `unit`. Unchanged when that is null (the unit
+ * Home Assistant uses) or when the snapshot's own unit isn't one we know, as a
+ * speed under the wrong unit would be worse than one in another.
+ */
+export function withWindIn(snapshot: WeatherSnapshot, unit: WindUnit | null): WeatherSnapshot {
+  const from = METRES_PER_SECOND[snapshot.wind_speed_unit ?? '']
+  if (unit === null || unit === snapshot.wind_speed_unit || from === undefined) return snapshot
+  const factor = from / METRES_PER_SECOND[unit]!
+  const converted = (speed: number | null | undefined): number | null => speed == null ? null : speed * factor
+  return {
+    ...snapshot,
+    daily: snapshot.daily.map(day => ({ ...day, wind_speed: converted(day.wind_speed) })),
+    hourly: snapshot.hourly.map(hour => ({ ...hour, wind_speed: converted(hour.wind_speed) })),
+    wind_speed_unit: unit,
+  }
+}
+
+/**
+ * The snapshot with only the winds a display wants to show: in `unit` (its
+ * `wind_unit`), those above `threshold` (its `wind_above`, in that same unit),
+ * or none when the threshold is null. The page does this once, so a view draws any wind it is given. The
  * rounded speed is compared, so a wall set to 20 never shows a "20".
  */
-export function withWindAbove(snapshot: WeatherSnapshot | null, threshold: number | null): WeatherSnapshot | null {
+export function withWindAbove(snapshot: WeatherSnapshot | null, threshold: number | null, unit: WindUnit | null = null): WeatherSnapshot | null {
   if (!snapshot) return null
+  const { daily, hourly, ...rest } = withWindIn(snapshot, unit)
   const kept = (speed: number | null | undefined): number | null =>
     speed != null && threshold !== null && Math.round(speed) > threshold ? speed : null
   return {
-    ...snapshot,
-    daily: snapshot.daily.map(day => ({ ...day, wind_speed: kept(day.wind_speed) })),
-    hourly: snapshot.hourly.map(hour => ({ ...hour, wind_speed: kept(hour.wind_speed) })),
+    ...rest,
+    daily: daily.map(day => ({ ...day, wind_speed: kept(day.wind_speed) })),
+    hourly: hourly.map(hour => ({ ...hour, wind_speed: kept(hour.wind_speed) })),
   }
 }
 

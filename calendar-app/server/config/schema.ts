@@ -6,6 +6,7 @@ import { DEFAULT_HIGHLIGHT_FONT, WALL_FONTS } from '../../shared/fonts'
 import { photoFeedIdSchema } from '../../shared/photos'
 import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { weatherAnimationsSchema } from '../../shared/animations'
+import { WIND_UNITS } from '../../shared/weather'
 import { STYLES } from '../../shared/styles'
 import { triggerSchema } from '../../shared/triggers'
 import type { TriggerWhenInput } from '../../shared/triggers'
@@ -368,8 +369,10 @@ export const displayFields = {
   }),
   /** The full-screen animation the wall plays while the weather is each condition, such as `{ rainy: raindrops }`. A condition left out plays none. */
   weather_animations: weatherAnimationsSchema,
-  /** The forecast's wind is drawn when it is above this, in the unit Home Assistant gives it in. Null never draws it. */
+  /** The forecast's wind is drawn when it is above this, in `wind_unit`. Null never draws it. */
   wind_above: z.number().min(0, 'must be from 0 to 200').max(200, 'must be from 0 to 200').nullable(),
+  /** The unit the wind is shown in, converted from Home Assistant's. Null shows it in Home Assistant's own. */
+  wind_unit: z.enum(WIND_UNITS, { error: `must be one of ${WIND_UNITS.join(', ')}` }).nullable(),
   /**
    * Whether the views show an event's location as a quieter second line under
    * its title, where there is room left over once every title has what it needs.
@@ -431,6 +434,7 @@ const display = z.strictObject({
   weather_on_dates: displayFields.weather_on_dates.default({ month: true, week: true, week_parts: true, agenda: true }),
   weather_animations: displayFields.weather_animations.default({}),
   wind_above: displayFields.wind_above.default(null),
+  wind_unit: displayFields.wind_unit.default(null),
   show_locations: displayFields.show_locations.default(true),
   /**
    * Only read to be copied into the schedule library, once, on the first start (`server/schedules/import.ts`).

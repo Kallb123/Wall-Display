@@ -1,3 +1,3 @@
 """The Wall Display agent for the Raspberry Pi."""
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"

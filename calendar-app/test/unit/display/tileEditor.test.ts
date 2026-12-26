@@ -17,6 +17,7 @@ import {
 // The tile editor's form (Settings › Tiles, issue 73): what it sends, what is
 // wrong with it, the preview card and the list's words.
 
+const NOW = new Date('2026-12-16T09:41:00Z')
 const STAMP = '2026-12-01T10:00:00.000Z'
 const saved = (changes: Partial<SavedTile> = {}): SavedTile => ({
   ...tileBodySchema.parse({ label: 'Outside', entity_id: 'sensor.outside' }),
@@ -61,6 +62,18 @@ describe('the form', () => {
     expect(tileInputOf(draft).conditions).toEqual([{ type: 'time', after: '07:00', weekdays: ['mon', 'sun'] }])
   })
 
+  it('keeps a countdown, and leaves out what it does not use', () => {
+    const tile = saved({ entity_id: 'sensor.washer_started', countdown: { minutes: 90 } })
+    const draft = tileDraftOf(tile)
+    expect(tileInputOf(draft).countdown).toEqual({ minutes: 90 })
+    expect(tileInputOf({ ...draft, countdownMinutes: '' }).countdown).toEqual({})
+    expect(tileInputOf({ ...draft, countdown: false }).countdown).toBeUndefined()
+
+    const leftovers = tileInputOf({ ...draft, decimals: '1', ownUnit: true, unit: 'x', states: [{ key: 1, from: 'on', to: 'Running' }] })
+    expect(leftovers).toEqual({ label: 'Outside', entity_id: 'sensor.washer_started', countdown: { minutes: 90 }, conditions: [], displays: null })
+    expect(tileDraftErrors({ ...draft, countdownMinutes: '0' })['countdown.minutes']).toBeDefined()
+  })
+
   it('finds what is wrong, by field, in the server\'s words', () => {
     const draft = {
       ...emptyTileDraft(),
@@ -86,15 +99,26 @@ describe('the form', () => {
 describe('the preview', () => {
   it('draws the tile with the reading and its words', () => {
     const draft = tileDraftOf(saved({ icon: '🧺', colour: '#C67139', states: { on: 'Running' } }))
-    const card = previewTile(draft, { state: 'on', unit: null, attributes: {}, stale: false })
+    const card = previewTile(draft, { state: 'on', unit: null, attributes: {}, stale: false }, NOW)
 
     expect(card).toMatchObject({ label: 'Outside', icon: '🧺', colour: '#C67139', value: { text: 'Running', known: true } })
-    expect(previewTile(draft, null).value.text).toBe('–')
+    expect(previewTile(draft, null, NOW).value.text).toBe('–')
   })
 
   it('draws what it can of a form that is not valid yet', () => {
-    const card = previewTile({ ...emptyTileDraft(), colour: 'nope', tinted: true }, null)
+    const card = previewTile({ ...emptyTileDraft(), colour: 'nope', tinted: true }, null, NOW)
     expect(card).toMatchObject({ label: 'Label', icon: null, colour: null })
+  })
+
+  it('counts down, and says when there is nothing to count', () => {
+    const draft = tileDraftOf(saved({ entity_id: 'timer.washing', countdown: {} }))
+    const check = (state: string, attributes = {}) => ({ entity_id: 'timer.washing', name: null, reading: { state, unit: null, attributes, stale: false }, attributes: [] })
+    const running = check('active', { finishes_at: '2026-12-16T10:23:00+00:00' })
+
+    expect(previewTile(draft, running.reading, NOW).value.text).toBe('42 min')
+    expect(previewShowsNow(draft, running, NOW, 'Europe/London')).toEqual({ shows: true, failing: null })
+    expect(previewShowsNow(draft, check('idle'), NOW, 'Europe/London')).toEqual({ shows: false, failing: null })
+    expect(previewShowsNow(draft, null, NOW, 'Europe/London')).toEqual({ shows: true, failing: null })
   })
 
   it('says whether the conditions hold now, as far as it can tell', () => {
@@ -116,6 +140,7 @@ describe('the list\'s words', () => {
     const names = new Map([['hallway', 'Hallway']])
     expect(tileSummary(saved({ attribute: 'temperature', conditions: [{ type: 'numeric', below: 5 }] }), names)).toEqual(['sensor.outside · temperature', '1 condition', 'Every display'])
     expect(tileSummary(saved({ displays: ['hallway', 'garage'] }), names)).toEqual(['sensor.outside', 'Always shows', 'Hallway, garage'])
+    expect(tileSummary(saved({ entity_id: 'timer.washing', countdown: {} }), names)).toEqual(['timer.washing', 'Time left', 'Shows while it runs', 'Every display'])
   })
 
   it('says each condition in a few words', () => {

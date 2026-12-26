@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.12.0
+
+### Minor Changes
+
+- Tiles can count down the time left, such as on the washing machine, from a Home Assistant timer, a finish time or a start time
+
 ## 0.11.0
 
 ### Minor Changes

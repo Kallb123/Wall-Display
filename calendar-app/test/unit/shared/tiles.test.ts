@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NO_VALUE, TILE_ICONS, conditionHolds, formatNumber, isTileIcon, readingOf, tileAttributes, tileConditionSchema, tileEntities, tileSchema, tileValue, tileVisible,
+  NO_VALUE, TILE_ICONS, conditionHolds, formatNumber, formatTimeLeft, isTileIcon, readingOf, tileAttributes, tileConditionSchema, tileEntities, tileSchema, tileValue, tileValueAt, tileVisible,
   timeConditionHolds, wallTilesSchema,
 } from '../../../shared/tiles'
 import type { EntityReading, TileInput, WallTiles } from '../../../shared/tiles'
@@ -270,5 +270,62 @@ describe('wallTilesSchema', () => {
 
   it('turns away a tile with a field the display does not know, such as displays', () => {
     expect(wallTilesSchema.safeParse({ tiles: [{ ...tile(), displays: ['kitchen'] }], readings: {} }).success).toBe(false)
+  })
+})
+
+describe('a countdown', () => {
+  const now = at('12:00')
+  const washing = (input: Partial<TileInput> = {}) => tile({ entity_id: 'sensor.washer', countdown: {}, ...input })
+  const says = (t: ReturnType<typeof tile>, value: EntityReading | undefined, when = now) => {
+    const readings: WallTiles['readings'] = value ? { [t.entity_id]: value } : {}
+    return tileVisible(t, readings, when, ZONE) ? tileValueAt(t, readings, when).text : null
+  }
+
+  it('reads whole minutes, rounded up', () => {
+    expect([1, 60_000, 60_001, 3_600_000, 3_900_000].map(formatTimeLeft)).toEqual(['1 min', '1 min', '2 min', '1 h', '1 h 5 min'])
+  })
+
+  it('follows a timer helper: running, paused, and gone when idle', () => {
+    const timer = washing({ entity_id: 'timer.washing' })
+    const running = reading('active', { attributes: { finishes_at: '2026-12-15T12:42:00+00:00' } })
+    expect(says(timer, running)).toBe('42 min')
+    expect(says(timer, running, at('12:41'))).toBe('1 min')
+    expect(says(timer, running, at('12:42'))).toBeNull()
+    expect(says(timer, reading('paused'))).toBe('Paused')
+    expect(says(timer, reading('idle'))).toBeNull()
+    expect(says(timer, undefined)).toBeNull()
+  })
+
+  it('takes the time as the finish, or as the start when it has a length', () => {
+    expect(says(washing(), reading('2026-12-15T13:05:00+00:00'))).toBe('1 h 5 min')
+    const started = washing({ countdown: { minutes: 90 } })
+    expect(says(started, reading('2026-12-15T12:30:00+01:00'))).toBe('1 h')
+    expect(says(started, reading('2026-12-15T10:30:00+00:00'))).toBeNull()
+    // Set to start later: not running yet.
+    expect(says(started, reading('2026-12-15T14:00:00+00:00'))).toBeNull()
+  })
+
+  it('reads an attribute, and an input_datetime by its timestamp', () => {
+    expect(says(washing({ attribute: 'end' }), reading('on', { attributes: { end: '2026-12-15T12:10:00Z' } }))).toBe('10 min')
+    const helper = washing({ entity_id: 'input_datetime.washer', countdown: { minutes: 60 } })
+    expect(says(helper, reading('2026-12-15 11:50:00', { attributes: { timestamp: at('11:50').getTime() / 1000 } }))).toBe('50 min')
+    // A time with no date.
+    expect(says(helper, reading('11:50:00', { attributes: { timestamp: 42_600 } }))).toBeNull()
+  })
+
+  it('shows nothing for a value that is not a time, and still keeps to its conditions', () => {
+    for (const state of ['unavailable', 'on', '42', '2026-12-15T13:00:00']) expect(says(washing(), reading(state))).toBeNull()
+    const evening = washing({ conditions: [{ type: 'time', after: '18:00' }] })
+    expect(says(evening, reading('2026-12-15T13:00:00Z'))).toBeNull()
+  })
+
+  it('has the server read the attribute it goes by', () => {
+    const wanted = tileAttributes([washing({ entity_id: 'timer.washing' }), washing({ entity_id: 'input_datetime.washer' }), washing(), washing({ entity_id: 'sensor.dryer', attribute: 'end' })])
+    expect([...wanted.values()].map(set => [...set])).toEqual([['finishes_at'], ['timestamp'], [], ['end']])
+  })
+
+  it('takes a sensible length only', () => {
+    expect(problem({ countdown: { minutes: 0 } })).toMatch(/^countdown\.minutes:/)
+    expect(problem({ countdown: { hours: 1 } })).toMatch(/^countdown:/)
   })
 })

@@ -191,6 +191,26 @@ describe('the editor', () => {
     expect(find(wrapper, 'tile-size').exists()).toBe(false)
   })
 
+  it('makes a countdown, hiding the fields it does not use', async () => {
+    response = { ...response, tiles: [] }
+    const wrapper = await mountManager()
+    await find(wrapper, 'new-tile').trigger('click')
+    await find(wrapper, 'tile-entity').setValue('sensor.washer')
+    await find(wrapper, 'tile-label').setValue('Washing')
+    await find(wrapper, 'tile-countdown').trigger('click')
+    expect(find(wrapper, 'tile-decimals').exists()).toBe(false)
+    expect(find(wrapper, 'tile-add-state').exists()).toBe(false)
+    await find(wrapper, 'tile-countdown-minutes').setValue('90')
+    // The entity says "running", which is no time.
+    await find(wrapper, 'tile-read').trigger('click')
+    await flushPromises()
+    expect(find(wrapper, 'tile-preview-hidden').text()).toBe('Hidden right now: there is no time left to count.')
+
+    await find(wrapper, 'tile-editor').trigger('submit')
+    await flushPromises()
+    expect(writes().at(-1)?.body).toEqual({ label: 'Washing', entity_id: 'sensor.washer', countdown: { minutes: 90 }, conditions: [], displays: null })
+  })
+
   it('changes a saved tile with a PUT to its id, keeping what it does not touch', async () => {
     const wrapper = await mountManager()
 

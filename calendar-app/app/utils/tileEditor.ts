@@ -1,7 +1,7 @@
 import { TILE_ICON_COMPONENTS } from './tiles'
 import type { ShownTile } from './tiles'
 import { WEEKDAYS } from '../../shared/schedule-windows'
-import { conditionHolds, isTileIcon, tileBodySchema, tileValue } from '../../shared/tiles'
+import { conditionHolds, isTileIcon, tileBodySchema, tileValueAt, tileVisible } from '../../shared/tiles'
 import type { EntityReading, SavedTile, Tile, TileBodyInput, TileCheck, TileCondition, TileIcon } from '../../shared/tiles'
 
 // The tile editor on Settings › Tiles (issue 73): a form's worth of a tile,
@@ -48,6 +48,10 @@ export interface TileDraft {
   /** Whether the icon and the value are tinted with `colour`. */
   tinted: boolean
   colour: string
+  /** Whether it shows the time left rather than the value. */
+  countdown: boolean
+  /** How long a run takes, in minutes, when the entity's time is its start. Empty when it is its end. */
+  countdownMinutes: string
   decimals: string
   /** Whether the unit is the form's own (`unit`, empty for none) rather than the entity's. */
   ownUnit: boolean
@@ -98,6 +102,8 @@ export function emptyTileDraft(): TileDraft {
     icon: '',
     tinted: false,
     colour: DEFAULT_TILE_COLOUR,
+    countdown: false,
+    countdownMinutes: '',
     decimals: '',
     ownUnit: false,
     unit: '',
@@ -130,6 +136,8 @@ export function tileDraftOf(tile: SavedTile): TileDraft {
     icon: tile.icon ?? '',
     tinted: tile.colour !== undefined,
     colour: tile.colour ?? DEFAULT_TILE_COLOUR,
+    countdown: tile.countdown !== undefined,
+    countdownMinutes: text(tile.countdown?.minutes),
     decimals: text(tile.decimals),
     ownUnit: tile.unit !== undefined,
     unit: tile.unit ?? '',
@@ -178,9 +186,11 @@ export function tileInputOf(draft: TileDraft): TileBodyInput {
     attribute: optional(draft.attribute),
     icon: optional(draft.icon),
     colour: draft.tinted ? draft.colour : undefined,
-    decimals: numberOf(draft.decimals),
-    unit: draft.ownUnit ? draft.unit.trim() : undefined,
-    states: states.length > 0 ? Object.fromEntries(states.map(row => [row.from.trim(), row.to.trim()])) : undefined,
+    countdown: draft.countdown ? compact({ minutes: numberOf(draft.countdownMinutes) }) : undefined,
+    // A countdown uses none of the three, and the form hides them.
+    decimals: draft.countdown ? undefined : numberOf(draft.decimals),
+    unit: draft.ownUnit && !draft.countdown ? draft.unit.trim() : undefined,
+    states: states.length > 0 && !draft.countdown ? Object.fromEntries(states.map(row => [row.from.trim(), row.to.trim()])) : undefined,
     conditions: draft.conditions.map(condition => compact(conditionInputOf(condition))),
     displays: draft.allDisplays ? null : draft.displays,
   }) as TileBodyInput
@@ -193,6 +203,7 @@ export function tileDraftErrors(draft: TileDraft): Record<string, string> {
   if (!parsed.success) {
     for (const issue of parsed.error.issues) errors[issue.path.join('.')] ??= issue.message
   }
+  if (draft.countdown) return errors
   const froms = draft.states.map(row => row.from.trim()).filter(from => from !== '')
   if (new Set(froms).size !== froms.length) errors.states ??= 'lists a state twice'
   if (draft.states.some(row => (row.from.trim() === '') !== (row.to.trim() === ''))) errors.states ??= 'needs both a state and the words for it on each row'
@@ -215,6 +226,7 @@ function previewTileOf(draft: TileDraft): Tile {
     attribute: input.attribute,
     icon: input.icon,
     colour: input.colour !== undefined && /^#[0-9a-fA-F]{6}$/.test(input.colour) ? input.colour : undefined,
+    countdown: input.countdown && (tileBodySchema.shape.countdown.safeParse(input.countdown).data ?? {}),
     decimals,
     unit: input.unit,
     states: input.states,
@@ -222,19 +234,20 @@ function previewTileOf(draft: TileDraft): Tile {
   }
 }
 
-/** The preview card: the tile as the wall would draw it, at the middle size, with the reading from the last check (none before one). */
-export function previewTile(draft: TileDraft, reading: EntityReading | null): ShownTile {
+/** The preview card: the tile as the wall would draw it, at the middle size, with the reading from the last check (none before one), at `now`. */
+export function previewTile(draft: TileDraft, reading: EntityReading | null, now: Date): ShownTile {
   const tile = previewTileOf(draft)
   const readings = reading ? { [tile.entity_id]: reading } : {}
   const icon = tile.icon === undefined ? null : isTileIcon(tile.icon) ? TILE_ICON_COMPONENTS[tile.icon] : tile.icon
-  return { id: 'preview', label: tile.label, icon, colour: tile.colour ?? null, value: tileValue(tile, readings) }
+  return { id: 'preview', label: tile.label, icon, colour: tile.colour ?? null, value: tileValueAt(tile, readings, now) }
 }
 
 /**
  * Whether the tile would show now, as far as the editor can tell: its time
  * conditions against the browser's clock in `timeZone`, and those on its own
  * entity against the last check. A condition on another entity can't be told,
- * and is taken to hold. Null when the form's conditions are not valid yet.
+ * and is taken to hold. `failing` is the condition that doesn't, or null when
+ * it is the countdown, with nothing running. Null when the form's conditions are not valid yet.
  */
 export function previewShowsNow(draft: TileDraft, check: TileCheck | null, now: Date, timeZone: string): { shows: boolean, failing: number | null } | null {
   const parsed = tileBodySchema.safeParse(tileInputOf(draft))
@@ -246,13 +259,15 @@ export function previewShowsNow(draft: TileDraft, check: TileCheck | null, now: 
     if (condition.type !== 'time' && !readings[tile.entity_id]) continue
     if (!conditionHolds(condition, tile, readings, now, timeZone)) return { shows: false, failing: index }
   }
+  if (tile.countdown && readings[tile.entity_id] && !tileVisible({ ...tile, conditions: [] }, readings, now, timeZone)) return { shows: false, failing: null }
   return { shows: true, failing: null }
 }
 
 /** One line about a saved tile for its card in the list: the entity (and attribute), and how many conditions and displays. */
 export function tileSummary(tile: SavedTile, displayNames: ReadonlyMap<string, string>): string[] {
   const parts = [tile.attribute ? `${tile.entity_id} · ${tile.attribute}` : tile.entity_id]
-  parts.push(tile.conditions.length === 0 ? 'Always shows' : `${tile.conditions.length} ${tile.conditions.length === 1 ? 'condition' : 'conditions'}`)
+  if (tile.countdown) parts.push('Time left')
+  parts.push(tile.conditions.length === 0 ? (tile.countdown ? 'Shows while it runs' : 'Always shows') : `${tile.conditions.length} ${tile.conditions.length === 1 ? 'condition' : 'conditions'}`)
   parts.push(tile.displays === null ? 'Every display' : tile.displays.map(id => displayNames.get(id) ?? id).join(', '))
   return parts
 }

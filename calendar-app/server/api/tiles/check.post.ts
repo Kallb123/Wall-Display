@@ -1,4 +1,4 @@
-import { readingOf, tileCheckSchema } from '../../../shared/tiles'
+import { countdownAttribute, readingOf, tileCheckSchema } from '../../../shared/tiles'
 import type { ReadingValue, TileCheck } from '../../../shared/tiles'
 import { safeErrorMessage } from '../../sources/errors'
 import { parseWith } from '../../tiles/body'
@@ -32,7 +32,9 @@ export default defineEventHandler(async (event): Promise<TileCheck> => {
   } catch (error) {
     throw createError({ statusCode: 502, statusMessage: 'Bad Gateway', message: safeErrorMessage(error) })
   }
-  const reading = readingOf(raw, new Set(attribute === undefined ? [] : [attribute]))
+  // With no attribute, the one a countdown would go by comes too (a timer's end), so the preview can count.
+  const read = countdownAttribute({ entity_id: entityId, attribute })
+  const reading = readingOf(raw, new Set(read === undefined ? [] : [read]))
   if (!reading) throw createError({ statusCode: 502, statusMessage: 'Bad Gateway', message: 'Home Assistant did not answer with an entity state' })
 
   const all = (raw as { attributes?: unknown }).attributes

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ChevronDown, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { WEEKDAYS } from '../../../shared/schedule-windows'
-import { MAX_TILE_CONDITIONS, MAX_TILE_LABEL, TILE_ICONS, tileBodySchema } from '../../../shared/tiles'
+import { MAX_COUNTDOWN_MINUTES, MAX_TILE_CONDITIONS, MAX_TILE_LABEL, TILE_ICONS, tileBodySchema } from '../../../shared/tiles'
 import type { SavedTile, TileBody, TileBodyInput, TileCheck } from '../../../shared/tiles'
 import {
   CONDITION_TYPE_LABELS,
@@ -88,8 +88,8 @@ async function readNow() {
 
 // The preview
 
-const preview = computed(() => previewTile(draft.value, reading.value))
 const now = useNow(30_000)
+const preview = computed(() => previewTile(draft.value, reading.value, now.value))
 const zone = computed(() => props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
 const showsNow = computed(() => previewShowsNow(draft.value, checked.value, now.value, zone.value))
 
@@ -274,7 +274,40 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
               </p>
             </div>
 
-            <div class="row three">
+            <div class="sd-field">
+              <span class="sd-label">Time left</span>
+              <button type="button" class="sd-switch" role="switch" :aria-checked="draft.countdown" data-testid="tile-countdown" @click="draft.countdown = !draft.countdown">
+                <span class="track"><span class="knob" /></span>
+                Count down to when it finishes
+              </button>
+              <p class="sd-hint">
+                For a <code>timer</code> helper, or an entity whose value is a time, such as when the washing machine finishes or started. The tile shows only while there is time left.
+              </p>
+            </div>
+            <div v-if="draft.countdown" class="sd-field">
+              <label :for="`${id}-countdown-minutes`" class="sd-label">Minutes it runs for <span class="optional">optional</span></label>
+              <input
+                :id="`${id}-countdown-minutes`"
+                v-model="draft.countdownMinutes"
+                class="sd-input"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                :max="MAX_COUNTDOWN_MINUTES"
+                step="1"
+                placeholder="The time is when it finishes"
+                :aria-invalid="visible['countdown.minutes'] ? 'true' : undefined"
+                data-testid="tile-countdown-minutes"
+              >
+              <p v-if="visible['countdown.minutes']" class="sd-error" data-testid="tile-countdown-minutes-error">
+                Minutes {{ visible['countdown.minutes'] }}
+              </p>
+              <p v-else class="sd-hint">
+                Fill this in only when the entity's time is when it started, such as 90 for a 90 minute wash.
+              </p>
+            </div>
+
+            <div v-if="!draft.countdown" class="row three">
               <div class="sd-field">
                 <label :for="`${id}-decimals`" class="sd-label">Decimal places <span class="optional">optional</span></label>
                 <input
@@ -318,7 +351,7 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
               </div>
             </div>
 
-            <div class="sd-field">
+            <div v-if="!draft.countdown" class="sd-field">
               <span class="sd-label">Words for states <span class="optional">optional</span></span>
               <p class="sd-hint">
                 Show friendly words in place of raw states, such as "Running" for <code>on</code>. A state not listed is shown as it is.
@@ -403,7 +436,7 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
               When it shows
             </h3>
             <p class="sd-hint">
-              {{ draft.conditions.length === 0 ? 'With no conditions the tile always shows.' : 'The tile shows only while every condition holds.' }}
+              {{ draft.conditions.length === 0 ? (draft.countdown ? 'With no conditions the tile shows whenever there is time left.' : 'With no conditions the tile always shows.') : 'The tile shows only while every condition holds.' }}
             </p>
 
             <ol v-if="draft.conditions.length > 0" class="conditions">
@@ -582,7 +615,7 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
             </div>
           </div>
           <p v-if="showsNow && !showsNow.shows" class="sd-hint" data-testid="tile-preview-hidden">
-            Hidden right now: condition {{ (showsNow.failing ?? 0) + 1 }} doesn't hold.
+            Hidden right now: {{ showsNow.failing === null ? 'there is no time left to count.' : `condition ${showsNow.failing + 1} doesn't hold.` }}
           </p>
           <p v-else-if="showsNow && draft.conditions.length > 0" class="sd-hint" data-testid="tile-preview-shows">
             Its conditions hold right now{{ reading ? '' : ', as far as the time goes' }}.

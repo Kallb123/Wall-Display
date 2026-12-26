@@ -6,8 +6,8 @@ import { WALL_FONTS } from '../../../shared/fonts'
 import { MOTIONS, NIGHT_TEXTS, ORIENTATIONS, TAKEOVER_ART_PLACES } from '../../../shared/display'
 import { STYLE_LABELS, STYLED_COMPONENT_LABELS, STYLED_COMPONENTS, STYLES } from '../../../shared/styles'
 import type { Style, StyledComponent } from '../../../shared/styles'
-import { hasWind, WEATHER_LABELS } from '../../../shared/weather'
-import type { WeatherCondition, WeatherSnapshot } from '../../../shared/weather'
+import { hasWind, WEATHER_LABELS, WIND_UNITS } from '../../../shared/weather'
+import type { WeatherCondition, WeatherSnapshot, WindUnit } from '../../../shared/weather'
 import type { DisplayPreferences, DisplayPreferencesEntry, PreferencesUpdate } from '../../../shared/settings'
 import type { DisplayPreferencePart } from '~/utils/preferences'
 import {
@@ -134,16 +134,19 @@ function setSchedule(value: string) {
   draft.value.schedule = value === '' ? null : value
 }
 
-const windLabel = computed(() => props.weather?.wind_speed_unit ? `Show wind above (${props.weather.wind_speed_unit})` : 'Show wind above')
+const windUnitLabel = computed(() => props.weather?.wind_speed_unit ? `As Home Assistant (${props.weather.wind_speed_unit})` : 'As Home Assistant')
 const windHint = computed(() => {
   if (props.weather && !hasWind(props.weather)) return 'Your weather in Home Assistant gives no wind speed in its forecast, so none can be shown.'
-  const unit = props.weather?.wind_speed_unit ? '' : ' The number is in the unit Home Assistant uses.'
-  return `Adds the wind speed to a day's forecast when it is above this. Leave it empty to never show it.${unit}`
+  return 'Adds the wind speed to a day\'s forecast when it is above this, in the unit chosen here. Leave the number empty to never show it.'
 })
 
 function setWindAbove(event: Event) {
   // A blank box is null: no wind.
   draft.value.wind_above = numberOrNull((event.target as HTMLInputElement).value)
+}
+
+function setWindUnit(value: string) {
+  draft.value.wind_unit = value === '' ? null : value as WindUnit
 }
 
 function setResumeMinutes(event: Event) {
@@ -366,25 +369,34 @@ function setMinutes(event: Event) {
           <SettingsPreferenceField
             :scope="entry.id"
             name="wind_above"
-            :label="windLabel"
+            label="Show wind above"
             :label-for="id('wind_above')"
             :hint="windHint"
-            :error="errors.wind_above"
+            :error="errors.wind_above ?? errors.wind_unit"
           >
-            <input
-              :id="id('wind_above')"
-              class="sd-input"
-              type="number"
-              inputmode="numeric"
-              min="0"
-              max="200"
-              placeholder="Never"
-              :value="draft.wind_above ?? ''"
-              :aria-invalid="invalid('wind_above')"
-              :aria-describedby="describedby('wind_above', true)"
-              data-testid="wind_above"
-              @input="setWindAbove"
-            >
+            <div class="pair">
+              <input
+                :id="id('wind_above')"
+                class="sd-input wind-above"
+                type="number"
+                inputmode="numeric"
+                min="0"
+                max="200"
+                placeholder="Never"
+                :value="draft.wind_above ?? ''"
+                :aria-invalid="invalid('wind_above')"
+                :aria-describedby="describedby('wind_above', true)"
+                data-testid="wind_above"
+                @input="setWindAbove"
+              >
+              <span class="sd-select">
+                <select :value="draft.wind_unit ?? ''" class="sd-input" aria-label="Wind speed unit" :aria-invalid="invalid('wind_unit')" data-testid="wind_unit" @change="setWindUnit(($event.target as HTMLSelectElement).value)">
+                  <option value="">{{ windUnitLabel }}</option>
+                  <option v-for="unit in WIND_UNITS" :key="unit" :value="unit">{{ unit === 'kn' ? 'knots' : unit }}</option>
+                </select>
+                <AppIcon :icon="ChevronDown" :size="20" />
+              </span>
+            </div>
           </SettingsPreferenceField>
 
           <SettingsPreferenceField
@@ -663,6 +675,11 @@ function setMinutes(event: Event) {
 
 .pair .sd-select {
   flex: 1;
+}
+
+.pair .wind-above {
+  flex: none;
+  width: 7em;
 }
 
 .to {

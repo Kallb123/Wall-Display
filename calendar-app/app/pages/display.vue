@@ -302,8 +302,8 @@ const viewProps = computed<ViewProps | null>(() => {
     styles: viewStyles.value,
     weekOf: weekDate,
     daysFrom: daysFrom.value ?? undefined,
-    // Settings cached before wind_above existed lack it, and show no wind.
-    weather: withWindAbove(weather.value ?? null, display.wind_above ?? null),
+    // Settings cached before wind_above and wind_unit existed lack them: no wind, and Home Assistant's unit.
+    weather: withWindAbove(weather.value ?? null, display.wind_above ?? null, display.wind_unit ?? null),
     specialDays: activeSpecialDays.value ? { tiles: activeSpecialDays.value.tiles, takeover: takeover.value } : NO_SPECIAL_DAYS,
     displayId: displayId.value,
     photoNext: socket.photoNext.value,

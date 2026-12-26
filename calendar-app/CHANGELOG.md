@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.14.0
+
+### Minor Changes
+
+- Choose the unit the wind speed is shown in: mph, km/h, m/s or knots, converted from Home Assistant's
+
 ## 0.13.0
 
 ### Minor Changes

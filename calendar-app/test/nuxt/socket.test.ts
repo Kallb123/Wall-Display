@@ -276,7 +276,7 @@ describe('useDisplaySocket settings', () => {
     week_hours: { from: 6, to: 22 },
     day_parts: { afternoon: 11, evening: 18 },
     weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
-    weather_animations: {}, wind_above: null,
+    weather_animations: {}, wind_above: null, wind_unit: null,
     show_locations: true,
     photo_sources: ['local'],
     cameras: [],

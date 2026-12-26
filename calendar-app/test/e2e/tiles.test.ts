@@ -26,6 +26,7 @@ describe('Home Assistant tiles', async () => {
   const pictureToken = 'picture-token-abcdef0123'
   const states: Record<string, unknown> = {
     'sensor.outside': { entity_id: 'sensor.outside', state: '4.27', attributes: { unit_of_measurement: '°C', friendly_name: 'Outside', device_class: 'temperature' } },
+    'timer.washing': { entity_id: 'timer.washing', state: 'active', attributes: { friendly_name: 'Washing', duration: '1:30:00', finishes_at: '2026-12-15T12:42:00+00:00' } },
     'media_player.kitchen': { entity_id: 'media_player.kitchen', state: 'playing', attributes: { friendly_name: 'Kitchen', media_title: 'Song', entity_picture: `/api/media_player_proxy/media_player.kitchen?token=${pictureToken}`, group_members: ['a'] } },
   }
   const homeAssistant = createServer((request, response) => {
@@ -162,6 +163,9 @@ describe('Home Assistant tiles', async () => {
       attributes: ['media_title'],
     })
     expect((await send<TileCheck>('POST', '/api/tiles/check', { entity_id: 'sensor.outside' })).reading).toEqual({ state: '4.27', unit: '°C', attributes: {}, stale: false })
+
+    // A timer's end comes without being asked for, so the preview can count down to it.
+    expect((await send<TileCheck>('POST', '/api/tiles/check', { entity_id: 'timer.washing' })).reading.attributes).toEqual({ finishes_at: '2026-12-15T12:42:00+00:00' })
 
     await expect(send('POST', '/api/tiles/check', { entity_id: 'sensor.nope' })).rejects.toMatchObject(reason(502, 'Home Assistant has no entity "sensor.nope"'))
     await expect(send('POST', '/api/tiles/check', { entity_id: 'media_player.kitchen', attribute: 'entity_picture' })).rejects.toMatchObject(reason(400, 'can\'t be shown on a tile'))

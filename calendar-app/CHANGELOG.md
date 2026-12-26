@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- The forecast can show the wind speed when it is above a speed you choose: Show wind above, in a display's Look settings
+- Tiles can count down the time left, such as on the washing machine, from a Home Assistant timer, a finish time or a start time
 
 ## 0.11.0
 

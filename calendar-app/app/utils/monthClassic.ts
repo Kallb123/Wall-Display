@@ -5,9 +5,9 @@ import type { CellWeather, Decorations } from './monthSoft'
 import { fitPanelDay } from './monthPanel'
 import type { FittedPanelDay } from './monthPanel'
 import { greetingSize } from './specialDays'
-import { formatHighLowWords, weatherIcon } from './weather'
+import { formatHighLowWords, formatWindWords, weatherIcon } from './weather'
 import type { DayCell, PanelDay } from '../../shared/month-layout'
-import { forecastOn, currentWeather, formatTemperature, weatherLabel, weatherOn } from '../../shared/weather'
+import { forecastOn, currentWeather, formatTemperature, weatherLabel, weatherOn, windOf } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
 
 // The sums behind the Classic month view (MonthClassicView and the pieces in
@@ -105,6 +105,8 @@ export interface WeatherCard {
   condition: string | null
   /** `High 14° · Low 8°`. */
   highLow: string | null
+  /** `Wind 32 mph`, when today's is above what the display asks for. */
+  wind: string | null
   /** The next days that have a forecast, in order. */
   forecast: CardForecastDay[]
 }
@@ -133,9 +135,10 @@ export function classicWeatherCard(weather: WeatherSnapshot | null, now: Date, t
     temperature: current?.temperature == null ? null : formatTemperature(current.temperature),
     condition,
     highLow: day ? formatHighLowWords(day) : null,
+    wind: formatWindWords(weather, day),
     forecast,
   }
-  return card.icon || card.temperature || card.condition || card.highLow || card.forecast.length ? card : null
+  return card.icon || card.temperature || card.condition || card.highLow || card.wind || card.forecast.length ? card : null
 }
 
 /** The portrait strip's mark beside a day's name: the forecast's icon and its high (`13°`), either of which may be missing; null for neither. */
@@ -144,7 +147,8 @@ export function classicStripWeather(weather: WeatherSnapshot | null, date: strin
   if (!day) return null
   const icon = weatherIcon(day.condition)
   const text = day.high === null ? null : formatTemperature(day.high)
-  return icon || text ? { icon, text } : null
+  const wind = windOf(weather, day.wind_speed)
+  return icon || text || wind ? { icon, text, wind } : null
 }
 
 /** How many rows (counting a "+N more" row) a day of the portrait strip holds: its 300 px has room for five lines of 34 px under the day name. */

@@ -15,7 +15,7 @@ import { ALL_SOFT } from '../../shared/styles'
 import { specialDayArtUrl } from '../../shared/special-days'
 import type { SpecialDaysResolution } from '../../shared/special-days'
 import type { CalendarEvent, EventsResponse } from '../../shared/types/events'
-import { currentWeather } from '../../shared/weather'
+import { currentWeather, withWindAbove } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
 import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
 import { animationFor } from '~/utils/animationScenes'
@@ -302,7 +302,8 @@ const viewProps = computed<ViewProps | null>(() => {
     styles: viewStyles.value,
     weekOf: weekDate,
     daysFrom: daysFrom.value ?? undefined,
-    weather: weather.value,
+    // Settings cached before wind_above existed lack it, and show no wind.
+    weather: withWindAbove(weather.value ?? null, display.wind_above ?? null),
     specialDays: activeSpecialDays.value ? { tiles: activeSpecialDays.value.tiles, takeover: takeover.value } : NO_SPECIAL_DAYS,
     displayId: displayId.value,
     photoNext: socket.photoNext.value,

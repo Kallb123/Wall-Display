@@ -2,6 +2,7 @@
 import { Plus, WifiOff } from 'lucide-vue-next'
 import type { DisplayPreferencePart } from '~/utils/preferences'
 import type { BehaviourSettings, DisplayPreferences, DisplayPreferencesEntry, DisplaySetupStatus, DisplayStatus, PreferencesStatus, PreferencesUpdate, SharedPreferences } from '../../../shared/settings'
+import type { WeatherResponse, WeatherSnapshot } from '../../../shared/weather'
 import { isOverlayShowing, overlayIcon } from '~/utils/overlay'
 import { preferenceFailure, styleSummary } from '~/utils/preferences'
 import {
@@ -42,6 +43,16 @@ onMounted(async () => {
     schedules.value = (await $fetch<{ id: string, name: string }[]>('/api/schedules')).map(({ id, name }) => ({ id, name }))
   } catch {
     // The choice then lists only None and the schedule chosen now.
+  }
+})
+
+/** The weather, for the unit the wind threshold is in. Read once. */
+const weather = ref<WeatherSnapshot | null>(null)
+onMounted(async () => {
+  try {
+    weather.value = (await $fetch<WeatherResponse>('/api/weather'))?.weather ?? null
+  } catch {
+    // The form then says the unit is Home Assistant's.
   }
 })
 
@@ -300,6 +311,7 @@ function overlayOf(display: DisplayStatus) {
           :entry="entryFor(display.id)!"
           :alarm-configured="preferences!.alarm_configured"
           :schedules="schedules"
+          :weather="weather"
           :saving="savingScopes[displayScope(part, display.id)] ?? false"
           :errors="refusals[displayScope(part, display.id)] ?? NO_ERRORS"
           @submit="savePreferences(displayScope(part, display.id), $event)"

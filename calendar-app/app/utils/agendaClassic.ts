@@ -1,9 +1,9 @@
 import type { Component } from 'vue'
 import { addDays, todayIn } from '../../shared/dates'
-import { currentWeather, formatTemperature, forecastOn, weatherLabel, weatherOn } from '../../shared/weather'
-import type { WeatherCondition, WeatherSnapshot } from '../../shared/weather'
+import { currentWeather, formatTemperature, forecastOn, weatherLabel, weatherOn, windOf } from '../../shared/weather'
+import type { WeatherCondition, WeatherSnapshot, Wind } from '../../shared/weather'
 import type { AgendaDay, AgendaItem } from './agenda'
-import { formatHighLowWords, weatherIcon } from './weather'
+import { formatHighLowWords, formatWindWords, weatherIcon } from './weather'
 
 // The sums behind the Classic agenda (PR 5.7c, architecture §4.6a, mocks 5s to
 // 5x and 6o): how many rows each list holds on a stage of a given size, the
@@ -127,6 +127,7 @@ export function agendaTimeColumn(rows: readonly AgendaRow[]): number {
 export interface AgendaDateWeather {
   icon: Component | null
   high: string | null
+  wind: Wind | null
 }
 
 /** The mark beside a day's date: the forecast's icon and high (today's icon is the current conditions' when the forecast has none). */
@@ -137,7 +138,8 @@ export function agendaDateWeather(weather: WeatherSnapshot | null, date: string,
   const condition: WeatherCondition | null = forecast?.condition ?? current?.condition ?? null
   const high = forecast?.high == null ? null : formatTemperature(forecast.high)
   const icon = weatherIcon(condition)
-  return icon || high ? { icon, high } : null
+  const wind = windOf(weather, forecast?.wind_speed)
+  return icon || high || wind ? { icon, high, wind } : null
 }
 
 /** One of the card's forecast days: `Thu`, its icon, and the high and low (`13°`, `7°`) either of which can be missing. */
@@ -158,6 +160,8 @@ export interface AgendaCard {
   condition: string | null
   /** `High 14° · Low 8°`. */
   range: string | null
+  /** `Wind 32 mph`, when today's is above what the display asks for. */
+  wind: string | null
   days: AgendaCardDay[]
 }
 
@@ -191,7 +195,8 @@ export function agendaCard(weather: WeatherSnapshot | null, now: Date, timeZone:
     temperature: current?.temperature == null ? null : formatTemperature(current.temperature),
     condition: weatherLabel(condition),
     range: forecast ? formatHighLowWords(forecast) : null,
+    wind: formatWindWords(weather, forecast),
     days,
   }
-  return card.icon || card.temperature || card.condition || card.range || days.length ? card : null
+  return card.icon || card.temperature || card.condition || card.range || card.wind || days.length ? card : null
 }

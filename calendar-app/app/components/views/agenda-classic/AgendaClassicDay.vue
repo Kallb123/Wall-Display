@@ -78,6 +78,7 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
           <span v-if="weather" class="weather" data-testid="agenda-weather">
             <AppIcon v-if="weather.icon" :icon="weather.icon" :size="34" />
             <span v-if="weather.high">{{ weather.high }}</span>
+            <WindMark v-if="weather.wind" :wind="weather.wind" />
           </span>
         </p>
       </header>

@@ -33,7 +33,8 @@ const entityState = z.object({
   attributes: z.object({
     temperature: optionalNumber,
     temperature_unit: optionalText,
-  }).catch({ temperature: null, temperature_unit: null }),
+    wind_speed_unit: optionalText,
+  }).catch({ temperature: null, temperature_unit: null, wind_speed_unit: null }),
 })
 
 const forecastEntry = z.object({
@@ -41,6 +42,7 @@ const forecastEntry = z.object({
   condition: optionalText,
   temperature: optionalNumber,
   templow: optionalNumber,
+  wind_speed: optionalNumber,
 })
 const forecastResponse = z.object({
   service_response: z.record(z.string(), z.object({ forecast: z.array(forecastEntry).default([]) })),
@@ -52,6 +54,7 @@ const hourlyEntry = z.object({
   temperature: optionalNumber,
   precipitation: optionalNumber,
   precipitation_probability: optionalNumber,
+  wind_speed: optionalNumber,
 })
 const hourlyResponse = z.object({
   service_response: z.record(z.string(), z.object({ forecast: z.array(hourlyEntry).default([]) })),

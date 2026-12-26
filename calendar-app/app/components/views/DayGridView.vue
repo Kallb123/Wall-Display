@@ -26,7 +26,7 @@ import TileArtFill from './TileArtFill.vue'
 import { specialDayArtUrl } from '../../../shared/special-days'
 import { todayIn } from '../../../shared/dates'
 import { eventSpan } from '../../../shared/event-days'
-import { forecastOn } from '../../../shared/weather'
+import { forecastOn, windOf } from '../../../shared/weather'
 import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 
 // The day grid (architecture §4.8a): a layout component, drawn in a pane of a
@@ -153,7 +153,8 @@ function forecastOf(date: string) {
   if (!forecast) return null
   const text = formatHighLow({ high: forecast.high, low: null })
   const icon = weatherIcon(forecast.condition)
-  return icon || text ? { icon, text } : null
+  const wind = windOf(props.weather, forecast.wind_speed)
+  return icon || text || wind ? { icon, text, wind } : null
 }
 
 /** What a decorated date has: the first day's id and accent (they set the tint) and every day's art. */
@@ -340,6 +341,7 @@ const cssVars = computed(() => classic.value
             <span v-if="forecastOf(cell.date)" class="weather" data-testid="day-weather">
               <AppIcon v-if="forecastOf(cell.date)!.icon" :icon="forecastOf(cell.date)!.icon!" :size="classic ? 26 : 30" />
               <span v-if="forecastOf(cell.date)!.text">{{ forecastOf(cell.date)!.text }}</span>
+              <WindMark v-if="forecastOf(cell.date)!.wind" :wind="forecastOf(cell.date)!.wind!" short />
             </span>
           </div>
           <div v-if="!compact" class="count" data-testid="tile-count">

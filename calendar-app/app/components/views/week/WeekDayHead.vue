@@ -42,6 +42,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
     <div v-if="forecast" class="day-weather" data-testid="day-weather">
       <AppIcon v-if="forecast.icon" :icon="forecast.icon" :size="portrait || classic ? 26 : 32" />
       <span v-if="forecast.text">{{ forecast.text }}</span>
+      <WindMark v-if="forecast.wind" :wind="forecast.wind" short />
     </div>
   </div>
 </template>
@@ -122,6 +123,10 @@ const classic = inject(WEEK_CLASSIC, ref(false))
   flex: none;
 }
 
+.day-weather:has(.wind) {
+  gap: 6px;
+}
+
 /* The date and its weekday on one line, the weather under it. */
 .portrait .head {
   display: flex;
@@ -149,6 +154,10 @@ const classic = inject(WEEK_CLASSIC, ref(false))
   margin-top: 0;
   padding-left: 4px;
   font-size: 20px;
+}
+
+.portrait .day-weather:has(.wind) {
+  gap: 5px;
 }
 
 /* Narrow tiles: a smaller picture, tucked into the corner. */

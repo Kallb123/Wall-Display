@@ -10,6 +10,8 @@ export interface HaForecastEntry {
   temperature: number | null
   /** The day's low. */
   templow: number | null
+  /** In the entity's `wind_speed_unit`. */
+  wind_speed: number | null
 }
 
 /** One hour of `weather.get_forecasts` with `type: hourly`. What an integration leaves out is null. */
@@ -22,6 +24,8 @@ export interface HaHourlyEntry {
   precipitation: number | null
   /** The chance of rain, in per cent. */
   precipitation_probability: number | null
+  /** In the entity's `wind_speed_unit`. */
+  wind_speed: number | null
 }
 
 /** The `weather` entity's state, its forecast, and the few attributes we use. */
@@ -33,6 +37,8 @@ export interface HaWeather {
     temperature: number | null
     /** `°C` or `°F`, the unit of every temperature here. */
     temperature_unit: string | null
+    /** Such as `km/h` or `mph`, the unit of every wind speed here. */
+    wind_speed_unit: string | null
   }
   forecast: HaForecastEntry[]
   /** Empty when the integration has no hourly forecast. */

@@ -14,7 +14,7 @@ import { showsLocations, showsWeatherOnDates } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { eventLocation } from '../../../shared/location'
-import { currentWeather, weatherLabel, weatherOn } from '../../../shared/weather'
+import { currentWeather, weatherLabel, weatherOn, windOf } from '../../../shared/weather'
 
 // Today and tomorrow in large type (architecture §4.1): a card for each, with
 // the all-day events first, then the timed ones, and a "now" marker in today's.
@@ -92,7 +92,8 @@ function weatherLine(day: AgendaDay) {
   const condition = current?.condition ?? forecast?.condition ?? null
   const text = current ? formatCurrent(current) : weatherLabel(forecast?.condition ?? null)
   const range = forecast ? formatHighLow(forecast) : null
-  return condition || text || range ? { icon: weatherIcon(condition), text, range } : null
+  const wind = windOf(props.weather, forecast?.wind_speed)
+  return condition || text || range || wind ? { icon: weatherIcon(condition), text, range, wind } : null
 }
 
 /** A row's own background and ring: all-day rows are always filled, timed ones only when asked. The ring is a solid colour, so overlapping badges are cut out of the row they sit on. An event with nobody on it (no person matched) gets the surface colour. */
@@ -136,6 +137,7 @@ function barColour(event: CalendarEvent): string {
             <AppIcon v-if="day.weather.icon" :icon="day.weather.icon" :size="48" />
             <span v-if="day.weather.text">{{ day.weather.text }}</span>
             <span v-if="day.weather.range" class="range">{{ day.weather.range }}</span>
+            <WindMark v-if="day.weather.wind" :wind="day.weather.wind" />
           </p>
         </div>
         <div v-if="index === 0" class="clock" data-testid="clock-time">

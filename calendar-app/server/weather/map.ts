@@ -21,7 +21,7 @@ export function mapWeather(raw: HaWeather, { timeZone, now }: MapWeatherOptions)
   for (const entry of raw.forecast) {
     const date = dateOf(entry.datetime, timeZone)
     if (date === null || days.has(date)) continue
-    days.set(date, { date, condition: conditionOf(entry.condition), high: entry.temperature, low: entry.templow })
+    days.set(date, { date, condition: conditionOf(entry.condition), high: entry.temperature, low: entry.templow, wind_speed: windSpeedOf(entry.wind_speed) })
   }
 
   return {
@@ -30,6 +30,7 @@ export function mapWeather(raw: HaWeather, { timeZone, now }: MapWeatherOptions)
     daily: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
     hourly: hoursOf(raw.hourly, now),
     temperature_unit: raw.attributes.temperature_unit,
+    wind_speed_unit: raw.attributes.wind_speed_unit,
     updated_at: now.toISOString(),
   }
 }
@@ -63,9 +64,15 @@ function hoursOf(entries: HaHourlyEntry[], now: Date): WeatherHour[] {
       temperature: entry.temperature,
       precipitation: entry.precipitation !== null && entry.precipitation >= 0 ? entry.precipitation : null,
       precipitation_probability: entry.precipitation_probability === null ? null : Math.min(100, Math.max(0, entry.precipitation_probability)),
+      wind_speed: windSpeedOf(entry.wind_speed),
     })
   }
   return [...hours.entries()].sort(([a], [b]) => a - b).slice(0, HOURLY_MAX).map(([, hour]) => hour)
+}
+
+/** A speed below zero is a mistake, and the pages would refuse the snapshot for it. */
+function windSpeedOf(value: number | null): number | null {
+  return value !== null && value >= 0 ? value : null
 }
 
 function conditionOf(value: string | null): WeatherCondition | null {

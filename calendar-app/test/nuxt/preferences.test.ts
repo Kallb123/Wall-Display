@@ -22,7 +22,7 @@ const displayValues: DisplayPreferences = {
   week_hours: { from: 7, to: 21 },
   day_parts: { afternoon: 12, evening: 17 },
   weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
-  weather_animations: {},
+  weather_animations: {}, wind_above: null,
   show_locations: true,
   burn_in: true,
   motion: 'off',
@@ -206,6 +206,33 @@ describe('the display preferences', () => {
     await flushPromises()
 
     expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { weather_animations: { rainy: 'raindrops' } } }, pin: null }])
+  })
+
+  it('saves the wind threshold, and an empty box as never', async () => {
+    const wrapper = await open()
+    const wind = hallway(wrapper).find('[data-testid="wind_above"]')
+    expect((wind.element as HTMLInputElement).value).toBe('')
+
+    await wind.setValue('25')
+    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    expect(puts()).toEqual([{ method: 'PUT', url: '/api/settings/preferences/displays/hallway', body: { set: { wind_above: 25 } }, pin: null }])
+
+    await hallway(wrapper).find('[data-testid="wind_above"]').setValue('')
+    await hallway(wrapper).find('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    expect(puts()[1]!.body).toEqual({ set: { wind_above: null } })
+  })
+
+  it('says the unit of the wind, and when the forecast has none', async () => {
+    const forecast = (wind_speed: number | null) => ({ weather: { current: { condition: null, temperature: null }, daily: [{ date: '2026-10-28', condition: 'windy', high: 9, low: 4, wind_speed }], hourly: [], temperature_unit: '°C', wind_speed_unit: 'mph', updated_at: '2026-10-28T09:00:00.000Z' } })
+    const field = async (wind: number | null) => {
+      fetchMock.mockImplementation((url: string, options: Parameters<typeof server>[1]) => url === '/api/weather' ? forecast(wind) : server(url, options))
+      return hallway(await open()).find('[data-pref="wind_above"]').text()
+    }
+
+    expect(await field(31)).toContain('Show wind above (mph)')
+    expect(await field(null)).toContain('gives no wind speed')
   })
 
   it('saves a highlight font, picked from samples each drawn in its own', async () => {

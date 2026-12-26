@@ -39,7 +39,7 @@ describe('reading preferences from the config', () => {
       week_hours: { from: 7, to: 21 },
       day_parts: { afternoon: 12, evening: 17 },
       weather_on_dates: { month: true, week: true, week_parts: true, agenda: true },
-      weather_animations: {},
+      weather_animations: {}, wind_above: null,
       show_locations: true,
       burn_in: true,
       motion: 'off',
@@ -158,6 +158,7 @@ describe('reading an update', () => {
     ['a takeover_art that is not a place', { set: { takeover_art: 'under' } }, { takeover_art: 'must be one of behind, over_in_portrait, over' }],
     ['a wrong enum value', { set: { theme: 'blue' } }, { theme: 'must be one of light, dark' }],
     ['a number out of range', { set: { month_return_minutes: 0 } }, { month_return_minutes: expect.any(String) }],
+    ['a wind threshold below zero', { set: { wind_above: -1 } }, { wind_above: 'must be from 0 to 200' }],
     ['a fraction', { set: { month_return_minutes: 1.5 } }, { month_return_minutes: expect.any(String) }],
     ['a week_hours with from at or after to', { set: { week_hours: { from: 10, to: 10 } } }, { week_hours: expect.stringContaining('before') }],
     ['a week_hours out of range', { set: { week_hours: { from: 0, to: 25 } } }, { week_hours: expect.stringContaining('to must be from 1 to 24') }],
@@ -343,11 +344,11 @@ describe('writing preferences into the config as written', () => {
   it('writes a display\'s values into that display only, leaving the rest as written', () => {
     const raw = rawConfig(PHOTOS)
 
-    const { raw: after, config } = afterWriting(raw, next => writeDisplayPreferences(next, 'hallway', { theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, weather_animations: {}, burn_in: false }))
+    const { raw: after, config } = afterWriting(raw, next => writeDisplayPreferences(next, 'hallway', { theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, weather_animations: {}, wind_above: null, burn_in: false }))
 
     expect(config.displays[0]).toMatchObject({ id: 'hallway', theme: 'dark', burn_in: false, week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, week_start: 'monday', weather_on_dates: { month: false, week: true, week_parts: true, agenda: false } })
     // Only what was written: the defaults stay out of the stored config.
-    expect((after.displays as unknown[])[0]).toEqual({ id: 'hallway', name: 'Hallway', theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, weather_animations: {}, burn_in: false })
+    expect((after.displays as unknown[])[0]).toEqual({ id: 'hallway', name: 'Hallway', theme: 'dark', week_hours: { from: 6, to: 22 }, day_parts: { afternoon: 11, evening: 18 }, weather_on_dates: { month: false, week: true, week_parts: true, agenda: false }, weather_animations: {}, wind_above: null, burn_in: false })
     expect((after.displays as unknown[])[1]).toEqual((raw.displays as unknown[])[1])
     expect(raw).toEqual(rawConfig(PHOTOS))
   })

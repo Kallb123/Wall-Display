@@ -9,7 +9,7 @@ import { formatWeekday } from '~/utils/format'
 import { todayIn } from '~/utils/eventRanges'
 import { fitPanelDay, laneSpans, PORTRAIT_TODAY_ROWS, PORTRAIT_STRIP_ROWS } from '~/utils/monthPanel'
 import { COMPACT_TILE_WIDTH, decorationsOf, MIN_TILE_WIDTH, panelDayView, tileWidthOn } from '~/utils/monthSoft'
-import { weatherIcon, formatCurrent, formatHighLowWords } from '~/utils/weather'
+import { weatherIcon, formatCurrent, formatDayWords } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates } from '../../utils/views'
 import type { ViewProps } from '../../utils/views'
 import { monthLayout, LANES, PORTRAIT_LANES } from '../../../shared/month-layout'
@@ -134,7 +134,7 @@ const stripDays = computed(() => layout.value.panel.slice(1).map(day => panelDay
 /** `High 14° · Low 8°` for today, or null when the forecast has neither. */
 const todayHighLow = computed(() => {
   const day = weatherOn(props.weather, today.value)
-  return day ? formatHighLowWords(day) : null
+  return day ? formatDayWords(props.weather, day) : null
 })
 
 const dayNumber = computed(() => Number(today.value.slice(8, 10)))

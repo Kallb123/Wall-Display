@@ -4,7 +4,7 @@ import { coversBox, photoResponseSchema } from '../../../shared/photos'
 import type { MediaKind, PhotoInfo } from '../../../shared/photos'
 import { DEFAULT_PANE_OPTIONS, PHOTO_FRAME_OPTIONS } from '../../../shared/layouts'
 import { eventLocation } from '../../../shared/location'
-import { currentWeather, dayForecast, formatRain, formatTemperature, weatherLabel } from '../../../shared/weather'
+import { currentWeather, dayForecast, formatRain, formatTemperature, weatherLabel, windOf } from '../../../shared/weather'
 import { bleeds } from '~/utils/bleed'
 import { browserStorage } from '~/utils/displayCache'
 import { KEPT_PHOTO_DEFAULT_SECONDS, keepPhoto, keptPhotosAfter, loadKeptPhotos } from '~/utils/keptPhotos'
@@ -668,6 +668,7 @@ const forecastParts = computed(() => (forecast.value?.parts ?? []).map(part => (
   icon: weatherIcon(part.condition),
   temperature: part.temperature === null ? null : formatTemperature(part.temperature),
   rain: formatRain(part),
+  wind: windOf(props.weather, part.wind_speed),
   // Nothing to carry: no chance, or no rain either.
   dry: part.precipitation_probability === 0 || (part.precipitation_probability === null && part.wettest_hour === 0),
 })))
@@ -851,6 +852,7 @@ function joinedHeight(corner: Corner): number | undefined {
                 <AppIcon :icon="Droplet" :size="pane ? 24 : 32" />
                 {{ part.rain }}
               </span>
+              <WindMark v-if="part.wind" class="part-wind" :wind="part.wind" />
             </div>
           </div>
         </div>
@@ -1327,7 +1329,8 @@ function joinedHeight(corner: Corner): number | undefined {
   font-weight: 700;
 }
 
-.part-rain {
+.part-rain,
+.part-wind {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1365,7 +1368,8 @@ function joinedHeight(corner: Corner): number | undefined {
   font-size: 44px;
 }
 
-.compact .part-rain {
+.compact .part-rain,
+.compact .part-wind {
   gap: 6px;
   font-size: 28px;
 }

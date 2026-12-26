@@ -10,7 +10,7 @@ import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { DEFAULT_PANE_OPTIONS } from '../../../shared/layouts'
 import { todayIn } from '../../../shared/dates'
-import { forecastOn } from '../../../shared/weather'
+import { forecastOn, windOf } from '../../../shared/weather'
 import { weekLayout } from '../../../shared/week-layout'
 import type { WeekDay } from '../../../shared/week-layout'
 import WeekAllDayStrip from './week/WeekAllDayStrip.vue'
@@ -161,7 +161,8 @@ const forecasts = computed<(DayForecast | null)[]>(() => layout.value.days.map((
   // Classic has room for the high only, beside the date.
   const text = formatHighLow(classic.value ? { high: forecast.high, low: null } : forecast)
   const icon = weatherIcon(forecast.condition)
-  return icon || text ? { icon, text } : null
+  const wind = windOf(props.weather, forecast.wind_speed)
+  return icon || text || wind ? { icon, text, wind } : null
 }))
 const anyWeather = computed(() => forecasts.value.some(forecast => forecast !== null))
 

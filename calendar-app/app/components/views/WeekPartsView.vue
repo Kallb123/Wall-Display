@@ -15,7 +15,7 @@ import { todayIn } from '../../../shared/dates'
 import { eventLocation } from '../../../shared/location'
 import { specialDayArtUrl } from '../../../shared/special-days'
 import { eventSpan } from '../../../shared/event-days'
-import { forecastOn } from '../../../shared/weather'
+import { forecastOn, windOf } from '../../../shared/weather'
 import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 import { LANDSCAPE_CELL_ITEMS, PORTRAIT_CELL_ITEMS, weekPartsLayout } from '../../../shared/week-parts-layout'
 import type { HeadItem, WeekPartsRow } from '../../../shared/week-parts-layout'
@@ -153,7 +153,8 @@ const forecasts = computed(() => layout.value.rows.map((row) => {
   // Classic has room for the high only, beside the date.
   const text = formatHighLow(classic.value ? { high: forecast.high, low: null } : forecast)
   const icon = weatherIcon(forecast.condition)
-  return icon || text ? { icon, text } : null
+  const wind = windOf(props.weather, forecast.wind_speed)
+  return icon || text || wind ? { icon, text, wind } : null
 }))
 
 /** What a decorated date has: the first day's id and accent (they set the tint) and every day's art, side by side. */
@@ -254,6 +255,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
               <div v-if="forecasts[row.row]" class="day-weather" data-testid="day-weather">
                 <AppIcon v-if="forecasts[row.row]!.icon" :icon="forecasts[row.row]!.icon!" :size="26" />
                 <span v-if="forecasts[row.row]!.text">{{ forecasts[row.row]!.text }}</span>
+                <WindMark v-if="forecasts[row.row]!.wind" :wind="forecasts[row.row]!.wind!" short />
               </div>
               <span v-if="row.head.more" class="head-more" data-motion="event" data-testid="head-more">+{{ row.head.more }}</span>
             </div>
@@ -301,6 +303,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
             <div v-if="forecasts[row.row]" class="day-weather" data-testid="day-weather">
               <AppIcon v-if="forecasts[row.row]!.icon" :icon="forecasts[row.row]!.icon!" :size="26" />
               <span v-if="forecasts[row.row]!.text">{{ forecasts[row.row]!.text }}</span>
+              <WindMark v-if="forecasts[row.row]!.wind" :wind="forecasts[row.row]!.wind!" short />
             </div>
           </div>
           <div v-if="!classic && row.head.items.length" class="head-items">

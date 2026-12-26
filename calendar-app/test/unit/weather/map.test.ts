@@ -6,15 +6,15 @@ import type { HaForecastEntry, HaHourlyEntry, HaWeather } from '../../../server/
 const NOW = new Date('2026-10-28T12:34:56.789Z')
 
 function weather(overrides: Partial<HaWeather> = {}): HaWeather {
-  return { state: 'rainy', attributes: { temperature: 12, temperature_unit: '°C' }, forecast: [], hourly: [], ...overrides }
+  return { state: 'rainy', attributes: { temperature: 12, temperature_unit: '°C', wind_speed_unit: 'km/h' }, forecast: [], hourly: [], ...overrides }
 }
 
 function entry(datetime: string, overrides: Partial<HaForecastEntry> = {}): HaForecastEntry {
-  return { datetime, condition: 'cloudy', temperature: 11, templow: 6, ...overrides }
+  return { datetime, condition: 'cloudy', temperature: 11, templow: 6, wind_speed: 18.5, ...overrides }
 }
 
 function hour(datetime: string, overrides: Partial<HaHourlyEntry> = {}): HaHourlyEntry {
-  return { datetime, condition: 'rainy', temperature: 13, precipitation: 0.4, precipitation_probability: 60, ...overrides }
+  return { datetime, condition: 'rainy', temperature: 13, precipitation: 0.4, precipitation_probability: 60, wind_speed: 24, ...overrides }
 }
 
 const hourly = (entries: HaHourlyEntry[]) => mapWeather(weather({ hourly: entries }), { timeZone: 'Europe/London', now: NOW }).hourly
@@ -28,6 +28,7 @@ describe('mapWeather current conditions', () => {
       daily: [],
       hourly: [],
       temperature_unit: '°C',
+      wind_speed_unit: 'km/h',
       updated_at: '2026-10-28T12:34:56.789Z',
     })
   })
@@ -38,7 +39,7 @@ describe('mapWeather current conditions', () => {
 
   it('keeps the temperature when the condition is unknown, and the other way round', () => {
     const unknown = mapWeather(weather({ state: 'unknown' }), { timeZone: 'Europe/London', now: NOW })
-    const noTemperature = mapWeather(weather({ attributes: { temperature: null, temperature_unit: null } }), { timeZone: 'Europe/London', now: NOW })
+    const noTemperature = mapWeather(weather({ attributes: { temperature: null, temperature_unit: null, wind_speed_unit: null } }), { timeZone: 'Europe/London', now: NOW })
 
     expect(unknown.current).toEqual({ condition: null, temperature: 12 })
     expect(noTemperature.current).toEqual({ condition: 'rainy', temperature: null })
@@ -65,7 +66,7 @@ describe('mapWeather current conditions', () => {
 describe('mapWeather daily forecast', () => {
   it('maps the condition, the high and the low', () => {
     expect(daily([entry('2026-10-28T11:00:00+00:00', { condition: 'rainy', temperature: 14, templow: 8 })])).toEqual([
-      { date: '2026-10-28', condition: 'rainy', high: 14, low: 8 },
+      { date: '2026-10-28', condition: 'rainy', high: 14, low: 8, wind_speed: 18.5 },
     ])
   })
 
@@ -76,10 +77,10 @@ describe('mapWeather daily forecast', () => {
       entry('2026-10-30T11:00:00+00:00', { condition: 'drizzle' }),
       entry('2026-10-31T11:00:00+00:00', { condition: null }),
     ])).toEqual([
-      { date: '2026-10-28', condition: 'cloudy', high: 11, low: null },
-      { date: '2026-10-29', condition: 'cloudy', high: null, low: 6 },
-      { date: '2026-10-30', condition: null, high: 11, low: 6 },
-      { date: '2026-10-31', condition: null, high: 11, low: 6 },
+      { date: '2026-10-28', condition: 'cloudy', high: 11, low: null, wind_speed: 18.5 },
+      { date: '2026-10-29', condition: 'cloudy', high: null, low: 6, wind_speed: 18.5 },
+      { date: '2026-10-30', condition: null, high: 11, low: 6, wind_speed: 18.5 },
+      { date: '2026-10-31', condition: null, high: 11, low: 6, wind_speed: 18.5 },
     ])
   })
 
@@ -143,7 +144,7 @@ describe('mapWeather daily forecast', () => {
       entry('2026-10-28T15:00:00+00:00', { condition: 'sunny', temperature: 20 }),
       // The same date at the display, though not in UTC.
       entry('2026-10-27T23:30:00-01:00', { condition: 'fog', temperature: 1 }),
-    ])).toEqual([{ date: '2026-10-28', condition: 'rainy', high: 14, low: 6 }])
+    ])).toEqual([{ date: '2026-10-28', condition: 'rainy', high: 14, low: 6, wind_speed: 18.5 }])
   })
 
   it('puts the days in date order whatever order Home Assistant gave them', () => {
@@ -157,14 +158,23 @@ describe('mapWeather daily forecast', () => {
   })
 
   it('keeps a day that has nothing in it: the pages leave it out themselves', () => {
-    expect(daily([entry('2026-10-28', { condition: null, temperature: null, templow: null })])).toEqual([{ date: '2026-10-28', condition: null, high: null, low: null }])
+    expect(daily([entry('2026-10-28', { condition: null, temperature: null, templow: null })])).toEqual([{ date: '2026-10-28', condition: null, high: null, low: null, wind_speed: 18.5 }])
+  })
+})
+
+describe('mapWeather wind', () => {
+  it('takes the speed of each day and hour, and reads a missing or impossible one as null', () => {
+    const winds = [31.4, null, -5]
+    const days = winds.map((wind_speed, index) => entry(`2026-10-2${8 + (index % 2)}T0${index}:00:00Z`, { wind_speed })).slice(0, 2)
+    expect(daily(days).map(day => day.wind_speed)).toEqual([31.4, null])
+    expect(hourly(winds.map((wind_speed, index) => hour(`2026-10-28T1${3 + index}:00:00Z`, { wind_speed }))).map(h => h.wind_speed)).toEqual([31.4, null, null])
   })
 })
 
 describe('mapWeather hourly forecast', () => {
   it('maps each hour, with its time as a UTC instant', () => {
     expect(hourly([hour('2026-10-28T14:00:00+02:00')])).toEqual([
-      { time: '2026-10-28T12:00:00.000Z', condition: 'rainy', temperature: 13, precipitation: 0.4, precipitation_probability: 60 },
+      { time: '2026-10-28T12:00:00.000Z', condition: 'rainy', temperature: 13, precipitation: 0.4, precipitation_probability: 60, wind_speed: 24 },
     ])
   })
 

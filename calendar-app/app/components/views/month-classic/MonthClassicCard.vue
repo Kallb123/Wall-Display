@@ -14,17 +14,20 @@ defineProps<{
 
 <template>
   <div class="card" data-testid="weather-card">
-    <div v-if="card.icon || card.temperature || card.condition || card.highLow" class="now" data-testid="weather-now">
+    <div v-if="card.icon || card.temperature || card.condition || card.highLow || card.wind" class="now" data-testid="weather-now">
       <AppIcon v-if="card.icon" class="now-icon" :icon="card.icon" :size="96" />
       <div v-if="card.temperature" class="temperature" data-testid="weather-temperature">
         {{ card.temperature }}
       </div>
-      <div v-if="card.condition || card.highLow" class="words">
+      <div v-if="card.condition || card.highLow || card.wind" class="words">
         <div v-if="card.condition" class="condition">
           {{ card.condition }}
         </div>
         <div v-if="card.highLow" class="high-low" data-testid="today-high-low">
           {{ card.highLow }}
+        </div>
+        <div v-if="card.wind" class="high-low" data-testid="weather-wind">
+          {{ card.wind }}
         </div>
       </div>
     </div>

@@ -47,10 +47,17 @@ const listStyle = computed(() => ({
   '--time-column': `${agendaTimeColumn(rows.value)}px`,
 }))
 
-/** A timed row's strip, when the pane fills events. The ring is what overlapping dots are cut out of: a solid colour. */
+/** Whether a timed row is a strip: the pane fills events, or an event style gives this one a colour. */
+const fillsRow = (event: CalendarEvent): boolean => props.fill || !!event.style_colour
+/** With any strip in the list, every row has the strips' inset, so the dots line up. */
+const padded = computed(() => rows.value.some(row => row.kind !== 'now' && fillsRow(row.item.event)) || props.fill)
+
+/** A row's strip. An all-day row has one only for a style's colour. The ring is what overlapping dots are cut out of: a solid colour. */
+const isStrip = (row: { kind: 'all-day' | 'timed', item: { event: CalendarEvent } }): boolean => row.kind === 'timed' ? fillsRow(row.item.event) : !!row.item.event.style_colour
+
 function rowStyle(row: { kind: 'all-day' | 'timed', item: { event: CalendarEvent } }) {
-  if (row.kind !== 'timed' || !props.fill) return undefined
-  const { background, ring } = eventFill(row.item.event.people)
+  if (!isStrip(row)) return undefined
+  const { background, ring } = eventFill(row.item.event.people, row.item.event.style_colour)
   return { background, '--ring': ring }
 }
 
@@ -101,7 +108,7 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
           <li
             v-else
             class="event"
-            :class="[row.kind, { past: row.item.past, ongoing: row.item.ongoing, filled: row.kind === 'timed' && fill, padded: fill }]"
+            :class="[row.kind, { past: row.item.past, ongoing: row.item.ongoing, filled: isStrip(row), padded }]"
             :style="rowStyle(row)"
             data-wrap-item
             data-motion="event"
@@ -124,7 +131,7 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
           </li>
         </template>
 
-        <li v-if="day.more" class="more" :class="{ padded: fill }" data-motion="event" data-testid="more">
+        <li v-if="day.more" class="more" :class="{ padded }" data-motion="event" data-testid="more">
           +{{ day.more }} more
         </li>
       </ul>

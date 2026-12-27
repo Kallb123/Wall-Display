@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { eventLabel } from '~/utils/eventLabel'
-import { BAND_SHOWN, WEEK_CLASSIC } from '~/utils/weekView'
+import { BAND_SHOWN, WEEK_CLASSIC, weekFillOf } from '~/utils/weekView'
 import type { Band, NowLine, WeekDay } from '../../../../shared/week-layout'
 import WeekBadges from './WeekBadges.vue'
 import WeekNowLine from './WeekNowLine.vue'
@@ -39,8 +39,8 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
       v-for="item in itemsIn(day.column).slice(0, BAND_SHOWN)"
       :key="item.event.id"
       class="chip"
-      :class="{ past: item.past }"
-      :style="{ '--ring': 'transparent' }"
+      :class="{ past: item.past, filled: item.event.style_colour }"
+      :style="item.event.style_colour ? { 'background': weekFillOf(item.colour), '--ring': weekFillOf(item.colour) } : { '--ring': 'transparent' }"
       data-motion="event"
       data-testid="band-item"
       :data-band="edge"
@@ -98,6 +98,17 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
   flex: none;
   color: var(--muted);
   font-weight: 700;
+}
+
+/* A colour from an event style. */
+.chip.filled {
+  padding: 0 10px 0 4px;
+  border-radius: 999px;
+  color: var(--bar-text);
+}
+
+.chip.filled .time {
+  color: inherit;
 }
 
 .name {

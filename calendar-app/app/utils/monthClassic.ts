@@ -62,15 +62,15 @@ export function classicGround(cell: Pick<DayCell, 'today' | 'date'>, decorated: 
 
 /**
  * A timed row in the grid: its place, and with "colour whole events"
- * (`fillEvents`) a flat strip in the person's fill with an 8px radius (the
+ * (`fillEvents`), or a colour from an event style, a flat strip in the person's (or the style's) fill with an 8px radius (the
  * all-day bars have pill ends, so the two read apart). Otherwise it is bare on
  * the ground and its dots are ringed in `ground`. The row's height is the lane
  * in both, so a cell holds as many events with the fill on as off.
  */
-export function classicTimedStyle(row: { people: readonly { colour: string }[], column: number, lane: number }, ground: string, fillEvents: boolean, lanes = 1) {
+export function classicTimedStyle(row: { people: readonly { colour: string }[], event?: { style_colour?: string }, column: number, lane: number }, ground: string, fillEvents: boolean, lanes = 1) {
   const place = { gridColumn: row.column + 1, gridRow: monthLaneRow(row.lane, lanes), ...(lanes > 1 ? { '--lines': lanes } : {}) }
-  if (!fillEvents) return { ...place, '--ring': ground }
-  const { background, ring } = eventFill(row.people)
+  if (!fillEvents && !row.event?.style_colour) return { ...place, '--ring': ground }
+  const { background, ring } = eventFill(row.people, row.event?.style_colour)
   return { ...place, background, '--ring': ring }
 }
 

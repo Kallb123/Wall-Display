@@ -244,6 +244,17 @@ describe('listEvents', () => {
     expect(list(db, at('00:00'), at('23:00')).map(e => e.icon)).toEqual([null, null, null])
   })
 
+  it('gives a matching event on any calendar its style, before the calendar\'s icon, and keeps a title\'s own emoji', () => {
+    const { db } = setup([
+      event({ uid: 'food', title: 'Food shop', startAt: at('09:00'), endAt: at('10:00') }),
+      event({ uid: 'cake', title: '🎂 Food party', startAt: at('10:00'), endAt: at('11:00') }),
+      event({ uid: 'gala', title: 'Gala', startAt: at('11:00'), endAt: at('12:00') }),
+    ])
+    const found = list(db, at('00:00'), at('23:00'), { calendars: [calendarConfig({ icon: '🏅' })], styles: [{ match: 'food', match_in: ['title'], colour: '#6BA368', icon: '🍔' }] })
+
+    expect(found.map(e => [e.icon, e.style_colour])).toEqual([['🍔', '#6BA368'], [null, '#6BA368'], ['🏅', undefined]])
+  })
+
   it('gives an event the icon of the first rule that matches it, before the calendar\'s', () => {
     const { db } = setup([
       timed('Swimming gala', '09:00', 30),

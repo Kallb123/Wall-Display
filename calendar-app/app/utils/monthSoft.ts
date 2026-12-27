@@ -136,11 +136,11 @@ export function monthBarStyle(bar: { colour: string | null, column: number, span
   }
 }
 
-/** A timed row in the grid: its place, and with "colour whole events" (`fillEvents`) the pill a bar has. Otherwise it is bare on the tile, ringed in `tile`, the colour of the tile it is on. */
-export function monthTimedStyle(row: { people: readonly { colour: string }[], column: number, lane: number }, tile: string, fillEvents: boolean, lanes = 1) {
+/** A timed row in the grid: its place, and with "colour whole events" (`fillEvents`) or a colour from an event style the pill a bar has. Otherwise it is bare on the tile, ringed in `tile`, the colour of the tile it is on. */
+export function monthTimedStyle(row: { people: readonly { colour: string }[], event?: { style_colour?: string }, column: number, lane: number }, tile: string, fillEvents: boolean, lanes = 1) {
   const place = { gridColumn: row.column + 1, gridRow: monthLaneRow(row.lane, lanes), ...(lanes > 1 ? { '--lines': lanes } : {}) }
-  if (!fillEvents) return { ...place, '--ring': tile }
-  const { background, ring } = eventFill(row.people)
+  if (!fillEvents && !row.event?.style_colour) return { ...place, '--ring': tile }
+  const { background, ring } = eventFill(row.people, row.event?.style_colour)
   return {
     ...place,
     // In from the tile's edge like a bar's round end, so the badge sits where it does on a bar.

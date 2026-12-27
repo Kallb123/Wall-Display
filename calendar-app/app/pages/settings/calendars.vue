@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { House, Pencil, Plus, RefreshCw, Rss, WifiOff } from 'lucide-vue-next'
-import type { BehaviourSettings, CalendarSettingsStatus, CalendarStatus } from '../../../shared/settings'
+import type { BehaviourSettings, CalendarSettingsStatus, CalendarStatus, EventStyleSettings } from '../../../shared/settings'
 import CalendarEditor from '~/components/calendars/CalendarEditor.vue'
 import { requestFailure } from '~/utils/remote'
 import {
@@ -31,6 +31,8 @@ const timezone = useWallTimezone()
 const { data: calendars, failed, reload } = usePolledFetch<CalendarStatus[]>('/api/settings/calendars', 15_000)
 
 const { data: behaviour } = useSettingsRead<BehaviourSettings>('/api/settings/behaviour-settings')
+
+const { data: eventStyles } = useSettingsRead<EventStyleSettings>('/api/settings/event-styles')
 
 const pin = usePinRequest(SERVER_UNREACHABLE)
 const refreshing = ref(false)
@@ -201,6 +203,16 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
       </section>
     </SettingsCard>
     </template>
+
+    <SettingsCard v-if="eventStyles" data-testid="event-styles-card">
+      <SettingsCardHead title="Event styles">
+        <code>event_styles</code>
+      </SettingsCardHead>
+      <p class="kept">
+        Change how events look by the words in them, whichever calendar they are on.
+      </p>
+      <SettingsEventStylesForm :settings="eventStyles" :pin="pin" @saved="eventStyles = $event" />
+    </SettingsCard>
 
     <SettingsCard v-if="behaviour" data-testid="events-kept-card">
       <SettingsCardHead title="Events kept">

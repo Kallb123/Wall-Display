@@ -278,6 +278,7 @@ async function playSettings(page: Page, status: ConnectionsStatus = connections,
     return file ? route.fulfill({ path: join(import.meta.dirname, '..', 'fixtures', 'photos', file), contentType: 'image/jpeg' }) : route.fulfill({ status: 404 })
   })
   await page.route('**/api/settings/calendars', route => route.fulfill({ json: calendars }))
+  await page.route('**/api/settings/event-styles', route => route.fulfill({ json: { styles: [{ match: 'food', match_in: ['title'], colour: '#6BA368', icon: '🍔' }] } }))
   await page.route('**/api/layouts', route => route.fulfill({ json: [bedtime] }))
   await page.route('**/api/settings/displays', route => route.fulfill({ json: displays }))
   await page.route('**/api/settings/display-settings', route => route.fulfill({ json: displaySetup }))

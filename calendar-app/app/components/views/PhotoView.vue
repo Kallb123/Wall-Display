@@ -858,7 +858,7 @@ function joinedHeight(corner: Corner): number | undefined {
         </div>
 
         <div v-if="pill.nextEvent && upcoming" class="next" :class="{ placed: upcomingLocation }" :style="overlaySizeStyle(options.next_event_size)" data-testid="photo-next-event">
-          <span class="marker" :style="{ background: upcoming.event.people[0]?.colour ?? 'var(--pill-marker)' }" />
+          <span class="marker" :style="{ background: upcoming.event.style_colour ?? upcoming.event.people[0]?.colour ?? 'var(--pill-marker)' }" />
           <span class="when" data-testid="photo-next-time">{{ upcoming.time }}</span>
           <span class="details">
             <span class="what" data-testid="photo-next-title">{{ eventLabel(upcoming.event) }}</span>

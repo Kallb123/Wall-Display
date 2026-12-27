@@ -120,7 +120,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
       v-for="(row, rowIndex) in week.timed"
       :key="row.event.id"
       class="timed"
-      :class="{ tall: (spans?.timed[rowIndex] ?? 1) > 1, filled: fillEvents }"
+      :class="{ tall: (spans?.timed[rowIndex] ?? 1) > 1, filled: fillEvents || !!row.event.style_colour }"
       data-kind="timed"
       :style="classicTimedStyle(row, classicGround(week.cells[row.column]!, decorated), fillEvents, spans?.timed[rowIndex])"
       data-motion="event"

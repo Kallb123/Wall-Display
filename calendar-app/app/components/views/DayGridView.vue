@@ -112,10 +112,13 @@ const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => options.value.wrap_titles)
 useCalendarMotion(root, props)
 
+/** Whether a card is filled: the option asks for it, or an event style gives the event a colour. */
+const fillsCard = (event: CalendarEvent): boolean => options.value.fill_events || !!event.style_colour
+
 /** A filled card's background and the ring of its overlapping badges (the same colour, so they are cut out of the card). */
 function cardStyle(event: CalendarEvent) {
-  if (!options.value.fill_events) return undefined
-  const { background, ring } = eventFill(event.people)
+  if (!fillsCard(event)) return undefined
+  const { background, ring } = eventFill(event.people, event.style_colour)
   return { background, '--card-ring': ring }
 }
 
@@ -229,7 +232,7 @@ function barStyle(bar: DayGridBar) {
     marginLeft: bar.startsHere ? inset : '0',
     marginRight: bar.endsHere ? inset : '0',
     borderRadius: `${start} ${end} ${end} ${start}`,
-    ...(classic.value ? { background: eventFill(bar.event.people).background } : cardStyle(bar.event)),
+    ...(classic.value ? { background: eventFill(bar.event.people, bar.event.style_colour).background } : cardStyle(bar.event)),
   }
 }
 
@@ -242,7 +245,7 @@ function lineStyle(item: DayGridItem, cell: DayGridCell) {
   const left = before ? 'var(--classic-bar-end)' : '999px'
   const right = after ? 'var(--classic-bar-end)' : '999px'
   return {
-    background: eventFill(item.event.people).background,
+    background: eventFill(item.event.people, item.event.style_colour).background,
     borderRadius: `${left} ${right} ${right} ${left}`,
     marginLeft: before ? '0' : '8px',
     marginRight: after ? '0' : '8px',
@@ -356,7 +359,7 @@ const cssVars = computed(() => classic.value
           <div
             v-else
             class="card"
-            :class="{ past: classic ? item.past && !cell.past : item.past, filled: options.fill_events && !(classic && item.allDay), bar: classic && item.allDay }"
+            :class="{ past: classic ? item.past && !cell.past : item.past, filled: fillsCard(item.event) && !(classic && item.allDay), bar: classic && item.allDay }"
             :style="classic ? lineStyle(item, cell) : cardStyle(item.event)"
             :data-wrap-item="mayGrow(cell, lane) ? '' : undefined"
             data-motion="event"
@@ -391,7 +394,7 @@ const cssVars = computed(() => classic.value
         v-for="bar in layout.bars"
         :key="`${bar.event.id}-${bar.row}-${bar.column}`"
         class="card across"
-        :class="{ past: isDimmed(bar), filled: options.fill_events && !classic, bar: classic }"
+        :class="{ past: isDimmed(bar), filled: fillsCard(bar.event) && !classic, bar: classic }"
         :style="barStyle(bar)"
         data-motion="event"
         data-testid="event"

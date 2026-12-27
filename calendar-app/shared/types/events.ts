@@ -17,7 +17,7 @@ export interface CalendarEvent {
   title: string
   /** What the wall shows: the title, with any names stripped. */
   display_title: string
-  /** The calendar's `icon` (one emoji) to draw before the title, or null: none is set, or the title already starts with an emoji. */
+  /** One emoji to draw before the title, from an event style, else a calendar rule, else the calendar's `icon`. Null: none is set, or the title already starts with an emoji. */
   icon: string | null
   location: string | null
   /** ISO 8601 instants, in UTC. */
@@ -30,6 +30,8 @@ export interface CalendarEvent {
   end_date: string | null
   /** In the order person detection found them; the first sets the colour. */
   people: EventPerson[]
+  /** The colour an event style gives the whole event, in place of its people's (`#RRGGBB`). Left out when none does. */
+  style_colour?: string
 }
 
 export interface EventsResponse {

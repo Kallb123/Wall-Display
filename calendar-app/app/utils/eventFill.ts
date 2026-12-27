@@ -22,10 +22,12 @@ const NOBODY = 'var(--surface)'
  *
  * The text colour (`--bar-text`) is a theme token, not worked out from the fill,
  * and every section is the same mix of the page, so one colour reads on all of
- * them. The ring (what overlapping badges are cut out of) is a solid colour
+ * them. An event style's colour (`styled`) fills the whole event in place of the
+ * people's. The ring (what overlapping badges are cut out of) is a solid colour
  * where a gradient would not do, so it is the first person's fill.
  */
-export function eventFill(people: readonly { colour: string }[]): { background: string, ring: string } {
+export function eventFill(people: readonly { colour: string }[], styled?: string): { background: string, ring: string } {
+  if (styled) return { background: personFill(styled), ring: personFill(styled) }
   const fills = people.slice(0, MAX_BADGE_INITIALS).map(person => personFill(person.colour))
   const [first] = fills
   if (!first) return { background: NOBODY, ring: NOBODY }

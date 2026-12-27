@@ -384,6 +384,38 @@ export function createIconResolver(
   }
 }
 
+/** What restyles the events of every calendar that match: `event_styles` in the config. */
+export interface EventStyleRule {
+  /** A regular expression, matched case-insensitively. */
+  match: string
+  match_in: readonly ('title' | 'description')[]
+  /** `#RRGGBB`. */
+  colour?: string | undefined
+  /** One emoji. */
+  icon?: string | undefined
+}
+
+/**
+ * Builds the function that finds an event's style, whichever calendar it is on:
+ * the colour of the first matching style that has one, and the icon of the
+ * first that has one, each null when none does.
+ */
+export function createStyleResolver(styles: readonly EventStyleRule[]): (event: Pick<DetectableEvent, 'title' | 'description'>) => { colour: string | null, icon: string | null } {
+  const compiled = styles.map(style => ({ ...style, pattern: new RegExp(style.match, 'i') }))
+  const readsDescription = styles.some(style => style.match_in.includes('description'))
+
+  return (event) => {
+    const lines = readsDescription && event.description ? descriptionLines(event.description) : []
+    const matching = compiled.filter(({ pattern, match_in }) =>
+      (match_in.includes('title') && pattern.test(event.title))
+      || (match_in.includes('description') && lines.some(line => pattern.test(line))))
+    return {
+      colour: matching.find(style => style.colour)?.colour ?? null,
+      icon: matching.find(style => style.icon)?.icon ?? null,
+    }
+  }
+}
+
 /** `createPeopleResolver` for one event. Use the resolver when there are many. */
 export function resolvePeople(
   event: DetectableEvent,

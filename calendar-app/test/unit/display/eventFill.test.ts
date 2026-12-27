@@ -15,6 +15,12 @@ describe('eventFill', () => {
     expect(eventFill(people.slice(0, 1))).toEqual({ background: personFill(colours[0]!), ring: personFill(colours[0]!) })
   })
 
+  it('is an event style\'s colour alone, whoever is on the event', () => {
+    const styled = { background: personFill('#6BA368'), ring: personFill('#6BA368') }
+    expect(eventFill(people.slice(0, 2), '#6BA368')).toEqual(styled)
+    expect(eventFill([], '#6BA368')).toEqual(styled)
+  })
+
   it('splits two people into halves, left to right, and rings in the first', () => {
     const [a, b] = colours.map(personFill)
     expect(eventFill(people.slice(0, 2))).toEqual({

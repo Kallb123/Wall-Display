@@ -1,0 +1,36 @@
+import { expect, test } from '@playwright/test'
+import type { CalendarEvent } from '../../shared/types/events'
+import type { Style } from '../../shared/styles'
+import type { CustomLayout, LayoutArrangement } from '../../shared/layouts'
+import type { View } from '../../shared/display'
+import { fixtureEvents } from '../helpers/fixtureEvents'
+import { playServer, settle } from './helpers'
+
+// Events given a colour and an emoji by an event style, in each view and style.
+// The layouts don't colour whole events here, so only the styled ones stand out
+// among the timed ones: an all-day event, a timed one with one person and one
+// with several.
+
+const GREEN = '#6BA368'
+const styled = (events: CalendarEvent[]) => events.map((event, index) => index % 3 === 0 ? { ...event, icon: '🍔', style_colour: GREEN } : event)
+const events = styled(fixtureEvents({ configFile: 'test/visual/config.visual.yaml' }))
+
+/** The day grid is only a layout's component, so it is seen in a layout of its own. */
+const grid = (): LayoutArrangement => ({ rows: [{ size: 1, panes: [{ component: 'days', size: 1, grid: { rows: 2, columns: 4, start: 'today' } }] }] })
+const days: CustomLayout = { id: 'days-grid', name: 'Days', landscape: grid(), portrait: grid(), options: {}, created_at: '2026-10-01T09:00:00.000Z', updated_at: '2026-10-01T09:00:00.000Z' }
+
+const VIEWS: [View, string][] = [['month', 'month-view'], ['week', 'week-view'], ['week_parts', 'week-parts-view'], ['agenda', 'agenda-view'], ['custom', 'day-grid-view']]
+
+for (const style of ['soft', 'classic'] satisfies Style[]) {
+  for (const [view, testId] of VIEWS) {
+    test(`${view} in ${style} draws styled events in their colour`, async ({ page }) => {
+      await playServer(page, { view, ...(view === 'custom' && { layout: days.id }) }, events, null, { style, layouts: [days] })
+      await page.goto('/display?id=hallway')
+      await settle(page)
+
+      await expect(page.getByTestId(testId)).toBeVisible()
+      await expect(page.getByTestId(testId)).toContainText('🍔')
+      await expect(page).toHaveScreenshot(`event-styles-${view === 'custom' ? 'days' : view}-${style}.png`)
+    })
+  }
+}

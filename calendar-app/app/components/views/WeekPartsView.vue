@@ -189,8 +189,8 @@ function badgesOf(item: ItemPeople): { id: string, initial: string, colour: stri
 }
 
 /** A filled line's background and ring: split between the people when there are several (`eventFill`), the surface colour with nobody on it. */
-function lineStyle(item: ItemPeople) {
-  const { background, ring } = eventFill(item.people)
+function lineStyle(item: ItemPeople & { event: CalendarEvent }) {
+  const { background, ring } = eventFill(item.people, item.event.style_colour)
   return { background, '--ring': ring }
 }
 
@@ -348,8 +348,8 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
             v-for="item in cell.items"
             :key="item.event.id"
             class="line"
-            :class="{ past: item.past, ongoing: item.ongoing, filled: options.fill_events, bare: options.fill_events && !showInitials }"
-            :style="options.fill_events ? lineStyle(item) : { '--ring': 'transparent' }"
+            :class="{ past: item.past, ongoing: item.ongoing, filled: options.fill_events || !!item.event.style_colour, bare: options.fill_events && !showInitials }"
+            :style="options.fill_events || item.event.style_colour ? lineStyle(item) : { '--ring': 'transparent' }"
             data-wrap-item
             data-motion="event"
             data-testid="event"

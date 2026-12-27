@@ -85,9 +85,10 @@ describe('the Classic week', () => {
   })
 
   it('fills a block with a hard-stop gradient of its people\'s fills when it is shared', () => {
-    const block = { top: 0, height: 60, track: 0, tracks: 1, clippedStart: false, clippedEnd: false, colour: '#C67139', people } as never
+    const block = { top: 0, height: 60, track: 0, tracks: 1, clippedStart: false, clippedEnd: false, colour: '#C67139', people, event: {} } as never
     expect(weekBlockStyle(block, 840, true).background).toContain('linear-gradient')
     expect(weekBlockStyle({ ...(block as object), people: [people[0]] } as never, 840, true).background).not.toContain('linear-gradient')
+    expect(weekBlockStyle({ ...(block as object), event: { style_colour: '#6BA368' } } as never, 840, true).background).not.toContain('linear-gradient')
   })
 
   it('shows the high only beside the date, with no weather when it is not asked for', async () => {

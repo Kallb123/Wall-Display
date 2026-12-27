@@ -215,6 +215,19 @@ const calendar = (baseDir: string) => z.strictObject({
   source: z.discriminatedUnion('type', [icsSource(baseDir), homeassistantSource], { error: 'type must be "ics" or "homeassistant"' }),
 })
 
+// An event style restyles the events of every calendar whose text matches: a
+// colour for the whole event in place of its people's, an emoji in place of its
+// calendar's or rule's icon, or both. Styles are tried in order. The first
+// matching one with a colour gives the colour, and the first with an icon the emoji.
+export const eventStyle = z.strictObject({
+  match: rulePattern,
+  match_in: calendarFields.detect_in.default(['title']),
+  colour: colour.optional(),
+  icon: emoji.optional(),
+}).superRefine((value, ctx) => {
+  if (value.colour === undefined && value.icon === undefined) ctx.addIssue({ code: 'custom', message: 'must set a colour, an icon, or both' })
+})
+
 // One window of a built-in schedule (PR 5.4): the wall shows `view` from `from` until `to`, in the config's time zone,
 // on the days listed (the custom view needs the `layout` it shows). A window with `from` after `to` runs past midnight, and `days` names the day it starts.
 const scheduleRule = z.strictObject({
@@ -893,6 +906,7 @@ export function createConfigSchema(baseDir: string) {
     people: z.array(person).min(1, 'at least one person is required'),
     groups: z.array(group).default([]),
     calendars: z.array(calendar(baseDir)).default([]),
+    event_styles: z.array(eventStyle).default([]),
     homeassistant: z.strictObject({ url: httpUrl, token: text }).optional(),
     displays: z.array(display).min(1, 'at least one display is required'),
     button: buttonSchema.prefault({}),
@@ -1090,6 +1104,7 @@ export type Group = AppConfig['groups'][number]
 export type CalendarConfig = AppConfig['calendars'][number]
 export type CalendarSource = CalendarConfig['source']
 export type CalendarRule = CalendarConfig['rules'][number]
+export type EventStyleConfig = AppConfig['event_styles'][number]
 export type DisplayConfig = AppConfig['displays'][number]
 export type ScheduleConfig = DisplayConfig['schedules'][number]
 export type ScheduleRule = ScheduleConfig['rules'][number]

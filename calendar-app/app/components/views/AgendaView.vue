@@ -96,11 +96,14 @@ function weatherLine(day: AgendaDay) {
   return condition || text || range || wind ? { icon: weatherIcon(condition), text, range, wind } : null
 }
 
+/** Whether a timed row is filled: the option asks for it, or an event style gives the event a colour. */
+const fillsRow = (event: CalendarEvent): boolean => options.value.fill_events || !!event.style_colour
+
 /** A row's own background and ring: all-day rows are always filled, timed ones only when asked. The ring is a solid colour, so overlapping badges are cut out of the row they sit on. An event with nobody on it (no person matched) gets the surface colour. */
 function rowStyle(row: { kind: 'all-day' | 'timed', item: AgendaItem }) {
-  if (row.kind === 'timed' && !options.value.fill_events) return undefined
+  if (row.kind === 'timed' && !fillsRow(row.item.event)) return undefined
   // Only a row the option filled is split; an all-day row is as it always was.
-  const { background, ring } = eventFill(row.kind === 'timed' ? row.item.event.people : row.item.event.people.slice(0, 1))
+  const { background, ring } = eventFill(row.kind === 'timed' ? row.item.event.people : row.item.event.people.slice(0, 1), row.item.event.style_colour)
   return { background, '--ring': ring }
 }
 
@@ -166,14 +169,14 @@ function barColour(event: CalendarEvent): string {
           <li
             v-else
             class="event"
-            :class="[row.kind, { past: row.item.past, ongoing: row.item.ongoing, filled: row.kind === 'timed' && options.fill_events }]"
+            :class="[row.kind, { past: row.item.past, ongoing: row.item.ongoing, filled: row.kind === 'timed' && fillsRow(row.item.event) }]"
             :style="rowStyle(row)"
             data-wrap-item
             data-motion="event"
             data-testid="event"
             :data-position="position"
           >
-            <span v-if="row.kind === 'timed' && !options.fill_events" class="stripe" :style="{ background: barColour(row.item.event) }" />
+            <span v-if="row.kind === 'timed' && !fillsRow(row.item.event)" class="stripe" :style="{ background: barColour(row.item.event) }" />
             <span v-if="row.item.event.people.length && showsInitials(row)" class="badges">
               <span
                 v-for="person in row.item.event.people.slice(0, MAX_BADGES)"

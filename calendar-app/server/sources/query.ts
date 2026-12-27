@@ -2,9 +2,9 @@ import { and, asc, desc, eq, gt, gte, inArray, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { startsWithEmoji } from '../../shared/emoji'
 import { isHiddenEvent } from '../../shared/hidden'
-import { createIconResolver } from '../../shared/people'
+import { createIconResolver, createStyleResolver } from '../../shared/people'
 import type { CalendarEvent, EventPerson } from '../../shared/types/events'
-import type { CalendarConfig, Person } from '../config/schema'
+import type { CalendarConfig, EventStyleConfig, Person } from '../config/schema'
 import type { Db } from '../db/client'
 import { events } from '../db/schema'
 import { zonedWallTimeToUtc } from './time'
@@ -88,6 +88,8 @@ export interface ListEventsArgs extends EventRange {
   /** The calendars in the config. Events of any other calendar are not listed. */
   calendars: readonly Pick<CalendarConfig, 'id' | 'icon' | 'detect_in' | 'rules'>[]
   people: readonly Person[]
+  /** The styles for the events of every calendar. */
+  styles?: readonly EventStyleConfig[]
   /** The wall's time zone, for rules with a time or days. */
   timeZone?: string
 }
@@ -99,7 +101,7 @@ export interface ListEventsArgs extends EventRange {
  * order they were found; a person no longer in the config is left out. An event
  * whose description has a line that is just "hide" is left out.
  */
-export function listEvents(db: Db, { from, to, calendars, people, timeZone }: ListEventsArgs): CalendarEvent[] {
+export function listEvents(db: Db, { from, to, calendars, people, styles = [], timeZone }: ListEventsArgs): CalendarEvent[] {
   if (calendars.length === 0) return []
 
   const rows = db.select().from(events).where(and(
@@ -112,19 +114,24 @@ export function listEvents(db: Db, { from, to, calendars, people, timeZone }: Li
 
   const iconOf = new Map(calendars.map(calendar => [calendar.id, createIconResolver(calendar, timeZone)]))
   const known = new Map<string, EventPerson>(people.map(person => [person.id, { id: person.id, name: person.name, initial: person.initial, colour: person.colour }]))
-  return rows.filter(row => !isHiddenEvent(row.description)).map(row => ({
-    id: row.id,
-    calendar_id: row.calendarId,
-    title: row.title,
-    display_title: row.displayTitle,
-    location: row.location,
-    start: row.startAt.toISOString(),
-    end: row.endAt.toISOString(),
-    all_day: row.allDay,
-    start_date: row.startDate,
-    end_date: row.endDate,
-    // A rule's icon, else the calendar's. A title that already starts with an emoji needs neither.
-    icon: startsWithEmoji(row.displayTitle) ? null : iconOf.get(row.calendarId)?.(row) ?? null,
-    people: row.personIds.flatMap(id => known.get(id) ?? []),
-  }))
+  const styleOf = createStyleResolver(styles)
+  return rows.filter(row => !isHiddenEvent(row.description)).map((row) => {
+    const style = styleOf(row)
+    return {
+      id: row.id,
+      calendar_id: row.calendarId,
+      title: row.title,
+      display_title: row.displayTitle,
+      location: row.location,
+      start: row.startAt.toISOString(),
+      end: row.endAt.toISOString(),
+      all_day: row.allDay,
+      start_date: row.startDate,
+      end_date: row.endDate,
+      // A style's icon, else a rule's, else the calendar's. A title that already starts with an emoji needs neither.
+      icon: startsWithEmoji(row.displayTitle) ? null : style.icon ?? iconOf.get(row.calendarId)?.(row) ?? null,
+      people: row.personIds.flatMap(id => known.get(id) ?? []),
+      ...(style.colour !== null && { style_colour: style.colour }),
+    }
+  })
 }

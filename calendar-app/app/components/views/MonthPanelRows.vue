@@ -17,7 +17,8 @@ import { eventLocation } from '../../../shared/location'
 // `fill` (the "colour whole events" pane option) draws each row as a pill in its
 // fill, as the grid's bars are (split between the people when there are several,
 // `eventFill`), or the surface colour with nobody on it; the badges sit inside at
-// the left, unless `initials` is false, which leaves them out and the title the
+// the left (a row whose event has a colour from an event style is always drawn so),
+// unless `initials` is false, which leaves them out and the title the
 // room (only asked for with `fill`, the parent decides). Every row is marked as an item for
 // `useWrapFit`: it only does anything where the parent has put the list in a
 // `[data-wrap-box]`, and then a row with `data-wrap="on"` lets its title wrap.
@@ -39,8 +40,8 @@ defineProps<{
 }>()
 
 /** A filled row's background and the ring of its overlapping badges. */
-function fillStyle(people: readonly { colour: string }[]) {
-  const { background, ring } = eventFill(people)
+function fillStyle({ people, event }: FittedPanelDay['rows'][number]['item']) {
+  const { background, ring } = eventFill(people, event.style_colour)
   return { background, '--ring': ring }
 }
 </script>
@@ -51,8 +52,8 @@ function fillStyle(people: readonly { colour: string }[]) {
       v-for="row in day.rows"
       :key="row.item.event.id"
       class="row"
-      :class="{ past: row.past, filled: fill }"
-      :style="fill ? fillStyle(row.item.people) : undefined"
+      :class="{ past: row.past, filled: fill || !!row.item.event.style_colour }"
+      :style="fill || row.item.event.style_colour ? fillStyle(row.item) : undefined"
       data-kind="panel"
       data-motion="event"
       data-testid="event"

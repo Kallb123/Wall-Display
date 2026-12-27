@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, fetch, setup } from '@nuxt/test-utils/e2e'
-import type { CalendarSettingsStatus, PeopleStatus } from '../../shared/settings'
+import type { CalendarSettingsStatus, EventStyleSettings, PeopleStatus } from '../../shared/settings'
 import type { EventsResponse } from '../../shared/types/events'
 import { builtApp } from '../helpers/builtApp'
 import { calendar, vevent } from '../unit/sources/helpers'
@@ -67,6 +67,25 @@ describe('people, groups and calendars follow a save', async () => {
     expect(answer.calendars[2]!.rules).toEqual([{ match: 'piano', people: ['theo'] }])
     expect(await until('Piano for Theo', async () => (await peopleOf('Piano'))?.join() === 'theo' || undefined)).toBe(true)
     expect(await peopleOf('Tay: Cubs')).toEqual(['home'])
+  })
+
+  it('PUT /api/settings/event-styles restyles matching events on every calendar, and an empty list puts them back', async () => {
+    const find = async (title: string) => (await clubEvents()).find(event => event.title === title)!
+    const styles = [{ match: 'piano', match_in: ['title'], colour: '#6BA368', icon: '🎹' }]
+
+    expect(await $fetch<EventStyleSettings>('/api/settings/event-styles')).toEqual({ styles: [] })
+    expect(await $fetch<EventStyleSettings>('/api/settings/event-styles', { method: 'PUT', body: { styles: [{ match: 'piano', colour: '#6BA368', icon: '🎹' }] } })).toEqual({ styles })
+    expect(await $fetch<EventStyleSettings>('/api/settings/event-styles')).toEqual({ styles })
+    expect(await find('Piano')).toMatchObject({ style_colour: '#6BA368', icon: '🎹' })
+    expect(await find('Tay: Cubs')).not.toHaveProperty('style_colour')
+
+    const refused = await fetch('/api/settings/event-styles', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ styles: [{ match: '(' , icon: '🎹' }, { match: 'a' }] }) })
+    expect(refused.status).toBe(400)
+    expect(Object.keys((await refused.json()).data.fields)).toEqual(['styles[0].match', 'styles[1]'])
+    expect(await $fetch<EventStyleSettings>('/api/settings/event-styles')).toEqual({ styles })
+
+    await $fetch('/api/settings/event-styles', { method: 'PUT', body: { styles: [] } })
+    expect((await find('Piano')).icon).toBeNull()
   })
 
   it('PUT /api/settings/people/:id with a new alias makes the events that name it theirs', async () => {

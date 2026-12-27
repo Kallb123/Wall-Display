@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { badgesOf } from '~/utils/monthPanel'
 import type { FittedPanelDay } from '~/utils/monthPanel'
+import { eventFill } from '~/utils/eventFill'
 import { eventLabel } from '~/utils/eventLabel'
 import { eventLocation } from '../../../../shared/location'
 
@@ -21,12 +22,19 @@ import { eventLocation } from '../../../../shared/location'
 // not fitted (the portrait band) is given no locations, so none is drawn at all.
 //
 // Events that are over (today's only) are dimmed to 0.45, as on the grid.
+//
+// An event with a colour from an event style is a flat strip in it.
 defineProps<{
   day: FittedPanelDay
   size: 'column' | 'today' | 'strip'
   /** Draw each event's location under its title, where the parent's fit finds room. Off when left out. */
   locations?: boolean
 }>()
+
+function fillStyle({ people, event }: FittedPanelDay['rows'][number]['item']) {
+  const { background, ring } = eventFill(people, event.style_colour)
+  return { background, '--ring': ring }
+}
 </script>
 
 <template>
@@ -35,7 +43,8 @@ defineProps<{
       v-for="row in day.rows"
       :key="row.item.event.id"
       class="row"
-      :class="{ past: row.past }"
+      :class="{ past: row.past, filled: row.item.event.style_colour }"
+      :style="row.item.event.style_colour ? fillStyle(row.item) : undefined"
       data-kind="panel"
       data-motion="event"
       data-testid="event"
@@ -126,6 +135,18 @@ defineProps<{
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A colour from an event style. */
+.row.filled {
+  padding: 0 12px 0 8px;
+  border-radius: var(--classic-strip-radius);
+  color: var(--bar-text);
+}
+
+.row.filled .time,
+.row.filled .location {
+  color: inherit;
 }
 
 /* "+N more" sits in the time column, under the times. */

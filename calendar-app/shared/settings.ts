@@ -485,6 +485,27 @@ export interface CalendarSettings {
   source: IcsSourceSettings | HomeAssistantSourceSettings
 }
 
+/** A style for the events of every calendar whose text matches: a colour, an emoji, or both. */
+export interface EventStyle {
+  /** A regular expression, matched ignoring capitals. */
+  match: string
+  /** Where it looks. */
+  match_in: ('title' | 'description')[]
+  /** `#RRGGBB`, for the whole event in place of its people's colours. */
+  colour?: string
+  /** One emoji, in place of the calendar's or a rule's. */
+  icon?: string
+}
+
+/**
+ * `GET /api/settings/event-styles`, the body of its `PUT` (the whole list, in
+ * order; `match_in` left out is the title) and that write's answer. The first
+ * matching style with a colour gives the colour, and the first with an icon the emoji.
+ */
+export interface EventStyleSettings {
+  styles: EventStyle[]
+}
+
 /** `GET /api/settings/calendar-settings`, and the answer to every calendar write below. */
 export interface CalendarSettingsStatus {
   /** In config order. */

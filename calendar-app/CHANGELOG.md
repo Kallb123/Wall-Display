@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.15.0
+
+### Minor Changes
+
+- Event styles: give events a colour and an emoji by the words in them, on every calendar
+
 ## 0.14.0
 
 ### Minor Changes

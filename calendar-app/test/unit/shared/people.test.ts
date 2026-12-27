@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../server/config/load'
 import { expandIcs } from '../../../server/sources/ics/expand'
 import { syncWindow } from '../../../server/sources/time'
-import { createIconResolver, createPeopleResolver, DETECTION_VERSION, htmlToText, personNamed, resolvePeople, rulesUseTime } from '../../../shared/people'
+import { createIconResolver, createPeopleResolver, createStyleResolver, DETECTION_VERSION, htmlToText, personNamed, resolvePeople, rulesUseTime } from '../../../shared/people'
 import type { DetectableEvent, DetectionCalendar, DetectionGroup, DetectionRule } from '../../../shared/people'
 
 // The family from config.dev.yaml: Mum/Sarah/Mummy, Dad/Tom/Daddy, Isla, Theo,
@@ -419,6 +419,35 @@ describe('rules on the time an event starts', () => {
     expect(icon(timedAt('09:00'))).toBe('🍽️')
     expect(icon(allDay())).toBe('🍽️')
     expect(() => createIconResolver({ detect_in: ['title'], rules })).toThrow('needs the time zone')
+  })
+})
+
+describe('createStyleResolver', () => {
+  const event = (title: string, description: string | null = null) => ({ title, description })
+
+  it('matches part of a title, ignoring capitals, and nothing else', () => {
+    const style = createStyleResolver([{ match: 'food', match_in: ['title'], colour: '#6BA368', icon: '🍔' }])
+
+    expect(style(event('Food shop'))).toEqual({ colour: '#6BA368', icon: '🍔' })
+    expect(style(event('Seafood night'))).toEqual({ colour: '#6BA368', icon: '🍔' })
+    expect(style(event('Dentist', 'Bring food'))).toEqual({ colour: null, icon: null })
+  })
+
+  it('reads the description as text when asked to, and only then', () => {
+    const style = createStyleResolver([{ match: '^food$', match_in: ['description'], icon: '🍔' }])
+
+    expect(style(event('Party', '<p>Bring</p><b>Food</b>')).icon).toBe('🍔')
+    expect(style(event('Food')).icon).toBeNull()
+  })
+
+  it('takes the first colour and the first icon, which may be from different styles', () => {
+    const style = createStyleResolver([
+      { match: 'food', match_in: ['title'], icon: '🍔' },
+      { match: 'shop', match_in: ['title'], colour: '#5F94C4', icon: '🛒' },
+      { match: 'food', match_in: ['title'], colour: '#6BA368' },
+    ])
+
+    expect(style(event('Food shop'))).toEqual({ colour: '#5F94C4', icon: '🍔' })
   })
 })
 

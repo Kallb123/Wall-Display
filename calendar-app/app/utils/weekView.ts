@@ -72,7 +72,7 @@ export function weekBlockStyle(block: TimedBlock, rangeMinutes: number, classic 
   const bottom = block.clippedEnd ? (classic ? CLASSIC_BLOCK_CUT : '6px') : (classic ? CLASSIC_BLOCK_RADIUS : '14px')
   if (classic) {
     // Flat and always filled: the fill shows how long the event lasts. Several people give a hard-stop gradient, as a filled event does elsewhere.
-    const { background } = eventFill(block.people)
+    const { background } = eventFill(block.people, block.event.style_colour)
     return {
       'top': `${block.top / rangeMinutes * 100}%`,
       'height': `${block.height / rangeMinutes * 100}%`,

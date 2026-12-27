@@ -61,7 +61,7 @@ export interface DayCell {
 export interface ItemPeople {
   /** All of them, in the order detection found them. */
   people: EventPerson[]
-  /** The first person's colour, or `null` if there is no one. */
+  /** An event style's colour, else the first person's, or `null` if there is neither. */
   colour: string | null
   /** Up to `MAX_BADGE_INITIALS`, from the first people. */
   initials: string[]
@@ -188,7 +188,7 @@ function gridCells(month: MonthKey, today: string, weekStart: MonthLayoutInput['
 export function itemPeople(event: CalendarEvent): ItemPeople {
   return {
     people: event.people,
-    colour: event.people[0]?.colour ?? null,
+    colour: event.style_colour ?? event.people[0]?.colour ?? null,
     initials: event.people.slice(0, MAX_BADGE_INITIALS).map(person => person.initial),
   }
 }

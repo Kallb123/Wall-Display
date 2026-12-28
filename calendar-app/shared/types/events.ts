@@ -30,7 +30,7 @@ export interface CalendarEvent {
   end_date: string | null
   /** In the order person detection found them; the first sets the colour. */
   people: EventPerson[]
-  /** The colour an event style gives the whole event, in place of its people's (`#RRGGBB`). Left out when none does. */
+  /** The background an event style, or else its calendar, gives the whole event, in place of its people's colours: `#RRGGBB`, or `transparent` for none. Left out when neither does. */
   style_colour?: string
 }
 

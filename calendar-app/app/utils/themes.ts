@@ -6,6 +6,7 @@
 // these (`PALETTES`, chosen by `themeTokens`). Pure: no Nuxt or Vue imports.
 
 import type { Theme } from '../../shared/display'
+import { TRANSPARENT } from '../../shared/event-colour'
 import type { SpecialDayPalette } from '../../shared/special-days'
 
 export const THEME_TOKENS = [
@@ -216,8 +217,9 @@ export function themeStyle(tokens: ThemeTokens): Record<string, string> {
  * so the text on it keeps its contrast. How much colour is the theme's
  * `--bar-mix` (36% light, 52% dark). Mixed in OKLab, not OKLCH: OKLCH
  * interpolates hue, and the near-grey background's hue would swing a blue
- * towards green.
+ * towards green. A transparent background stays transparent.
  */
 export function personFill(colour: string): string {
+  if (colour === TRANSPARENT) return TRANSPARENT
   return `color-mix(in oklab, ${colour} var(--bar-mix), var(--bg))`
 }

@@ -7,6 +7,7 @@ import MonthClassicDay from './month-classic/MonthClassicDay.vue'
 import MonthClassicGreeting from './month-classic/MonthClassicGreeting.vue'
 import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
+import { isFilled } from '~/utils/eventFill'
 import { formatWeekday } from '~/utils/format'
 import { classicDayView, classicWeatherCard } from '~/utils/monthClassic'
 import { panelDayView } from '~/utils/monthSoft'
@@ -67,7 +68,7 @@ const nowWeather = computed(() => {
 const days = computed(() => {
   const all = panelDays(today.value, props.events, props.timezone, options.value.panel_days)
   const room = todayRoom({ stage: props.stage, style: style.value, pane: props.pane ?? false, greeting: greeting.value, card: card.value })
-  const rows = fitTodayDays(all.map(day => day.allDay.length + day.timed.length), room, { style: style.value, wide: wide.value, filled: options.value.fill_events || all.some(day => [...day.allDay, ...day.timed].some(item => item.event.style_colour)) })
+  const rows = fitTodayDays(all.map(day => day.allDay.length + day.timed.length), room, { style: style.value, wide: wide.value, filled: options.value.fill_events || all.some(day => [...day.allDay, ...day.timed].some(item => isFilled(item.event))) })
   return all.slice(0, rows.length).map((day, index) => ({ day, rows: rows[index]! }))
 })
 const softDays = computed(() => days.value.map(({ day, rows }, index) => panelDayView(day, props.now, index === 0, weather.value, rows)))

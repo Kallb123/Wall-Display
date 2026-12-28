@@ -56,6 +56,15 @@ describe('the event styles form', () => {
     expect(wrapper.find('[data-testid="unsaved"]').exists()).toBe(false)
   })
 
+  it('makes events transparent', async () => {
+    const { get, save } = await mount([food])
+    await get('colour-transparent').trigger('click')
+    expect(get('colour-transparent').attributes('aria-checked')).toBe('true')
+    expect(get('style-preview').attributes('style')).toContain('transparent')
+    await save()
+    expect(sent.at(-1)).toEqual({ styles: [{ ...food, colour: 'transparent' }] })
+  })
+
   it('says what is wrong before asking the server', async () => {
     const { wrapper, get, save } = await mount()
     await get('add-event-style').trigger('click')
@@ -75,7 +84,7 @@ describe('the event styles form', () => {
     expect(sent.at(-1)).toEqual({ styles: [work, food] })
 
     await get('style-remove').trigger('click')
-    await get('style-no-colour').trigger('click')
+    await get('colour-none').trigger('click')
     await save()
     expect(sent.at(-1)).toEqual({ styles: [{ match: 'food', match_in: ['title'], icon: '🍔' }] })
   })

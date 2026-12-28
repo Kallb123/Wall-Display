@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { EVENT_COLOUR_MESSAGE, EVENT_COLOUR_PATTERN } from '../../shared/event-colour'
 import { isSingleEmoji } from '../../shared/emoji'
 import { CAMERA_KINDS, layoutIdSchema, MOTIONS, NIGHT_TEXTS, ORIENTATIONS, PHOTO_SOURCES, scheduleIdSchema, TAKEOVER_ART_PLACES, VIEWS } from '../../shared/display'
 import type { CameraKind } from '../../shared/display'
@@ -77,6 +78,9 @@ function mqttUrlProblem(value: string): string | undefined {
   if ((url.pathname !== '' && url.pathname !== '/') || url.search !== '' || url.hash !== '') return 'must be just the broker\'s host and optional port, with no path'
   return undefined
 }
+
+/** The background of whole events: a colour, or none at all. */
+const eventColour = z.string().regex(EVENT_COLOUR_PATTERN, EVENT_COLOUR_MESSAGE)
 
 export function isHttpUrl(value: string): boolean {
   try {
@@ -198,6 +202,7 @@ export const calendarFields = {
   name: text,
   person: text,
   icon: emoji,
+  colour: eventColour,
   detect_people: z.union([z.boolean(), z.literal('anywhere')], { error: 'must be true, false or "anywhere"' }),
   detect_in: z.array(z.enum(['title', 'description'])).min(1, 'must list "title", "description" or both'),
   strip_names: z.boolean(),
@@ -208,6 +213,7 @@ const calendar = (baseDir: string) => z.strictObject({
   name: calendarFields.name.optional(),
   person: calendarFields.person,
   icon: calendarFields.icon.optional(),
+  colour: calendarFields.colour.optional(),
   detect_people: calendarFields.detect_people.default(true),
   detect_in: calendarFields.detect_in.default(['title', 'description']),
   strip_names: calendarFields.strip_names.default(false),
@@ -216,13 +222,13 @@ const calendar = (baseDir: string) => z.strictObject({
 })
 
 // An event style restyles the events of every calendar whose text matches: a
-// colour for the whole event in place of its people's, an emoji in place of its
+// colour (or transparent) for the whole event in place of its people's or calendar's, an emoji in place of its
 // calendar's or rule's icon, or both. Styles are tried in order. The first
 // matching one with a colour gives the colour, and the first with an icon the emoji.
 export const eventStyle = z.strictObject({
   match: rulePattern,
   match_in: calendarFields.detect_in.default(['title']),
-  colour: colour.optional(),
+  colour: eventColour.optional(),
   icon: emoji.optional(),
 }).superRefine((value, ctx) => {
   if (value.colour === undefined && value.icon === undefined) ctx.addIssue({ code: 'custom', message: 'must set a colour, an icon, or both' })

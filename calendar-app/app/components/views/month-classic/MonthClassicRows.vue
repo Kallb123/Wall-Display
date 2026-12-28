@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { badgesOf } from '~/utils/monthPanel'
 import type { FittedPanelDay } from '~/utils/monthPanel'
-import { eventFill } from '~/utils/eventFill'
+import { eventFill, isFilled } from '~/utils/eventFill'
 import { eventLabel } from '~/utils/eventLabel'
 import { eventLocation } from '../../../../shared/location'
 
@@ -43,8 +43,8 @@ function fillStyle({ people, event }: FittedPanelDay['rows'][number]['item']) {
       v-for="row in day.rows"
       :key="row.item.event.id"
       class="row"
-      :class="{ past: row.past, filled: row.item.event.style_colour }"
-      :style="row.item.event.style_colour ? fillStyle(row.item) : undefined"
+      :class="{ past: row.past, filled: isFilled(row.item.event) }"
+      :style="isFilled(row.item.event) ? fillStyle(row.item) : undefined"
       data-kind="panel"
       data-motion="event"
       data-testid="event"

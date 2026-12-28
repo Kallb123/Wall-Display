@@ -138,6 +138,17 @@ describe('the body', () => {
     expect(body.rules).toEqual([{ match: ' x ', icon: '⭐' }])
   })
 
+  it('sends the event background, and reads it back from the Code view', () => {
+    const saved = ics({ colour: 'transparent' })
+    const draft = calendarDraft(saved)
+    expect(draft.colour).toBe('transparent')
+    expect(calendarBody(saved, draft).colour).toBe('transparent')
+    expect(calendarBodySchema.safeParse(calendarBody(saved, draft)).success).toBe(true)
+    expect(calendarDraftOfBody({ ...calendarBody(saved, draft), colour: '#6ba368' }, draft).colour).toBe('#6BA368')
+    draft.colour = ''
+    expect(calendarBody(saved, draft)).not.toHaveProperty('colour')
+  })
+
   it('writes days in week order, and detection as the config has it', () => {
     const draft = newCalendarDraft('mum')
     draft.rules.push(newCalendarRuleDraft({ days: ['sun', 'mon'], people: ['a'] }))

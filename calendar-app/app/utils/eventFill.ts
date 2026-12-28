@@ -1,4 +1,5 @@
 import { MAX_BADGE_INITIALS } from '../../shared/month-layout'
+import { TRANSPARENT } from '../../shared/event-colour'
 import { personFill } from './themes'
 
 // The fill of a whole coloured event ("colour whole events", architecture §4.8)
@@ -7,6 +8,15 @@ import { personFill } from './themes'
 
 /** The surface colour: an event with nobody on it (no person matched) is filled with this. */
 const NOBODY = 'var(--surface)'
+
+/**
+ * Whether an event that isn't always filled (a timed one) is: its layout
+ * colours whole events, or it has a colour of its own (`style_colour`, from an
+ * event style or its calendar). A transparent one never is.
+ */
+export function isFilled(event: { style_colour?: string }, fillEvents = false): boolean {
+  return event.style_colour === undefined ? fillEvents : event.style_colour !== TRANSPARENT
+}
 
 /**
  * The background of a filled event, and the colour it is ringed in.
@@ -22,8 +32,8 @@ const NOBODY = 'var(--surface)'
  *
  * The text colour (`--bar-text`) is a theme token, not worked out from the fill,
  * and every section is the same mix of the page, so one colour reads on all of
- * them. An event style's colour (`styled`) fills the whole event in place of the
- * people's. The ring (what overlapping badges are cut out of) is a solid colour
+ * them. The event's own colour (`styled`, from an event style or its calendar) fills the whole event in place of the
+ * people's, or leaves it with no background when it is transparent. The ring (what overlapping badges are cut out of) is a solid colour
  * where a gradient would not do, so it is the first person's fill.
  */
 export function eventFill(people: readonly { colour: string }[], styled?: string): { background: string, ring: string } {

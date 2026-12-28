@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.16.0
+
+### Minor Changes
+
+- Events can have a transparent background, by an event style or for a whole calendar, and a calendar can have a colour of its own
+
 ## 0.15.0
 
 ### Minor Changes

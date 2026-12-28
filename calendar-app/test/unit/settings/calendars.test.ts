@@ -101,6 +101,17 @@ describe('applyCalendarCreate', () => {
     expect(configEvents).toEqual([{ sections: ['calendars'] }])
   })
 
+  it('keeps a background for its events, a colour or transparent, and refuses anything else', () => {
+    const { save, store, status } = setup()
+
+    save(raw => applyCalendarCreate(raw, body({ id: 'work', colour: 'transparent' })))
+    expect(store.config().calendars.at(-1)!.colour).toBe('transparent')
+    expect(status().calendars.at(-1)!.colour).toBe('transparent')
+    save(raw => applyCalendarUpdate(raw, 'work', { ...body({ colour: '#6BA368' }), source: { type: 'ics' } }))
+    expect(status().calendars.at(-1)!.colour).toBe('#6BA368')
+    expect(refusal(() => save(raw => applyCalendarUpdate(raw, 'work', body({ colour: 'green' })))).fields.colour).toContain('transparent')
+  })
+
   it('makes the secret name unique, and takes hyphens out of it', () => {
     const { save, store } = setup(config(), { family_ics_url: ADDRESS, calendar_dad_work_url: 'x' })
 
@@ -129,7 +140,7 @@ describe('applyCalendarCreate', () => {
       detect_in: [],
       rules: [{ match: 'ok', people: ['mum'] }, { match: '(' }, { match: 'x', people: ['mum'], from: '09:00' }, { people: ['mum'] }, { match: 'x', icon: '🏠', days: ['funday'] }],
       source: { type: 'ics', url: OTHER, poll_seconds: 5 },
-      colour: 'red',
+      tint: 'red',
     })))).toEqual({
       fields: {
         id: expect.stringContaining('lowercase letters'),
@@ -143,7 +154,7 @@ describe('applyCalendarCreate', () => {
         'rules[3]': expect.stringContaining('must set match'),
         'rules[4].days': expect.any(String),
         'source.poll_seconds': expect.any(String),
-        colour: 'is not a setting here',
+        tint: 'is not a setting here',
       },
       problems: [],
     })

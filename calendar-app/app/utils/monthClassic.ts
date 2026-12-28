@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { eventFill } from './eventFill'
+import { eventFill, isFilled } from './eventFill'
 import { monthLaneRow } from './monthSoft'
 import type { CellWeather, Decorations } from './monthSoft'
 import { fitPanelDay } from './monthPanel'
@@ -69,7 +69,7 @@ export function classicGround(cell: Pick<DayCell, 'today' | 'date'>, decorated: 
  */
 export function classicTimedStyle(row: { people: readonly { colour: string }[], event?: { style_colour?: string }, column: number, lane: number }, ground: string, fillEvents: boolean, lanes = 1) {
   const place = { gridColumn: row.column + 1, gridRow: monthLaneRow(row.lane, lanes), ...(lanes > 1 ? { '--lines': lanes } : {}) }
-  if (!fillEvents && !row.event?.style_colour) return { ...place, '--ring': ground }
+  if (!isFilled(row.event ?? {}, fillEvents)) return { ...place, '--ring': ground }
   const { background, ring } = eventFill(row.people, row.event?.style_colour)
   return { ...place, background, '--ring': ring }
 }

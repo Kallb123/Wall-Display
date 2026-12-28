@@ -6,7 +6,7 @@ import { agendaDays, PORTRAIT_MAX_ROWS } from '~/utils/agenda'
 import { eventLabel } from '~/utils/eventLabel'
 import type { AgendaDay, AgendaItem } from '~/utils/agenda'
 import { formatTime } from '~/utils/format'
-import { eventFill } from '~/utils/eventFill'
+import { eventFill, isFilled } from '~/utils/eventFill'
 import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { formatCurrent, formatHighLow, weatherIcon } from '~/utils/weather'
@@ -97,7 +97,7 @@ function weatherLine(day: AgendaDay) {
 }
 
 /** Whether a timed row is filled: the option asks for it, or an event style gives the event a colour. */
-const fillsRow = (event: CalendarEvent): boolean => options.value.fill_events || !!event.style_colour
+const fillsRow = (event: CalendarEvent): boolean => isFilled(event, options.value.fill_events)
 
 /** A row's own background and ring: all-day rows are always filled, timed ones only when asked. The ring is a solid colour, so overlapping badges are cut out of the row they sit on. An event with nobody on it (no person matched) gets the surface colour. */
 function rowStyle(row: { kind: 'all-day' | 'timed', item: AgendaItem }) {

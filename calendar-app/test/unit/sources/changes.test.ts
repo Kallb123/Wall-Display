@@ -11,14 +11,21 @@ describe('calendarChanges', () => {
     const before: CalendarConfig[] = [ics('a'), ics('b'), ics('c'), ha('d')]
     const after: CalendarConfig[] = [ics('a'), ics('b', 'https://example.com/moved.ics'), ics('e'), ha('d', 'calendar.other')]
 
-    expect(calendarChanges(before, after)).toEqual({ added: ['e'], removed: ['c'], sourceChanged: ['b', 'd'] })
+    expect(calendarChanges(before, after)).toEqual({ added: ['e'], removed: ['c'], sourceChanged: ['b', 'd'], lookChanged: [] })
   })
 
   it('does not count a new rule, name, person or poll interval as a new source', () => {
     const before = [ics('a')]
     const after = [{ ...ics('a', undefined, 600), name: 'Renamed', person: 'dad', rules: [{ match: 'x', people: ['mum'] }] } as CalendarConfig]
 
-    expect(calendarChanges(before, after)).toEqual({ added: [], removed: [], sourceChanged: [] })
+    expect(calendarChanges(before, after)).toEqual({ added: [], removed: [], sourceChanged: [], lookChanged: ['a'] })
+  })
+
+  it('names the calendars whose events look different', () => {
+    const before = [ics('a'), ics('b'), ics('c')]
+    const after = [{ ...ics('a'), colour: 'transparent' }, { ...ics('b'), icon: '🏅' }, { ...ics('c'), name: 'Renamed' }]
+
+    expect(calendarChanges(before, after)).toEqual({ added: [], removed: [], sourceChanged: [], lookChanged: ['a', 'b'] })
   })
 
   it('counts a change of type as a change of source', () => {

@@ -2,7 +2,7 @@
 import SpecialPerson from './SpecialPerson.vue'
 import { decorationAccent, greetingSize, tileArt } from '~/utils/specialDays'
 import { eventLabel } from '~/utils/eventLabel'
-import { eventFill } from '~/utils/eventFill'
+import { eventFill, isFilled } from '~/utils/eventFill'
 import { personFill, tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import { showsLocations, showsWeatherOnDates, styleOf } from '../../utils/views'
@@ -348,8 +348,8 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
             v-for="item in cell.items"
             :key="item.event.id"
             class="line"
-            :class="{ past: item.past, ongoing: item.ongoing, filled: options.fill_events || !!item.event.style_colour, bare: options.fill_events && !showInitials }"
-            :style="options.fill_events || item.event.style_colour ? lineStyle(item) : { '--ring': 'transparent' }"
+            :class="{ past: item.past, ongoing: item.ongoing, filled: isFilled(item.event, options.fill_events), bare: options.fill_events && !showInitials }"
+            :style="isFilled(item.event, options.fill_events) ? lineStyle(item) : { '--ring': 'transparent' }"
             data-wrap-item
             data-motion="event"
             data-testid="event"

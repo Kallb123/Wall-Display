@@ -64,6 +64,7 @@ calendars:
     name: Family
     person: home # used when nothing else matches
     icon: "🍽️" # optional, one emoji shown before every title from this calendar (quote it)
+    # colour: transparent # optional, the background of all its events in place of their people's colours: "#RRGGBB", or transparent for none
     detect_people: true # true (start of title / description lines) | anywhere | false
     detect_in: [title, description] # which fields to read names from
     strip_names: true # show "Swimming", not "Theo: Swimming"
@@ -102,7 +103,8 @@ calendars:
 # people's, an emoji in place of its calendar's, or both. match is a
 # case-insensitive regular expression, and match_in where it looks: [title]
 # (the default), [description] or both. The first match with a colour gives the
-# colour, and the first with an icon the emoji.
+# colour, and the first with an icon the emoji. A colour can be transparent,
+# for no background.
 # event_styles:
 #   - { match: "food|dinner", colour: "#6BA368", icon: "🍔" }
 

@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { eventFill } from './eventFill'
+import { eventFill, isFilled } from './eventFill'
 import { fitPanelDay } from './monthPanel'
 import type { FittedPanelDay } from './monthPanel'
 import { decorationAccent, decorationPeople, tileArt } from './specialDays'
@@ -139,7 +139,7 @@ export function monthBarStyle(bar: { colour: string | null, column: number, span
 /** A timed row in the grid: its place, and with "colour whole events" (`fillEvents`) or a colour from an event style the pill a bar has. Otherwise it is bare on the tile, ringed in `tile`, the colour of the tile it is on. */
 export function monthTimedStyle(row: { people: readonly { colour: string }[], event?: { style_colour?: string }, column: number, lane: number }, tile: string, fillEvents: boolean, lanes = 1) {
   const place = { gridColumn: row.column + 1, gridRow: monthLaneRow(row.lane, lanes), ...(lanes > 1 ? { '--lines': lanes } : {}) }
-  if (!fillEvents && !row.event?.style_colour) return { ...place, '--ring': tile }
+  if (!isFilled(row.event ?? {}, fillEvents)) return { ...place, '--ring': tile }
   const { background, ring } = eventFill(row.people, row.event?.style_colour)
   return {
     ...place,

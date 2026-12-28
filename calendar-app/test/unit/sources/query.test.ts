@@ -255,6 +255,17 @@ describe('listEvents', () => {
     expect(found.map(e => [e.icon, e.style_colour])).toEqual([['🍔', '#6BA368'], [null, '#6BA368'], ['🏅', undefined]])
   })
 
+  it('gives events their calendar\'s background, unless a style has one', () => {
+    const { db } = setup([
+      event({ uid: 'food', title: 'Food shop', startAt: at('09:00'), endAt: at('10:00') }),
+      event({ uid: 'gala', title: 'Gala', startAt: at('11:00'), endAt: at('12:00') }),
+    ])
+    const colours = (colour: string, styled: string) => list(db, at('00:00'), at('23:00'), { calendars: [calendarConfig({ colour })], styles: [{ match: 'food', match_in: ['title'], colour: styled }] }).map(e => e.style_colour)
+
+    expect(colours('transparent', '#6BA368')).toEqual(['#6BA368', 'transparent'])
+    expect(colours('#6BA368', 'transparent')).toEqual(['transparent', '#6BA368'])
+  })
+
   it('gives an event the icon of the first rule that matches it, before the calendar\'s', () => {
     const { db } = setup([
       timed('Swimming gala', '09:00', 30),

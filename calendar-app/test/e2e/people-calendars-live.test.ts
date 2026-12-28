@@ -88,6 +88,15 @@ describe('people, groups and calendars follow a save', async () => {
     expect((await find('Piano')).icon).toBeNull()
   })
 
+  it('PUT /api/settings/calendars/:id with a background gives it to the calendar\'s events, and without one takes it away', async () => {
+    const put = (extra: Record<string, unknown>) => $fetch<CalendarSettingsStatus>('/api/settings/calendars/club', { method: 'PUT', body: { name: 'Club', person: 'home', rules: [{ match: 'piano', people: ['theo'] }], source: { type: 'ics' }, ...extra } })
+
+    expect((await put({ colour: 'transparent' })).calendars[2]!.colour).toBe('transparent')
+    expect((await clubEvents()).map(event => event.style_colour)).toEqual(['transparent', 'transparent'])
+    await put({})
+    expect((await clubEvents()).map(event => event.style_colour)).toEqual([undefined, undefined])
+  })
+
   it('PUT /api/settings/people/:id with a new alias makes the events that name it theirs', async () => {
     const answer = await $fetch<PeopleStatus>('/api/settings/people/theo', { method: 'PUT', body: { set: { aliases: ['Tay'] } } })
 

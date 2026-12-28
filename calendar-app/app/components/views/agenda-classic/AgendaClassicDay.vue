@@ -5,7 +5,7 @@ import { eventLocation } from '../../../../shared/location'
 import { agendaDotsIn, agendaRows, agendaTimeColumn, AGENDA_MAX_DOTS } from '~/utils/agendaClassic'
 import type { AgendaDateWeather, AgendaRow } from '~/utils/agendaClassic'
 import type { AgendaDay } from '~/utils/agenda'
-import { eventFill } from '~/utils/eventFill'
+import { eventFill, isFilled } from '~/utils/eventFill'
 import { eventLabel } from '~/utils/eventLabel'
 
 // One list of the Classic agenda (mocks 5s to 5x): the day's name, its date and
@@ -48,12 +48,12 @@ const listStyle = computed(() => ({
 }))
 
 /** Whether a timed row is a strip: the pane fills events, or an event style gives this one a colour. */
-const fillsRow = (event: CalendarEvent): boolean => props.fill || !!event.style_colour
+const fillsRow = (event: CalendarEvent): boolean => isFilled(event, props.fill)
 /** With any strip in the list, every row has the strips' inset, so the dots line up. */
 const padded = computed(() => rows.value.some(row => row.kind !== 'now' && fillsRow(row.item.event)) || props.fill)
 
 /** A row's strip. An all-day row has one only for a style's colour. The ring is what overlapping dots are cut out of: a solid colour. */
-const isStrip = (row: { kind: 'all-day' | 'timed', item: { event: CalendarEvent } }): boolean => row.kind === 'timed' ? fillsRow(row.item.event) : !!row.item.event.style_colour
+const isStrip = (row: { kind: 'all-day' | 'timed', item: { event: CalendarEvent } }): boolean => row.kind === 'timed' ? fillsRow(row.item.event) : isFilled(row.item.event)
 
 function rowStyle(row: { kind: 'all-day' | 'timed', item: { event: CalendarEvent } }) {
   if (!isStrip(row)) return undefined

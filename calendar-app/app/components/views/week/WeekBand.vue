@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isFilled } from '~/utils/eventFill'
 import { eventLabel } from '~/utils/eventLabel'
 import { BAND_SHOWN, WEEK_CLASSIC, weekFillOf } from '~/utils/weekView'
 import type { Band, NowLine, WeekDay } from '../../../../shared/week-layout'
@@ -39,8 +40,8 @@ const itemsIn = (column: number) => props.band.items[column] ?? []
       v-for="item in itemsIn(day.column).slice(0, BAND_SHOWN)"
       :key="item.event.id"
       class="chip"
-      :class="{ past: item.past, filled: item.event.style_colour }"
-      :style="item.event.style_colour ? { 'background': weekFillOf(item.colour), '--ring': weekFillOf(item.colour) } : { '--ring': 'transparent' }"
+      :class="{ past: item.past, filled: isFilled(item.event) }"
+      :style="isFilled(item.event) ? { 'background': weekFillOf(item.colour), '--ring': weekFillOf(item.colour) } : { '--ring': 'transparent' }"
       data-motion="event"
       data-testid="band-item"
       :data-band="edge"

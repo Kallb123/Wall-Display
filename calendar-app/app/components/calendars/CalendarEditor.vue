@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, Plus, Trash2 } from 'lucide-vue-next'
+import { TRANSPARENT } from '../../../shared/event-colour'
 import type { CalendarSettings, CalendarSettingsStatus, PeopleStatus } from '../../../shared/settings'
 import {
   CALENDAR_DETECT_LABELS,
@@ -294,6 +295,25 @@ const detects = Object.keys(CALENDAR_DETECT_LABELS) as CalendarDetect[]
                   Whom an event is for when no name or rule picks someone.
                 </p>
               </div>
+            </div>
+            <div class="sd-field" data-testid="cal-colour">
+              <span :id="`${id}-colour`" class="sd-label">Event background</span>
+              <SettingsEventColourPicker v-model="draft.colour" :labelledby="`${id}-colour`" none-label="Each person's colour" />
+              <p v-if="error('colour')" class="sd-error" data-testid="field-error-colour">
+                Colour {{ error('colour') }}
+              </p>
+              <p v-else class="sd-hint" data-testid="cal-colour-note">
+                <template v-if="draft.colour === ''">
+                  Events are coloured by who they are for.
+                </template>
+                <template v-else-if="draft.colour === TRANSPARENT">
+                  Transparent: events have no background. Their initials and dots keep each person's colour.
+                </template>
+                <template v-else>
+                  Every event of this calendar has this colour. Initials and dots keep each person's colour.
+                </template>
+                An event style with a colour is used instead.
+              </p>
             </div>
           </section>
 

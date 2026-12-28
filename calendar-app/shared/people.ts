@@ -389,7 +389,7 @@ export interface EventStyleRule {
   /** A regular expression, matched case-insensitively. */
   match: string
   match_in: readonly ('title' | 'description')[]
-  /** `#RRGGBB`. */
+  /** `#RRGGBB`, or `transparent`. */
   colour?: string | undefined
   /** One emoji. */
   icon?: string | undefined

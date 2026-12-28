@@ -8,6 +8,7 @@ import { photoFeedIdSchema } from '../../shared/photos'
 import { DEFAULT_SHARE_VIDEO_SECONDS } from '../../shared/sharing'
 import { weatherAnimationsSchema } from '../../shared/animations'
 import { WIND_UNITS } from '../../shared/weather'
+import { CASINGS, CASING_MESSAGE } from '../../shared/casing'
 import { STYLES } from '../../shared/styles'
 import { triggerSchema } from '../../shared/triggers'
 import type { TriggerWhenInput } from '../../shared/triggers'
@@ -153,7 +154,10 @@ const emoji = z.string().check((ctx) => {
   }
 })
 
-// A rule gives matching events people, an icon, or both. It matches on the
+/** How a title is written on the wall (shared/casing.ts). */
+const casing = z.enum(CASINGS, { error: CASING_MESSAGE })
+
+// A rule gives matching events people, an icon, a casing, or a mix of them. It matches on the
 // event's text (`match`), on when it starts (`from` and `to`, `days`), or on
 // both, so a meal calendar can tell lunch from dinner when the titles are
 // only the dishes. `from` and `to` are wall-clock times in the config's time
@@ -163,14 +167,15 @@ const emoji = z.string().check((ctx) => {
 // event starts, and left out means any day.
 export const calendarRule = z.strictObject({
   match: rulePattern.optional(),
-  people: z.array(text).min(1, 'must list at least one person or group id (or leave people out of a rule that only sets an icon)').default([]),
+  people: z.array(text).min(1, 'must list at least one person or group id (or leave people out of a rule that only sets an icon or a casing)').default([]),
   icon: emoji.optional(),
+  casing: casing.optional(),
   from: time.optional(),
   to: time.optional(),
   days: days.optional(),
 }).superRefine((value, ctx) => {
   const issue = (message: string, path: string[] = []) => ctx.addIssue({ code: 'custom', message, path })
-  if (value.people.length === 0 && value.icon === undefined) issue('must set people, an icon, or both')
+  if (value.people.length === 0 && value.icon === undefined && value.casing === undefined) issue('must set people, an icon, a casing, or a mix of them')
   if (value.from !== undefined && value.to === undefined) issue('is missing: a rule with from needs to as well', ['to'])
   if (value.to !== undefined && value.from === undefined) issue('is missing: a rule with to needs from as well', ['from'])
   if (value.from !== undefined && value.from === value.to) issue('from and to must differ (leave both out to match at any time)', ['to'])
@@ -203,6 +208,7 @@ export const calendarFields = {
   person: text,
   icon: emoji,
   colour: eventColour,
+  casing,
   detect_people: z.union([z.boolean(), z.literal('anywhere')], { error: 'must be true, false or "anywhere"' }),
   detect_in: z.array(z.enum(['title', 'description'])).min(1, 'must list "title", "description" or both'),
   strip_names: z.boolean(),
@@ -214,6 +220,7 @@ const calendar = (baseDir: string) => z.strictObject({
   person: calendarFields.person,
   icon: calendarFields.icon.optional(),
   colour: calendarFields.colour.optional(),
+  casing: calendarFields.casing.optional(),
   detect_people: calendarFields.detect_people.default(true),
   detect_in: calendarFields.detect_in.default(['title', 'description']),
   strip_names: calendarFields.strip_names.default(false),
@@ -223,15 +230,17 @@ const calendar = (baseDir: string) => z.strictObject({
 
 // An event style restyles the events of every calendar whose text matches: a
 // colour (or transparent) for the whole event in place of its people's or calendar's, an emoji in place of its
-// calendar's or rule's icon, or both. Styles are tried in order. The first
-// matching one with a colour gives the colour, and the first with an icon the emoji.
+// calendar's or rule's icon, a casing in place of its calendar's or rule's, or a mix of them.
+// Styles are tried in order. The first matching one with a colour gives the colour, the first
+// with an icon the emoji, and the first with a casing the casing.
 export const eventStyle = z.strictObject({
   match: rulePattern,
   match_in: calendarFields.detect_in.default(['title']),
   colour: eventColour.optional(),
   icon: emoji.optional(),
+  casing: casing.optional(),
 }).superRefine((value, ctx) => {
-  if (value.colour === undefined && value.icon === undefined) ctx.addIssue({ code: 'custom', message: 'must set a colour, an icon, or both' })
+  if (value.colour === undefined && value.icon === undefined && value.casing === undefined) ctx.addIssue({ code: 'custom', message: 'must set a colour, an icon, a casing, or a mix of them' })
 })
 
 // One window of a built-in schedule (PR 5.4): the wall shows `view` from `from` until `to`, in the config's time zone,

@@ -15,7 +15,7 @@ export interface CalendarEvent {
   calendar_id: string
   /** The title as the source had it. */
   title: string
-  /** What the wall shows: the title, with any names stripped. */
+  /** What the wall shows: the title, with any names stripped, in the casing an event style, a rule or the calendar sets. */
   display_title: string
   /** One emoji to draw before the title, from an event style, else a calendar rule, else the calendar's `icon`. Null: none is set, or the title already starts with an emoji. */
   icon: string | null

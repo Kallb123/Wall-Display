@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.17.0
+
+### Minor Changes
+
+- Event titles can be written in lowercase, uppercase or with Capitals for the Important Words, for a calendar, one of its rules or an event style
+
 ## 0.16.0
 
 ### Minor Changes

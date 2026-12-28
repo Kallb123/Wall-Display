@@ -266,6 +266,19 @@ describe('listEvents', () => {
     expect(colours('#6BA368', 'transparent')).toEqual(['transparent', '#6BA368'])
   })
 
+  it('writes titles in a style\'s casing, else a rule\'s, else the calendar\'s, and keeps the title as it was', () => {
+    const { db } = setup([
+      event({ uid: 'food', title: 'Food at the pub', startAt: at('09:00'), endAt: at('10:00') }),
+      event({ uid: 'swim', title: 'swimming at the pool', startAt: at('10:00'), endAt: at('11:00') }),
+      event({ uid: 'gala', title: 'Gala', startAt: at('11:00'), endAt: at('12:00') }),
+    ])
+    const calendars = [calendarConfig({ casing: 'uppercase', rules: [{ match: 'swim|food', people: [], casing: 'title' }] })]
+    const found = list(db, at('00:00'), at('23:00'), { calendars, styles: [{ match: 'food', match_in: ['title'], casing: 'lowercase' }] })
+
+    expect(found.map(e => e.display_title)).toEqual(['food at the pub', 'Swimming at the Pool', 'GALA'])
+    expect(found.map(e => e.title)).toEqual(['Food at the pub', 'swimming at the pool', 'Gala'])
+  })
+
   it('gives an event the icon of the first rule that matches it, before the calendar\'s', () => {
     const { db } = setup([
       timed('Swimming gala', '09:00', 30),

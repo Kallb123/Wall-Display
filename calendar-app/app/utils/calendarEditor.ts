@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { CASINGS, CASING_MESSAGE } from '../../shared/casing'
+import type { Casing } from '../../shared/casing'
 import { isSingleEmoji } from '../../shared/emoji'
 import { EVENT_COLOUR_MESSAGE, EVENT_COLOUR_PATTERN } from '../../shared/event-colour'
 import { WEEKDAYS } from '../../shared/schedule-windows'
@@ -59,6 +61,8 @@ export interface CalendarRuleDraft {
   /** Person and group ids. */
   people: string[]
   icon: string
+  /** Empty to leave titles the casing they have. */
+  casing: Casing | ''
 }
 
 export interface CalendarDraft {
@@ -69,6 +73,8 @@ export interface CalendarDraft {
   icon: string
   /** The background of its events: `#RRGGBB`, `transparent`, or empty for their people's colours. */
   colour: string
+  /** How its titles are written, or empty for as they are. */
+  casing: Casing | ''
   person: string
   sourceType: CalendarSourceType
   /** What was done to the ICS address: left, or a new one typed. */
@@ -94,6 +100,7 @@ export function newCalendarRuleDraft(rule: CalendarRule = {}): CalendarRuleDraft
     days: rule.days ? WEEKDAYS.filter(day => rule.days!.includes(day)) : [],
     people: [...(rule.people ?? [])],
     icon: rule.icon ?? '',
+    casing: rule.casing ?? '',
   }
 }
 
@@ -122,6 +129,7 @@ export function newCalendarDraft(person: string): CalendarDraft {
     name: '',
     icon: '',
     colour: '',
+    casing: '',
     person,
     sourceType: 'ics',
     url: keptSecret(),
@@ -143,6 +151,7 @@ export function calendarDraft(saved: CalendarSettings): CalendarDraft {
     name: saved.name ?? '',
     icon: saved.icon ?? '',
     colour: eventColourDraft(saved.colour),
+    casing: saved.casing ?? '',
     person: saved.person,
     sourceType: source.type,
     url: keptSecret(),
@@ -197,6 +206,7 @@ function ruleBody(draft: CalendarRuleDraft): CalendarRule {
   if (draft.match.trim() !== '') rule.match = draft.match
   if (draft.people.length > 0) rule.people = [...draft.people]
   if (draft.icon.trim() !== '') rule.icon = draft.icon.trim()
+  if (draft.casing !== '') rule.casing = draft.casing
   if (draft.from !== '') rule.from = draft.from
   if (draft.to !== '') rule.to = draft.to
   if (draft.days.length > 0) rule.days = WEEKDAYS.filter(day => draft.days.includes(day))
@@ -206,7 +216,7 @@ function ruleBody(draft: CalendarRuleDraft): CalendarRule {
 /**
  * The body of `PUT /api/settings/calendars/:id`: the whole calendar, every
  * setting written out (so what is sent is what is shown in the Code view),
- * except a name, icon or colour left empty. The ICS address is there only when a new
+ * except a name, icon, colour or casing left empty. The ICS address is there only when a new
  * one was typed: left out, the server keeps the saved one.
  */
 export function calendarBody(saved: CalendarSettings | null, draft: CalendarDraft): CalendarBody {
@@ -224,6 +234,7 @@ export function calendarBody(saved: CalendarSettings | null, draft: CalendarDraf
     person: draft.person,
     ...(draft.icon.trim() !== '' && { icon: draft.icon.trim() }),
     ...(draft.colour !== '' && { colour: draft.colour }),
+    ...(draft.casing !== '' && { casing: draft.casing }),
     detect_people: draft.detect === 'anywhere' ? 'anywhere' : draft.detect === 'edges',
     detect_in: (['title', 'description'] as const).filter(where => draft.detectIn.includes(where)),
     strip_names: draft.stripNames,
@@ -253,6 +264,7 @@ export function calendarDraftOfBody(body: CalendarBody & { id?: string }, curren
     name: body.name ?? '',
     icon: body.icon ?? '',
     colour: eventColourDraft(body.colour),
+    casing: body.casing ?? '',
     person: body.person,
     sourceType: source.type,
     url: typedUrl ? { mode: 'replace', text: source.url! } : keptSecret(),
@@ -303,7 +315,7 @@ function ruleDraftErrors(rule: CalendarRuleDraft, index: number): Record<string,
   if (rule.from !== '' && rule.to === '') at('to', 'is needed too: a time window has both a start and an end')
   else if (rule.to !== '' && rule.from === '') at('from', 'is needed too: a time window has both a start and an end')
   else if (rule.from !== '' && rule.from === rule.to) at('to', 'must differ from the start (leave both empty to match at any time)')
-  if (rule.people.length === 0 && icon === '') at(undefined, 'needs people, an icon, or both: that is what a rule gives the events it matches')
+  if (rule.people.length === 0 && icon === '' && rule.casing === '') at(undefined, 'needs people, an icon or a casing: that is what a rule gives the events it matches')
   if (match === '' && rule.from === '' && rule.to === '' && rule.days.length === 0) at('when', 'needs something to match on: some text, a time window or days')
   return errors
 }
@@ -359,6 +371,7 @@ export interface CalendarRuleErrors {
   days?: string
   people?: string
   icon?: string
+  casing?: string
   /** What is wrong with the rule as a whole. */
   general: string[]
 }
@@ -366,7 +379,7 @@ export interface CalendarRuleErrors {
 /** The problems with rule `index`, from a refusal's fields or the form's own checks. */
 export function calendarRuleErrors(fields: Readonly<Record<string, string>>, index: number): CalendarRuleErrors {
   const errors: CalendarRuleErrors = { general: [] }
-  const named = ['match', 'from', 'to', 'days', 'people', 'icon'] as const
+  const named = ['match', 'from', 'to', 'days', 'people', 'icon', 'casing'] as const
   for (const key of named) errors[key] = calendarFieldError(fields, ruleErrorPath(index, key))
   const whole = fields[ruleErrorPath(index)]
   if (whole !== undefined) errors.general.push(whole)
@@ -445,16 +458,19 @@ const patternSchema = z.string().min(1, 'must not be empty').check((ctx) => {
   if (problem) ctx.issues.push({ code: 'custom', message: `invalid regular expression: ${problem}`, input: ctx.value, continue: true })
 })
 
+const casingSchema = z.enum(CASINGS, { error: CASING_MESSAGE })
+
 const ruleSchema = z.strictObject({
   match: patternSchema.optional(),
-  people: z.array(z.string().min(1)).min(1, 'must list at least one person or group id (or leave people out of a rule that only sets an icon)').optional(),
+  people: z.array(z.string().min(1)).min(1, 'must list at least one person or group id (or leave people out of a rule that only sets an icon or a casing)').optional(),
   icon: emojiSchema.optional(),
+  casing: casingSchema.optional(),
   from: timeSchema.optional(),
   to: timeSchema.optional(),
   days: daysSchema.optional(),
 }).superRefine((value, ctx) => {
   const issue = (message: string, path: string[] = []) => ctx.addIssue({ code: 'custom', message, path })
-  if (value.people === undefined && value.icon === undefined) issue('must set people, an icon, or both')
+  if (value.people === undefined && value.icon === undefined && value.casing === undefined) issue('must set people, an icon, a casing, or a mix of them')
   if (value.from !== undefined && value.to === undefined) issue('is missing: a rule with from needs to as well', ['to'])
   if (value.to !== undefined && value.from === undefined) issue('is missing: a rule with to needs from as well', ['from'])
   if (value.from !== undefined && value.from === value.to) issue('from and to must differ (leave both out to match at any time)', ['to'])
@@ -476,6 +492,7 @@ export const calendarBodySchema = z.strictObject({
   person: z.string().min(1, 'must not be empty'),
   icon: emojiSchema.optional(),
   colour: z.string().regex(EVENT_COLOUR_PATTERN, EVENT_COLOUR_MESSAGE).optional(),
+  casing: casingSchema.optional(),
   detect_people: z.union([z.boolean(), z.literal('anywhere')], { error: 'must be true, false or "anywhere"' }).optional(),
   detect_in: z.array(z.enum(['title', 'description'])).min(1, 'must list "title", "description" or both').optional(),
   strip_names: z.boolean().optional(),

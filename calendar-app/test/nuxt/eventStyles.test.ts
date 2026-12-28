@@ -65,6 +65,16 @@ describe('the event styles form', () => {
     expect(sent.at(-1)).toEqual({ styles: [{ ...food, colour: 'transparent' }] })
   })
 
+  it('changes only the casing of titles', async () => {
+    const { get, save } = await mount()
+    await get('add-event-style').trigger('click')
+    await get('style-match').setValue('food')
+    await get('casing-uppercase').setValue()
+    expect(get('style-preview').text()).toBe('FOOD')
+    await save()
+    expect(sent.at(-1)).toEqual({ styles: [{ match: 'food', match_in: ['title'], casing: 'uppercase' }] })
+  })
+
   it('says what is wrong before asking the server', async () => {
     const { wrapper, get, save } = await mount()
     await get('add-event-style').trigger('click')
@@ -73,7 +83,7 @@ describe('the event styles form', () => {
 
     const errors = wrapper.findAll('[data-testid="style-error"]').map(error => error.text())
     expect(errors[0]).toContain('isn\'t a valid regular expression')
-    expect(errors[1]).toBe('Style 1 needs a colour, an emoji, or both')
+    expect(errors[1]).toBe('Style 1 needs a colour, an emoji or a casing')
     expect(sent).toEqual([])
   })
 

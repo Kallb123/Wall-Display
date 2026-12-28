@@ -97,6 +97,19 @@ describe('people, groups and calendars follow a save', async () => {
     expect((await clubEvents()).map(event => event.style_colour)).toEqual([undefined, undefined])
   })
 
+  it('writes titles in the casing of a style, else of the calendar', async () => {
+    const put = (extra: Record<string, unknown>) => $fetch<CalendarSettingsStatus>('/api/settings/calendars/club', { method: 'PUT', body: { name: 'Club', person: 'home', rules: [{ match: 'piano', people: ['theo'] }], source: { type: 'ics' }, ...extra } })
+    const shown = async () => (await clubEvents()).map(event => [event.title, event.display_title])
+
+    expect((await put({ casing: 'uppercase' })).calendars[2]!.casing).toBe('uppercase')
+    await $fetch('/api/settings/event-styles', { method: 'PUT', body: { styles: [{ match: 'piano', casing: 'lowercase' }] } })
+    expect(await shown()).toEqual(expect.arrayContaining([['Piano', 'piano'], ['Tay: Cubs', 'TAY: CUBS']]))
+
+    await $fetch('/api/settings/event-styles', { method: 'PUT', body: { styles: [] } })
+    await put({})
+    expect(await shown()).toEqual(expect.arrayContaining([['Piano', 'Piano'], ['Tay: Cubs', 'Tay: Cubs']]))
+  })
+
   it('PUT /api/settings/people/:id with a new alias makes the events that name it theirs', async () => {
     const answer = await $fetch<PeopleStatus>('/api/settings/people/theo', { method: 'PUT', body: { set: { aliases: ['Tay'] } } })
 

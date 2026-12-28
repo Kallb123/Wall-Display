@@ -1,3 +1,4 @@
+import type { Casing } from './casing'
 import type { WeatherAnimations } from './animations'
 import type { WindUnit } from './weather'
 import type { WallFont } from './fonts'
@@ -434,7 +435,7 @@ export type CalendarRuleDay = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 's
 
 /**
  * One rule, written as in the YAML: keys left out are not set. It gives the
- * events that match it people, an icon, or both, and matches on the text
+ * events that match it people, an icon, a casing, or a mix of them, and matches on the text
  * (`match`, a case-insensitive regular expression), on the start time (`from`
  * and `to`, both or neither, `HH:MM`) or on the day (`days`), or a mix.
  */
@@ -444,6 +445,8 @@ export interface CalendarRule {
   people?: string[]
   /** One emoji. */
   icon?: string
+  /** How the title is written on the wall. */
+  casing?: Casing
   from?: string
   to?: string
   /** Monday first. The YAML's `every_day`, `weekdays` and `weekends` come back as the list of days. */
@@ -478,6 +481,8 @@ export interface CalendarSettings {
   icon?: string
   /** The background of its events, in place of their people's colours: `#RRGGBB`, or `transparent` for none. */
   colour?: string
+  /** How the titles of its events are written on the wall. Left out, as they are. */
+  casing?: Casing
   /** `true`: names at the start of the title or a description line. `anywhere`: anywhere in them. `false`: every event is the default person's (and the rules'). */
   detect_people: boolean | 'anywhere'
   detect_in: ('title' | 'description')[]
@@ -487,7 +492,7 @@ export interface CalendarSettings {
   source: IcsSourceSettings | HomeAssistantSourceSettings
 }
 
-/** A style for the events of every calendar whose text matches: a colour, an emoji, or both. */
+/** A style for the events of every calendar whose text matches: a colour, an emoji, a casing, or a mix of them. */
 export interface EventStyle {
   /** A regular expression, matched ignoring capitals. */
   match: string
@@ -497,12 +502,14 @@ export interface EventStyle {
   colour?: string
   /** One emoji, in place of the calendar's or a rule's. */
   icon?: string
+  /** How the title is written on the wall, in place of the calendar's or a rule's. */
+  casing?: Casing
 }
 
 /**
  * `GET /api/settings/event-styles`, the body of its `PUT` (the whole list, in
  * order; `match_in` left out is the title) and that write's answer. The first
- * matching style with a colour gives the colour, and the first with an icon the emoji.
+ * matching style with a colour gives the colour, the first with an icon the emoji, and the first with a casing the casing.
  */
 export interface EventStyleSettings {
   styles: EventStyle[]
@@ -538,6 +545,7 @@ export interface CalendarBody {
   person: string
   icon?: string
   colour?: string
+  casing?: Casing
   detect_people?: boolean | 'anywhere'
   detect_in?: ('title' | 'description')[]
   strip_names?: boolean

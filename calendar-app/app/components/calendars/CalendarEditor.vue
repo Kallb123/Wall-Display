@@ -315,6 +315,16 @@ const detects = Object.keys(CALENDAR_DETECT_LABELS) as CalendarDetect[]
                 An event style with a colour is used instead.
               </p>
             </div>
+            <div class="sd-field" data-testid="cal-casing">
+              <span :id="`${id}-casing`" class="sd-label">Title casing</span>
+              <SettingsEventCasingPicker v-model="draft.casing" :labelledby="`${id}-casing`" none-label="As written" />
+              <p v-if="error('casing')" class="sd-error" data-testid="field-error-casing">
+                Casing {{ error('casing') }}
+              </p>
+              <p v-else class="sd-hint">
+                How the titles of its events are written on the wall. A rule or an event style with a casing is used instead.
+              </p>
+            </div>
           </section>
 
           <section class="group" :aria-labelledby="`${id}-source`">
@@ -435,7 +445,7 @@ const detects = Object.keys(CALENDAR_DETECT_LABELS) as CalendarDetect[]
               Rules
             </h3>
             <p class="sd-hint">
-              A rule gives the events it matches people, an icon, or both, by their text, the time they start or their day. They are tried in order, and the first matching rule with an icon decides the icon, so the order matters.
+              A rule gives the events it matches people, an icon, a title casing, or a mix of them, by their text, the time they start or their day. They are tried in order, and the first matching rule with an icon or a casing decides it, so the order matters.
             </p>
             <ol v-if="draft.rules.length > 0" class="rules" data-testid="rules">
               <RuleEditor

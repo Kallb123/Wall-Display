@@ -65,6 +65,7 @@ calendars:
     person: home # used when nothing else matches
     icon: "🍽️" # optional, one emoji shown before every title from this calendar (quote it)
     # colour: transparent # optional, the background of all its events in place of their people's colours: "#RRGGBB", or transparent for none
+    # casing: title # optional, how titles are written on the wall: lowercase, uppercase, or title (Capitals for the Important Words)
     detect_people: true # true (start of title / description lines) | anywhere | false
     detect_in: [title, description] # which fields to read names from
     strip_names: true # show "Swimming", not "Theo: Swimming"
@@ -75,6 +76,8 @@ calendars:
       # A rule can set an icon as well as people, or instead of them. The first
       # rule with an icon that matches wins, ahead of the calendar's own icon.
       # - { match: "swimming", icon: "🏊" }
+      # Or a casing for the title, in the same way.
+      # - { match: "gym", casing: uppercase }
       # A rule can also match on when an event starts: from and to ("HH:MM", in
       # the timezone above; the event starts at or after from and before to, and
       # from after to runs past midnight) and days (every_day, weekdays, weekends
@@ -100,13 +103,14 @@ calendars:
 
 # Styles for the events of every calendar whose text matches (Settings >
 # Calendars > Event styles): a colour for the whole event in place of its
-# people's, an emoji in place of its calendar's, or both. match is a
+# people's, an emoji or a title casing in place of its calendar's, or a mix. match is a
 # case-insensitive regular expression, and match_in where it looks: [title]
 # (the default), [description] or both. The first match with a colour gives the
-# colour, and the first with an icon the emoji. A colour can be transparent,
-# for no background.
+# colour, the first with an icon the emoji, and the first with a casing the
+# casing. A colour can be transparent, for no background.
 # event_styles:
 #   - { match: "food|dinner", colour: "#6BA368", icon: "🍔" }
+#   - { match: "birthday", casing: title }
 
 # Needed if a calendar uses a homeassistant source, or you set up weather, alarm, timers, tiles or triggers below.
 # After the first start it is changed on the settings page (Home Assistant tab),

@@ -3,7 +3,7 @@ import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { decorationAccent, decorationPeople, tileArt } from '~/utils/specialDays'
 import { eventLabel } from '~/utils/eventLabel'
-import { eventFill } from '~/utils/eventFill'
+import { eventFill, isFilled } from '~/utils/eventFill'
 import { tileTint } from '~/utils/themes'
 import { formatHighLow, weatherIcon } from '~/utils/weather'
 import {
@@ -113,11 +113,11 @@ useWrapFit(root, () => options.value.wrap_titles)
 useCalendarMotion(root, props)
 
 /** Whether a card is filled: the option asks for it, or an event style gives the event a colour. */
-const fillsCard = (event: CalendarEvent): boolean => options.value.fill_events || !!event.style_colour
+const fillsCard = (event: CalendarEvent): boolean => isFilled(event, options.value.fill_events)
 
-/** A filled card's background and the ring of its overlapping badges (the same colour, so they are cut out of the card). */
+/** A filled card's background and the ring of its overlapping badges (the same colour, so they are cut out of the card). A transparent one has neither, not even the neutral card. */
 function cardStyle(event: CalendarEvent) {
-  if (!fillsCard(event)) return undefined
+  if (!fillsCard(event) && event.style_colour === undefined) return undefined
   const { background, ring } = eventFill(event.people, event.style_colour)
   return { background, '--card-ring': ring }
 }

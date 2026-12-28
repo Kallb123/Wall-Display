@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { badgesOf } from '~/utils/monthPanel'
 import type { LaneSpans } from '~/utils/monthPanel'
+import { isFilled } from '~/utils/eventFill'
 import { eventLabel } from '~/utils/eventLabel'
 import { busyColumns, monthBarStyle, cellWeatherOf, numberColours, tileBackground, monthTimedStyle } from '~/utils/monthSoft'
 import type { Decorations } from '~/utils/monthSoft'
@@ -114,7 +115,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
       v-for="(row, rowIndex) in week.timed"
       :key="row.event.id"
       class="timed"
-      :class="{ tall: (spans?.timed[rowIndex] ?? 1) > 1, filled: fillEvents || !!row.event.style_colour, bare: (fillEvents || !!row.event.style_colour) && (!row.initials.length || !showInitials) }"
+      :class="{ tall: (spans?.timed[rowIndex] ?? 1) > 1, filled: isFilled(row.event, fillEvents), bare: isFilled(row.event, fillEvents) && (!row.initials.length || !showInitials) }"
       data-kind="timed"
       :style="monthTimedStyle(row, tileBackground(week.cells[row.column]!, decorated), fillEvents, spans?.timed[rowIndex])"
       data-motion="event"

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, Ban, Check, Pipette, Plus, Trash2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-vue-next'
 import type { EventStyleSettings } from '../../../shared/settings'
 import { sameJson } from '../../../shared/same-json'
 import { eventStyleErrors, eventStyleSample, eventStylesBody, newEventStyleDraft } from '~/utils/eventStyles'
-import { PERSON_PALETTE, normaliseHex } from '~/utils/personColour'
 import { THEMES, personFill, themeStyle } from '~/utils/themes'
 import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
@@ -57,8 +56,6 @@ function toggleWhere(index: number, where: 'title' | 'description') {
   const draft = drafts.value[index]!
   draft.matchIn = draft.matchIn.includes(where) ? draft.matchIn.filter(other => other !== where) : [...draft.matchIn, where]
 }
-
-const inPalette = (colour: string) => PERSON_PALETTE.some(swatch => swatch.colour === colour)
 
 async function save() {
   submitted.value = true
@@ -151,31 +148,7 @@ const previewStyle = (theme: 'light' | 'dark') => ({ ...themeStyle(THEMES[theme]
 
         <div class="sd-field">
           <span :id="`${id}-${draft.key}-colour`" class="sd-label">Colour</span>
-          <div class="palette" role="radiogroup" :aria-labelledby="`${id}-${draft.key}-colour`">
-            <button type="button" role="radio" class="swatch none" :aria-checked="draft.colour === ''" aria-label="No colour" title="No colour" data-testid="style-no-colour" @click="draft.colour = ''">
-              <AppIcon :icon="Ban" :size="20" />
-            </button>
-            <button
-              v-for="swatch in PERSON_PALETTE"
-              :key="swatch.colour"
-              type="button"
-              role="radio"
-              class="swatch"
-              :aria-checked="draft.colour === swatch.colour"
-              :aria-label="swatch.label"
-              :title="swatch.label"
-              :style="{ background: swatch.colour }"
-              :data-colour="swatch.colour"
-              data-testid="style-swatch"
-              @click="draft.colour = swatch.colour"
-            >
-              <AppIcon v-if="draft.colour === swatch.colour" :icon="Check" :size="22" />
-            </button>
-            <label class="swatch picker" :class="{ chosen: draft.colour !== '' && !inPalette(draft.colour) }" :style="draft.colour !== '' && !inPalette(draft.colour) ? { background: draft.colour, color: 'var(--color-neutral-900)' } : undefined" title="Any colour">
-              <AppIcon :icon="Pipette" :size="20" />
-              <input type="color" class="native" :value="(draft.colour || '#6BA368').toLowerCase()" aria-label="Any colour" data-testid="style-colour-input" @input="draft.colour = normaliseHex(($event.target as HTMLInputElement).value) ?? draft.colour">
-            </label>
-          </div>
+          <SettingsEventColourPicker v-model="draft.colour" :labelledby="`${id}-${draft.key}-colour`" none-label="No colour" />
           <p v-if="errorOf(index, 'colour')" class="sd-error" data-testid="style-error">
             Colour {{ errorOf(index, 'colour') }}
           </p>
@@ -192,7 +165,7 @@ const previewStyle = (theme: 'light' | 'dark') => ({ ...themeStyle(THEMES[theme]
       </li>
     </ol>
     <p v-if="drafts.length > 0" class="sd-hint">
-      Capitals don't matter. Use | between words to match any of them, such as food|dinner|lunch (it is a regular expression). When several styles match an event, the first with a colour and the first with an emoji are used. A title that already starts with an emoji keeps its own.
+      Capitals don't matter. Use | between words to match any of them, such as food|dinner|lunch (it is a regular expression). When several styles match an event, the first with a colour and the first with an emoji are used. The chequered circle is transparent: the event has no background. A title that already starts with an emoji keeps its own.
     </p>
     <div>
       <SettingsPillButton :disabled="write.saving.value" data-testid="add-event-style" @click="add">
@@ -252,54 +225,6 @@ const previewStyle = (theme: 'light' | 'dark') => ({ ...themeStyle(THEMES[theme]
 .tools {
   display: flex;
   gap: 6px;
-}
-
-.palette {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.swatch {
-  display: grid;
-  box-sizing: border-box;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  color: var(--color-neutral-900);
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.swatch.none,
-.swatch.picker {
-  position: relative;
-  border: 2px solid var(--line);
-  background: var(--bg);
-  color: var(--text);
-}
-
-.swatch[aria-checked='true'],
-.swatch.chosen {
-  box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px var(--text);
-}
-
-.swatch:focus-visible,
-.swatch:focus-within {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.native {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
 }
 
 .previews {

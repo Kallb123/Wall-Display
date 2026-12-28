@@ -476,6 +476,8 @@ export interface CalendarSettings {
   person: string
   /** One emoji shown before every title. */
   icon?: string
+  /** The background of its events, in place of their people's colours: `#RRGGBB`, or `transparent` for none. */
+  colour?: string
   /** `true`: names at the start of the title or a description line. `anywhere`: anywhere in them. `false`: every event is the default person's (and the rules'). */
   detect_people: boolean | 'anywhere'
   detect_in: ('title' | 'description')[]
@@ -491,7 +493,7 @@ export interface EventStyle {
   match: string
   /** Where it looks. */
   match_in: ('title' | 'description')[]
-  /** `#RRGGBB`, for the whole event in place of its people's colours. */
+  /** `#RRGGBB`, for the whole event in place of its people's colours, or `transparent` for no background. */
   colour?: string
   /** One emoji, in place of the calendar's or a rule's. */
   icon?: string
@@ -535,6 +537,7 @@ export interface CalendarBody {
   name?: string
   person: string
   icon?: string
+  colour?: string
   detect_people?: boolean | 'anywhere'
   detect_in?: ('title' | 'description')[]
   strip_names?: boolean

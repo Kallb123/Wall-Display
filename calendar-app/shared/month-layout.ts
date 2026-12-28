@@ -61,7 +61,7 @@ export interface DayCell {
 export interface ItemPeople {
   /** All of them, in the order detection found them. */
   people: EventPerson[]
-  /** An event style's colour, else the first person's, or `null` if there is neither. */
+  /** The event's own colour (which may be `transparent`), else the first person's, or `null` if there is neither. */
   colour: string | null
   /** Up to `MAX_BADGE_INITIALS`, from the first people. */
   initials: string[]

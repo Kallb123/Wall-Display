@@ -1,4 +1,5 @@
 import { isSingleEmoji } from '../../shared/emoji'
+import { TRANSPARENT } from '../../shared/event-colour'
 import type { EventStyle, EventStyleSettings } from '../../shared/settings'
 import { calendarPatternProblem } from './calendarEditor'
 import { normaliseHex } from './personColour'
@@ -12,10 +13,13 @@ export interface EventStyleDraft {
   key: number
   match: string
   matchIn: ('title' | 'description')[]
-  /** `#RRGGBB`, or empty to leave events the colour they have. */
+  /** `#RRGGBB`, `transparent`, or empty to leave events the colour they have. */
   colour: string
   icon: string
 }
+
+/** An event background as the picker holds it: `#RRGGBB` in capitals, `transparent`, or empty for none set. */
+export const eventColourDraft = (colour = ''): string => colour === TRANSPARENT ? TRANSPARENT : normaliseHex(colour) ?? ''
 
 let styleKeys = 0
 
@@ -24,7 +28,7 @@ export function newEventStyleDraft(style: Partial<EventStyle> = {}): EventStyleD
     key: ++styleKeys,
     match: style.match ?? '',
     matchIn: [...(style.match_in ?? ['title'])],
-    colour: normaliseHex(style.colour ?? '') ?? '',
+    colour: eventColourDraft(style.colour),
     icon: style.icon ?? '',
   }
 }

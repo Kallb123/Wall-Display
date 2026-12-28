@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import { isSingleEmoji } from '../../shared/emoji'
+import { EVENT_COLOUR_MESSAGE, EVENT_COLOUR_PATTERN } from '../../shared/event-colour'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import type { CalendarBody, CalendarCreate, CalendarRule, CalendarRuleDay, CalendarSettings, PeopleStatus, SecretState } from '../../shared/settings'
 import { keptSecret, secretChange } from './connections'
 import type { SecretDraft } from './connections'
+import { eventColourDraft } from './eventStyles'
 
 // The logic behind the Calendars tab's editor (issue 207): what the form
 // holds, the body a save sends, whether anything changed, the checks the form
@@ -65,6 +67,8 @@ export interface CalendarDraft {
   idTouched: boolean
   name: string
   icon: string
+  /** The background of its events: `#RRGGBB`, `transparent`, or empty for their people's colours. */
+  colour: string
   person: string
   sourceType: CalendarSourceType
   /** What was done to the ICS address: left, or a new one typed. */
@@ -117,6 +121,7 @@ export function newCalendarDraft(person: string): CalendarDraft {
     idTouched: false,
     name: '',
     icon: '',
+    colour: '',
     person,
     sourceType: 'ics',
     url: keptSecret(),
@@ -137,6 +142,7 @@ export function calendarDraft(saved: CalendarSettings): CalendarDraft {
     idTouched: true,
     name: saved.name ?? '',
     icon: saved.icon ?? '',
+    colour: eventColourDraft(saved.colour),
     person: saved.person,
     sourceType: source.type,
     url: keptSecret(),
@@ -200,7 +206,7 @@ function ruleBody(draft: CalendarRuleDraft): CalendarRule {
 /**
  * The body of `PUT /api/settings/calendars/:id`: the whole calendar, every
  * setting written out (so what is sent is what is shown in the Code view),
- * except a name or icon left empty. The ICS address is there only when a new
+ * except a name, icon or colour left empty. The ICS address is there only when a new
  * one was typed: left out, the server keeps the saved one.
  */
 export function calendarBody(saved: CalendarSettings | null, draft: CalendarDraft): CalendarBody {
@@ -217,6 +223,7 @@ export function calendarBody(saved: CalendarSettings | null, draft: CalendarDraf
     ...(draft.name.trim() !== '' && { name: draft.name.trim() }),
     person: draft.person,
     ...(draft.icon.trim() !== '' && { icon: draft.icon.trim() }),
+    ...(draft.colour !== '' && { colour: draft.colour }),
     detect_people: draft.detect === 'anywhere' ? 'anywhere' : draft.detect === 'edges',
     detect_in: (['title', 'description'] as const).filter(where => draft.detectIn.includes(where)),
     strip_names: draft.stripNames,
@@ -245,6 +252,7 @@ export function calendarDraftOfBody(body: CalendarBody & { id?: string }, curren
     idTouched: current.idTouched || body.id !== undefined,
     name: body.name ?? '',
     icon: body.icon ?? '',
+    colour: eventColourDraft(body.colour),
     person: body.person,
     sourceType: source.type,
     url: typedUrl ? { mode: 'replace', text: source.url! } : keptSecret(),
@@ -467,6 +475,7 @@ export const calendarBodySchema = z.strictObject({
   name: z.string().min(1, 'must not be empty').optional(),
   person: z.string().min(1, 'must not be empty'),
   icon: emojiSchema.optional(),
+  colour: z.string().regex(EVENT_COLOUR_PATTERN, EVENT_COLOUR_MESSAGE).optional(),
   detect_people: z.union([z.boolean(), z.literal('anywhere')], { error: 'must be true, false or "anywhere"' }).optional(),
   detect_in: z.array(z.enum(['title', 'description'])).min(1, 'must list "title", "description" or both').optional(),
   strip_names: z.boolean().optional(),

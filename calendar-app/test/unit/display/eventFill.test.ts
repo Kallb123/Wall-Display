@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { eventFill } from '../../../app/utils/eventFill'
+import { eventFill, isFilled } from '../../../app/utils/eventFill'
 import { MAX_BADGE_INITIALS } from '../../../shared/month-layout'
 import { personFill } from '../../../app/utils/themes'
 
@@ -21,6 +21,10 @@ describe('eventFill', () => {
     expect(eventFill([], '#6BA368')).toEqual(styled)
   })
 
+  it('is nothing at all for a transparent event', () => {
+    expect(eventFill(people.slice(0, 2), 'transparent')).toEqual({ background: 'transparent', ring: 'transparent' })
+  })
+
   it('splits two people into halves, left to right, and rings in the first', () => {
     const [a, b] = colours.map(personFill)
     expect(eventFill(people.slice(0, 2))).toEqual({
@@ -39,5 +43,17 @@ describe('eventFill', () => {
     expect(MAX_BADGE_INITIALS).toBe(3)
     expect(background).toContain(personFill(colours[2]!))
     expect(background).not.toContain(personFill(colours[3]!))
+  })
+})
+
+describe('isFilled', () => {
+  it('follows the layout for an event with no colour of its own', () => {
+    expect(isFilled({})).toBe(false)
+    expect(isFilled({}, true)).toBe(true)
+  })
+
+  it('always fills an event with a colour, and never a transparent one', () => {
+    expect(isFilled({ style_colour: '#6BA368' })).toBe(true)
+    expect(isFilled({ style_colour: 'transparent' }, true)).toBe(false)
   })
 })

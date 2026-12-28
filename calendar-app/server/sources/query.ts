@@ -86,7 +86,7 @@ export function parseEventRange(query: unknown, timeZone: string): EventRange {
 
 export interface ListEventsArgs extends EventRange {
   /** The calendars in the config. Events of any other calendar are not listed. */
-  calendars: readonly Pick<CalendarConfig, 'id' | 'icon' | 'detect_in' | 'rules'>[]
+  calendars: readonly Pick<CalendarConfig, 'id' | 'icon' | 'colour' | 'detect_in' | 'rules'>[]
   people: readonly Person[]
   /** The styles for the events of every calendar. */
   styles?: readonly EventStyleConfig[]
@@ -113,10 +113,13 @@ export function listEvents(db: Db, { from, to, calendars, people, styles = [], t
   )).orderBy(asc(events.startAt), desc(events.allDay), asc(events.id)).all()
 
   const iconOf = new Map(calendars.map(calendar => [calendar.id, createIconResolver(calendar, timeZone)]))
+  const colourOf = new Map(calendars.map(calendar => [calendar.id, calendar.colour]))
   const known = new Map<string, EventPerson>(people.map(person => [person.id, { id: person.id, name: person.name, initial: person.initial, colour: person.colour }]))
   const styleOf = createStyleResolver(styles)
   return rows.filter(row => !isHiddenEvent(row.description)).map((row) => {
     const style = styleOf(row)
+    // A style's colour, else the calendar's. Left out, the event has its people's.
+    const colour = style.colour ?? colourOf.get(row.calendarId)
     return {
       id: row.id,
       calendar_id: row.calendarId,
@@ -131,7 +134,7 @@ export function listEvents(db: Db, { from, to, calendars, people, styles = [], t
       // A style's icon, else a rule's, else the calendar's. A title that already starts with an emoji needs neither.
       icon: startsWithEmoji(row.displayTitle) ? null : style.icon ?? iconOf.get(row.calendarId)?.(row) ?? null,
       people: row.personIds.flatMap(id => known.get(id) ?? []),
-      ...(style.colour !== null && { style_colour: style.colour }),
+      ...(colour !== undefined && { style_colour: colour }),
     }
   })
 }

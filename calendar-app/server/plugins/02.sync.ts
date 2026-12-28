@@ -80,7 +80,7 @@ export default defineNitroPlugin((nitroApp) => {
         for (const id of changes.sourceChanged) clearCalendarSource(useDb(), id)
         const aligned = alignRows()
         scheduler.update(now.calendars)
-        const affected = [...new Set([...aligned, ...changes.sourceChanged, ...changes.added, ...changes.removed])]
+        const affected = [...new Set([...aligned, ...changes.sourceChanged, ...changes.lookChanged, ...changes.added, ...changes.removed])]
         if (affected.length > 0) useEventBus().emit('events.updated', { calendarIds: affected })
       } catch (error) {
         console.error(`[sync] could not follow the config change: ${error instanceof Error ? error.message : String(error)}`)

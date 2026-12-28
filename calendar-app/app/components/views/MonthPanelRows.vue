@@ -2,7 +2,7 @@
 import { badgesOf } from '~/utils/monthPanel'
 import { eventLabel } from '~/utils/eventLabel'
 import type { FittedPanelDay } from '~/utils/monthPanel'
-import { eventFill } from '~/utils/eventFill'
+import { eventFill, isFilled } from '~/utils/eventFill'
 import { eventLocation } from '../../../shared/location'
 
 // A day's rows in the Soft month view's panel: a badge for each person, the time
@@ -52,8 +52,8 @@ function fillStyle({ people, event }: FittedPanelDay['rows'][number]['item']) {
       v-for="row in day.rows"
       :key="row.item.event.id"
       class="row"
-      :class="{ past: row.past, filled: fill || !!row.item.event.style_colour }"
-      :style="fill || row.item.event.style_colour ? fillStyle(row.item) : undefined"
+      :class="{ past: row.past, filled: isFilled(row.item.event, fill) }"
+      :style="isFilled(row.item.event, fill) ? fillStyle(row.item) : undefined"
       data-kind="panel"
       data-motion="event"
       data-testid="event"

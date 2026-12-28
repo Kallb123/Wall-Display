@@ -176,6 +176,8 @@ describe('adding a calendar', () => {
     await type(wrapper, 'cal-name', 'School term')
     expect(input(wrapper, 'cal-id').value).toBe('school-term')
     await type(wrapper, 'cal-icon', '🎒')
+    await click(wrapper, 'colour-transparent')
+    expect(text(wrapper, 'cal-colour-note')).toContain('no background')
     await type(wrapper, 'cal-person', 'theo')
     await type(wrapper, 'cal-url-input', 'https://example.com/private/school.ics')
     await save(wrapper)
@@ -187,6 +189,7 @@ describe('adding a calendar', () => {
         id: 'school-term',
         name: 'School term',
         icon: '🎒',
+        colour: 'transparent',
         person: 'theo',
         detect_people: true,
         detect_in: ['title', 'description'],

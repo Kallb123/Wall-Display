@@ -9,6 +9,7 @@ import { bleeds } from '~/utils/bleed'
 import { browserStorage } from '~/utils/displayCache'
 import { KEPT_PHOTO_DEFAULT_SECONDS, keepPhoto, keptPhotosAfter, loadKeptPhotos } from '~/utils/keptPhotos'
 import { formatFullDate, formatLongDate, formatTime } from '~/utils/format'
+import { isFilled } from '~/utils/eventFill'
 import { eventLabel } from '~/utils/eventLabel'
 import { driftSeconds, photoDrift } from '~/utils/motion'
 import { nextEvent } from '~/utils/nextEvent'
@@ -858,7 +859,7 @@ function joinedHeight(corner: Corner): number | undefined {
         </div>
 
         <div v-if="pill.nextEvent && upcoming" class="next" :class="{ placed: upcomingLocation }" :style="overlaySizeStyle(options.next_event_size)" data-testid="photo-next-event">
-          <span class="marker" :style="{ background: upcoming.event.style_colour ?? upcoming.event.people[0]?.colour ?? 'var(--pill-marker)' }" />
+          <span class="marker" :style="{ background: (isFilled(upcoming.event) ? upcoming.event.style_colour : undefined) ?? upcoming.event.people[0]?.colour ?? 'var(--pill-marker)' }" />
           <span class="when" data-testid="photo-next-time">{{ upcoming.time }}</span>
           <span class="details">
             <span class="what" data-testid="photo-next-title">{{ eventLabel(upcoming.event) }}</span>

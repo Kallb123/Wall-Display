@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.17.1
+
+### Patch Changes
+
+- Tests: the end-to-end tests pass over a port that is already in use
+
 ## 0.17.0
 
 ### Minor Changes

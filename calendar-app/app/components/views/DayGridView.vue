@@ -2,6 +2,7 @@
 import { useCalendarMotion } from '~/composables/useCalendarMotion'
 import { useWrapFit } from '~/composables/useWrapFit'
 import { decorationAccent, decorationPeople, tileArt } from '~/utils/specialDays'
+import { MIN_FILL_ART_HEIGHT, wrappedLines } from '~/utils/artRoom'
 import { eventLabel } from '~/utils/eventLabel'
 import { eventFill, isFilled } from '~/utils/eventFill'
 import { tileTint } from '~/utils/themes'
@@ -10,7 +11,7 @@ import {
   CLASSIC_DAY_LINE_GAP, CLASSIC_DAY_LINE_HEIGHT, CLASSIC_DAY_MORE_HEIGHT,
   DAY_CARD_GAP, DAY_CARD_HEIGHT, DAY_GRID_GAP, DAY_GRID_PADDING, DAY_HEAD_GAP, DAY_HEAD_HEIGHT, DAY_MORE_HEIGHT, DAY_TILE_PADDING,
   COMPACT_CARD_GAP, COMPACT_HEAD_GAP, COMPACT_HEAD_HEIGHT, COMPACT_MORE_HEIGHT, COMPACT_TILE_PADDING, DAY_TITLE_HEIGHT, DAY_WEEKDAYS_HEIGHT,
-  classicDayPadding, compactCardHeight, compactFor, dayGridCellItems, dayGridOverflowItems, dayGridTopHeight, dayTileHeight, dayTileWidth,
+  classicDayPadding, compactCardHeight, compactFor, dayGridCellItems, dayGridFreeHeight, dayGridOverflowItems, dayGridTopHeight, dayTileHeight, dayTileWidth,
 } from '../../utils/dayGrid'
 import { splitTitle } from '../../utils/weekView'
 import { showsLocations, styleOf } from '../../utils/views'
@@ -47,7 +48,8 @@ import { MAX_BADGE_INITIALS } from '../../../shared/week-layout'
 // Today's tile is tinted as the month's is, with the filled date. Under
 // `start: 'week'` the days before today are under the month's veil, and an
 // event that is over is dimmed. A special day's tint and art are drawn as in
-// the month. The takeover's palette is the stage's theme, so it reaches here
+// the month: the art fills what the events leave of the tile when that is tall
+// enough (`MIN_FILL_ART_HEIGHT`), and is small beside the date when it is not. The takeover's palette is the stage's theme, so it reaches here
 // with no code of its own.
 //
 // Classic (architecture §4.6a, mocks 6a to 6f and 6p) is this same component with
@@ -166,8 +168,28 @@ const decorated = computed(() => new Map(props.specialDays.tiles.flatMap(({ date
   return first ? [[date, { id: first.id, accent: decorationAccent(first), art: tileArt(days), people: decorationPeople(days) }] as const] : []
 })))
 
-/** A decorated day with no events: its art fills the tile's body, where the cards would be, rather than sitting small beside the date. */
-const fillsTile = (cell: DayGridCell): boolean => cell.count === 0 && !!decorated.value.get(cell.date)?.art.length
+/** About how much taller than its fixed height a card gets when `useWrapFit` has the room: its title's further lines and its location. The events come before the art, so this is kept for them. */
+function cardGrowth(item: DayGridItem): number {
+  const place = locationOf(item.event) ? (classic.value ? 22 : 40) : 0
+  if (!options.value.wrap_titles) return place
+  const [size, line] = classic.value ? [20, 24] : compact.value ? [21, 26] : [28, 32]
+  // The tile's and the card's padding, then what is beside the title: its badges or dots, and its time where that is on the same line.
+  const badges = showInitials.value ? item.initials.length * 28 : 0
+  const time = item.time && (classic.value || compact.value === true) ? 70 : 0
+  const width = dayTileWidth(props.stage.width, grid.value.columns, style.value, props.pane) - (classic.value ? 40 : compact.value ? 44 : 78) - badges - time
+  return (wrappedLines(eventLabel(item.event), width, size) - 1) * line + place
+}
+
+/** The dates whose special day's art fills the tile under its events, because they leave it the room, rather than sitting small beside the date. A tile with no events always has it, and a full one ("+N more") never. */
+const filled = computed(() => new Set(layout.value.cells.filter((cell) => {
+  if (!decorated.value.get(cell.date)?.art.length) return false
+  if (cell.count === 0) return true
+  if (cell.more) return false
+  const lines = linesOf(cell)
+  const growth = lines.reduce((sum, item, lane) => sum + (item && mayGrow(cell, lane) ? cardGrowth(item) : 0), 0)
+  return dayGridFreeHeight(tileHeight.value, lines.length, style.value, compact.value) - growth >= MIN_FILL_ART_HEIGHT
+}).map(cell => cell.date)))
+const fillsTile = (cell: DayGridCell): boolean => filled.value.has(cell.date)
 
 /** The art beside the date: none when it fills the tile instead. */
 const headArt = (cell: DayGridCell): string[] => fillsTile(cell) ? [] : decorated.value.get(cell.date)?.art ?? []
@@ -353,7 +375,6 @@ const cssVars = computed(() => classic.value
         </header>
 
         <div class="cards" data-wrap-box>
-          <TileArtFill v-if="fillsTile(cell)" class="art-fill" :art="decorated.get(cell.date)!.art" />
           <template v-for="(item, lane) in linesOf(cell)" :key="item?.event.id ?? `space-${lane}`">
           <div v-if="!item" class="space" />
           <div
@@ -386,6 +407,7 @@ const cssVars = computed(() => classic.value
           <div v-if="cell.more" class="more" data-motion="event" data-testid="more">
             +{{ cell.more }} more
           </div>
+          <TileArtFill v-if="fillsTile(cell)" class="art-fill" :art="decorated.get(cell.date)!.art" />
         </div>
       </div>
 
@@ -586,9 +608,10 @@ const cssVars = computed(() => classic.value
   object-fit: contain;
 }
 
-/* A decorated day with no events: the art fills the body of the tile, where the cards would be. */
+/* A decorated day with room to spare: the art fills the body of the tile under its cards, and gives way to them. */
 .art-fill {
   flex: 1;
+  overflow: hidden;
   --tile-art-inset: 4px 0 0;
 }
 

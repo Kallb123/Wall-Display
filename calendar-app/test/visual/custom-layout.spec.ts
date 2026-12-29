@@ -633,6 +633,20 @@ test.describe('pane options', () => {
   })
 })
 
+test('a special day\'s art fills the room its events leave in the day tiles', async ({ page }) => {
+  await playServer(page, { view: 'custom', layout: daysAlone.id }, events, weather, { layouts: [daysAlone], specialDays: specialDaysOn('2026-10-28') })
+  await page.goto('/display?id=hallway')
+  await settleWithArt(page)
+  await fontsReady(page)
+
+  // Thursday has three events and room for the cake. Saturday is full, so its pumpkin stays beside the date.
+  const tile = (date: string) => page.locator(`[data-testid="day-tile"][data-date="${date}"]`)
+  await expect(tile('2026-10-29').getByTestId('tile-art-fill')).toBeVisible()
+  await expect(tile('2026-10-31').getByTestId('tile-art-fill')).toHaveCount(0)
+  await expect(tile('2026-10-31').getByTestId('tile-art')).toBeVisible()
+  await expect(page).toHaveScreenshot('custom-days-special-light.png')
+})
+
 test.describe('day tiles as a full month', () => {
   test('with its title and the weekdays on top', async ({ page }) => {
     await open(page, 'hallway', fullMonth)

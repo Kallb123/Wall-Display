@@ -182,20 +182,34 @@ describe('DayGridView', () => {
     expect(tile(wrapper, '2026-10-30').attributes('data-special')).toBeUndefined()
   })
 
-  it('grows a special day\'s art to fill a tile with no events, and keeps it small beside the date on a busy one', async () => {
+  it('fills the room a special day\'s events leave with its art, and keeps it small beside the date when there is too little', async () => {
     const day = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: 'pumpkin.png', person: null } as never
-    const busy = event(1, { start: '2026-10-31T14:00:00Z', end: '2026-10-31T15:00:00Z' })
-    const tiles = [{ date: '2026-10-30', days: [day] }, { date: '2026-10-31', days: [day] }]
-    const wrapper = await open({ events: [busy], specialDays: { tiles, takeover: null } })
+    const on = (id: number, date: string) => event(id, { start: `${date}T14:00:00Z`, end: `${date}T15:00:00Z` })
+    const events = [on(1, '2026-10-30'), on(2, '2026-10-30'), ...[3, 4, 5, 6, 7, 8].map(id => on(id, '2026-10-31'))]
+    const tiles = ['2026-10-29', '2026-10-30', '2026-10-31'].map(date => ({ date, days: [day] }))
+    const wrapper = await open({ events, specialDays: { tiles, takeover: null } })
 
-    const empty = tile(wrapper, '2026-10-30')
-    expect(empty.find('[data-testid="tile-art-fill"]').exists()).toBe(true)
-    expect(empty.findAll('[data-testid="tile-art"]').map(image => image.attributes('src'))).toEqual(['/special-days/pumpkin.png'])
-    expect(empty.find('.tile-art').exists()).toBe(false)
+    // Nothing on, then two events in a tile that holds six.
+    for (const date of ['2026-10-29', '2026-10-30']) {
+      const roomy = tile(wrapper, date)
+      expect(roomy.find('[data-testid="tile-art-fill"]').exists()).toBe(true)
+      expect(roomy.findAll('[data-testid="tile-art"]').map(image => image.attributes('src'))).toEqual(['/special-days/pumpkin.png'])
+      expect(roomy.find('.tile-art').exists()).toBe(false)
+    }
+    // It comes after the cards, so it is under them.
+    expect(tile(wrapper, '2026-10-30').find('.cards').element.lastElementChild!.getAttribute('data-testid')).toBe('tile-art-fill')
 
     const full = tile(wrapper, '2026-10-31')
     expect(full.find('[data-testid="tile-art-fill"]').exists()).toBe(false)
     expect(full.find('.tile-art [data-testid="tile-art"]').exists()).toBe(true)
+  })
+
+  it('goes by the tile\'s height: the same event leaves no room for the art in a short one', async () => {
+    const day = { id: 'pumpkin', name: 'Pumpkin day', palette: 'night', tile_art: 'pumpkin.png', person: null } as never
+    const wrapper = await open({ events: [event(1)], dayGrid: grid({ rows: 5 }), specialDays: { tiles: [{ date: '2026-10-28', days: [day] }], takeover: null } })
+
+    expect(tile(wrapper, '2026-10-28').find('[data-testid="tile-art-fill"]').exists()).toBe(false)
+    expect(tile(wrapper, '2026-10-28').find('.tile-art [data-testid="tile-art"]').exists()).toBe(true)
   })
 
   it('draws a linked day\'s person as a badge in the tile, and nothing on an unlinked one', async () => {

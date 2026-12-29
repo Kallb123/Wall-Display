@@ -191,6 +191,18 @@ describe('MonthSoftView', () => {
       expect(wrapper.find('.tile-art').exists()).toBe(false)
     })
 
+    it('fills the lanes that a day\'s events leave with the art, from the first free one', async () => {
+      const on = (id: number) => ({ id, calendar_id: 'family', title: `Event ${id}`, display_title: `Event ${id}`, icon: null, location: null, start: '2026-10-31T14:00:00Z', end: '2026-10-31T15:00:00Z', all_day: false, start_date: null, end_date: null, people: [] })
+      const specialDays = { tiles: [{ date: '2026-10-31', days: [pumpkin] }], takeover: null }
+      const one = await mountSuspended(MonthSoftView, { props: props({ specialDays, events: [on(1)] }) })
+      const three = await mountSuspended(MonthSoftView, { props: props({ specialDays, events: [on(1), on(2), on(3)] }) })
+
+      expect(one.find('[data-testid="tile-art-fill"]').attributes('style')).toContain('grid-row: 3 / -1')
+      expect(one.find('.tile-art').exists()).toBe(false)
+      expect(three.find('[data-testid="tile-art-fill"]').exists()).toBe(false)
+      expect(three.find('.tile-art [data-testid="tile-art"]').exists()).toBe(true)
+    })
+
     it('draws only the tint for a day with no art', async () => {
       const specialDays = { tiles: [{ date: '2026-10-30', days: [{ ...pumpkin, tile_art: null }] }], takeover: null }
       const wrapper = await mountSuspended(MonthSoftView, { props: props({ specialDays }) })

@@ -15,11 +15,12 @@ export const eventStylesBodySchema = z.strictObject({ styles: z.array(eventStyle
 
 export function eventStyleSettings(config: Pick<AppConfig, 'event_styles'>): EventStyleSettings {
   return {
-    styles: config.event_styles.map(({ match, match_in, colour, icon }): EventStyle => ({
+    styles: config.event_styles.map(({ match, match_in, colour, icon, casing }): EventStyle => ({
       match,
       match_in: [...match_in],
       ...(colour !== undefined && { colour }),
       ...(icon !== undefined && { icon }),
+      ...(casing !== undefined && { casing }),
     })),
   }
 }

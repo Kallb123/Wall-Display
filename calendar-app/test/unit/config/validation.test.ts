@@ -177,7 +177,7 @@ describe('validation errors name the field', () => {
   it('rejects a rule with neither people nor an icon', async () => {
     const message = await messageFor((c) => { c.calendars[0].rules = [{ match: 'swimming' }] })
 
-    expect(message).toContain('calendars[0].rules[0]: must set people, an icon, or both')
+    expect(message).toContain('calendars[0].rules[0]: must set people, an icon, a casing, or a mix of them')
   })
 
   it('rejects a rule icon that is not a single emoji', async () => {

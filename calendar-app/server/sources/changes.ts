@@ -11,14 +11,14 @@ const sourceOf = (calendar: CalendarConfig): string => {
 }
 
 /** What is read from the config each time events are listed, so no stored event changes with it. */
-const lookOf = (calendar: CalendarConfig): string => JSON.stringify([calendar.icon, calendar.colour, calendar.rules])
+const lookOf = (calendar: CalendarConfig): string => JSON.stringify([calendar.icon, calendar.colour, calendar.casing, calendar.rules])
 
 export interface CalendarChanges {
   added: string[]
   removed: string[]
   /** Calendars in both whose source (its type, address or entity, not its poll interval) is different. */
   sourceChanged: string[]
-  /** Calendars in both whose events look different: their icon, colour or rules. */
+  /** Calendars in both whose events look different: their icon, colour, casing or rules. */
   lookChanged: string[]
 }
 

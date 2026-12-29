@@ -38,6 +38,7 @@ export const calendarBodySchema = z.strictObject({
   person: calendarFields.person,
   icon: calendarFields.icon.optional(),
   colour: calendarFields.colour.optional(),
+  casing: calendarFields.casing.optional(),
   detect_people: calendarFields.detect_people.optional(),
   detect_in: calendarFields.detect_in.optional(),
   strip_names: calendarFields.strip_names.optional(),
@@ -67,6 +68,7 @@ function ruleSettings(rule: CalendarConfig['rules'][number]): CalendarRule {
   if (rule.match !== undefined) out.match = rule.match
   if (rule.people.length > 0) out.people = [...rule.people]
   if (rule.icon !== undefined) out.icon = rule.icon
+  if (rule.casing !== undefined) out.casing = rule.casing
   if (rule.from !== undefined) out.from = rule.from
   if (rule.to !== undefined) out.to = rule.to
   if (rule.days !== undefined) out.days = [...rule.days] as CalendarRuleDay[]
@@ -92,6 +94,7 @@ export function calendarSettings(config: Pick<AppConfig, 'calendars' | 'homeassi
         person: calendar.person,
         ...(calendar.icon !== undefined ? { icon: calendar.icon } : {}),
         ...(calendar.colour !== undefined ? { colour: calendar.colour } : {}),
+        ...(calendar.casing !== undefined ? { casing: calendar.casing } : {}),
         detect_people: calendar.detect_people,
         detect_in: [...calendar.detect_in],
         strip_names: calendar.strip_names,
@@ -117,7 +120,7 @@ const nameOf = (calendar: Entry): string => typeof calendar.name === 'string' ? 
 /**
  * The calendar as it is written in the config: keys the body left out are
  * left out, so the config's defaults apply. A rule is kept as the body had it,
- * as one with only an icon must have no `people` at all.
+ * as one with only an icon or a casing must have no `people` at all.
  */
 function entryOf(id: string, body: CalendarBodyParsed, source: Entry): Entry {
   const rules = body.rules?.map(rule => rule.people.length === 0 ? Object.fromEntries(Object.entries(rule).filter(([key]) => key !== 'people')) : rule)
@@ -127,6 +130,7 @@ function entryOf(id: string, body: CalendarBodyParsed, source: Entry): Entry {
     person: body.person,
     icon: body.icon,
     colour: body.colour,
+    casing: body.casing,
     detect_people: body.detect_people,
     detect_in: body.detect_in,
     strip_names: body.strip_names,

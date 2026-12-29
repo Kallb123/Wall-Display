@@ -428,9 +428,9 @@ describe('createStyleResolver', () => {
   it('matches part of a title, ignoring capitals, and nothing else', () => {
     const style = createStyleResolver([{ match: 'food', match_in: ['title'], colour: '#6BA368', icon: '🍔' }])
 
-    expect(style(event('Food shop'))).toEqual({ colour: '#6BA368', icon: '🍔' })
-    expect(style(event('Seafood night'))).toEqual({ colour: '#6BA368', icon: '🍔' })
-    expect(style(event('Dentist', 'Bring food'))).toEqual({ colour: null, icon: null })
+    expect(style(event('Food shop'))).toEqual({ colour: '#6BA368', icon: '🍔', casing: null })
+    expect(style(event('Seafood night'))).toEqual({ colour: '#6BA368', icon: '🍔', casing: null })
+    expect(style(event('Dentist', 'Bring food'))).toEqual({ colour: null, icon: null, casing: null })
   })
 
   it('reads the description as text when asked to, and only then', () => {
@@ -440,14 +440,14 @@ describe('createStyleResolver', () => {
     expect(style(event('Food')).icon).toBeNull()
   })
 
-  it('takes the first colour and the first icon, which may be from different styles', () => {
+  it('takes the first colour, icon and casing, which may be from different styles', () => {
     const style = createStyleResolver([
       { match: 'food', match_in: ['title'], icon: '🍔' },
       { match: 'shop', match_in: ['title'], colour: '#5F94C4', icon: '🛒' },
-      { match: 'food', match_in: ['title'], colour: '#6BA368' },
+      { match: 'food', match_in: ['title'], colour: '#6BA368', casing: 'title' },
     ])
 
-    expect(style(event('Food shop'))).toEqual({ colour: '#5F94C4', icon: '🍔' })
+    expect(style(event('Food shop'))).toEqual({ colour: '#5F94C4', icon: '🍔', casing: 'title' })
   })
 })
 

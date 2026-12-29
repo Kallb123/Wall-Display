@@ -178,6 +178,7 @@ describe('adding a calendar', () => {
     await type(wrapper, 'cal-icon', '🎒')
     await click(wrapper, 'colour-transparent')
     expect(text(wrapper, 'cal-colour-note')).toContain('no background')
+    await wrapper.find('[data-testid="cal-casing"] [data-testid="casing-title"]').setValue()
     await type(wrapper, 'cal-person', 'theo')
     await type(wrapper, 'cal-url-input', 'https://example.com/private/school.ics')
     await save(wrapper)
@@ -190,6 +191,7 @@ describe('adding a calendar', () => {
         name: 'School term',
         icon: '🎒',
         colour: 'transparent',
+        casing: 'title',
         person: 'theo',
         detect_people: true,
         detect_in: ['title', 'description'],
@@ -405,7 +407,7 @@ describe('rules', () => {
     expect(writes()).toHaveLength(0)
     const messages = wrapper.findAll('[data-testid="rule"]')[2]!.findAll('[data-testid="rule-error-general"]').map(message => message.text())
     expect(messages).toHaveLength(2)
-    expect(messages[0]).toContain('needs people, an icon, or both')
+    expect(messages[0]).toContain('needs people, an icon or a casing')
     expect(messages[1]).toContain('something to match on')
 
     await wrapper.findAll('[data-testid="rule-from"]')[2]!.setValue('09:00')

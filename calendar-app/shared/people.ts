@@ -6,6 +6,7 @@
 // What this is not: it does not fetch, store or re-resolve anything. The store
 // calls it on every write, whichever source the event came from.
 
+import type { Casing } from './casing'
 import { dayOfWeek, wallClockIn } from './dates'
 
 /**
@@ -33,10 +34,12 @@ export interface DetectionGroup {
 export interface DetectionRule {
   /** A regular expression, matched case-insensitively. Left out, any text matches, so the rule goes by the event's time alone. */
   match?: string | undefined
-  /** Empty for a rule that only sets an icon. */
+  /** Empty for a rule that only sets an icon or a casing. */
   people: readonly string[]
   /** One emoji, drawn before the title of an event the rule matches. */
   icon?: string | undefined
+  /** How the title of an event the rule matches is written on the wall. */
+  casing?: Casing | undefined
   /**
    * `HH:MM`, with `to`: the rule matches only timed events that start at or
    * after `from` and before `to`, on the wall's clock. `from` after `to` runs
@@ -360,29 +363,37 @@ export function createPeopleResolver(
 }
 
 /**
- * Builds the function that picks an event's icon for one calendar: the icon of
- * the first rule that has one and matches, else the calendar's own, else null.
+ * Builds the function that picks an event's `key` (its icon or its casing) for one
+ * calendar: that of the first rule that has one and matches, else the calendar's own, else null.
  * A rule is tested against the same texts as for people (the title and each
  * description line, as `detect_in` says) and the same start time, but whoever
  * the event is for: a name in the title does not stop "swimming" getting its icon.
- * `timeZone` is needed when a rule with an icon has a time or days.
+ * `timeZone` is needed when a rule with a `key` has a time or days.
  */
-export function createIconResolver(
-  calendar: Pick<DetectionCalendar, 'detect_in' | 'rules'> & { icon?: string | undefined },
+function createLookResolver<K extends 'icon' | 'casing'>(
+  key: K,
+  calendar: Pick<DetectionCalendar, 'detect_in' | 'rules'> & Pick<DetectionRule, 'icon' | 'casing'>,
   timeZone?: string,
-): (event: DetectableEvent) => string | null {
+): (event: DetectableEvent) => NonNullable<DetectionRule[K]> | null {
   const inTitle = calendar.detect_in.includes('title')
   const inDescription = calendar.detect_in.includes('description')
-  const rules = calendar.rules.flatMap(rule => rule.icon ? [{ ...compileRule(rule, timeZone), icon: rule.icon }] : [])
-  const fallback = calendar.icon ?? null
+  const rules = calendar.rules.flatMap(rule => rule[key] ? [{ ...compileRule(rule, timeZone), look: rule[key] }] : [])
+  const own: Pick<DetectionRule, K> = calendar
+  const fallback = own[key] ?? null
   if (rules.length === 0) return () => fallback
 
   return (event) => {
     const lines = inDescription && event.description ? descriptionLines(event.description) : []
     const texts = inTitle ? [event.title, ...lines] : lines
-    return rules.find(rule => ruleMatches(rule, event, texts))?.icon ?? fallback
+    return rules.find(rule => ruleMatches(rule, event, texts))?.look ?? fallback
   }
 }
+
+/** An event's icon by its calendar: a rule's, else the calendar's own, else null. */
+export const createIconResolver = (calendar: Pick<DetectionCalendar, 'detect_in' | 'rules'> & Pick<DetectionRule, 'icon'>, timeZone?: string) => createLookResolver('icon', calendar, timeZone)
+
+/** How an event's title is written by its calendar: a rule's casing, else the calendar's own, else null. */
+export const createCasingResolver = (calendar: Pick<DetectionCalendar, 'detect_in' | 'rules'> & Pick<DetectionRule, 'casing'>, timeZone?: string) => createLookResolver('casing', calendar, timeZone)
 
 /** What restyles the events of every calendar that match: `event_styles` in the config. */
 export interface EventStyleRule {
@@ -393,14 +404,16 @@ export interface EventStyleRule {
   colour?: string | undefined
   /** One emoji. */
   icon?: string | undefined
+  /** How the title is written on the wall. */
+  casing?: Casing | undefined
 }
 
 /**
  * Builds the function that finds an event's style, whichever calendar it is on:
- * the colour of the first matching style that has one, and the icon of the
- * first that has one, each null when none does.
+ * the colour of the first matching style that has one, the icon of the first
+ * that has one, and the casing likewise, each null when none does.
  */
-export function createStyleResolver(styles: readonly EventStyleRule[]): (event: Pick<DetectableEvent, 'title' | 'description'>) => { colour: string | null, icon: string | null } {
+export function createStyleResolver(styles: readonly EventStyleRule[]): (event: Pick<DetectableEvent, 'title' | 'description'>) => { colour: string | null, icon: string | null, casing: Casing | null } {
   const compiled = styles.map(style => ({ ...style, pattern: new RegExp(style.match, 'i') }))
   const readsDescription = styles.some(style => style.match_in.includes('description'))
 
@@ -412,6 +425,7 @@ export function createStyleResolver(styles: readonly EventStyleRule[]): (event: 
     return {
       colour: matching.find(style => style.colour)?.colour ?? null,
       icon: matching.find(style => style.icon)?.icon ?? null,
+      casing: matching.find(style => style.casing)?.casing ?? null,
     }
   }
 }

@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, gt, gte, inArray, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
+import { applyCasing } from '../../shared/casing'
 import { startsWithEmoji } from '../../shared/emoji'
 import { isHiddenEvent } from '../../shared/hidden'
-import { createIconResolver, createStyleResolver } from '../../shared/people'
+import { createCasingResolver, createIconResolver, createStyleResolver } from '../../shared/people'
 import type { CalendarEvent, EventPerson } from '../../shared/types/events'
 import type { CalendarConfig, EventStyleConfig, Person } from '../config/schema'
 import type { Db } from '../db/client'
@@ -86,7 +87,7 @@ export function parseEventRange(query: unknown, timeZone: string): EventRange {
 
 export interface ListEventsArgs extends EventRange {
   /** The calendars in the config. Events of any other calendar are not listed. */
-  calendars: readonly Pick<CalendarConfig, 'id' | 'icon' | 'colour' | 'detect_in' | 'rules'>[]
+  calendars: readonly Pick<CalendarConfig, 'id' | 'icon' | 'colour' | 'casing' | 'detect_in' | 'rules'>[]
   people: readonly Person[]
   /** The styles for the events of every calendar. */
   styles?: readonly EventStyleConfig[]
@@ -113,6 +114,7 @@ export function listEvents(db: Db, { from, to, calendars, people, styles = [], t
   )).orderBy(asc(events.startAt), desc(events.allDay), asc(events.id)).all()
 
   const iconOf = new Map(calendars.map(calendar => [calendar.id, createIconResolver(calendar, timeZone)]))
+  const casingOf = new Map(calendars.map(calendar => [calendar.id, createCasingResolver(calendar, timeZone)]))
   const colourOf = new Map(calendars.map(calendar => [calendar.id, calendar.colour]))
   const known = new Map<string, EventPerson>(people.map(person => [person.id, { id: person.id, name: person.name, initial: person.initial, colour: person.colour }]))
   const styleOf = createStyleResolver(styles)
@@ -124,7 +126,8 @@ export function listEvents(db: Db, { from, to, calendars, people, styles = [], t
       id: row.id,
       calendar_id: row.calendarId,
       title: row.title,
-      display_title: row.displayTitle,
+      // A style's casing, else a rule's, else the calendar's.
+      display_title: applyCasing(row.displayTitle, style.casing ?? casingOf.get(row.calendarId)?.(row)),
       location: row.location,
       start: row.startAt.toISOString(),
       end: row.endAt.toISOString(),

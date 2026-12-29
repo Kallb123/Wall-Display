@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-vue-next'
+import { applyCasing } from '../../../shared/casing'
 import type { EventStyleSettings } from '../../../shared/settings'
 import { sameJson } from '../../../shared/same-json'
 import { eventStyleErrors, eventStyleSample, eventStylesBody, newEventStyleDraft } from '~/utils/eventStyles'
@@ -8,7 +9,7 @@ import '~/assets/special-days-form.css'
 import '~/assets/setup-editors.css'
 
 // The styles for events of every calendar, on the Calendars tab: each matches
-// text and gives the events that have it a colour, an emoji, or both. They are
+// text and gives the events that have it a colour, an emoji, a casing, or a mix. They are
 // tried in order, so each can be moved up and down, and saved as one list. A
 // save applies at once: the walls read their events again.
 
@@ -154,9 +155,17 @@ const previewStyle = (theme: 'light' | 'dark') => ({ ...themeStyle(THEMES[theme]
           </p>
         </div>
 
+        <div class="sd-field">
+          <span :id="`${id}-${draft.key}-casing`" class="sd-label">Title casing</span>
+          <SettingsEventCasingPicker v-model="draft.casing" :labelledby="`${id}-${draft.key}-casing`" none-label="No change" />
+          <p v-if="errorOf(index, 'casing')" class="sd-error" data-testid="style-error">
+            Casing {{ errorOf(index, 'casing') }}
+          </p>
+        </div>
+
         <div class="previews" aria-hidden="true">
           <div v-for="theme in PREVIEWS" :key="theme" class="preview" :style="previewStyle(theme)">
-            <span class="bar" :style="{ background: draft.colour ? personFill(draft.colour) : 'var(--surface)' }" data-testid="style-preview">{{ draft.icon.trim() }} {{ eventStyleSample(draft.match) }}</span>
+            <span class="bar" :style="{ background: draft.colour ? personFill(draft.colour) : 'var(--surface)' }" data-testid="style-preview">{{ draft.icon.trim() }} {{ applyCasing(eventStyleSample(draft.match), draft.casing || null) }}</span>
           </div>
         </div>
         <p v-if="errorOf(index)" class="sd-error" data-testid="style-error">
@@ -165,7 +174,7 @@ const previewStyle = (theme: 'light' | 'dark') => ({ ...themeStyle(THEMES[theme]
       </li>
     </ol>
     <p v-if="drafts.length > 0" class="sd-hint">
-      Capitals don't matter. Use | between words to match any of them, such as food|dinner|lunch (it is a regular expression). When several styles match an event, the first with a colour and the first with an emoji are used. The chequered circle is transparent: the event has no background. A title that already starts with an emoji keeps its own.
+      Capitals don't matter. Use | between words to match any of them, such as food|dinner|lunch (it is a regular expression). When several styles match an event, the first with a colour, the first with an emoji and the first with a casing are used. The chequered circle is transparent: the event has no background. A title that already starts with an emoji keeps its own.
     </p>
     <div>
       <SettingsPillButton :disabled="write.saving.value" data-testid="add-event-style" @click="add">

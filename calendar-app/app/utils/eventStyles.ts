@@ -1,5 +1,6 @@
 import { isSingleEmoji } from '../../shared/emoji'
 import { TRANSPARENT } from '../../shared/event-colour'
+import type { Casing } from '../../shared/casing'
 import type { EventStyle, EventStyleSettings } from '../../shared/settings'
 import { calendarPatternProblem } from './calendarEditor'
 import { normaliseHex } from './personColour'
@@ -16,6 +17,8 @@ export interface EventStyleDraft {
   /** `#RRGGBB`, `transparent`, or empty to leave events the colour they have. */
   colour: string
   icon: string
+  /** Empty to leave titles the casing they have. */
+  casing: Casing | ''
 }
 
 /** An event background as the picker holds it: `#RRGGBB` in capitals, `transparent`, or empty for none set. */
@@ -30,6 +33,7 @@ export function newEventStyleDraft(style: Partial<EventStyle> = {}): EventStyleD
     matchIn: [...(style.match_in ?? ['title'])],
     colour: eventColourDraft(style.colour),
     icon: style.icon ?? '',
+    casing: style.casing ?? '',
   }
 }
 
@@ -40,6 +44,7 @@ export function eventStylesBody(drafts: readonly EventStyleDraft[]): EventStyleS
       match_in: (['title', 'description'] as const).filter(where => draft.matchIn.includes(where)),
       ...(draft.colour !== '' && { colour: draft.colour }),
       ...(draft.icon.trim() !== '' && { icon: draft.icon.trim() }),
+      ...(draft.casing !== '' && { casing: draft.casing }),
     })),
   }
 }
@@ -54,7 +59,7 @@ export function eventStyleErrors(drafts: readonly EventStyleDraft[]): Record<str
     else if (problem) errors[`${path}.match`] = `isn't a valid regular expression: ${problem}`
     if (draft.matchIn.length === 0) errors[`${path}.match_in`] = 'must include the title, the description or both'
     if (draft.icon.trim() !== '' && !isSingleEmoji(draft.icon.trim())) errors[`${path}.icon`] = 'must be a single emoji'
-    if (draft.colour === '' && draft.icon.trim() === '') errors[path] = 'needs a colour, an emoji, or both'
+    if (draft.colour === '' && draft.icon.trim() === '' && draft.casing === '') errors[path] = 'needs a colour, an emoji or a casing'
   })
   return errors
 }

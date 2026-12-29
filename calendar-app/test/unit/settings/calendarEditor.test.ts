@@ -149,6 +149,17 @@ describe('the body', () => {
     expect(calendarBody(saved, draft)).not.toHaveProperty('colour')
   })
 
+  it('sends the casing of the calendar and its rules, and reads them back from the Code view', () => {
+    const saved = ics({ casing: 'title', rules: [{ match: 'gym', casing: 'uppercase' }] })
+    const draft = calendarDraft(saved)
+    const body = calendarBody(saved, draft)
+    expect(body).toMatchObject({ casing: 'title', rules: [{ match: 'gym', casing: 'uppercase' }] })
+    expect(calendarBodySchema.safeParse(body).success).toBe(true)
+    expect(calendarBody(saved, calendarDraftOfBody(body, draft))).toEqual(body)
+    draft.casing = ''
+    expect(calendarBody(saved, draft)).not.toHaveProperty('casing')
+  })
+
   it('writes days in week order, and detection as the config has it', () => {
     const draft = newCalendarDraft('mum')
     draft.rules.push(newCalendarRuleDraft({ days: ['sun', 'mon'], people: ['a'] }))

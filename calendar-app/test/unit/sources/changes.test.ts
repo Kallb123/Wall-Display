@@ -22,10 +22,10 @@ describe('calendarChanges', () => {
   })
 
   it('names the calendars whose events look different', () => {
-    const before = [ics('a'), ics('b'), ics('c')]
-    const after = [{ ...ics('a'), colour: 'transparent' }, { ...ics('b'), icon: '🏅' }, { ...ics('c'), name: 'Renamed' }]
+    const before = [ics('a'), ics('b'), ics('c'), ics('d')]
+    const after = [{ ...ics('a'), colour: 'transparent' }, { ...ics('b'), icon: '🏅' }, { ...ics('c'), name: 'Renamed' }, { ...ics('d'), casing: 'title' as const }]
 
-    expect(calendarChanges(before, after)).toEqual({ added: [], removed: [], sourceChanged: [], lookChanged: ['a', 'b'] })
+    expect(calendarChanges(before, after)).toEqual({ added: [], removed: [], sourceChanged: [], lookChanged: ['a', 'b', 'd'] })
   })
 
   it('counts a change of type as a change of source', () => {

@@ -112,6 +112,15 @@ describe('applyCalendarCreate', () => {
     expect(refusal(() => save(raw => applyCalendarUpdate(raw, 'work', body({ colour: 'green' })))).fields.colour).toContain('transparent')
   })
 
+  it('keeps a casing for its titles and its rules\', and refuses anything else', () => {
+    const { save, store, status } = setup()
+
+    save(raw => applyCalendarCreate(raw, body({ id: 'work', casing: 'uppercase', rules: [{ match: 'gym', casing: 'title' }] })))
+    expect(store.config().calendars.at(-1)).toMatchObject({ casing: 'uppercase', rules: [{ match: 'gym', casing: 'title' }] })
+    expect(status().calendars.at(-1)).toMatchObject({ casing: 'uppercase', rules: [{ match: 'gym', casing: 'title' }] })
+    expect(refusal(() => save(raw => applyCalendarUpdate(raw, 'work', body({ casing: 'shouting' })))).fields.casing).toContain('lowercase, uppercase, title')
+  })
+
   it('makes the secret name unique, and takes hyphens out of it', () => {
     const { save, store } = setup(config(), { family_ics_url: ADDRESS, calendar_dad_work_url: 'x' })
 
@@ -148,7 +157,7 @@ describe('applyCalendarCreate', () => {
         icon: expect.stringContaining('single emoji'),
         detect_people: 'must be true, false or "anywhere"',
         detect_in: expect.stringContaining('"title", "description" or both'),
-        'rules[1]': 'must set people, an icon, or both',
+        'rules[1]': 'must set people, an icon, a casing, or a mix of them',
         'rules[1].match': expect.stringContaining('invalid regular expression'),
         'rules[2].to': 'is missing: a rule with from needs to as well',
         'rules[3]': expect.stringContaining('must set match'),

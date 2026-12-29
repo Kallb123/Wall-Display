@@ -7,7 +7,7 @@ import type { CalendarAudience, CalendarRuleDraft, CalendarRuleErrors } from '~/
 import '~/assets/special-days-form.css'
 
 // One rule of a calendar (issue 207): what it matches (text, a time window,
-// days) and what it gives the events that match (people, groups, an icon).
+// days) and what it gives the events that match (people, groups, an icon, a casing).
 // Rules are tried in order and the first with an icon wins, so each can be
 // moved up and down. What is wrong with it is passed in, by field.
 
@@ -150,7 +150,7 @@ function set<K extends keyof CalendarRuleDraft>(key: K, value: CalendarRuleDraft
         People {{ errors.people }}
       </p>
       <p v-else class="sd-hint">
-        Leave everyone unticked for a rule that only adds an icon.
+        Leave everyone unticked for a rule that only adds an icon or a casing.
       </p>
     </div>
 
@@ -172,6 +172,17 @@ function set<K extends keyof CalendarRuleDraft>(key: K, value: CalendarRuleDraft
       </p>
       <p v-else class="sd-hint">
         One emoji. The first matching rule with an icon decides the event's icon.
+      </p>
+    </div>
+
+    <div class="sd-field">
+      <span :id="`${id}-casing`" class="sd-label">Title casing</span>
+      <SettingsEventCasingPicker :model-value="rule.casing" :labelledby="`${id}-casing`" none-label="No change" @update:model-value="set('casing', $event)" />
+      <p v-if="errors.casing" class="sd-error" data-testid="rule-error-casing">
+        Casing {{ errors.casing }}
+      </p>
+      <p v-else class="sd-hint">
+        The first matching rule with a casing decides how the title is written.
       </p>
     </div>
 

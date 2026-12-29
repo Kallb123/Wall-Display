@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.17.1
+
+### Patch Changes
+
+- CI: keep the end-to-end tests' ports from being taken by outgoing connections
+
 ## 0.17.0
 
 ### Minor Changes

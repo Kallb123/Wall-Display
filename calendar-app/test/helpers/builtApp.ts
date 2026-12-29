@@ -18,7 +18,9 @@ export const BUILT_OUTPUT = fileURLToPath(new URL('../../.output', import.meta.u
 // the server that comes second logs EADDRINUSE but stays up, so its tests talk
 // to the other file's server. So each of vitest's workers that run at the same
 // time has a hundred ports of its own, and each server the next of them. They
-// are below the range that systems hand out free ports from.
+// are below the range that Linux hands out ports from by default (32768 up).
+// Where that range is wider, an outgoing connection can be given one of them
+// and the server can't listen on it, so CI reserves them (ci.yml).
 const FIRST_PORT = 20_000
 const PORTS_PER_WORKER = 100
 let servers = 0

@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 // The e2e tests (test/e2e) all run against one production build, `.output`,
@@ -18,16 +19,44 @@ export const BUILT_OUTPUT = fileURLToPath(new URL('../../.output', import.meta.u
 // the server that comes second logs EADDRINUSE but stays up, so its tests talk
 // to the other file's server. So each of vitest's workers that run at the same
 // time has a hundred ports of its own, and each server the next of them. They
-// are below the range that Linux hands out ports from by default (32768 up).
-// Where that range is wider, an outgoing connection can be given one of them
-// and the server can't listen on it, so CI reserves them (ci.yml).
+// are below the range that systems hand out free ports from.
 const FIRST_PORT = 20_000
 const PORTS_PER_WORKER = 100
 let servers = 0
 
-/** The port of this test file's next server. */
+/**
+ * Whether a server can listen on the port now. Asked in a process of its own,
+ * as `builtApp.port` is a getter and can't wait for an answer.
+ */
+function canListen(port: number): boolean {
+  const script = `require('node:net').createServer().on('error', () => process.exit(1)).listen(${port}, '127.0.0.1', () => process.exit(0))`
+  return spawnSync(process.execPath, ['-e', script], { stdio: 'ignore' }).status === 0
+}
+
+/** The sockets on the port and the processes they belong to, where `ss` can say. */
+function socketsOn(port: number): string {
+  try {
+    return execFileSync('ss', ['-Htanp', `sport = :${port}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'ss shows no socket on it'
+  }
+  catch {
+    return 'ss could not say what has it'
+  }
+}
+
+/**
+ * The port of this test file's next server. CI has once found one in use
+ * (`EADDRINUSE` on 20100, in config-store.test.ts) with nothing answering on
+ * it, and the log didn't say what had it. So a port that can't be listened on
+ * is passed over, and what has it goes in the log.
+ */
 export function nextPort(): number {
-  return FIRST_PORT + Number(process.env.VITEST_POOL_ID ?? 0) * PORTS_PER_WORKER + servers++
+  const first = FIRST_PORT + Number(process.env.VITEST_POOL_ID ?? 0) * PORTS_PER_WORKER
+  while (servers < PORTS_PER_WORKER) {
+    const port = first + servers++
+    if (canListen(port)) return port
+    console.warn(`[e2e] port ${port} is in use, trying the next: ${socketsOn(port)}`)
+  }
+  throw new Error(`No free port from ${first} to ${first + PORTS_PER_WORKER - 1}`)
 }
 
 /**

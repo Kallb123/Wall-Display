@@ -65,13 +65,6 @@ jobs:
       # Built before the tests: the e2e tests all start this one build
       # (calendar-app/test/e2e/globalSetup.ts), where each used to make its own.
       - run: pnpm build
-      # The e2e servers listen on fixed ports from 20000 up (calendar-app/test/helpers/builtApp.ts). Where the system's
-      # range for outgoing connections takes those in, a connection can be given one first, and the server then fails
-      # with EADDRINUSE. Reserved ports are never given out, but can still be listened on.
-      - name: Keep the e2e tests' ports free
-        run: |
-          sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports
-          sudo sysctl -w net.ipv4.ip_local_reserved_ports=20000-29999
       - run: pnpm test
         env:
           WALLCAL_E2E_PREBUILT: '1'

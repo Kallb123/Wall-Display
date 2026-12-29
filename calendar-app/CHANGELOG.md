@@ -4,7 +4,7 @@
 
 ### Patch Changes
 
-- CI: keep the end-to-end tests' ports from being taken by outgoing connections
+- Tests: the end-to-end tests pass over a port that is already in use
 
 ## 0.17.0
 

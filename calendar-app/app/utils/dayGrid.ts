@@ -126,3 +126,12 @@ export function dayGridOverflowItems(tileHeight: number, style: Style = 'soft', 
   const room = tileHeight - 2 * DAY_TILE_PADDING - DAY_HEAD_HEIGHT - DAY_HEAD_GAP - DAY_MORE_HEIGHT
   return Math.min(dayGridCellItems(tileHeight), Math.max(0, Math.floor(room / (DAY_CARD_HEIGHT + DAY_CARD_GAP))))
 }
+
+/** The height left under `lines` cards (or lines) of a tile of `tileHeight`, with the gap under the last. */
+export function dayGridFreeHeight(tileHeight: number, lines: number, style: Style = 'soft', compact: Compact = false): number {
+  if (style === 'classic') {
+    return tileHeight - (compact ? COMPACT_CLASSIC_HEAD_HEIGHT : CLASSIC_DAY_HEAD_HEIGHT) - lines * (CLASSIC_DAY_LINE_HEIGHT + CLASSIC_DAY_LINE_GAP)
+  }
+  if (compact) return compactRoom(tileHeight) - lines * (compactCardHeight(compact) + COMPACT_CARD_GAP)
+  return tileHeight - 2 * DAY_TILE_PADDING - DAY_HEAD_HEIGHT - DAY_HEAD_GAP - lines * (DAY_CARD_HEIGHT + DAY_CARD_GAP)
+}

@@ -700,7 +700,7 @@ One day with several dates was considered instead of scenes. Each birthday needs
 Here and in §6.3, a day's lead, art, palette and greeting are the ones it uses after its scene is applied (§6.1). While the lead period is running, the day's tile in the month view (both styles) gets:
 
 - a **tint** taken from the special day's palette accent, mixed into the tile at about 26%. A day linked to a person (§6.1) uses that person's colour instead, at the same strength. The palette itself doesn't change: palettes are contrast-checked as whole sets, so a person's colour only ever tints a tile
-- the **tile art**, drawn about 60 px tall in the tile's top-right corner, beside the date number and clear of the event lanes
+- the **tile art**, drawn about 60 px tall in the tile's top-right corner, beside the date number and clear of the event lanes. Where the day's events leave enough of the tile free (about 96 px of height, `app/utils/artRoom.ts`), the art fills that space under them instead. The free space decides, not the number of events: a wrapped title or a location is given its room first, and a tile with a "+N more" always has the small drawing. The day grid does the same
 - for a linked day, the person's **initial badge** (Soft) or a **dot** in their colour (Classic), drawn beside the tile art. The day grid draws the same badge or dot beside its tile art
 
 Events on that day draw as normal. If a special day has no tile art, only the tint shows. Tile art also stays on the day itself and is dimmed with the other past days afterwards.

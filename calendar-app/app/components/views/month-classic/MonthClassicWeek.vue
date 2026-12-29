@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { columnsWithRoom } from '~/utils/artRoom'
 import { badgesOf } from '~/utils/monthPanel'
 import type { LaneSpans } from '~/utils/monthPanel'
 import { isFilled } from '~/utils/eventFill'
 import { eventLabel } from '~/utils/eventLabel'
 import { classicCellBackground, classicGround, classicTimedStyle } from '~/utils/monthClassic'
-import { busyColumns, cellWeatherOf, monthBarStyle, numberColours } from '~/utils/monthSoft'
+import { cellWeatherOf, monthBarStyle, numberColours } from '~/utils/monthSoft'
 import type { Decorations } from '~/utils/monthSoft'
 import type { DayCell, WeekRow } from '../../../../shared/month-layout'
 import SpecialPerson from '../SpecialPerson.vue'
@@ -41,13 +42,27 @@ const props = defineProps<{
   compactTiles: boolean
 }>()
 
-/** Whether a special day's art or its person's dot holds the top-right of a cell. */
-/** The columns with events in them. A decorated day in any other has its art fill the cell's lanes instead of sitting by the date. */
-const busy = computed(() => busyColumns(props.week))
-const fillsCell = (cell: DayCell) => !busy.value.has(cell.column) && !!props.decorated.get(cell.date)?.art.length
+const root = ref<HTMLElement | null>(null)
+const size = useBoxSize(root)
+
+/** The date row with what is above and below it, the same for a lane, and the space under the art (px), as in the styles below. */
+const DATE_ROW = 59
+const LANE_ROW = 39
+const ART_INSET = 12
+
+/** The columns with room for a special day's art under their events. Until the week is measured it is as tall as its lanes. */
+const roomy = computed(() => columnsWithRoom({
+  week: props.week,
+  spans: props.spans,
+  height: (size.height ? size.height - DATE_ROW : props.lanes * LANE_ROW) - ART_INSET,
+  tileWidth: size.width / 7,
+  times: !props.portrait,
+}))
+const fillsCell = (cell: DayCell) => roomy.value.has(cell.column) && !!props.decorated.get(cell.date)?.art.length
 /** The art by the date: none when it fills the cell instead. */
 const headArt = (cell: DayCell): string[] => fillsCell(cell) ? [] : props.decorated.get(cell.date)?.art ?? []
 
+/** Whether a special day's art or its person's dot holds the top-right of a cell. */
 const hasArtOn = (cell: DayCell) => !!(headArt(cell).length || props.decorated.get(cell.date)?.people.length)
 
 const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, props.today, {
@@ -58,7 +73,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
 </script>
 
 <template>
-  <div class="week" :style="{ '--lanes': lanes }">
+  <div ref="root" class="week" :style="{ '--lanes': lanes }">
     <template v-for="cell in week.cells" :key="cell.date">
       <div
         class="cell"
@@ -68,7 +83,7 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
         :data-today="cell.today"
         :data-special="decorated.get(cell.date)?.id"
       />
-      <TileArtFill v-if="fillsCell(cell)" class="art-fill" :style="{ gridColumn: cell.column + 1 }" :art="decorated.get(cell.date)!.art" />
+      <TileArtFill v-if="fillsCell(cell)" class="art-fill" :style="{ gridColumn: cell.column + 1, gridRow: `${roomy.get(cell.column)! + 2} / -1` }" :art="decorated.get(cell.date)!.art" />
       <div v-if="hasArtOn(cell)" class="cell-art" :style="{ gridColumn: cell.column + 1 }">
         <SpecialPerson
           v-for="person in decorated.get(cell.date)!.people"
@@ -187,7 +202,9 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
   border-radius: var(--classic-today-radius);
 }
 
+/* Positioned, as the art that fills a cell is, so it dims that too. */
 .veil {
+  position: relative;
   background: var(--veil);
   pointer-events: none;
 }
@@ -230,9 +247,8 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
   height: 50px;
 }
 
-/* A decorated day with nothing on it: the art fills the lanes under the date. */
+/* A decorated day with room to spare: the art fills the tile from the first free lane down (its rows are set on it). */
 .art-fill {
-  grid-row: 2 / -1;
   --tile-art-inset: 0 12px 12px;
 }
 

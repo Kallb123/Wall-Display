@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.18.0
+
+### Minor Changes
+
+- A special day's art fills its day's tile wherever the events leave room for it, not only on a day with no events
+
 ## 0.17.1
 
 ### Patch Changes

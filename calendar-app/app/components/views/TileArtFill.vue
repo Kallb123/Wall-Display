@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { specialDayArtUrl } from '../../../shared/special-days'
 
-// A special day's tile art grown to fill a day tile that has no events, in
-// place of the small drawing beside the date. It fills whatever box it is put
-// in (the tile's body, or a month cell's lanes), the art side by side when the
+// A special day's tile art grown to fill the part of a day tile that its events
+// leave free, in place of the small drawing beside the date. It fills whatever
+// box it is put in (the rest of the tile's body, or a month cell's free lanes), the art side by side when the
 // date has several, each kept to its own shape.
 defineProps<{
   art: readonly string[]

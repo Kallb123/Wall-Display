@@ -2431,6 +2431,7 @@ def test_a_camera_device_must_be_text() -> None:
         ({"dark_lux": -0.1}, "dark_lux: must be a number of lux, 0 to 100000"),
         ({"dark_lux": 100001}, "dark_lux: must be a number of lux, 0 to 100000"),
         ({"screen_settle_s": -1}, "screen_settle_s: must be a number of seconds, 0 to 60"),
+        ({"pause_when_ignored": "yes"}, "pause_when_ignored: must be true or false"),
         ({"screen_settle_s": 61}, "screen_settle_s: must be a number of seconds, 0 to 60"),
         ({"motion": {"fps": 0}}, "motion.fps: must be a number of frames a second, 0.2 to 30"),
         ({"motion": {"fps": 31}}, "motion.fps: must be a number of frames a second, 0.2 to 30"),
@@ -2632,7 +2633,7 @@ def test_the_person_model_is_not_looked_for_by_the_agent() -> None:
     assert _camera_item(person={"model": "/nonexistent/person.onnx"}).camera.person.model == "/nonexistent/person.onnx"
 
 
-@pytest.mark.parametrize("key", ["dark_luma", "dark_lux", "screen_settle_s", "motion", "person"])
+@pytest.mark.parametrize("key", ["dark_luma", "dark_lux", "screen_settle_s", "pause_when_ignored", "motion", "person"])
 def test_other_input_types_refuse_the_camera_keys(key: str) -> None:
     data = _with_inputs({"id": "radar", "type": "ld2420_uart", key: 1})
 
@@ -2643,6 +2644,11 @@ def test_the_screens_settling_time_is_fifteen_seconds_unless_it_is_set() -> None
     assert _camera_item().screen_settle_s == 15.0
     assert _camera_item(screen_settle_s=0).screen_settle_s == 0.0
     assert _camera_item(screen_settle_s=25).screen_settle_s == 25.0
+
+
+def test_a_camera_is_closed_while_it_is_ignored_unless_that_is_turned_off() -> None:
+    assert _camera_item().pause_when_ignored is True
+    assert _camera_item(pause_when_ignored=False).pause_when_ignored is False
 
 
 def test_a_camera_works_in_the_fusion_modes_and_has_its_default_roles() -> None:

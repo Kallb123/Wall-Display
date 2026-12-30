@@ -50,6 +50,8 @@ import {
   PI_SCREEN_WALL_PAYLOAD,
   piScreenPayload,
   PI_SCREEN_SCHEDULE_TOPIC,
+  PI_CAMERA_IGNORED_TOPIC,
+  piCameraIgnoredPayload,
   piScreenSchedulePayload,
   SCHEDULE_NEXT_TOPIC,
   SCHEDULE_PAUSED_SET_TOPIC,
@@ -184,8 +186,8 @@ describe('the topics', () => {
     expect(namesWhere(topic => topic.direction === 'from_app')).toEqual(sorted(published))
   })
 
-  it('has pi/camera/set, pi/kiosk/set, pi/screen/set, pi/screen/route and pi/screen/schedule as the topics to publish to the pi agent, the screen topics and the timetable retained and the camera and kiosk switches not', () => {
-    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual([PI_AGENT_RESTART_TOPIC, 'pi/camera/set', 'pi/camera/snapshot/get', PI_KIOSK_SET_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_SCHEDULE_TOPIC, PI_SCREEN_TOPIC, 'pi/settings/camera_light/set', 'pi/settings/camera_light_scale/set', 'pi/settings/fallback/set', PI_SETTINGS_SET_TOPIC])
+  it('has pi/camera/set, pi/camera/ignored, pi/kiosk/set, pi/screen/set, pi/screen/route and pi/screen/schedule as the topics to publish to the pi agent, the screen topics and the timetable retained and the camera and kiosk switches not', () => {
+    expect(namesWhere(topic => topic.direction === 'to_pi')).toEqual([PI_AGENT_RESTART_TOPIC, PI_CAMERA_IGNORED_TOPIC, 'pi/camera/set', 'pi/camera/snapshot/get', PI_KIOSK_SET_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_SCHEDULE_TOPIC, PI_SCREEN_TOPIC, 'pi/settings/camera_light/set', 'pi/settings/camera_light_scale/set', 'pi/settings/fallback/set', PI_SETTINGS_SET_TOPIC])
     expect(contract.topics[PI_SETTINGS_SET_TOPIC]!.retained).toBe(false)
     expect(contract.topics[PI_AGENT_RESTART_TOPIC]!.retained).toBe(false)
     expect(contract.topics[PI_SETTINGS_STATE_TOPIC]!.retained).toBe(true)
@@ -684,5 +686,15 @@ describe('special day', () => {
   it('writes the person as JSON', () => {
     expect(specialDayAttributesPayload('Theo')).toBe('{"person":"Theo"}')
     expect(specialDayAttributesPayload(null)).toBe('{"person":null}')
+  })
+})
+
+describe('until when the pi agent\'s camera is ignored', () => {
+  const topic = contract.topics[PI_CAMERA_IGNORED_TOPIC]!
+
+  it('goes to the pi agent, retained, and what the app sends passes the schema', () => {
+    expect([topic.direction, topic.retained]).toEqual(['to_pi', true])
+    for (const payload of [piCameraIgnoredPayload(null, true), piCameraIgnoredPayload(new Date('2026-10-29T06:30:00Z'), false), ...topic.examples]) expect(contractAccepts(PI_CAMERA_IGNORED_TOPIC, payload), payload).toBe(true)
+    for (const payload of topic.invalid_examples) expect(contractAccepts(PI_CAMERA_IGNORED_TOPIC, payload), payload).toBe(false)
   })
 })

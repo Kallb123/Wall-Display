@@ -1,7 +1,7 @@
 import { followConfig } from '../config/follow'
 import { mqttInputs } from '../config/inputs'
 import { createBrightnessPolicy } from '../control/brightness'
-import { createPresencePolicy } from '../control/presence'
+import { createPresencePolicy, presenceIgnoredUntil } from '../control/presence'
 import { createMqttBridge } from '../mqtt/client'
 import { getBrightnessPolicy, getMqttBridge, getPresencePolicy, setBrightnessPolicy, setMqttBridge, setPresencePolicy } from '../mqtt/state'
 import { listScenes } from '../special-days/scenes'
@@ -79,6 +79,8 @@ export default defineNitroPlugin(async (nitroApp) => {
         button: input.button,
         presence,
         brightness,
+        // Quiet hours are a shared preference, so they are read from the config each time.
+        presenceIgnored: (state, now) => presenceIgnoredUntil(now, input.timezone, settings.config().policies.auto_presence.quiet_hours, state),
         control: useDisplayControl(),
         bus: useEventBus(),
         lastSync: () => lastSyncAt(useDb()),

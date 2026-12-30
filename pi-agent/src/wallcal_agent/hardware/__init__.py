@@ -202,6 +202,7 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
                         off_hours=item.off_hours,
                         light=item.camera_light,
                         screen_settle_s=item.screen_settle_s,
+                        pause_when_ignored=item.pause_when_ignored,
                     )
                 elif item.type == "ld2410_uart":
                     from .ld2410 import Ld2410Uart

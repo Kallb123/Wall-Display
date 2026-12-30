@@ -166,6 +166,9 @@ export const SCHEDULE_NONE = 'None'
 /** The screen-off windows the Pi agent should keep (docs/schedules-plan.md §4.3): a JSON object `{ windows: [{ start, end, wake_on_presence }], generated_at }`. It is for the agent, so under `pi/`, and retained so an agent that starts later has it. */
 export const PI_SCREEN_SCHEDULE_TOPIC = 'pi/screen/schedule'
 
+/** Until when the app ignores what the Pi agent's camera says about presence (quiet hours, a schedule's screen-off window), so that the agent can close the camera: a JSON object `{ until, light_used }`. Under `pi/` because it is for the agent, and retained so an agent that starts later has it. The end is in it, so an agent that loses the app opens the camera again on time. */
+export const PI_CAMERA_IGNORED_TOPIC = 'pi/camera/ignored'
+
 /** `online` while connected. The broker publishes `offline` if the app dies (the last will). */
 export const AVAILABILITY_TOPIC = 'availability'
 export const ONLINE = 'online'
@@ -465,6 +468,11 @@ export function piScreenSchedulePayload(windows: readonly ScreenOffWindow[], gen
     windows: windows.map(window => ({ start: window.start.toISOString(), end: window.end.toISOString(), wake_on_presence: window.wake_on_presence })),
     generated_at: generatedAt.toISOString(),
   })
+}
+
+/** What `pi/camera/ignored` carries: until when presence is ignored, as an ISO 8601 UTC instant, or null while it isn't, and whether the room's light is used (auto brightness is on), which a camera that estimates it stays open for. */
+export function piCameraIgnoredPayload(until: Date | null, lightUsed: boolean): string {
+  return JSON.stringify({ until: until?.toISOString() ?? null, light_used: lightUsed })
 }
 
 /** What `layout/state` carries: the name of the layout the display shows, pre-made or the user's own, empty when it is no longer in `layouts`. */

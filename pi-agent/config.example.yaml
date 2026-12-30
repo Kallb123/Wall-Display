@@ -155,6 +155,8 @@ presence:
 #       screen_settle_s: 15      # default 15, 0 to 60; seconds its movement is left out after the screen goes on or off, as
 #                                # the change of light looks like someone moving. 0 for not at all
 #       off_hours: {from: "23:00", to: "06:30"}  # default none; the camera is off from..to, local time, may cross midnight; quote the times
+#       pause_when_ignored: true # default true; the camera is off while the app's quiet hours, or a schedule's screen-off
+#                                # window, stop it from changing the screen. false if Home Assistant uses presence then
 #       light: true              # default false; estimate the room's light from the camera and publish it to pi/illuminance,
 #                                # for a Pi with no light sensor (not with sensors.light on). Or, to tune it:
 #       light:

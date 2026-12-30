@@ -135,6 +135,7 @@ const FUSION_HOLD: PiField = { kind: 'number', key: 'presence.fusion.hold_ms', l
 
 const CAMERA_FIELDS: PiField[] = [
   { kind: 'window', key: 'off_hours', label: 'Off hours', hint: 'The camera is off from the first time to the second, on the Pi\'s clock, and may cross midnight. Both empty for never.' },
+  { kind: 'boolean', key: 'pause_when_ignored', label: 'Off when ignored', hint: 'The camera is off while quiet hours or a schedule\'s screen-off window stop it from changing the screen, and comes on 2 minutes before they end. Turn this off if Home Assistant uses its presence then.', text: 'Turn off when ignored' },
   { kind: 'number', key: 'dark_luma', label: 'Dark below', hint: 'The picture\'s mean brightness, 0 to 255, below which the camera counts as blind. Empty for 25.', min: 0, max: 255 },
   { kind: 'number', key: 'dark_lux', label: 'Dark below (lux)', hint: 'With a light sensor, the lux below which the camera counts as blind, 0 to 100000. Empty for 3.', min: 0, max: 100_000 },
   { kind: 'number', key: 'screen_settle_s', label: 'Ignore after screen switches', hint: 'Seconds its movement is ignored after the screen goes on or off, 0 to 60. The change of light can look like someone moving. Longer if the screen turns itself back on. Empty for 15.', min: 0, max: 60 },

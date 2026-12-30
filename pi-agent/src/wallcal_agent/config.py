@@ -291,6 +291,8 @@ class PresenceInputConfig:
     camera_light: CameraLight | None = None
     # Used by the camera type: how long its motion is left out after the panel is switched on or off. 0: not at all.
     screen_settle_s: float = DEFAULT_SCREEN_SETTLE_S
+    # Used by the camera type: close it while the app ignores its presence (pi/camera/ignored).
+    pause_when_ignored: bool = True
     # What this input does in `confirm` mode, from ROLES. None: the type's usual roles (DEFAULT_ROLES).
     roles: tuple[str, ...] | None = None
     # For `score` mode. None: the type's usual weight (fusion.DEFAULT_WEIGHTS). 0 to 10.
@@ -713,7 +715,17 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
         "ld2410_uart": ("device", "baud"),
         "ld2420_uart": ("device", "baud", "min_m", "max_m", "thresholds", "trust_within_m"),
         "mqtt": ("topic", "json_path", "on", "off", "stale_after_s"),
-        "camera": ("device", "dark_luma", "dark_lux", "motion", "person", "off_hours", "light", "screen_settle_s"),
+        "camera": (
+            "device",
+            "dark_luma",
+            "dark_lux",
+            "motion",
+            "person",
+            "off_hours",
+            "light",
+            "screen_settle_s",
+            "pause_when_ignored",
+        ),
     }[kind]
     fusion_keys = ("roles", "weight", "decay_s")
     _check_keys(section, path, ("id", "type", "hold_ms", *type_keys, *fusion_keys))
@@ -759,6 +771,7 @@ def _parse_presence_input(data: Any, index: int, default_hold: int) -> PresenceI
                 SCREEN_SETTLE_RANGE,
                 "a number of seconds",
             ),
+            pause_when_ignored=_flag(section, "pause_when_ignored", f"{path}.pause_when_ignored", True),
             **fusion,
         )
     uart = UartConfig(device=_serial_device(section, f"{path}.device"), baud=_serial_baud(section, f"{path}.baud"))

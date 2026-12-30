@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Command, DisplayState, ScheduleRun } from '../../../shared/display'
 import { defaultDisplayState, reduceCommand } from '../../../server/control/commands'
-import { createPresencePolicy, inQuietHours, QUIET_RECHECK_MS, scheduleKeepsScreen } from '../../../server/control/presence'
+import { createPresencePolicy, inQuietHours, presenceIgnoredUntil, QUIET_RECHECK_MS, scheduleKeepsScreen } from '../../../server/control/presence'
 import type { PresencePolicy } from '../../../server/control/presence'
 import { MAX_TIMER_MS } from '../../../server/control/service'
 import { createEventBus } from '../../../server/events/bus'
@@ -845,5 +845,45 @@ describe('a schedule\'s screen-off window', () => {
     change({ type: 'schedule_tick', tick: { schedule: 'nights', entry: null, window_start: null, entry_ends_at: null, kind: null, step: null, wake_on_presence: false, show: null } })
 
     expect(screen()).toBe('on')
+  })
+})
+
+describe('presenceIgnoredUntil', () => {
+  const quiet = { from: '22:00', to: '06:30' }
+  const window = (changes: Partial<ScheduleRun> = {}): ScheduleRun => ({ id: 'week', override: null, entry: 0, window_start: '2026-01-14T22:30:00.000Z', entry_ends_at: '2026-01-15T07:00:00.000Z', kind: 'screen_off', step: null, photo_feed: null, scene: null, wake_on_presence: false, anchor: null, paused_until: null, paused_by: null, screen_off: true, ...changes })
+  const until = (now: string, hours: typeof quiet | undefined, schedule: ScheduleRun | null = null, auto_presence = true, zone = 'UTC') =>
+    presenceIgnoredUntil(new Date(now), zone, hours, { auto_presence, schedule })?.toISOString() ?? null
+
+  it('is the end of the quiet hours, before and after midnight, and null outside them', () => {
+    expect(until('2026-01-14T21:59:59Z', quiet)).toBeNull()
+    expect(until('2026-01-14T22:00:00Z', quiet)).toBe('2026-01-15T06:30:00.000Z')
+    expect(until('2026-01-15T03:00:00Z', quiet)).toBe('2026-01-15T06:30:00.000Z')
+    expect(until('2026-01-15T06:30:00Z', quiet)).toBeNull()
+    expect(until('2026-01-31T23:00:00Z', quiet)).toBe('2026-02-01T06:30:00.000Z')
+    expect(until('2026-01-15T03:00:00Z', undefined)).toBeNull()
+  })
+
+  it('reads the quiet hours on the wall clock, through a change of clocks', () => {
+    // Europe/London goes from BST to GMT in the night: 06:30 is 06:30 UTC.
+    expect(until('2026-10-24T22:00:00Z', quiet, null, true, 'Europe/London')).toBe('2026-10-25T06:30:00.000Z')
+    expect(until('2026-10-23T22:00:00Z', quiet, null, true, 'Europe/London')).toBe('2026-10-24T05:30:00.000Z')
+  })
+
+  it('is the end of a screen-off window that presence may not wake', () => {
+    expect(until('2026-01-15T03:00:00Z', undefined, window())).toBe('2026-01-15T07:00:00.000Z')
+    expect(until('2026-01-15T03:00:00Z', undefined, window({ wake_on_presence: true }))).toBeNull()
+    expect(until('2026-01-15T03:00:00Z', undefined, window({ paused_by: 'manual' }))).toBeNull()
+    expect(until('2026-01-15T03:00:00Z', undefined, window({ kind: 'playlist' }))).toBeNull()
+    expect(until('2026-01-15T07:00:00Z', undefined, window())).toBeNull()
+  })
+
+  it('is whichever ends last, also when the quiet hours begin during the window', () => {
+    expect(until('2026-01-15T03:00:00Z', quiet, window())).toBe('2026-01-15T07:00:00.000Z')
+    expect(until('2026-01-15T03:00:00Z', quiet, window({ entry_ends_at: '2026-01-15T05:00:00.000Z' }))).toBe('2026-01-15T06:30:00.000Z')
+    expect(until('2026-01-14T20:00:00Z', quiet, window({ entry_ends_at: '2026-01-14T23:00:00.000Z' }))).toBe('2026-01-15T06:30:00.000Z')
+  })
+
+  it('is null with auto presence off, when Home Assistant may be the one using presence', () => {
+    expect(until('2026-01-15T03:00:00Z', quiet, window(), false)).toBeNull()
   })
 })

@@ -146,13 +146,13 @@ describe('the camera fields', () => {
   const camera: PiSettingsState = {
     ...state(false),
     available: { sensors: { button: false, presence: true, light: false }, inputs: [{ id: 'cam', type: 'camera' }] },
-    values: { 'presence.hold_ms': 500, 'presence.inputs.cam.hold_ms': 500, 'presence.inputs.cam.off_hours': { from: '23:00', to: '06:30' }, 'presence.inputs.cam.dark_luma': 25, 'presence.inputs.cam.screen_settle_s': 15, 'presence.inputs.cam.motion.fps': 5, 'presence.inputs.cam.motion.min_frames': 2, 'presence.inputs.cam.person.enabled': true, 'presence.inputs.cam.person.max_per_minute': 30, 'presence.inputs.cam.light': false, 'presence.inputs.cam.motion.mask': [] },
+    values: { 'presence.hold_ms': 500, 'presence.inputs.cam.hold_ms': 500, 'presence.inputs.cam.off_hours': { from: '23:00', to: '06:30' }, 'presence.inputs.cam.pause_when_ignored': true, 'presence.inputs.cam.dark_luma': 25, 'presence.inputs.cam.screen_settle_s': 15, 'presence.inputs.cam.motion.fps': 5, 'presence.inputs.cam.motion.min_frames': 2, 'presence.inputs.cam.person.enabled': true, 'presence.inputs.cam.person.max_per_minute': 30, 'presence.inputs.cam.light': false, 'presence.inputs.cam.motion.mask': [] },
     source: {},
   }
 
   it('lists the camera\'s settings under its input, but not its light or its mask', () => {
     const groups = piPresenceGroups(camera, {})
-    expect(groups[1]!.fields.map(field => field.path.replace('presence.inputs.cam.', ''))).toEqual(['hold_ms', 'off_hours', 'dark_luma', 'screen_settle_s', 'motion.fps', 'motion.min_frames', 'person.enabled', 'person.max_per_minute'])
+    expect(groups[1]!.fields.map(field => field.path.replace('presence.inputs.cam.', ''))).toEqual(['hold_ms', 'off_hours', 'pause_when_ignored', 'dark_luma', 'screen_settle_s', 'motion.fps', 'motion.min_frames', 'person.enabled', 'person.max_per_minute'])
   })
 
   it('reads and sends off hours and the person switch', () => {

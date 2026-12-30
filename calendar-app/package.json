@@ -1,6 +1,6 @@
 {
   "name": "calendar-app",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.28.0",
@@ -21,6 +21,7 @@
     "test:visual:browser": "sh scripts/visual-browser.sh",
     "demo:images": "playwright test --config playwright.demo.config.ts",
     "db:generate": "drizzle-kit generate",
+    "complexity": "node scripts/complexity.mjs",
     "bump": "node scripts/version.mjs",
     "bump:check": "node scripts/version.mjs check"
   },
@@ -63,6 +64,7 @@
     "ajv": "^8.20.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.17.0",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "happy-dom": "^21.0.4",
     "playwright-core": "^1.66.1",
     "typescript": "~6.0.3",

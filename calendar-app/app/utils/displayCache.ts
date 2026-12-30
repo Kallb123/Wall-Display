@@ -1,3 +1,4 @@
+import type { z } from 'zod'
 import { displayStateSchema, nextAlarmSchema } from '../../shared/display'
 import type { DisplaySettings, DisplayState, NextAlarm, SceneLook } from '../../shared/display'
 import { customLayoutSchema } from '../../shared/layouts'
@@ -55,6 +56,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** `value` as `schema` reads it, or null: anything wrong with one part of the cache costs that part, not the wall. */
+function parsedOrNull<Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> | null {
+  const parsed = schema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
+/** The items of a stored list, one by one, so one that no longer parses costs only itself. */
+function parsedItems<Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema>[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    const parsed = schema.safeParse(item)
+    return parsed.success ? [parsed.data] : []
+  })
+}
+
+/** The scene looks, one by one too. An entry from before P.10 has none at all, which is not the same as none being needed. */
+function parseSceneLooks(value: unknown): Record<string, SceneLook> | undefined {
+  if (!isRecord(value)) return undefined
+  const looks: Record<string, SceneLook> = {}
+  for (const [id, look] of Object.entries(value)) {
+    if (!isRecord(look) || typeof look.name !== 'string') continue
+    const days = specialDaysResolutionSchema.nullable().safeParse(look.special_days)
+    if (days.success) looks[id] = { name: look.name, special_days: days.data }
+  }
+  return looks
+}
+
 export function loadCache(storage: Storage | null | undefined, displayId: string): DisplayCache | null {
   try {
     const raw = storage?.getItem(key(displayId))
@@ -64,49 +92,20 @@ export function loadCache(storage: Storage | null | undefined, displayId: string
     // The state is parsed, so a document from an older version gets its defaults.
     const state = displayStateSchema.safeParse(data.state)
     if (!state.success) return null
-    // Weather, special days and the alarm the same way: anything wrong with one costs it, not the wall.
-    const weather = weatherSnapshotSchema.safeParse(data.weather)
-    const specialDays = specialDaysResolutionSchema.safeParse(data.special_days)
-    const alarm = nextAlarmSchema.safeParse(data.alarm)
-    // Layouts one by one, so one that no longer parses costs only itself.
-    const layouts = Array.isArray(data.layouts)
-      ? data.layouts.flatMap((layout) => {
-          const parsed = customLayoutSchema.safeParse(layout)
-          return parsed.success ? [parsed.data] : []
-        })
-      : []
-    // Schedules the same way.
-    const schedules = Array.isArray(data.schedules)
-      ? data.schedules.flatMap((schedule) => {
-          const parsed = scheduleSchema.safeParse(schedule)
-          return parsed.success ? [parsed.data] : []
-        })
-      : []
-    // Scene looks one by one too.
-    // An entry from before P.10 has none at all, which is not the same as none being needed.
-    const sceneLooks: Record<string, SceneLook> | undefined = isRecord(data.scene_looks) ? {} : undefined
-    if (sceneLooks && isRecord(data.scene_looks)) {
-      for (const [id, look] of Object.entries(data.scene_looks)) {
-        if (!isRecord(look) || typeof look.name !== 'string') continue
-        const days = specialDaysResolutionSchema.nullable().safeParse(look.special_days)
-        if (days.success) sceneLooks[id] = { name: look.name, special_days: days.data }
-      }
-    }
-    const stars = starChartSchema.safeParse(data.stars)
-    const tiles = wallTilesSchema.safeParse(data.tiles)
+    const tiles = parsedOrNull(wallTilesSchema, data.tiles)
     return {
       settings: data.settings as unknown as DisplaySettings,
       state: state.data,
       events: data.events as CalendarEvent[],
-      weather: weather.success ? weather.data : null,
-      special_days: specialDays.success ? specialDays.data : null,
-      alarm: alarm.success ? alarm.data : null,
-      layouts,
-      schedules,
+      weather: parsedOrNull(weatherSnapshotSchema, data.weather),
+      special_days: parsedOrNull(specialDaysResolutionSchema, data.special_days),
+      alarm: parsedOrNull(nextAlarmSchema, data.alarm),
+      layouts: parsedItems(customLayoutSchema, data.layouts),
+      schedules: parsedItems(scheduleSchema, data.schedules),
       override_days: parseScheduleOverrideDays(data.override_days),
-      scene_looks: sceneLooks,
-      stars: stars.success ? stars.data : null,
-      ...(tiles.success && { tiles: tiles.data }),
+      scene_looks: parseSceneLooks(data.scene_looks),
+      stars: parsedOrNull(starChartSchema, data.stars),
+      ...(tiles && { tiles }),
       saved_at: data.saved_at,
     }
   } catch {

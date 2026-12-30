@@ -268,6 +268,20 @@ export function toListing(item: UnsplashPhoto): Entry | null {
   return { listing, known: { image, download: apiAddress(item.links.download_location) } }
 }
 
+/** Up to `count` entries, dealt from each list in turn, each photo once. */
+function deal(lists: readonly Entry[][], count: number): Entry[] {
+  const dealt = new Map<string, Entry>()
+  const longest = Math.max(...lists.map(list => list.length))
+  for (let i = 0; i < longest; i++) {
+    for (const entry of lists.flatMap(list => list[i] ?? [])) {
+      if (dealt.size === count) return [...dealt.values()]
+      const id = entry.listing.providerAssetId
+      if (!dealt.has(id)) dealt.set(id, entry)
+    }
+  }
+  return [...dealt.values()]
+}
+
 export function createUnsplashProvider(settings: Settings, options: UnsplashProviderOptions = {}): PhotoProvider {
   const feedId = options.id ?? 'unsplash'
   const fetchFn = options.fetch ?? fetch
@@ -318,33 +332,40 @@ export function createUnsplashProvider(settings: Settings, options: UnsplashProv
     }
   }
 
+  /** The error for a status that means the same whatever was asked for. */
+  function unexpected(status: number): PhotoProviderError {
+    if (status >= 300 && status < 400) return new PhotoProviderError(feedId, `Unsplash sent the request somewhere else (HTTP ${status})`)
+    if (status >= 500) return new PhotoProviderError(feedId, `Unsplash could not be reached: it answered with an error (HTTP ${status})`)
+    return new PhotoProviderError(feedId, `Unsplash answered with an unexpected status (HTTP ${status})`)
+  }
+
+  /** Whether a 403 or a 429 is the hourly limit: a 403 is Unsplash's way of saying both "that key is not allowed" and "too many requests this hour". Done with the body afterwards. */
+  async function isLimitReached(response: Response): Promise<boolean> {
+    if (response.status === 429 || response.headers.get('x-ratelimit-remaining') === '0') {
+      await discard(response)
+      return true
+    }
+    try {
+      return /rate limit/i.test((await readBytes(response, MAX_ERROR_BYTES, feedId, 'Unsplash')).toString('utf8'))
+    } catch {
+      // Not readable: taken as a refusal of the key.
+      return false
+    }
+  }
+
   /** The error for a failed answer from the API. `notFound` says what a 404 means for this request. */
   async function refused(response: Response, notFound: string): Promise<PhotoProviderError> {
     const { status } = response
     if (status === 403 || status === 429) {
-      // A 403 is Unsplash's way of saying both "that key is not allowed" and "too many requests this hour".
-      let limited = status === 429 || response.headers.get('x-ratelimit-remaining') === '0'
-      if (!limited) {
-        try {
-          limited = /rate limit/i.test((await readBytes(response, MAX_ERROR_BYTES, feedId, 'Unsplash')).toString('utf8'))
-        } catch {
-          // Not readable: taken as a refusal of the key.
-        }
-      } else {
-        await discard(response)
-      }
+      if (!await isLimitReached(response)) return new PhotoProviderError(feedId, `Unsplash refused the access key (HTTP ${status})`)
       // A 403 that says the limit is reached means none are left, whatever a header might not say.
-      if (limited) setRemaining(0)
-      return limited
-        ? new PhotoProviderError(feedId, `Unsplash's hourly request limit was reached (HTTP ${status}); photos already known are kept`)
-        : new PhotoProviderError(feedId, `Unsplash refused the access key (HTTP ${status})`)
+      setRemaining(0)
+      return new PhotoProviderError(feedId, `Unsplash's hourly request limit was reached (HTTP ${status}); photos already known are kept`)
     }
     await discard(response)
     if (status === 401) return new PhotoProviderError(feedId, 'Unsplash refused the access key (HTTP 401)')
-    if (status >= 300 && status < 400) return new PhotoProviderError(feedId, `Unsplash sent the request somewhere else (HTTP ${status})`)
     if (status === 404) return new PhotoProviderError(feedId, `${notFound} (HTTP 404)`)
-    if (status >= 500) return new PhotoProviderError(feedId, `Unsplash could not be reached: it answered with an error (HTTP ${status})`)
-    return new PhotoProviderError(feedId, `Unsplash answered with an unexpected status (HTTP ${status})`)
+    return unexpected(status)
   }
 
   async function json<Schema extends z.ZodType>(path: string, params: Record<string, string>, schema: Schema, notFound: string): Promise<z.output<Schema>> {
@@ -410,51 +431,47 @@ export function createUnsplashProvider(settings: Settings, options: UnsplashProv
     return found
   }
 
-  /** The `fixed` pick: the search's, collections' or topics' photos, a page at a time, each photo once. */
-  async function fixedPool(): Promise<Entry[]> {
-    const { count, orientation } = settings
-    const common: Record<string, string> = orientation ? { orientation } : {}
-
-    // Collections and topics each give a share of `count`, rounded up, and the
-    // result is dealt out one from each in turn so that cutting it to `count`
-    // doesn't leave out the last ones altogether. Each is its own request path.
-    const sources: { path: string, params: Record<string, string>, notFound: string }[] = []
-    if (settings.collections && settings.collections.length > 0) {
-      for (const id of settings.collections) {
-        if (!PATH_ID.test(id)) throw new PhotoProviderError(feedId, 'photos.unsplash.collections has an id that is not valid')
-        sources.push({ path: `/collections/${id}/photos`, params: common, notFound: 'Unsplash has no such collection' })
-      }
-    } else if (settings.topics && settings.topics.length > 0) {
-      for (const id of settings.topics) {
-        if (!PATH_ID.test(id)) throw new PhotoProviderError(feedId, 'photos.unsplash.topics has a topic that is not valid')
-        // A topic's photos can't be filtered by content_filter: only the search takes it.
-        sources.push({ path: `/topics/${id}/photos`, params: common, notFound: 'Unsplash has no such topic' })
-      }
-    } else {
-      sources.push({
-        path: '/search/photos',
-        params: { query: settings.query ?? 'landscape', content_filter: settings.content_filter, ...common },
-        notFound: 'Unsplash found nothing at that address',
-      })
+  /** The collections or topics the config picks from, or null for a search. Throws for an id that can't go in an address. */
+  function chosenLists(): { kind: 'collections' | 'topics', ids: readonly string[] } | null {
+    const { collections = [], topics = [] } = settings
+    if (collections.length > 0) {
+      if (!collections.every(id => PATH_ID.test(id))) throw new PhotoProviderError(feedId, 'photos.unsplash.collections has an id that is not valid')
+      return { kind: 'collections', ids: collections }
     }
+    if (topics.length === 0) return null
+    if (!topics.every(id => PATH_ID.test(id))) throw new PhotoProviderError(feedId, 'photos.unsplash.topics has a topic that is not valid')
+    return { kind: 'topics', ids: topics }
+  }
 
-    const share = Math.ceil(count / sources.length)
+  /** What the `fixed` pick reads: a request path for each collection or topic, or the search. */
+  function fixedSources(): { path: string, params: Record<string, string>, notFound: string }[] {
+    const common: Record<string, string> = settings.orientation ? { orientation: settings.orientation } : {}
+    const lists = chosenLists()
+    if (lists) {
+      const notFound = `Unsplash has no such ${lists.kind === 'collections' ? 'collection' : 'topic'}`
+      // Their photos can't be filtered by content_filter: only the search takes it.
+      return lists.ids.map(id => ({ path: `/${lists.kind}/${id}/photos`, params: common, notFound }))
+    }
+    return [{
+      path: '/search/photos',
+      params: { query: settings.query ?? 'landscape', content_filter: settings.content_filter, ...common },
+      notFound: 'Unsplash found nothing at that address',
+    }]
+  }
+
+  /**
+   * The `fixed` pick: the search's, collections' or topics' photos, a page at a
+   * time, each photo once. Collections and topics each give a share of `count`,
+   * rounded up, and the result is dealt out one from each in turn so that
+   * cutting it to `count` doesn't leave out the last ones altogether.
+   */
+  async function fixedPool(): Promise<Entry[]> {
+    const sources = fixedSources()
+    const share = Math.ceil(settings.count / sources.length)
     // One after the other: the limit is per hour, and there is no hurry.
     const lists: Entry[][] = []
     for (const source of sources) lists.push(await paged(source.path, source.params, share, source.notFound))
-
-    const seen = new Set<string>()
-    const dealt: Entry[] = []
-    for (let i = 0; dealt.length < count && lists.some(list => i < list.length); i++) {
-      for (const list of lists) {
-        const entry = list[i]
-        if (entry && dealt.length < count && !seen.has(entry.listing.providerAssetId)) {
-          seen.add(entry.listing.providerAssetId)
-          dealt.push(entry)
-        }
-      }
-    }
-    return dealt
+    return deal(lists, settings.count)
   }
 
   /**
@@ -469,15 +486,9 @@ export function createUnsplashProvider(settings: Settings, options: UnsplashProv
   async function randomPicks(): Promise<Entry[]> {
     const { count, orientation } = settings
     const params: Record<string, string> = {}
-    if (settings.collections && settings.collections.length > 0) {
-      if (!settings.collections.every(id => PATH_ID.test(id))) throw new PhotoProviderError(feedId, 'photos.unsplash.collections has an id that is not valid')
-      params.collections = settings.collections.join(',')
-    } else if (settings.topics && settings.topics.length > 0) {
-      if (!settings.topics.every(id => PATH_ID.test(id))) throw new PhotoProviderError(feedId, 'photos.unsplash.topics has a topic that is not valid')
-      params.topics = settings.topics.join(',')
-    } else {
-      params.query = settings.query ?? 'landscape'
-    }
+    const lists = chosenLists()
+    if (lists) params[lists.kind] = lists.ids.join(',')
+    else params.query = settings.query ?? 'landscape'
     if (orientation) params.orientation = orientation
     params.content_filter = settings.content_filter
 
@@ -534,6 +545,41 @@ export function createUnsplashProvider(settings: Settings, options: UnsplashProv
     }
   }
 
+  /** Keeps a photo that was shown in the pool of a random pick (see `randomPool`), and the oldest out of it. */
+  function keepShown(id: string, entry: Entry): void {
+    shown.delete(id)
+    shown.set(id, entry)
+    for (const oldest of shown.keys()) {
+      if (shown.size <= KEEP_SHOWN) break
+      shown.delete(oldest)
+    }
+  }
+
+  /** The image at `address`, on Unsplash's image host. */
+  async function image(address: string): Promise<Buffer> {
+    let response: Response
+    try {
+      // No key: the image host has no use for it and has no business seeing it.
+      response = await fetchFn(address, { headers: { Accept: 'image/*' }, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
+    } catch (error) {
+      throw unreachable(error)
+    }
+    if (!response.ok) {
+      await discard(response)
+      throw response.status === 404 ? new PhotoProviderError(feedId, `${GONE} (HTTP 404)`) : unexpected(response.status)
+    }
+    let bytes: Buffer
+    try {
+      bytes = await readBytes(response, MAX_IMAGE_BYTES, feedId, 'Unsplash')
+    } catch (error) {
+      throw error instanceof PhotoProviderError ? error : unreachable(error)
+    }
+    if (!(response.headers.get('content-type') ?? '').toLowerCase().startsWith('image/') || bytes.length === 0) {
+      throw new PhotoProviderError(feedId, 'Unsplash did not send an image')
+    }
+    return bytes
+  }
+
   return {
     id: feedId,
     source: 'unsplash',
@@ -552,43 +598,13 @@ export function createUnsplashProvider(settings: Settings, options: UnsplashProv
       const entry = known.get(providerAssetId)
       if (!entry) throw new PhotoProviderError(feedId, 'That photo has not been listed from Unsplash yet')
 
-      let response: Response
-      try {
-        // No key: the image host has no use for it and has no business seeing it.
-        response = await fetchFn(entry.known.image, { headers: { Accept: 'image/*' }, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
-      } catch (error) {
-        throw unreachable(error)
-      }
-      if (!response.ok) {
-        await discard(response)
-        if (response.status === 404) {
-          // Taken down from Unsplash since it was listed: not worth keeping in the pool until the next listing.
-          shown.delete(providerAssetId)
-          throw new PhotoProviderError(feedId, `${GONE} (HTTP 404)`)
-        }
-        if (response.status >= 300 && response.status < 400) throw new PhotoProviderError(feedId, `Unsplash sent the request somewhere else (HTTP ${response.status})`)
-        if (response.status >= 500) throw new PhotoProviderError(feedId, `Unsplash could not be reached: it answered with an error (HTTP ${response.status})`)
-        throw new PhotoProviderError(feedId, `Unsplash answered with an unexpected status (HTTP ${response.status})`)
-      }
-      let bytes: Buffer
-      try {
-        bytes = await readBytes(response, MAX_IMAGE_BYTES, feedId, 'Unsplash')
-      } catch (error) {
-        if (error instanceof PhotoProviderError) throw error
-        throw unreachable(error)
-      }
-      if (!(response.headers.get('content-type') ?? '').toLowerCase().startsWith('image/') || bytes.length === 0) {
-        throw new PhotoProviderError(feedId, 'Unsplash did not send an image')
-      }
+      const bytes = await image(entry.known.image).catch((error: unknown) => {
+        // Taken down from Unsplash since it was listed: not worth keeping in the pool until the next listing.
+        if (error instanceof PhotoProviderError && error.message.startsWith(GONE)) shown.delete(providerAssetId)
+        throw error
+      })
       report(providerAssetId, entry.known.download)
-      if (settings.pick === 'random') {
-        shown.delete(providerAssetId)
-        shown.set(providerAssetId, entry)
-        for (const oldest of shown.keys()) {
-          if (shown.size <= KEEP_SHOWN) break
-          shown.delete(oldest)
-        }
-      }
+      if (settings.pick === 'random') keepShown(providerAssetId, entry)
       return bytes
     },
   }

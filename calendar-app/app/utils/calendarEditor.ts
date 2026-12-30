@@ -298,6 +298,19 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
 
 export const ruleErrorPath = (index: number, key?: string) => key ? `rules[${index}].${key}` : `rules[${index}]`
 
+/** The problems with a rule's time window, by which end to mark. */
+function ruleWindowErrors({ from, to }: Pick<CalendarRuleDraft, 'from' | 'to'>): Partial<Record<'from' | 'to', string>> {
+  const errors: Partial<Record<'from' | 'to', string>> = {}
+  if (from !== '' && !TIME_PATTERN.test(from)) errors.from = 'must be a time like 22:30'
+  if (to !== '' && !TIME_PATTERN.test(to)) errors.to = 'must be a time like 22:30'
+  if (from === to) {
+    if (from !== '') errors.to = 'must differ from the start (leave both empty to match at any time)'
+  } else if (from === '' || to === '') {
+    errors[from === '' ? 'from' : 'to'] = 'is needed too: a time window has both a start and an end'
+  }
+  return errors
+}
+
 /** The problems with one rule, by the body's paths: what the server would refuse, in friendlier words. */
 function ruleDraftErrors(rule: CalendarRuleDraft, index: number): Record<string, string> {
   const errors: Record<string, string> = {}
@@ -309,12 +322,8 @@ function ruleDraftErrors(rule: CalendarRuleDraft, index: number): Record<string,
   }
   const icon = rule.icon.trim()
   if (icon !== '' && !isSingleEmoji(icon)) at('icon', 'must be a single emoji')
-  for (const key of ['from', 'to'] as const) {
-    if (rule[key] !== '' && !TIME_PATTERN.test(rule[key])) at(key, 'must be a time like 22:30')
-  }
-  if (rule.from !== '' && rule.to === '') at('to', 'is needed too: a time window has both a start and an end')
-  else if (rule.to !== '' && rule.from === '') at('from', 'is needed too: a time window has both a start and an end')
-  else if (rule.from !== '' && rule.from === rule.to) at('to', 'must differ from the start (leave both empty to match at any time)')
+  const windowErrors = ruleWindowErrors(rule)
+  for (const key of Object.keys(windowErrors) as ('from' | 'to')[]) at(key, windowErrors[key]!)
   if (rule.people.length === 0 && icon === '' && rule.casing === '') at(undefined, 'needs people, an icon or a casing: that is what a rule gives the events it matches')
   if (match === '' && rule.from === '' && rule.to === '' && rule.days.length === 0) at('when', 'needs something to match on: some text, a time window or days')
   return errors
@@ -331,27 +340,42 @@ export interface CalendarCheckContext {
   personIds?: readonly string[]
 }
 
+function idProblem(id: string, takenIds: readonly string[]): string | null {
+  if (id === '') return 'is needed: lowercase letters, digits and hyphens'
+  if (!CALENDAR_ID_PATTERN.test(id)) return 'must be lowercase letters, digits and hyphens, starting with a letter or digit'
+  return takenIds.includes(id) ? 'is already used by another calendar' : null
+}
+
+function personProblem(person: string, personIds: readonly string[] | undefined): string | null {
+  if (person === '') return 'is needed'
+  return personIds && !personIds.includes(person) ? `"${person}" is not a person in the config` : null
+}
+
+/** What is wrong with where the calendar is read from, by the source's key. */
+function sourceErrors(draft: CalendarDraft, urlState: SecretState): Record<string, string> {
+  if (draft.sourceType === 'ics') {
+    const hasUrl = urlState !== 'not_set' || secretChange(urlState, draft.url) !== undefined
+    return hasUrl ? {} : { 'source.url': 'is needed' }
+  }
+  const isEntity = /^calendar\.\w+$/.test(draft.entityId.trim())
+  return isEntity ? {} : { 'source.entity_id': 'must be a calendar entity such as calendar.bin_collection' }
+}
+
+function pollProblem(seconds: number | null): string | null {
+  if (seconds === null) return 'must be a whole number'
+  return seconds < CALENDAR_MIN_POLL_SECONDS ? `must be at least ${CALENDAR_MIN_POLL_SECONDS} seconds` : null
+}
+
 /** What is wrong with the form before it is sent, by the body's paths (`name`, `source.url`, `rules[1].match`...). Empty when it can be sent. */
 export function calendarDraftErrors(draft: CalendarDraft, context: CalendarCheckContext): Record<string, string> {
   const errors: Record<string, string> = {}
-  if (context.isNew) {
-    const id = draft.id.trim()
-    if (id === '') errors.id = 'is needed: lowercase letters, digits and hyphens'
-    else if (!CALENDAR_ID_PATTERN.test(id)) errors.id = 'must be lowercase letters, digits and hyphens, starting with a letter or digit'
-    else if (context.takenIds.includes(id)) errors.id = 'is already used by another calendar'
-  }
-  if (draft.person === '') errors.person = 'is needed'
-  else if (context.personIds && !context.personIds.includes(draft.person)) errors.person = `"${draft.person}" is not a person in the config`
+  const note = (path: string, problem: string | null) => { if (problem !== null) errors[path] = problem }
+  if (context.isNew) note('id', idProblem(draft.id.trim(), context.takenIds))
+  note('person', personProblem(draft.person, context.personIds))
   const icon = draft.icon.trim()
   if (icon !== '' && !isSingleEmoji(icon)) errors.icon = 'must be a single emoji'
-  if (draft.sourceType === 'ics') {
-    if (secretChange(context.urlState, draft.url) === undefined && context.urlState === 'not_set') errors['source.url'] = 'is needed'
-  } else if (!/^calendar\.\w+$/.test(draft.entityId.trim())) {
-    errors['source.entity_id'] = 'must be a calendar entity such as calendar.bin_collection'
-  }
-  const seconds = calendarPollSeconds(draft.poll, draft.pollUnit)
-  if (seconds === null) errors['source.poll_seconds'] = 'must be a whole number'
-  else if (seconds < CALENDAR_MIN_POLL_SECONDS) errors['source.poll_seconds'] = `must be at least ${CALENDAR_MIN_POLL_SECONDS} seconds`
+  Object.assign(errors, sourceErrors(draft, context.urlState))
+  note('source.poll_seconds', pollProblem(calendarPollSeconds(draft.poll, draft.pollUnit)))
   if (draft.detect !== 'off' && draft.detectIn.length === 0) errors.detect_in = 'must include the title, the description or both'
   draft.rules.forEach((rule, index) => Object.assign(errors, ruleDraftErrors(rule, index)))
   return errors

@@ -286,22 +286,30 @@ export function piFieldsDraft(state: PiSettingsState): PiDraft {
   return draft
 }
 
-/** What is wrong with a field's typed value, or null. The agent checks it again, with the rules that span fields. */
-export function piFieldProblem(field: PiField, value: PiDraftValue): string | null {
-  if (field.kind === 'window') {
-    const [from = '', to = ''] = Array.isArray(value) ? value : []
-    if (from === '' && to === '') return null
-    if (!CLOCK.test(from) || !CLOCK.test(to)) return 'Both times, or neither'
-    return from === to ? 'Two different times' : null
-  }
-  if (field.kind !== 'number' || typeof value !== 'string' || value.trim() === '') return null
-  const number = Number(value)
+/** What is wrong with a typed time window: it has both times or neither, and they differ. */
+function windowProblem(value: PiDraftValue): string | null {
+  const [from = '', to = ''] = Array.isArray(value) ? value : []
+  if (from === '' && to === '') return null
+  if (!CLOCK.test(from) || !CLOCK.test(to)) return 'Both times, or neither'
+  return from === to ? 'Two different times' : null
+}
+
+/** What is wrong with a typed number, against the field's limits. */
+function numberProblem(field: Extract<PiField, { kind: 'number' }>, text: string): string | null {
+  const number = Number(text)
   if (!Number.isFinite(number)) return 'A number'
   if (field.integer && !Number.isInteger(number)) return 'A whole number'
   if (field.min !== undefined && number < field.min) return `At least ${field.min}`
   if (field.above !== undefined && number <= field.above) return `More than ${field.above}`
   if (field.max !== undefined && number > field.max) return `At most ${field.max}`
   return null
+}
+
+/** What is wrong with a field's typed value, or null. The agent checks it again, with the rules that span fields. */
+export function piFieldProblem(field: PiField, value: PiDraftValue): string | null {
+  if (field.kind === 'window') return windowProblem(value)
+  if (field.kind !== 'number' || typeof value !== 'string' || value.trim() === '') return null
+  return numberProblem(field, value)
 }
 
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/

@@ -88,6 +88,30 @@ export function daysUsingScene(db: Pick<Db, 'select'>, id: string): DayRef[] {
     .all()
 }
 
+/** The columns a day takes when it leaves `scene`: its own look, with the scene's value for every part it left empty. */
+function detachedLook(day: typeof specialDays.$inferSelect, scene: typeof specialDayScenes.$inferSelect) {
+  const { lead, leadDays } = day.lead !== null ? day : scene
+  const { takeoverLead, takeoverLeadDays } = day.takeoverLead !== null ? day : scene
+  // The full arts and the backdrops move together, as `effectiveLook` takes them.
+  const hasOwnArt = [day.fullArt, day.fullArtPortrait, day.backdropArt, day.backdropArtPortrait].some(name => name !== null)
+  const { fullArt, fullArtPortrait, backdropArt, backdropArtPortrait } = hasOwnArt ? day : scene
+  return {
+    lead,
+    leadDays,
+    tileArt: day.tileArt ?? scene.tileArt,
+    takeover: day.takeover ?? scene.takeover,
+    takeoverLead,
+    takeoverLeadDays,
+    fullArt,
+    fullArtPortrait,
+    backdropArt,
+    backdropArtPortrait,
+    greeting: day.greeting ?? scene.greeting,
+    palette: day.palette ?? scene.palette,
+    animation: day.animation ?? scene.animation,
+  }
+}
+
 /**
  * Deletes a scene. One still in use is refused with a 409 naming its days,
  * unless `detach` is set: then each day first takes the scene's value for every
@@ -111,28 +135,9 @@ export function deleteScene(db: Db, id: string, { detach = false }: { detach?: b
     }
 
     for (const day of users) {
-      const ownLead = day.lead !== null
-      const ownTakeoverLead = day.takeoverLead !== null
-      const ownArt = day.fullArt !== null || day.fullArtPortrait !== null || day.backdropArt !== null || day.backdropArtPortrait !== null
-      tx.update(specialDays).set({
-        sceneId: null,
-        lead: ownLead ? day.lead : scene.lead,
-        leadDays: ownLead ? day.leadDays : scene.leadDays,
-        tileArt: day.tileArt ?? scene.tileArt,
-        takeover: day.takeover ?? scene.takeover,
-        takeoverLead: ownTakeoverLead ? day.takeoverLead : scene.takeoverLead,
-        takeoverLeadDays: ownTakeoverLead ? day.takeoverLeadDays : scene.takeoverLeadDays,
-        // The full arts and the backdrops move together, as `effectiveLook` takes them.
-        fullArt: ownArt ? day.fullArt : scene.fullArt,
-        fullArtPortrait: ownArt ? day.fullArtPortrait : scene.fullArtPortrait,
-        backdropArt: ownArt ? day.backdropArt : scene.backdropArt,
-        backdropArtPortrait: ownArt ? day.backdropArtPortrait : scene.backdropArtPortrait,
-        greeting: day.greeting ?? scene.greeting,
-        palette: day.palette ?? scene.palette,
-        animation: day.animation ?? scene.animation,
-        // Set to itself: left out, the column's on-update default would stamp it.
-        updatedAt: day.updatedAt,
-      }).where(and(eq(specialDays.id, day.id), eq(specialDays.sceneId, id))).run()
+      // `updatedAt` is set to itself: left out, the column's on-update default would stamp it.
+      const columns = { ...detachedLook(day, scene), sceneId: null, updatedAt: day.updatedAt }
+      tx.update(specialDays).set(columns).where(and(eq(specialDays.id, day.id), eq(specialDays.sceneId, id))).run()
     }
     tx.delete(specialDayScenes).where(eq(specialDayScenes.id, id)).run()
     return [...new Set([scene.tileArt, scene.fullArt, scene.fullArtPortrait, scene.backdropArt, scene.backdropArtPortrait].filter((name): name is string => name !== null))]

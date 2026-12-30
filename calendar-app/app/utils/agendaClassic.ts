@@ -130,13 +130,16 @@ export interface AgendaDateWeather {
   wind: Wind | null
 }
 
+/** `12°`, or null when it isn't known. */
+const temperatureText = (value: number | null | undefined): string | null => value == null ? null : formatTemperature(value)
+
 /** The mark beside a day's date: the forecast's icon and high (today's icon is the current conditions' when the forecast has none). */
 export function agendaDateWeather(weather: WeatherSnapshot | null, date: string, now: Date, timeZone: string): AgendaDateWeather | null {
   const today = todayIn(now, timeZone)
   const forecast = forecastOn(weather, date, today)
   const current = date === today ? currentWeather(weather, now) : null
   const condition: WeatherCondition | null = forecast?.condition ?? current?.condition ?? null
-  const high = forecast?.high == null ? null : formatTemperature(forecast.high)
+  const high = temperatureText(forecast?.high)
   const icon = weatherIcon(condition)
   const wind = windOf(weather, forecast?.wind_speed)
   return icon || high || wind ? { icon, high, wind } : null
@@ -173,6 +176,16 @@ const SHORT_DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone:
 /** `Thu`, for a `YYYY-MM-DD` date. Noon UTC is on the date whatever the zone. */
 const shortDay = (date: string): string => SHORT_DAY.format(new Date(`${date}T12:00:00Z`))
 
+/** The forecast for `date` as the card shows it, or null when there is nothing to show. */
+function cardDay(weather: WeatherSnapshot, date: string): AgendaCardDay | null {
+  const day = weatherOn(weather, date)
+  if (!day) return null
+  const icon = weatherIcon(day.condition)
+  const high = temperatureText(day.high)
+  const low = temperatureText(day.low)
+  return icon || high || low ? { date, short: shortDay(date), icon, high, low } : null
+}
+
 /** The card, or null when there is no weather to put in it (none set up, or nothing today or in the next three days). */
 export function agendaCard(weather: WeatherSnapshot | null, now: Date, timeZone: string): AgendaCard | null {
   if (!weather) return null
@@ -182,17 +195,12 @@ export function agendaCard(weather: WeatherSnapshot | null, now: Date, timeZone:
   const condition = current?.condition ?? forecast?.condition ?? null
   const days: AgendaCardDay[] = []
   for (let offset = 1; offset <= CARD_DAYS; offset++) {
-    const date = addDays(today, offset)
-    const day = weatherOn(weather, date)
-    if (!day) continue
-    const icon = weatherIcon(day.condition)
-    const high = day.high === null ? null : formatTemperature(day.high)
-    const low = day.low === null ? null : formatTemperature(day.low)
-    if (icon || high || low) days.push({ date, short: shortDay(date), icon, high, low })
+    const day = cardDay(weather, addDays(today, offset))
+    if (day) days.push(day)
   }
   const card: AgendaCard = {
     icon: weatherIcon(condition),
-    temperature: current?.temperature == null ? null : formatTemperature(current.temperature),
+    temperature: temperatureText(current?.temperature),
     condition: weatherLabel(condition),
     range: forecast ? formatHighLowWords(forecast) : null,
     wind: formatWindWords(weather, forecast),

@@ -30,6 +30,24 @@ export interface MultipartUpload {
 
 const megabytes = (bytes: number): string => `${Math.round(bytes / MB * 10) / 10} MB`.replace(/\.0 MB$/, ' MB')
 
+const payloadTooLarge = (message: string) => createError({ statusCode: 413, statusMessage: 'Payload Too Large', message })
+const totalTooLarge = ({ maxTotalBytes }: MultipartLimits) => payloadTooLarge(`The upload is too large, the most is ${megabytes(maxTotalBytes)}`)
+
+/** Refuses a request whose `Content-Length` is missing or too big, before its body is read. */
+function checkLength(event: H3Event, limits: MultipartLimits): void {
+  const length = getRequestHeader(event, 'content-length')
+  if (length === undefined) throw createError({ statusCode: 411, statusMessage: 'Length Required', message: 'Content-Length is required' })
+  if (!/^\d+$/.test(length) || Number(length) > limits.maxTotalBytes + MULTIPART_OVERHEAD) throw totalTooLarge(limits)
+}
+
+/** Refuses a file of `size` bytes that is over a limit, on its own or with the ones `taken` before it. */
+function checkFile(size: number, taken: { files: number, bytes: number }, limits: MultipartLimits): void {
+  const { maxTotalBytes, maxFileBytes, maxFiles } = limits
+  if (maxFiles !== undefined && taken.files >= maxFiles) throw payloadTooLarge(limits.tooManyFiles ?? `Too many files, the most is ${maxFiles} at once`)
+  if (size > maxFileBytes) throw payloadTooLarge(`The file is too large, the most is ${megabytes(maxFileBytes)}`)
+  if (taken.bytes + size > maxTotalBytes) throw totalTooLarge(limits)
+}
+
 /**
  * The files and fields of a multipart upload. The size is checked against the
  * request's `Content-Length` before the body is read, so a huge upload is turned
@@ -39,30 +57,19 @@ const megabytes = (bytes: number): string => `${Math.round(bytes / MB * 10) / 10
  * a message that says the limit in MB.
  */
 export async function readMultipartUpload(event: H3Event, limits: MultipartLimits): Promise<MultipartUpload> {
-  const { maxTotalBytes, maxFileBytes, maxFiles, fileField = 'file' } = limits
-  const length = getRequestHeader(event, 'content-length')
-  if (length === undefined) throw createError({ statusCode: 411, statusMessage: 'Length Required', message: 'Content-Length is required' })
-  const tooLarge = () => createError({ statusCode: 413, statusMessage: 'Payload Too Large', message: `The upload is too large, the most is ${megabytes(maxTotalBytes)}` })
-  if (!/^\d+$/.test(length) || Number(length) > maxTotalBytes + MULTIPART_OVERHEAD) throw tooLarge()
-
-  const parts = await readMultipartFormData(event)
+  checkLength(event, limits)
+  const { fileField = 'file' } = limits
   const files: Buffer[] = []
   const fields: Record<string, string> = {}
   let total = 0
-  for (const part of parts ?? []) {
-    if (part.name === fileField && part.filename !== undefined) {
-      if (maxFiles !== undefined && files.length >= maxFiles) {
-        throw createError({ statusCode: 413, statusMessage: 'Payload Too Large', message: limits.tooManyFiles ?? `Too many files, the most is ${maxFiles} at once` })
-      }
-      if (part.data.length > maxFileBytes) {
-        throw createError({ statusCode: 413, statusMessage: 'Payload Too Large', message: `The file is too large, the most is ${megabytes(maxFileBytes)}` })
-      }
-      total += part.data.length
-      if (total > maxTotalBytes) throw tooLarge()
+  for (const { name, filename, data } of await readMultipartFormData(event) ?? []) {
+    if (name === fileField && filename !== undefined) {
+      checkFile(data.length, { files: files.length, bytes: total }, limits)
+      total += data.length
       // Not copied: a share can be 250 MB, and h3 gives each part its own buffer.
-      files.push(Buffer.isBuffer(part.data) ? part.data : Buffer.from(part.data))
-    } else if (part.name !== undefined && part.filename === undefined) {
-      fields[part.name] = part.data.toString('utf8')
+      files.push(Buffer.isBuffer(data) ? data : Buffer.from(data))
+    } else if (name !== undefined && filename === undefined) {
+      fields[name] = data.toString('utf8')
     }
   }
   return { files, fields }

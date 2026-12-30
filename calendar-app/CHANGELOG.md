@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.21.3
+
+### Patch Changes
+
+- Simplify 38 more of the most complex functions, with no change to what they do
+
 ## 0.21.2
 
 ### Patch Changes

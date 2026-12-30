@@ -88,6 +88,42 @@ export function createWeatherService(options: WeatherServiceOptions): WeatherSer
     return current
   }
 
+  /** Notes a failed fetch, and tries again later. The last good weather stays as it was. */
+  function noteFailure(message: string): void {
+    failures++
+    lastError = message
+    const delay = retryDelayMs(intervalMs, failures)
+    // Only the safe message is logged: the URL is a secret.
+    if (message !== loggedError) {
+      loggedError = message
+      log.warn(`[weather] ${message}; the last good weather is kept, trying again in ${Math.round(delay / 1000)} s`)
+    }
+    schedule(delay)
+  }
+
+  /** Notes a good fetch: in the log if it is the first, or the first after a failure. */
+  function noteSuccess({ current, daily, hourly }: WeatherSnapshot): void {
+    if (loggedError !== null) log.info(`[weather] working again after ${counted(failures, 'failed attempt')}`)
+    failures = 0
+    lastError = null
+    loggedError = null
+    if (reported) return
+    reported = true
+    log.info(`[weather] ${current.condition ?? 'no current condition'}, and a forecast for ${counted(daily.length, 'day')} and ${counted(hourly.length, 'hour')}`)
+  }
+
+  /** Gives the displays the snapshot, if it says something new or theirs is getting old. */
+  function send(snapshot: WeatherSnapshot): void {
+    const isDue = sent === undefined || differs(sent, snapshot) || Date.parse(snapshot.updated_at) - Date.parse(sent.updated_at) >= REEMIT_AFTER_MS
+    if (!isDue) return
+    sent = snapshot
+    try {
+      onChange(snapshot)
+    } catch (error) {
+      log.error(`[weather] telling the app about the change failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   /** One fetch, and the next one scheduled. Never rejects: a failing Home Assistant must not take the server down. */
   async function poll(): Promise<void> {
     // A forced poll takes the place of the one that was waiting.
@@ -99,40 +135,16 @@ export function createWeatherService(options: WeatherServiceOptions): WeatherSer
       snapshot = await load()
     } catch (error) {
       const message = safeErrorMessage(error)
-      if (stopped) return
-      failures++
-      lastError = message
-      const delay = retryDelayMs(intervalMs, failures)
-      // The last good weather stays as it was. Only the safe message is logged: the URL is a secret.
-      if (message !== loggedError) {
-        loggedError = message
-        log.warn(`[weather] ${message}; the last good weather is kept, trying again in ${Math.round(delay / 1000)} s`)
-      }
-      schedule(delay)
+      if (!stopped) noteFailure(message)
       return
     }
     // After stop() the app may be shutting down. Say nothing, do nothing.
     if (stopped) return
 
-    if (loggedError !== null) log.info(`[weather] working again after ${failures} failed ${failures === 1 ? 'attempt' : 'attempts'}`)
-    failures = 0
-    lastError = null
-    loggedError = null
-    if (!reported) {
-      reported = true
-      log.info(`[weather] ${snapshot.current.condition ?? 'no current condition'}, and a forecast for ${snapshot.daily.length} ${snapshot.daily.length === 1 ? 'day' : 'days'} and ${snapshot.hourly.length} ${snapshot.hourly.length === 1 ? 'hour' : 'hours'}`)
-    }
+    noteSuccess(snapshot)
     latest = snapshot
     schedule(intervalMs)
-
-    if (sent === undefined || differs(sent, snapshot) || Date.parse(snapshot.updated_at) - Date.parse(sent.updated_at) >= REEMIT_AFTER_MS) {
-      sent = snapshot
-      try {
-        onChange(snapshot)
-      } catch (error) {
-        log.error(`[weather] telling the app about the change failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
+    send(snapshot)
   }
 
   return {
@@ -157,6 +169,8 @@ export function createWeatherService(options: WeatherServiceOptions): WeatherSer
     },
   }
 }
+
+const counted = (count: number, what: string): string => `${count} ${what}${count === 1 ? '' : 's'}`
 
 /** Whether two snapshots say different things about the weather: everything but when it was fetched. */
 function differs(a: WeatherSnapshot, b: WeatherSnapshot): boolean {

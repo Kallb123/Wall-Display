@@ -1,7 +1,7 @@
 import type { ScheduleRun as RunState } from '../../shared/display'
 import type { CustomLayout } from '../../shared/layouts'
 import { entryAt, scheduleAt } from '../../shared/schedules'
-import type { OverrideDays, Schedule } from '../../shared/schedules'
+import type { OverrideDays, Schedule, ScheduleAnchor } from '../../shared/schedules'
 import { WEEKDAYS } from '../../shared/schedule-windows'
 import { wallTimeOf, zonedWallTimeToUtc } from '../../shared/zoned-time'
 import type { ScheduleSceneNames } from './scheduleEditor'
@@ -40,6 +40,16 @@ export function timeLeftLabel(ms: number): string {
   return rest === 0 ? `${hours} h left` : `${hours} h ${rest} min left`
 }
 
+/** Where "next step" restarted the run's cycle from, as the evaluator takes it. */
+function anchorOf({ anchor }: RunState): ScheduleAnchor | null {
+  return anchor ? { window_start: new Date(anchor.window_start), at: new Date(anchor.at) } : null
+}
+
+/** The name of the date override in charge, or null when none is. */
+function overrideName(schedule: Schedule, index: number | null): string | null {
+  return index === null ? null : schedule.overrides[index]?.name ?? null
+}
+
 /**
  * What the remote says about the display's schedule now. Null with no
  * schedule running, or when the run's schedule is not in the library the
@@ -57,7 +67,7 @@ export function remoteScheduleStatus(
   scenes: ScheduleSceneNames = [],
 ): RemoteScheduleStatus | null {
   if (!run || !schedule || schedule.id !== run.id) return null
-  const anchor = run.anchor ? { window_start: new Date(run.anchor.window_start), at: new Date(run.anchor.at) } : null
+  const anchor = anchorOf(run)
   const look = (instant: Date) => {
     const at = scheduleAt(schedule, timeZone, instant, { anchor }, overrideDays)
     return { at, action: entryAt(schedule, at)?.action ?? null }
@@ -67,7 +77,7 @@ export function remoteScheduleStatus(
   const canNext = steps.length > 1
   const until = (instant: Date) => `until ${scheduleClockLabel(instant, timeZone, now)}`
   const status = {
-    override: at.override === null ? null : schedule.overrides[at.override]?.name ?? null,
+    override: overrideName(schedule, at.override),
     paused: run.paused_by,
     canNext,
     canPause: run.paused_by === null && action !== null,

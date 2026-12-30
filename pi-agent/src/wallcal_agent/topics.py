@@ -30,6 +30,9 @@ UPTIME = "pi/uptime"
 CPU_USAGE = "pi/cpu_usage"
 MEMORY_USAGE = "pi/memory_usage"
 DISK_USAGE = "pi/disk_usage"
+# How fast the whole Pi has read from and written to its disks since the last reading, in whole kB/s (1000 bytes).
+DISK_READ = "pi/disk_read"
+DISK_WRITE = "pi/disk_write"
 # The Wi-Fi signal in dBm, with the diagnostics: a measurement, so not retained. Not published on a Pi with no Wi-Fi.
 WIFI_SIGNAL = "pi/wifi_signal"
 # When the agent last connected to the broker, and how many times it has connected again since it started. An
@@ -148,6 +151,8 @@ PUBLISHED: dict[str, bool] = {
     CPU_USAGE: False,
     MEMORY_USAGE: False,
     DISK_USAGE: False,
+    DISK_READ: False,
+    DISK_WRITE: False,
     WIFI_SIGNAL: False,
     CONNECTED_AT: True,
     RECONNECTS: True,
@@ -222,6 +227,13 @@ def percentage_payload(percent: float) -> str:
         raise ValueError(f"cannot format a percentage of {percent}")
     rounded = int(Decimal(repr(percent)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return str(min(100, max(0, rounded)))
+
+
+def data_rate_payload(bytes_per_second: float) -> str:
+    """A speed in whole kB/s ("0", "1250"), where a kB is 1000 bytes, as Home Assistant has it."""
+    if not math.isfinite(bytes_per_second) or bytes_per_second < 0:
+        raise ValueError(f"cannot format a speed of {bytes_per_second}")
+    return str(int(Decimal(repr(bytes_per_second / 1000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
 
 
 def wifi_signal_payload(dbm: float) -> str:

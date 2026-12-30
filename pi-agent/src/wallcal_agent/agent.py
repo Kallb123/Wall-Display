@@ -456,7 +456,7 @@ class Agent:
 
     def publish_diagnostics(self) -> None:
         """Publishes the uptime and, each if it can be read, the CPU temperature, the CPU, memory and disk usage, the
-        Wi-Fi signal and the Wi-Fi watchdog's work."""
+        disk speeds, the Wi-Fi signal and the Wi-Fi watchdog's work."""
         client = self._client
         if client is None:
             return
@@ -473,7 +473,7 @@ class Agent:
                 self._topic(topics.CPU_TEMPERATURE), topics.cpu_temperature_payload(celsius), qos=1, retain=False
             )
         client.publish(self._topic(topics.UPTIME), topics.uptime_payload(uptime), qos=1, retain=False)
-        # None when it can't be read, and for the CPU's first reading, which has nothing to count from.
+        # None when it can't be read, and for the first CPU and disk speed readings, which have nothing to count from.
         for name, percent in (
             (topics.CPU_USAGE, system.cpu_usage()),
             (topics.MEMORY_USAGE, system.memory_usage()),
@@ -481,6 +481,10 @@ class Agent:
         ):
             if percent is not None:
                 client.publish(self._topic(name), topics.percentage_payload(percent), qos=1, retain=False)
+        speed = system.disk_speed()
+        if speed is not None:
+            for name, rate in ((topics.DISK_READ, speed.read), (topics.DISK_WRITE, speed.write)):
+                client.publish(self._topic(name), topics.data_rate_payload(rate), qos=1, retain=False)
         # None on a Pi with no Wi-Fi (on Ethernet), and then nothing is published.
         try:
             signal = system.wifi_signal()

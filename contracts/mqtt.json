@@ -1730,6 +1730,52 @@
         "12%"
       ]
     },
+    "pi/disk_read": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "How fast the Pi has read from its disks since the last reading, in whole kB/s (1000 bytes), all of them together. The whole Pi, not just the agent. Published every diagnostics interval from the second one, as the first has nothing to count from.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "examples": [
+        "0",
+        "1250"
+      ],
+      "invalid_examples": [
+        "-1",
+        "12.5",
+        "",
+        "012",
+        "1e3"
+      ]
+    },
+    "pi/disk_write": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "How fast the Pi has written to its disks since the last reading, in whole kB/s (1000 bytes), all of them together. The whole Pi, not just the agent. Published every diagnostics interval from the second one, as the first has nothing to count from.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "examples": [
+        "0",
+        "1250"
+      ],
+      "invalid_examples": [
+        "-1",
+        "12.5",
+        "",
+        "012",
+        "1e3"
+      ]
+    },
     "pi/wifi_signal": {
       "direction": "from_pi",
       "retained": false,

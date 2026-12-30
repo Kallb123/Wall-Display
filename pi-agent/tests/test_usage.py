@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from wallcal_agent.hardware.linux import LinuxSystemInfo, parse_cpu_times, parse_memory_usage
+from wallcal_agent.hardware import DiskSpeed
+from wallcal_agent.hardware.linux import LinuxSystemInfo, parse_cpu_times, parse_disk_sectors, parse_memory_usage
 
 from .conftest import FakeClock
 
@@ -74,10 +75,41 @@ def test_disk_usage_is_what_df_says(monkeypatch: pytest.MonkeyPatch) -> None:
     assert LinuxSystemInfo().disk_usage() == pytest.approx(100 / 3)
 
 
+def disk(name: str, read: int, written: int) -> str:
+    return f" 179 0 {name} 10 0 {read} 5 20 0 {written} 9 0 0 0 0 0 0 0 0\n"
+
+
+def test_only_whole_disks_are_counted() -> None:
+    names = ["mmcblk0", "mmcblk0p2", "mmcblk0boot0", "nvme0n1", "nvme0n1p1", "sda", "sda1", "loop0", "zram0", "dm-0"]
+    text = "".join(disk(name, 1, 2) for name in names) + "short line\n"
+    assert parse_disk_sectors(text) == {"mmcblk0": (1, 2), "nvme0n1": (1, 2), "sda": (1, 2)}
+
+
+def test_disk_speed_is_what_was_read_and_written_since_the_last_reading(tmp_path: Path) -> None:
+    path, clock = tmp_path / "diskstats", FakeClock()
+    info = LinuxSystemInfo(diskstats_path=path, clock=clock)
+
+    path.write_text(disk("mmcblk0", 1000, 1000))
+    assert info.disk_speed() is None  # nothing to count from yet
+
+    # A drive plugged in since doesn't count yet: its total goes back to before the last reading.
+    clock.advance(64)
+    path.write_text(disk("mmcblk0", 1000, 1640) + disk("sda", 9000, 9000))
+    assert info.disk_speed() == DiskSpeed(0.0, 5120.0)
+
+    # Too soon after the last, so it says nothing and the next still counts from that one.
+    clock.advance(1)
+    assert info.disk_speed() is None
+    clock.advance(63)
+    path.write_text(disk("mmcblk0", 1128, 1640) + disk("sda", 10, 9128))  # sda was put back, so it starts again
+    assert info.disk_speed() == DiskSpeed(1024.0, 1024.0)
+
+
 def test_files_that_are_not_there_give_none(tmp_path: Path) -> None:
     missing = tmp_path / "nope"
-    info = LinuxSystemInfo(stat_path=missing, meminfo_path=missing, disk_path=missing)
+    info = LinuxSystemInfo(stat_path=missing, meminfo_path=missing, disk_path=missing, diskstats_path=missing)
 
     assert info.cpu_usage() is None
     assert info.memory_usage() is None
     assert info.disk_usage() is None
+    assert info.disk_speed() is None

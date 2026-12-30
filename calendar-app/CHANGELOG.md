@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- The Pi reports its CPU, memory and disk usage to Home Assistant
+- The Pi reports its CPU, memory and disk usage, and its disk read and write speeds, to Home Assistant
 
 ## 0.18.0
 

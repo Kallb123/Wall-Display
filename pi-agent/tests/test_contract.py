@@ -18,7 +18,7 @@ from wallcal_agent import topics
 from wallcal_agent.config import RESERVED_PRESENCE_INPUT_IDS, Config, SensorsConfig
 from wallcal_agent.discovery import discovery_messages
 from wallcal_agent.fusion import Evidence, FusionInput, FusionSettings, FusionSnapshot, PresenceFusion
-from wallcal_agent.hardware import WifiWatchdogStatus
+from wallcal_agent.hardware import DiskSpeed, WifiWatchdogStatus
 from wallcal_agent.hardware.fake import FakeScreen, FakeSystemInfo
 from wallcal_agent.vision.protocol import Snapshot
 
@@ -641,6 +641,7 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     rig.system.signal = -56.0
     rig.system.watchdog = WifiWatchdogStatus(actions=2, last_action="restart_networkmanager", ssid="Home")
     rig.system.cpu, rig.system.memory, rig.system.disk = 12.4, 46.2, 30.5
+    rig.system.speed = DiskSpeed(0.0, 1_250_000.0)
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

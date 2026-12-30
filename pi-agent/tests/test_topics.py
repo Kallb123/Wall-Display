@@ -24,6 +24,8 @@ def test_published_retains_the_states_and_the_connection_only() -> None:
         "pi/cpu_usage": False,
         "pi/memory_usage": False,
         "pi/disk_usage": False,
+        "pi/disk_read": False,
+        "pi/disk_write": False,
         "pi/wifi_signal": False,
         "pi/connected_at": True,
         "pi/reconnects": True,
@@ -202,6 +204,19 @@ def test_a_percentage_is_whole_and_from_0_to_100(percent: float, expected: str) 
 def test_a_percentage_that_is_not_a_number_is_refused() -> None:
     with pytest.raises(ValueError, match="cannot format"):
         topics.percentage_payload(float("nan"))
+
+
+@pytest.mark.parametrize(
+    ("rate", "expected"), [(0, "0"), (499, "0"), (500, "1"), (1_250_000, "1250"), (2e9, "2000000")]
+)
+def test_a_speed_is_whole_kilobytes_a_second(rate: float, expected: str) -> None:
+    assert topics.data_rate_payload(rate) == expected
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), float("inf")])
+def test_a_speed_below_zero_or_not_a_number_is_refused(bad: float) -> None:
+    with pytest.raises(ValueError, match="cannot format"):
+        topics.data_rate_payload(bad)
 
 
 def test_a_signal_that_is_not_a_number_is_refused() -> None:

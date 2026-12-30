@@ -32,6 +32,14 @@ class LightError(Exception):
 
 
 @dataclass(frozen=True)
+class DiskSpeed:
+    """How fast the Pi has read from and written to its disks, in bytes per second."""
+
+    read: float
+    write: float
+
+
+@dataclass(frozen=True)
 class WifiWatchdogStatus:
     """What the Wi-Fi watchdog (pi/wifi-watchdog) has done since the Pi booted: how many recovery steps it has taken,
     and the last one (`none` before the first). It also says which Wi-Fi network the Pi is on, which the agent can't see
@@ -65,6 +73,11 @@ class SystemInfo(Protocol):
 
     def disk_usage(self) -> float | None:
         """The percentage of the Pi's disk in use, or None where it can't be read."""
+        ...
+
+    def disk_speed(self) -> DiskSpeed | None:
+        """How fast the whole Pi has read and written since the last reading, all its disks together. None when
+        `cpu_usage` would be: for the first reading, for one too soon after the last, and where it can't be read."""
         ...
 
     def wifi_signal(self) -> float | None:
@@ -173,7 +186,13 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
 
         fake_inputs = config.presence.inputs if config.sensors.presence else ()
         return Hardware(
-            system=FakeSystemInfo(clock=time.monotonic, cpu_usage=12.0, memory_usage=40.0, disk_usage=25.0),
+            system=FakeSystemInfo(
+                clock=time.monotonic,
+                cpu_usage=12.0,
+                memory_usage=40.0,
+                disk_usage=25.0,
+                disk_speed=DiskSpeed(0.0, 20_000.0),
+            ),
             screen=FakeScreen(power=True),
             # Never pressed: there is no finger to press it.
             button=FakeButton() if config.sensors.button else None,

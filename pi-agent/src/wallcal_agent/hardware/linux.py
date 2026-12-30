@@ -2,28 +2,35 @@
 
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from ..topics import WIFI_WATCHDOG_STEPS
-from . import WifiWatchdogStatus
+from . import DiskSpeed, WifiWatchdogStatus
 
 logger = logging.getLogger(__name__)
 
 THERMAL_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
 UPTIME_PATH = Path("/proc/uptime")
-# Unlike the wireless table below, these two are the whole Pi's from inside a container too: the kernel has no
+# Unlike the wireless table below, these three are the whole Pi's from inside a container too: the kernel has no
 # per-container version of them.
 STAT_PATH = Path("/proc/stat")
 MEMINFO_PATH = Path("/proc/meminfo")
+DISKSTATS_PATH = Path("/proc/diskstats")
+# The whole disks in /proc/diskstats: an SD card, an NVMe drive, a USB drive and a virtual machine's. Their partitions
+# would count everything twice, and loop, zram and device mapper devices aren't disks.
+DISK_NAME = re.compile(r"mmcblk\d+|nvme\d+n\d+|sd[a-z]+|vd[a-z]+")
+# /proc/diskstats counts in sectors of this many bytes, whatever the disk's own are.
+SECTOR_BYTES = 512
 # The disk to measure. In the agent's container this is an overlay, which reports the size and free space of the host's
 # filesystem that Docker keeps its data on: the Pi's SD card.
 DISK_PATH = Path("/")
-# The least time between two CPU readings. A reconnect can come just after the regular reading, and the share over a
-# moment is mostly the agent's own work.
-MIN_CPU_WINDOW = 4.0
+# The least time between two CPU readings, or two disk speed readings. A reconnect can come just after the regular
+# reading, and the share over a moment is mostly the agent's own work.
+MIN_WINDOW = 4.0
 # The kernel's table of wireless interfaces. It belongs to a network namespace, and the agent's container has its own,
 # with no Wi-Fi in it, so the Compose file mounts the host's (/proc/1/net) and points this variable at it.
 WIRELESS_PATH_VARIABLE = "WALLCAL_WIRELESS_PATH"
@@ -63,6 +70,21 @@ def parse_memory_usage(text: str) -> float | None:
     if total <= 0 or available is None:
         return None
     return 100 * (total - available) / total
+
+
+def parse_disk_sectors(text: str) -> dict[str, tuple[int, int]]:
+    """The sectors read and written since boot by each whole disk, from /proc/diskstats:
+    `179 0 mmcblk0 <reads> <merged> <sectors read> <ms> <writes> <merged> <sectors written> ...`"""
+    disks: dict[str, tuple[int, int]] = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 10 or not DISK_NAME.fullmatch(fields[2]):
+            continue
+        try:
+            disks[fields[2]] = (int(fields[5]), int(fields[9]))
+        except ValueError:
+            continue
+    return disks
 
 
 def parse_wireless(text: str) -> float | None:
@@ -116,16 +138,19 @@ class LinuxSystemInfo:
         stat_path: Path = STAT_PATH,
         meminfo_path: Path = MEMINFO_PATH,
         disk_path: Path = DISK_PATH,
+        diskstats_path: Path = DISKSTATS_PATH,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._stat_path = stat_path
         self._meminfo_path = meminfo_path
         self._disk_path = disk_path
+        self._diskstats_path = diskstats_path
         self._clock = clock
-        # The last CPU reading: when, the busy time and the total. Read from the agent's main thread and, on a connect,
-        # from paho's, hence the lock.
-        self._cpu_lock = threading.Lock()
+        # The last CPU reading (when, the busy time and the total) and the last disk one. Read from the agent's main
+        # thread and, on a connect, from paho's, hence the lock.
+        self._window_lock = threading.Lock()
         self._cpu_last: tuple[float, int, int] | None = None
+        self._disk_last: tuple[float, dict[str, tuple[int, int]]] | None = None
         self._thermal_path = thermal_path
         self._uptime_path = uptime_path
         if wireless_path is None:
@@ -159,11 +184,11 @@ class LinuxSystemInfo:
 
     def cpu_usage(self) -> float | None:
         """The busy share of all the cores' time since the last reading. None for the first, and for one that comes less
-        than MIN_CPU_WINDOW after the last, which is then left to count from."""
-        with self._cpu_lock:
+        than MIN_WINDOW after the last, which is then left to count from."""
+        with self._window_lock:
             now = self._clock()
             last = self._cpu_last
-            if last is not None and now - last[0] < MIN_CPU_WINDOW:
+            if last is not None and now - last[0] < MIN_WINDOW:
                 return None
             try:
                 times = parse_cpu_times(self._stat_path.read_text())
@@ -194,6 +219,31 @@ class LinuxSystemInfo:
         used = stats.f_blocks - stats.f_bfree
         usable = used + stats.f_bavail
         return 100 * used / usable if usable > 0 else None
+
+    def disk_speed(self) -> DiskSpeed | None:
+        """What the disks have read and written since the last reading, per second. None when `cpu_usage` would be.
+
+        Only disks in both readings count: the total of one plugged in since goes back to before the last reading."""
+        with self._window_lock:
+            now = self._clock()
+            last = self._disk_last
+            if last is not None and now - last[0] < MIN_WINDOW:
+                return None
+            try:
+                disks = parse_disk_sectors(self._diskstats_path.read_text())
+            except OSError:
+                return None
+            self._disk_last = (now, disks)
+        if last is None:
+            return None
+        seconds = now - last[0]
+        both = [(disks[name], before) for name, before in last[1].items() if name in disks]
+        if not both:
+            return None
+        # A disk taken out and put back starts from 0 again, so its difference can be below zero.
+        read = sum(max(0, after[0] - before[0]) for after, before in both)
+        write = sum(max(0, after[1] - before[1]) for after, before in both)
+        return DiskSpeed(read * SECTOR_BYTES / seconds, write * SECTOR_BYTES / seconds)
 
     def wifi_signal(self) -> float | None:
         """The Wi-Fi signal in dBm, or None for a Pi with no Wi-Fi interface up or a file that can't be read."""

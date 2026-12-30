@@ -804,16 +804,40 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     background.add(job)
   }
 
+  /** Waits for the listing that is running, if one is. */
+  async function currentListing(): Promise<void> {
+    if (refreshing) await refreshing
+    else if (listingNew.size > 0) await Promise.all(listingNew)
+  }
+
+  /** Notes that a provider could not give a photo, in the log once for each new message. Returns its id. */
+  function noteDown(owner: string, error: unknown): string {
+    const message = safePhotoError(error)
+    const state = states.get(owner)
+    if (state) {
+      state.lastError = message
+      if (message !== state.loggedError) log.warn(`[photos] ${owner}: ${message}; showing cached photos`)
+      state.loggedError = message
+    }
+    return owner
+  }
+
+  /** The clip an item that moves is shown from, or null when it has none or is a still. */
+  const clipOf = (row: PhotoAssetRow): string | null => moves(row) ? clipFile(row.id) : null
+
+  /** Marks the files an item is shown from as just used, so the cache keeps them. */
+  function markUsed({ asset, rendition }: Cached, clip: string | null): void {
+    markShown(db, asset.id, rendition, now())
+    if (clip) markShown(db, asset.id, 'video', now())
+  }
+
   async function pick(displayId: string, preferred: string | readonly string[], rendition: StageRendition, box: PhotoBox | undefined): Promise<PhotoInfo | null> {
     const chosen = choose(preferred)
     if (!chosen) return null
     const { key, members } = chosen
 
     const heldKey = `${displayId}:${rendition}`
-    if (poolOf(members).length === 0) {
-      const listing = refreshing ?? (listingNew.size > 0 ? Promise.all(listingNew) : undefined)
-      if (listing) await listing
-    }
+    if (poolOf(members).length === 0) await currentListing()
     let playlist = loadPlaylist(db, displayId, key)
     // Once a provider has failed, only its photos already cached are candidates.
     const down = new Set<string>()
@@ -835,23 +859,10 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       try {
         cached = await ensureShown(taken.id, rendition, box)
       } catch (error) {
-        if (error instanceof PhotoRenderError) {
-          // Already noted as broken, so it is not in the pool next time.
-          playlist = taken.playlist
-        } else if (error !== LEFT_THE_POOL && error !== NOT_READY) {
-          const owner = providerIdOf(taken.id)
-          const message = safePhotoError(error)
-          const state = states.get(owner)
-          if (state) {
-            state.lastError = message
-            if (message !== state.loggedError) {
-              state.loggedError = message
-              log.warn(`[photos] ${owner}: ${message}; showing cached photos`)
-            }
-          }
-          // Back to where the playlist was, so the photos passed over are still to come.
-          down.add(owner)
-        }
+        // Already noted as broken, so it is not in the pool next time. After any other error the
+        // playlist goes back to where it was, so the photos passed over are still to come.
+        if (error instanceof PhotoRenderError) playlist = taken.playlist
+        else if (error !== LEFT_THE_POOL && error !== NOT_READY) down.add(noteDown(providerIdOf(taken.id), error))
         continue
       }
       // Its true shape is known only now it has been rendered.
@@ -861,11 +872,10 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       }
 
       // The clip of an item that moves; it may have been evicted since the item was chosen.
-      const clip = moves(cached.asset) ? clipFile(cached.asset.id) : null
+      const clip = clipOf(cached.asset)
       if (cached.asset.kind === 'video' && !clip) continue
-      markShown(db, cached.asset.id, cached.rendition, now())
-      if (clip) markShown(db, cached.asset.id, 'video', now())
       const source = providerById(cached.asset.provider)?.source ?? members[0]!.source
+      markUsed(cached, clip)
       const info = toInfo(getAsset(db, cached.asset.id)!, cached.file, source, clip)
       noteShown(displayId, rendition, key, cached, source, info)
       shown.set(heldKey, { id: cached.asset.id, rendition: cached.rendition, file: cached.file })
@@ -884,7 +894,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     if (!row || !provider || provider.source !== 'shared' || broken.has(id)) return null
     // An item that moves is shown from its clip, made now if it isn't there (not through `inTurn`: this runs inside it).
     if (moves(row) && !clipFile(id)) await prepareClip(id)
-    const clip = moves(row) ? clipFile(id) : null
+    const clip = clipOf(row)
     if (row.kind === 'video' && !clip) {
       if (!stopped && !loggedTranscodes.has(`${id}:share`)) {
         loggedTranscodes.add(`${id}:share`)
@@ -900,8 +910,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
       if (error !== LEFT_THE_POOL && !(error instanceof PhotoRenderError)) log.warn(`[photos] ${provider.id}: could not show a shared photo: ${safePhotoError(error)}`)
       return null
     }
-    markShown(db, id, cached.rendition, now())
-    if (clip) markShown(db, id, 'video', now())
+    markUsed(cached, clip)
     // In a share a video is played once in its turn and an animation loops for it.
     const info = toInfo(getAsset(db, id)!, cached.file, provider.source, clip, true)
     // The wall asks again at every tick while a share rests on its last photo, and may ask twice as a share starts: one entry for as long as it is on show.

@@ -77,6 +77,9 @@ const MINUTE_MS = 60_000
 /** The photo interval when the context doesn't say (`photos.interval_seconds`'s default). */
 const DEFAULT_PHOTO_INTERVAL_SECONDS = 60
 
+/** The instant `seconds` from now. */
+const secondsFrom = (now: Date, seconds: number): string => new Date(now.getTime() + seconds * 1000).toISOString()
+
 export function defaultDisplayState(): DisplayState {
   return displayStateSchema.parse({})
 }
@@ -193,6 +196,44 @@ function pinDay(state: DisplayState, target: string, ctx: ControlContext): Displ
   return days === today ? { ...state, days: null, days_set_at: null } : { ...state, days, days_set_at: ctx.now.toISOString() }
 }
 
+/** What the current moment is on the wall: today, and the first day of its week. */
+interface Today {
+  today: string
+  thisWeek: WeekKey
+}
+
+const monthOf = (date: string): MonthKey => date.slice(0, 7)
+/** Which way a step goes: a month, week or day back or on. */
+const stepCount = (move: Move) => move.to === 'prev' ? -1 : 1
+
+function movedMonth(from: MonthKey | null, move: Move, { today }: Today): MonthKey {
+  if (move.to === 'current') return monthOf(today)
+  if (move.to === 'date') return monthOf(move.date)
+  return addMonths(from ?? monthOf(today), stepCount(move))
+}
+
+function movedWeek(from: WeekKey | null, move: Move, { today, thisWeek }: Today, weekStart: ControlContext['weekStart']): WeekKey {
+  if (move.to === 'current') return thisWeek
+  if (move.to === 'date') {
+    if (move.by !== 'month') return firstDayOfWeek(move.date, weekStart)
+    const month = monthOf(move.date)
+    return month === monthOf(today) ? thisWeek : weekOfMonth(month, 1, weekStart)
+  }
+  return move.by === 'month' ? addMonthsToWeek(from ?? thisWeek, stepCount(move), weekStart) : addWeeks(from ?? thisWeek, stepCount(move))
+}
+
+function movedDay(from: string | null, move: Move, { today, thisWeek }: Today, weekStart: ControlContext['weekStart']): string {
+  if (move.to === 'current') return today
+  if (move.to !== 'date') return stepDay(from ?? today, move.by, stepCount(move))
+  if (move.by === 'day') return move.date
+  if (move.by === 'week') {
+    const week = firstDayOfWeek(move.date, weekStart)
+    return week === thisWeek ? today : week
+  }
+  const month = monthOf(move.date)
+  return month === monthOf(today) ? today : `${month}-01`
+}
+
 /**
  * Moves the pin of the `span` on show. A step smaller than the span moves it by
  * one of its own (a month can't show "a week on", so "next week" is the next
@@ -202,39 +243,11 @@ function pinDay(state: DisplayState, target: string, ctx: ControlContext): Displ
  */
 function movePin(state: DisplayState, span: Span, move: Move, ctx: ControlContext): DisplayState {
   const today = todayIn(ctx.now, ctx.timeZone)
-  const thisWeek = firstDayOfWeek(today, ctx.weekStart)
-  const count = move.to === 'prev' ? -1 : 1
-
+  const now: Today = { today, thisWeek: firstDayOfWeek(today, ctx.weekStart) }
   switch (span) {
-    case 'month': {
-      const current = today.slice(0, 7)
-      if (move.to === 'current') return pinMonth(state, current, ctx)
-      if (move.to === 'date') return pinMonth(state, move.date.slice(0, 7), ctx)
-      return pinMonth(state, addMonths(state.month ?? current, count), ctx)
-    }
-    case 'week': {
-      if (move.to === 'current') return pinWeek(state, thisWeek, ctx)
-      if (move.to === 'date') {
-        if (move.by !== 'month') return pinWeek(state, firstDayOfWeek(move.date, ctx.weekStart), ctx)
-        const month = move.date.slice(0, 7)
-        return pinWeek(state, month === today.slice(0, 7) ? thisWeek : weekOfMonth(month, 1, ctx.weekStart), ctx)
-      }
-      const from = state.week ?? thisWeek
-      return pinWeek(state, move.by === 'month' ? addMonthsToWeek(from, count, ctx.weekStart) : addWeeks(from, count), ctx)
-    }
-    case 'day': {
-      if (move.to === 'current') return pinDay(state, today, ctx)
-      if (move.to === 'date') {
-        if (move.by === 'day') return pinDay(state, move.date, ctx)
-        if (move.by === 'week') {
-          const week = firstDayOfWeek(move.date, ctx.weekStart)
-          return pinDay(state, week === thisWeek ? today : week, ctx)
-        }
-        const month = move.date.slice(0, 7)
-        return pinDay(state, month === today.slice(0, 7) ? today : `${month}-01`, ctx)
-      }
-      return pinDay(state, stepDay(state.days ?? today, move.by, count), ctx)
-    }
+    case 'month': return pinMonth(state, movedMonth(state.month, move, now), ctx)
+    case 'week': return pinWeek(state, movedWeek(state.week, move, now, ctx.weekStart), ctx)
+    case 'day': return pinDay(state, movedDay(state.days, move, now, ctx.weekStart), ctx)
   }
 }
 
@@ -356,66 +369,103 @@ function rememberView(before: DisplayState, after: DisplayState): DisplayState {
   return view === null || view === after.last_calendar_view ? after : { ...after, last_calendar_view: view }
 }
 
-function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext): DisplayState {
-  switch (command.type) {
-    case 'set_view': return setView(state, command.view, ctx)
-    case 'next_view': return { ...state, ...viewAfter(state, ctx) }
-    case 'toggle_photo': return { ...state, view: state.view === 'photo' ? state.last_calendar_view : 'photo' }
-    case 'set_month': return setMonth(state, command.month, ctx)
-    case 'set_week': return setWeek(state, command.week, ctx)
-    case 'set_days': return setDays(state, command, ctx)
-    // Someone (or a policy) choosing the screen takes over from a camera that woke it: the camera going leaves the screen as it is.
-    // The same goes for a share: turning the screen off ends it (it is not turned on again later), and choosing it on keeps the share but leaves the screen as it is when the share ends.
-    case 'set_screen': return {
-      ...state,
-      screen: command.screen,
-      // Someone (or a policy) choosing the screen during a screen-off window takes it over: the window's end leaves it as it is.
-      schedule: state.schedule?.screen_off ? { ...state.schedule, screen_off: false } : state.schedule,
-      camera: state.camera?.restore_screen ? { ...state.camera, restore_screen: false } : state.camera,
-      shared: state.shared === null || command.screen === 'off' ? null : state.shared.restore_screen ? { ...state.shared, restore_screen: false } : state.shared,
-    }
-    case 'set_brightness': return { ...state, brightness: command.brightness }
-    case 'set_photo_source': return { ...state, photo_source: command.photo_source }
-    case 'set_auto_presence': return { ...state, auto_presence: command.auto_presence }
-    case 'set_auto_brightness': return { ...state, auto_brightness: command.auto_brightness }
-    // The control saves the choice as the display's preference, and the runner's next tick starts it; nothing changes here.
-    // With `until` it runs that schedule until then (the service has checked the instant); without, it also ends an earlier "until".
-    case 'set_schedule': return { ...state, schedule_until: command.until === undefined || command.schedule === null ? null : { schedule: command.schedule, until: new Date(command.until).toISOString() } }
-    case 'pause_schedule': return state.schedule === null ? state : { ...state, schedule: pausedRun(state.schedule, command.minutes === null ? null : ctx.now.getTime() + command.minutes * MINUTE_MS) }
-    case 'resume_schedule': return state.schedule === null ? state : { ...state, schedule: { ...state.schedule, paused_until: null, paused_by: null } }
-    // The control turns it into `schedule_anchor`, which it can work out and this can't.
-    case 'next_step': return state
-    case 'schedule_anchor': return state.schedule === null ? state : { ...state, schedule: { ...state.schedule, anchor: command.anchor, paused_until: null, paused_by: null } }
-    // The service refuses an id that is not in the library before it gets here; if one does arrive, nothing changes.
-    case 'set_layout': return ctx.layouts.some(layout => layout.id === command.layout) ? { ...state, view: 'custom', layout: command.layout } : state
-    case 'schedule_tick': return tickSchedule(state, command.tick, ctx)
-    case 'night_view': return nightView(state, command, ctx)
-    case 'set_overlay': {
-      const { overlay } = command
-      if (overlay === null) return { ...state, overlay: null }
-      const until = overlay.ttl === undefined ? null : new Date(ctx.now.getTime() + overlay.ttl * 1000).toISOString()
-      return { ...state, overlay: { text: overlay.text, icon: overlay.icon ?? null, until } }
-    }
-    case 'set_camera': return setCamera(state, command, ctx)
-    case 'preview_special_day': {
-      const until = new Date(ctx.now.getTime() + command.seconds * 1000).toISOString()
-      // The schema makes sure exactly one of the two is there. A new preview replaces the one running.
-      return { ...state, preview: command.id !== undefined ? { special_day: command.id, until } : { scene: command.scene!, until } }
-    }
-    // The app is only kept with `other`: a monitor on the wall has no app to name.
-    case 'monitor_input': return { ...state, monitor_input: command.input, monitor_app: command.input === 'other' ? (command.app ?? null) : null }
-    case 'show_shared': return showShared(state, command, ctx)
-    case 'end_shared': return closeShared(state)
-    case 'shared_advance': return state.shared === null ? state : { ...state, shared: { ...state.shared, index: Math.min(state.shared.index + 1, state.shared.photos.length - 1) } }
-    case 'shared_forget': return forgetShared(state, command.photo)
-    case 'photo_next':
-    case 'refresh':
-    case 'reload':
-    case 'set_presence_camera':
-    case 'set_kiosk':
-    case 'show_wall':
-      return state
+/** The state with `changes` to the schedule that is running. Without one there is nothing to change. */
+function changeRun(state: DisplayState, changes: (run: ScheduleRun) => ScheduleRun): DisplayState {
+  return state.schedule === null ? state : { ...state, schedule: changes(state.schedule) }
+}
+
+/** `of` with `flag` turned off, or `of` itself when it is off already or there is nothing there. */
+function without<Flag extends string, T extends Record<Flag, boolean>>(of: T | null, flag: Flag): T | null {
+  return of?.[flag] ? { ...of, [flag]: false } : of
+}
+
+/**
+ * `set_screen`. Someone (or a policy) choosing the screen takes over from
+ * whatever had turned it on or off, which then leaves it as it is when it ends:
+ * a screen-off window, a camera that woke it, and a share. Turning it off also
+ * ends the share (it is not turned on again later).
+ */
+function setScreen(state: DisplayState, screen: DisplayState['screen']): DisplayState {
+  return {
+    ...state,
+    screen,
+    schedule: without(state.schedule, 'screen_off'),
+    camera: without(state.camera, 'restore_screen'),
+    shared: screen === 'off' ? null : without(state.shared, 'restore_screen'),
   }
+}
+
+/** `set_schedule`. The control saves the choice as the display's preference, and the runner's next tick starts it. With `until` it runs that schedule until then (the service has checked the instant); without, it also ends an earlier "until". */
+function setSchedule(state: DisplayState, { schedule, until }: Extract<Command, { type: 'set_schedule' }>): DisplayState {
+  return { ...state, schedule_until: until === undefined || schedule === null ? null : { schedule, until: new Date(until).toISOString() } }
+}
+
+function setOverlay(state: DisplayState, { overlay }: Extract<Command, { type: 'set_overlay' }>, ctx: ControlContext): DisplayState {
+  if (overlay === null) return { ...state, overlay: null }
+  const until = overlay.ttl === undefined ? null : secondsFrom(ctx.now, overlay.ttl)
+  return { ...state, overlay: { text: overlay.text, icon: overlay.icon ?? null, until } }
+}
+
+/** `preview_special_day`. The schema makes sure exactly one of the two is there. A new preview replaces the one running. */
+function previewSpecialDay(state: DisplayState, { id, scene, seconds }: Extract<Command, { type: 'preview_special_day' }>, ctx: ControlContext): DisplayState {
+  const until = secondsFrom(ctx.now, seconds)
+  return { ...state, preview: id !== undefined ? { special_day: id, until } : { scene: scene!, until } }
+}
+
+/** `shared_advance`: the share's next photo, or the last one again. */
+function advanceShared(state: DisplayState): DisplayState {
+  const { shared } = state
+  return shared === null ? state : { ...state, shared: { ...shared, index: Math.min(shared.index + 1, shared.photos.length - 1) } }
+}
+
+type Reducer<C extends ControlCommand> = (state: DisplayState, command: C, ctx: ControlContext) => DisplayState
+
+/** The state is not what the command changes: the service carries it out. */
+const unchanged = (state: DisplayState): DisplayState => state
+
+/** What each command does to the state. */
+const REDUCERS: { [Type in ControlCommand['type']]: Reducer<Extract<ControlCommand, { type: Type }>> } = {
+  set_view: (state, { view }, ctx) => setView(state, view, ctx),
+  next_view: (state, _command, ctx) => ({ ...state, ...viewAfter(state, ctx) }),
+  toggle_photo: state => ({ ...state, view: state.view === 'photo' ? state.last_calendar_view : 'photo' }),
+  // The service refuses an id that is not in the library before it gets here; if one does arrive, nothing changes.
+  set_layout: (state, { layout }, ctx) => ctx.layouts.some(({ id }) => id === layout) ? { ...state, view: 'custom', layout } : state,
+  set_month: (state, { month }, ctx) => setMonth(state, month, ctx),
+  set_week: (state, { week }, ctx) => setWeek(state, week, ctx),
+  set_days: setDays,
+  set_screen: (state, { screen }) => setScreen(state, screen),
+  set_brightness: (state, { brightness }) => ({ ...state, brightness }),
+  set_photo_source: (state, { photo_source }) => ({ ...state, photo_source }),
+  set_auto_presence: (state, { auto_presence }) => ({ ...state, auto_presence }),
+  set_auto_brightness: (state, { auto_brightness }) => ({ ...state, auto_brightness }),
+  set_schedule: setSchedule,
+  pause_schedule: (state, { minutes }, ctx) => changeRun(state, run => pausedRun(run, minutes === null ? null : ctx.now.getTime() + minutes * MINUTE_MS)),
+  resume_schedule: state => changeRun(state, run => ({ ...run, paused_until: null, paused_by: null })),
+  // The control turns it into `schedule_anchor`, which it can work out and this can't.
+  next_step: unchanged,
+  schedule_anchor: (state, { anchor }) => changeRun(state, run => ({ ...run, anchor, paused_until: null, paused_by: null })),
+  schedule_tick: (state, { tick }, ctx) => tickSchedule(state, tick, ctx),
+  night_view: nightView,
+  set_overlay: setOverlay,
+  set_camera: setCamera,
+  preview_special_day: previewSpecialDay,
+  // The app is only kept with `other`: a monitor on the wall has no app to name.
+  monitor_input: (state, { input, app }) => ({ ...state, monitor_input: input, monitor_app: input === 'other' ? (app ?? null) : null }),
+  show_shared: showShared,
+  end_shared: closeShared,
+  shared_advance: advanceShared,
+  shared_forget: (state, { photo }) => forgetShared(state, photo),
+  photo_next: unchanged,
+  refresh: unchanged,
+  reload: unchanged,
+  set_presence_camera: unchanged,
+  set_kiosk: unchanged,
+  show_wall: unchanged,
+}
+
+function apply(state: DisplayState, command: ControlCommand, ctx: ControlContext): DisplayState {
+  // The reducer is this command's own, which TypeScript can't tell from the lookup.
+  return (REDUCERS[command.type] as Reducer<ControlCommand>)(state, command, ctx)
 }
 
 /**
@@ -542,22 +592,75 @@ function dropDeadLayout(state: DisplayState, ctx: ControlContext): DisplayState 
   return { ...state, view: 'month', layout: null, schedule }
 }
 
-/** When the pinned month goes back to following the current one, or null if nothing is pinned. */
-function monthReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
-  if (state.month === null || state.month_set_at === null) return null
-  return new Date(Date.parse(state.month_set_at) + ctx.monthReturnMinutes * MINUTE_MS)
+/** When a month, week or day pinned at `setAt` goes back to following the current one, or null if nothing is pinned. One setting times all three: how long someone's browsing stays. */
+function returnsAt(pinned: string | null, setAt: string | null, ctx: ControlContext): number | null {
+  if (pinned === null || setAt === null) return null
+  return Date.parse(setAt) + ctx.monthReturnMinutes * MINUTE_MS
 }
 
-/** When the pinned week goes back to following the current one, or null if nothing is pinned. One setting times both: how long a browsed month or week stays. */
-function weekReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
-  if (state.week === null || state.week_set_at === null) return null
-  return new Date(Date.parse(state.week_set_at) + ctx.monthReturnMinutes * MINUTE_MS)
+/** Whether a pin has been up for long enough. Without a time to count from it goes now, as nothing else would ever send it back. */
+function isPinOver(pinned: string, setAt: string | null, ctx: ControlContext): boolean {
+  const at = returnsAt(pinned, setAt, ctx)
+  return at === null || ctx.now.getTime() >= at
 }
 
-/** When the pinned day goes back to today, or null if nothing is pinned. The same setting as the month and the week. */
-function daysReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
-  if (state.days === null || state.days_set_at === null) return null
-  return new Date(Date.parse(state.days_set_at) + ctx.monthReturnMinutes * MINUTE_MS)
+const NO_MONTH = { month: null, month_set_at: null }
+const NO_WEEK = { week: null, week_set_at: null }
+const NO_DAYS = { days: null, days_set_at: null }
+
+/** The state without its pinned month, if that has had its time (see `expireState`). */
+function expireMonth(state: DisplayState, ctx: ControlContext): DisplayState {
+  const { month, month_set_at: setAt } = state
+  if (month === null) return setAt === null ? state : { ...state, ...NO_MONTH }
+  const current = currentMonth(ctx.now, ctx.timeZone)
+  const isStale = !viewShowsMonth(state.view, layoutOf(state, ctx))
+    || isPinOver(month, setAt, ctx)
+    || month === current
+    || Math.abs(monthDiff(current, month)) > MONTH_RANGE
+  return isStale ? { ...state, ...NO_MONTH } : state
+}
+
+/** The state without its pinned week, if that has had its time (see `expireState`). */
+function expireWeek(state: DisplayState, ctx: ControlContext): DisplayState {
+  const { week: pinned, week_set_at: setAt } = state
+  if (pinned === null) return setAt === null ? state : { ...state, ...NO_WEEK }
+  const current = currentWeek(ctx.now, ctx.timeZone, ctx.weekStart)
+  // The week start is a setting that can change: keep the pin on a first day.
+  const week = firstDayOfWeek(pinned, ctx.weekStart)
+  const isStale = !viewShowsWeek(state.view, layoutOf(state, ctx))
+    || isPinOver(pinned, setAt, ctx)
+    || week === current
+    || Math.abs(weekDiff(current, week)) > WEEK_RANGE
+  if (isStale) return { ...state, ...NO_WEEK }
+  return week === pinned ? state : { ...state, week }
+}
+
+/** The state without its pinned day, if that has had its time (see `expireState`). */
+function expireDays(state: DisplayState, ctx: ControlContext): DisplayState {
+  const { days, days_set_at: setAt } = state
+  if (days === null) return setAt === null ? state : { ...state, ...NO_DAYS }
+  const today = todayIn(ctx.now, ctx.timeZone)
+  const isStale = !viewShowsDays(state.view, layoutOf(state, ctx))
+    || isPinOver(days, setAt, ctx)
+    || days === today
+    || Math.abs(dayDiff(today, days)) > DAYS_RANGE
+  return isStale ? { ...state, ...NO_DAYS } : state
+}
+
+/** The parts of the state that go at their own `until`, and the state once each has gone, in the order they go. */
+const TIMED = {
+  overlay: state => ({ ...state, overlay: null }),
+  preview: state => ({ ...state, preview: null }),
+  schedule_until: state => ({ ...state, schedule_until: null }),
+  camera: closeCamera,
+  shared: closeShared,
+} satisfies Partial<Record<keyof DisplayState, (state: DisplayState) => DisplayState>>
+const TIMED_KEYS = Object.keys(TIMED) as (keyof typeof TIMED)[]
+
+/** When a part of the state goes, or null if it isn't there or has no end. */
+function endOf(state: DisplayState, key: keyof typeof TIMED): number | null {
+  const until = state[key]?.until ?? null
+  return until === null ? null : Date.parse(until)
 }
 
 /**
@@ -584,73 +687,11 @@ function daysReturnsAt(state: DisplayState, ctx: ControlContext): Date | null {
  * Returns the same object when nothing changed, so a caller can skip a write.
  */
 export function expireState(state: DisplayState, ctx: ControlContext): DisplayState {
-  let next = dropDeadLayout(state, ctx)
-  const layout = layoutOf(next, ctx)
-
-  if (state.month === null) {
-    if (state.month_set_at !== null) next = { ...next, month_set_at: null }
-  } else {
-    const returnsAt = monthReturnsAt(state, ctx)
-    const current = currentMonth(ctx.now, ctx.timeZone)
-    const stale = !viewShowsMonth(next.view, layout)
-      // Without a time to count from, nothing would ever send it back.
-      || returnsAt === null
-      || ctx.now.getTime() >= returnsAt.getTime()
-      || state.month === current
-      || Math.abs(monthDiff(current, state.month)) > MONTH_RANGE
-    if (stale) next = { ...next, month: null, month_set_at: null }
-  }
-
-  if (state.week === null) {
-    if (state.week_set_at !== null) next = { ...next, week_set_at: null }
-  } else {
-    const returnsAt = weekReturnsAt(state, ctx)
-    const current = currentWeek(ctx.now, ctx.timeZone, ctx.weekStart)
-    // The week start is a setting that can change: keep the pin on a first day.
-    const week = firstDayOfWeek(state.week, ctx.weekStart)
-    const stale = !viewShowsWeek(next.view, layout)
-      || returnsAt === null
-      || ctx.now.getTime() >= returnsAt.getTime()
-      || week === current
-      || Math.abs(weekDiff(current, week)) > WEEK_RANGE
-    if (stale) next = { ...next, week: null, week_set_at: null }
-    else if (week !== state.week) next = { ...next, week }
-  }
-
-  if (state.days === null) {
-    if (state.days_set_at !== null) next = { ...next, days_set_at: null }
-  } else {
-    const returnsAt = daysReturnsAt(state, ctx)
-    const today = todayIn(ctx.now, ctx.timeZone)
-    const stale = !viewShowsDays(next.view, layout)
-      || returnsAt === null
-      || ctx.now.getTime() >= returnsAt.getTime()
-      || state.days === today
-      || Math.abs(dayDiff(today, state.days)) > DAYS_RANGE
-    if (stale) next = { ...next, days: null, days_set_at: null }
-  }
-
-  if (state.overlay?.until != null && ctx.now.getTime() >= Date.parse(state.overlay.until)) {
-    next = { ...next, overlay: null }
-  }
-
-  if (state.preview !== null && ctx.now.getTime() >= Date.parse(state.preview.until)) {
-    next = { ...next, preview: null }
-  }
-
-  if (state.schedule_until !== null && ctx.now.getTime() >= Date.parse(state.schedule_until.until)) {
-    next = { ...next, schedule_until: null }
-  }
-
-  if (state.camera !== null && ctx.now.getTime() >= Date.parse(state.camera.until)) {
-    next = closeCamera(next)
-  }
-
-  if (state.shared?.until != null && ctx.now.getTime() >= Date.parse(state.shared.until)) {
-    next = closeShared(next)
-  }
-
-  return next
+  const pinned = expireDays(expireWeek(expireMonth(dropDeadLayout(state, ctx), ctx), ctx), ctx)
+  return TIMED_KEYS.reduce((next, key) => {
+    const end = endOf(next, key)
+    return end !== null && ctx.now.getTime() >= end ? TIMED[key](next) : next
+  }, pinned)
 }
 
 /**
@@ -659,17 +700,11 @@ export function expireState(state: DisplayState, ctx: ControlContext): DisplaySt
  * within `month_return_minutes` anyway, and every read runs `expireState`.
  */
 export function nextExpiry(state: DisplayState, ctx: ControlContext): Date | null {
-  const times: number[] = []
-  const returnsAt = monthReturnsAt(state, ctx)
-  if (returnsAt !== null) times.push(returnsAt.getTime())
-  const weekReturns = weekReturnsAt(state, ctx)
-  if (weekReturns !== null) times.push(weekReturns.getTime())
-  const daysReturns = daysReturnsAt(state, ctx)
-  if (daysReturns !== null) times.push(daysReturns.getTime())
-  if (state.overlay?.until != null) times.push(Date.parse(state.overlay.until))
-  if (state.preview !== null) times.push(Date.parse(state.preview.until))
-  if (state.schedule_until !== null) times.push(Date.parse(state.schedule_until.until))
-  if (state.camera !== null) times.push(Date.parse(state.camera.until))
-  if (state.shared?.until != null) times.push(Date.parse(state.shared.until))
+  const times = [
+    returnsAt(state.month, state.month_set_at, ctx),
+    returnsAt(state.week, state.week_set_at, ctx),
+    returnsAt(state.days, state.days_set_at, ctx),
+    ...TIMED_KEYS.map(key => endOf(state, key)),
+  ].filter(time => time !== null)
   return times.length === 0 ? null : new Date(Math.min(...times))
 }

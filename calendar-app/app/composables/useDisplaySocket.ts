@@ -1,3 +1,4 @@
+import type { ZodType } from 'zod'
 import { displaySettingsSchema, displayStateSchema, nextAlarmSchema, wallTimersSchema } from '../../shared/display'
 import type { DisplaySettings, DisplayState, NextAlarm, SceneLook, SocketRole, WallTimer } from '../../shared/display'
 import { customLayoutSchema } from '../../shared/layouts'
@@ -136,6 +137,47 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
     }
   }
 
+  /** Keeps what a message carries, unless it is the wrong shape: the last good value then stays. */
+  function keep<T>(target: Ref<T>, schema: ZodType<T>, value: unknown): boolean {
+    const parsed = schema.safeParse(value)
+    if (parsed.success) target.value = parsed.data
+    return parsed.success
+  }
+
+  /** The messages that are the same for every wall, by type. One bad layout or schedule drops the whole library: a half-drawn one is worse than the last good one. */
+  const sharedMessages = new Map<unknown, (message: Record<string, unknown>) => void>([
+    ['events.updated', () => options.onEventsUpdated?.()],
+    ['weather.updated', message => keep(weather, weatherSnapshotSchema.nullable(), message.weather)],
+    ['special_days.updated', message => keep(specialDays, specialDaysResolutionSchema.nullable(), message.special_days)],
+    // The schema also turns away a time that isn't an instant.
+    ['alarm.updated', message => keep(alarm, nextAlarmSchema, message.alarm)],
+    ['layouts.updated', message => keep(layouts, customLayoutSchema.array(), message.layouts)],
+    ['stars.updated', message => keep(stars, starChartSchema, message.stars)],
+    ['schedules.updated', (message) => {
+      if (!keep(schedules, scheduleSchema.array(), message.schedules)) return
+      // A server from before P.9 sends none, and a bad one is as good as none: the wall then has no override days.
+      overrideDays.value = parseScheduleOverrideDays(message.override_days)
+      sceneLooks.value = parseSceneLooks(message.scene_looks)
+    }],
+  ])
+
+  /** The messages for one display, by type. Another display's are not for this wall. */
+  const ownMessages = new Map<unknown, (message: Record<string, unknown>, id: string) => void>([
+    ['state.updated', message => keep(state, displayStateSchema, message.state)],
+    // Settings that name another display are ignored too.
+    ['settings.updated', (message, id) => keep(settings, displaySettingsSchema.refine(next => next.id === id), message.settings)],
+    ['timers.updated', message => keep(timers, wallTimersSchema, message.timers)],
+    ['tiles.updated', message => keep(tiles, wallTilesSchema, message.tiles)],
+    ['photo.next', () => photoNext.value++],
+    ['display.reload', () => options.onReload?.()],
+    ['display.removed', () => {
+      // Gone for good: close without a reconnect, as the server is about to close it too.
+      close()
+      status.value = 'closed'
+      options.onRemoved?.()
+    }],
+  ])
+
   function handleMessage(id: string, data: unknown) {
     let message: unknown
     try {
@@ -144,64 +186,9 @@ export function useDisplaySocket(displayId: MaybeRefOrGetter<string | null>, opt
       return
     }
     if (typeof message !== 'object' || message === null) return
-    const { type, display_id: from, state: next, weather: nextWeather, special_days: nextSpecialDays, alarm: nextAlarm, layouts: nextLayouts, stars: nextStars, schedules: nextSchedules, override_days: nextOverrideDays, scene_looks: nextSceneLooks, settings: nextSettings, timers: nextTimers, tiles: nextTiles } = message as Record<string, unknown>
-
-    if (type === 'state.updated' && from === id) {
-      const parsed = displayStateSchema.safeParse(next)
-      if (parsed.success) state.value = parsed.data
-    } else if (type === 'events.updated') {
-      options.onEventsUpdated?.()
-    } else if (type === 'weather.updated') {
-      // Not tied to a display: it is the same weather for every wall. A bad one is ignored, so the last good one stays.
-      const parsed = weatherSnapshotSchema.nullable().safeParse(nextWeather)
-      if (parsed.success) weather.value = parsed.data
-    } else if (type === 'special_days.updated') {
-      // For every wall too, and ignored the same way when it is bad.
-      const parsed = specialDaysResolutionSchema.nullable().safeParse(nextSpecialDays)
-      if (parsed.success) specialDays.value = parsed.data
-    } else if (type === 'alarm.updated') {
-      // For every wall too. The schema also turns away a time that isn't an instant.
-      const parsed = nextAlarmSchema.safeParse(nextAlarm)
-      if (parsed.success) alarm.value = parsed.data
-    } else if (type === 'layouts.updated') {
-      // For every wall too. One bad layout drops the whole message: a half-drawn library is worse than the last good one.
-      const parsed = customLayoutSchema.array().safeParse(nextLayouts)
-      if (parsed.success) layouts.value = parsed.data
-    } else if (type === 'stars.updated') {
-      // For every wall too, and ignored the same way when it is bad.
-      const parsed = starChartSchema.safeParse(nextStars)
-      if (parsed.success) stars.value = parsed.data
-    } else if (type === 'schedules.updated') {
-      // For every wall too. One bad schedule drops the whole message, as with the layouts.
-      const parsed = scheduleSchema.array().safeParse(nextSchedules)
-      if (parsed.success) {
-        schedules.value = parsed.data
-        // A server from before P.9 sends none, and a bad one is as good as none: the wall then has no override days.
-        overrideDays.value = parseScheduleOverrideDays(nextOverrideDays)
-        sceneLooks.value = parseSceneLooks(nextSceneLooks)
-      }
-    } else if (type === 'settings.updated' && from === id) {
-      // This display's own settings, as the settings page changes them. One that is the wrong shape, or names another display, is ignored.
-      const parsed = displaySettingsSchema.safeParse(nextSettings)
-      if (parsed.success && parsed.data.id === id) settings.value = parsed.data
-    } else if (type === 'timers.updated' && from === id) {
-      // This display's own timers: another display's are not for this wall. A list that is the wrong shape is ignored, so the last good one stays.
-      const parsed = wallTimersSchema.safeParse(nextTimers)
-      if (parsed.success) timers.value = parsed.data
-    } else if (type === 'tiles.updated' && from === id) {
-      // This display's own tiles, the same way.
-      const parsed = wallTilesSchema.safeParse(nextTiles)
-      if (parsed.success) tiles.value = parsed.data
-    } else if (type === 'photo.next' && from === id) {
-      photoNext.value++
-    } else if (type === 'display.reload' && from === id) {
-      options.onReload?.()
-    } else if (type === 'display.removed' && from === id) {
-      // Gone for good: close without a reconnect, as the server is about to close it too.
-      close()
-      status.value = 'closed'
-      options.onRemoved?.()
-    }
+    const fields = message as Record<string, unknown>
+    sharedMessages.get(fields.type)?.(fields)
+    if (fields.display_id === id) ownMessages.get(fields.type)?.(fields, id)
   }
 
   watch(() => toValue(displayId), (id) => {

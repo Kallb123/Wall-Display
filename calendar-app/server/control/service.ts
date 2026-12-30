@@ -132,6 +132,12 @@ export class UnknownSharedPhotoError extends Error {
   }
 }
 
+/** Throws unless `until` is in the future and near enough. Both are in ms. */
+function assertUntil(until: number, now: number): void {
+  if (until <= now) throw new InvalidScheduleUntilError('until must be in the future')
+  if (until > now + MAX_SCHEDULE_UNTIL_MS) throw new InvalidScheduleUntilError(`until must be at most ${MAX_SCHEDULE_UNTIL_DAYS} days ahead`)
+}
+
 /** The longest one timer waits. A timer can't be longer than about 24.8 days, and re-arming daily costs nothing. */
 export const MAX_TIMER_MS = 24 * 60 * 60 * 1000
 
@@ -222,6 +228,73 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
     schedule(displayId)
   }
 
+  /** Throws if `command` names something that isn't there, or a time that is out of range. */
+  function assertAllowed(command: ControlCommand): void {
+    switch (command.type) {
+      case 'set_schedule':
+        if (command.schedule !== null && !scheduleExists(command.schedule)) throw new UnknownScheduleError(command.schedule)
+        if (command.until !== undefined) assertUntil(Date.parse(command.until), now().getTime())
+        break
+      case 'set_layout':
+        if (!layouts.some(layout => layout.id === command.layout)) throw new UnknownLayoutError(command.layout)
+        break
+      case 'set_camera':
+        if (command.camera !== null && !cameras.some(camera => camera.id === command.camera)) throw new UnknownCameraError(command.camera)
+        break
+      case 'show_shared': {
+        const missing = command.photos.find(photo => !sharedPhotoExists(photo))
+        if (missing !== undefined) throw new UnknownSharedPhotoError(missing)
+      }
+    }
+  }
+
+  /** What `next_step` does to the display's playlist, or null when there is no step to move on to. */
+  function nextStep(displayId: string): ControlCommand | null {
+    const anchor = nextStepAnchor(displayId)
+    return anchor && { type: 'schedule_anchor', anchor }
+  }
+
+  /** Tells the rest of the app what a command asks of it, beyond the change to the state. */
+  function announce(displayId: string, command: ControlCommand, before: DisplayState, after: DisplayState): void {
+    switch (command.type) {
+      case 'photo_next':
+        bus.emit('photo.next', { displayId })
+        break
+      case 'reload':
+        bus.emit('display.reload', { displayId })
+        break
+      // The presence camera's switch and the Pi's screen belong to the Pi agent: the state is unchanged, and the MQTT bridge sends them on (the agent hands the screen to the kiosk's control).
+      case 'set_presence_camera':
+        bus.emit('presence_camera.set', { displayId, on: command.on })
+        break
+      case 'set_kiosk':
+        bus.emit('kiosk.set', { displayId, mode: command.mode })
+        break
+      // The monitor's input is the Pi agent's to switch as well.
+      // Nothing is sent for the screen coming on: on the CEC route the agent takes the input itself after every `on` (its `screen.cec.take_input`), so the app has nothing to add. A display with a `monitor` block has the Home Assistant route (PR C.1a) instead: the monitor plugin turns it on and off, and switches it to the wall, on `state.updated` and `wall.show`.
+      case 'show_wall':
+        bus.emit('wall.show', { displayId })
+        break
+      // A camera going up asks for the input too, so it shows even when the monitor was on one of its own apps.
+      case 'set_camera':
+        if (command.camera !== null) bus.emit('wall.show', { displayId })
+        break
+      // A share starting: a wall already on the photo frame moves on now, and the rotation restarts its timer so the first shared photo gets a whole interval.
+      case 'show_shared':
+        bus.emit('wall.show', { displayId })
+        bus.emit('photo.next', { displayId })
+        break
+      // A share that lost the photo on show (it was deleted) moves on in the same way.
+      case 'shared_forget':
+        if (sharedPhotoChanged(before, after)) bus.emit('photo.next', { displayId })
+        break
+      case 'refresh':
+        refresh().catch((error: unknown) => {
+          log.error(`[control] ${displayId}: refreshing the calendars failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+    }
+  }
+
   // Load every display now, so a month pinned before a restart still reverts on time.
   for (const id of monthReturnMinutes.keys()) start(id)
 
@@ -238,52 +311,15 @@ export function createDisplayControl(options: DisplayControlOptions): DisplayCon
     },
     applyCommand(displayId, command) {
       assertKnown(displayId)
-      if (command.type === 'set_schedule') {
-        if (command.schedule !== null && !scheduleExists(command.schedule)) throw new UnknownScheduleError(command.schedule)
-        if (command.until !== undefined) {
-          const until = Date.parse(command.until)
-          if (until <= now().getTime()) throw new InvalidScheduleUntilError('until must be in the future')
-          if (until > now().getTime() + MAX_SCHEDULE_UNTIL_MS) throw new InvalidScheduleUntilError(`until must be at most ${MAX_SCHEDULE_UNTIL_DAYS} days ahead`)
-        } else {
-          // The choice is a preference, not state: the runner ticks when the settings say it changed.
-          chooseSchedule(displayId, command.schedule)
-        }
-        // With `until` the preference stays as it is, and the state holds the schedule to run until then; without it, any earlier "until" ends.
-        commit(displayId, reduceCommand(settle(displayId), command, contextFor(displayId)))
-        return states.get(displayId)!
-      }
-      if (command.type === 'next_step') {
-        const anchor = nextStepAnchor(displayId)
-        if (anchor === null) return settle(displayId)
-        commit(displayId, reduceCommand(settle(displayId), { type: 'schedule_anchor', anchor }, contextFor(displayId)))
-        return states.get(displayId)!
-      }
-      if (command.type === 'set_layout' && !layouts.some(layout => layout.id === command.layout)) throw new UnknownLayoutError(command.layout)
-      if (command.type === 'set_camera' && command.camera !== null && !cameras.some(camera => camera.id === command.camera)) throw new UnknownCameraError(command.camera)
-      if (command.type === 'show_shared') {
-        const missing = command.photos.find(photo => !sharedPhotoExists(photo))
-        if (missing !== undefined) throw new UnknownSharedPhotoError(missing)
-      }
+      assertAllowed(command)
+      // The choice is a preference, not state: the runner ticks when the settings say it changed.
+      // With `until` the preference stays as it is, and the state holds the schedule to run until then; without it, any earlier "until" ends.
+      if (command.type === 'set_schedule' && command.until === undefined) chooseSchedule(displayId, command.schedule)
+      const applied = command.type === 'next_step' ? nextStep(displayId) : command
       const before = settle(displayId)
-      commit(displayId, reduceCommand(before, command, contextFor(displayId)))
-
-      if (command.type === 'photo_next') bus.emit('photo.next', { displayId })
-      if (command.type === 'reload') bus.emit('display.reload', { displayId })
-      // The switch belongs to the Pi agent: the state is unchanged, and the MQTT bridge sends it on.
-      if (command.type === 'set_presence_camera') bus.emit('presence_camera.set', { displayId, on: command.on })
-      // So is the Pi's screen: the MQTT bridge sends it on, and the agent hands it to the kiosk's control.
-      if (command.type === 'set_kiosk') bus.emit('kiosk.set', { displayId, mode: command.mode })
-      // The monitor's input is the Pi agent's to switch: the state is unchanged, and the MQTT bridge sends it on.
-      // A camera going up asks for it too, so the camera shows even when the monitor was on one of its own apps.
-      // Nothing is sent for the screen coming on: on the CEC route the agent takes the input itself after every `on` (its `screen.cec.take_input`), so the app has nothing to add. A display with a `monitor` block has the Home Assistant route (PR C.1a) instead: the monitor plugin turns it on and off, and switches it to the wall, on `state.updated` and `wall.show`.
-      if (command.type === 'show_wall' || (command.type === 'set_camera' && command.camera !== null) || command.type === 'show_shared') bus.emit('wall.show', { displayId })
-      // A share starting: a wall already on the photo frame moves on now, and the rotation restarts its timer so the first shared photo gets a whole interval. A share that lost the photo on show (it was deleted) does the same.
-      if (command.type === 'show_shared' || (command.type === 'shared_forget' && sharedPhotoChanged(before, states.get(displayId)!))) bus.emit('photo.next', { displayId })
-      if (command.type === 'refresh') {
-        refresh().catch((error: unknown) => {
-          log.error(`[control] ${displayId}: refreshing the calendars failed: ${error instanceof Error ? error.message : String(error)}`)
-        })
-      }
+      if (applied === null) return before
+      commit(displayId, reduceCommand(before, applied, contextFor(displayId)))
+      announce(displayId, command, before, states.get(displayId)!)
       return states.get(displayId)!
     },
     advanceShared(displayId) {

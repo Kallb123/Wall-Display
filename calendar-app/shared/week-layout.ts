@@ -352,128 +352,147 @@ function assignTracks(blocks: TimedBlock[], maxTracks: number): TimedBlock[] {
   return hidden
 }
 
-/** Lays out the week of `weekOf` (or the days from it, with `startAtDate`), `dayCount` days of it: the strip, the blocks, the collapsed bands and the now line. */
-export function weekLayout({ weekOf, startAtDate = false, dayCount = 7, now, timeZone, weekStart, hours, events, maxTracks = Infinity }: WeekLayoutInput): WeekLayout {
-  const today = todayIn(now, timeZone)
+/** The days shown: `dayCount` of them from `weekOf` itself, or from the first day of its week. */
+function weekDays({ weekOf, startAtDate = false, dayCount = 7, weekStart }: WeekLayoutInput, today: string): WeekDay[] {
   const first = startAtDate ? weekOf : addDays(weekOf, -((dayOfWeek(weekOf) - (weekStart === 'monday' ? 1 : 0) + 7) % 7))
-  const days = Array.from({ length: dayCount }, (_, column): WeekDay => {
+  return Array.from({ length: dayCount }, (_, column): WeekDay => {
     const date = addDays(first, column)
     return { date, day: Number(date.slice(8, 10)), column, weekday: SHORT_WEEKDAYS[dayOfWeek(date)]!, today: date === today, past: date < today }
   })
-  const columnOf = new Map(days.map(day => [day.date, day.column]))
-  const rangeStart = hours.from * 60
-  const rangeEnd = hours.to * 60
-  const rangeMinutes = rangeEnd - rangeStart
-  const nowInstant = now.getTime()
+}
 
-  // Which days an event is on is decided in event-days, the same as for the agenda and the month.
-  // An all-day or overnight event is a bar; everything else is a timed event on its first day.
+/** An event on one day with its wall-clock minutes on it. */
+function timedPlan(event: CalendarEvent, span: EventSpan, column: number, timeZone: string): TimedPlan {
+  const start = wallMinutes(span.start, timeZone)
+  const end = wallMinutes(span.end, timeZone)
+  // An end at midnight of the next day reads as 00:00, which is the end of this one. Any other end that is not
+  // after the start (no length, or a clock change in between) is taken as no length.
+  const endsAtMidnight = end === 0 && span.end > span.start
+  return { event, span, column, start, end: endsAtMidnight ? MINUTES_IN_DAY : Math.max(start, end) }
+}
+
+/**
+ * Sorts the events into bars and timed events. Which days an event is on is decided in event-days, the same as
+ * for the agenda and the month. An all-day or overnight event is a bar; everything else is a timed event on its first day.
+ */
+function sortEvents(events: readonly CalendarEvent[], days: readonly WeekDay[], timeZone: string): { bars: Placed[], timed: TimedPlan[] } {
+  const columnOf = new Map(days.map(day => [day.date, day.column]))
   const bars: Placed[] = []
   const timed: TimedPlan[] = []
   for (const event of events) {
     const span = eventSpan(event, timeZone)
     if (!span) continue
-    if (event.all_day || span.first < span.last) {
-      bars.push({ event, span })
-      continue
-    }
     const column = columnOf.get(span.first)
-    if (column === undefined) continue
-
-    const start = wallMinutes(span.start, timeZone)
-    let end = wallMinutes(span.end, timeZone)
-    // An end at midnight of the next day reads as 00:00, which is the end of this one. Any other end that is not
-    // after the start (no length, or a clock change in between) is taken as no length.
-    if (end === 0 && span.end > span.start) end = MINUTES_IN_DAY
-    else if (end < start) end = start
-    timed.push({ event, span, column, start, end })
+    if (event.all_day || span.first < span.last) bars.push({ event, span })
+    else if (column !== undefined) timed.push(timedPlan(event, span, column, timeZone))
   }
+  return { bars, timed }
+}
 
-  const blocks: TimedBlock[] = []
-  const bandItems = (): BandItem[][] => days.map(() => [])
-  const early = bandItems()
-  const late = bandItems()
+/** The hours drawn in full, in minutes since midnight. */
+interface MinuteRange {
+  start: number
+  end: number
+}
 
-  for (const item of timed) {
-    const { event, span } = item
-    const people = itemPeople(event)
-    const time = formatTime(new Date(span.start), timeZone)
-    const past = span.end <= nowInstant
+/** Where a timed event goes: folded into the band before or after the range when it is wholly outside it, else a block. An event of no length at the first minute is in the range. */
+function placeOf({ start, end }: TimedPlan, range: MinuteRange): 'early' | 'block' | 'late' {
+  if (end <= range.start && start < range.start) return 'early'
+  return start >= range.end ? 'late' : 'block'
+}
 
-    // Wholly before the range, or wholly after it: folded into a band. An event of no length at the first minute is in the range.
-    if (item.end <= rangeStart && item.start < rangeStart) {
-      early[item.column]!.push({ event, time, past, ...people })
-      continue
-    }
-    if (item.start >= rangeEnd) {
-      late[item.column]!.push({ event, time, past, ...people })
-      continue
-    }
+function bandItem({ event, span }: TimedPlan, now: number, timeZone: string): BandItem {
+  return { event, time: formatTime(new Date(span.start), timeZone), past: span.end <= now, ...itemPeople(event) }
+}
 
-    // Otherwise a block, cut to the range. A short one is drawn at least `MIN_BLOCK_MINUTES` long (from the cut, when cut at the top).
-    const top = Math.max(item.start, rangeStart)
-    const bottom = Math.min(top + Math.max(item.end - top, MIN_BLOCK_MINUTES), rangeEnd)
-    blocks.push({
-      event,
-      column: item.column,
-      top: top - rangeStart,
-      height: bottom - top,
-      track: 0,
-      tracks: 1,
-      clippedStart: item.start < rangeStart,
-      clippedEnd: item.end > rangeEnd,
-      time,
-      range: `${time}–${formatTime(new Date(span.end), timeZone)}`,
-      past,
-      ongoing: span.start <= nowInstant && nowInstant < span.end,
-      ...people,
-    })
-  }
-
-  const ordered: TimedBlock[] = []
-  const overflow: OverflowChip[] = []
-  for (const day of days) {
-    const column = blocks.filter(block => block.column === day.column)
-    const hidden = assignTracks(column, maxTracks)
-    ordered.push(...column)
-    // One chip for each start time, so two hidden blocks that begin together are "+2" and not two chips on top of each other.
-    for (const block of hidden.sort((a, b) => a.top - b.top || a.event.id - b.event.id)) {
-      const last = overflow[overflow.length - 1]
-      if (last && last.column === day.column && last.top === block.top) {
-        last.count++
-        last.events.push(block.event)
-      } else {
-        overflow.push({ column: day.column, top: block.top, count: 1, events: [block.event] })
-      }
-    }
-  }
-
-  const band = (label: string, items: BandItem[][]): Band => ({
+/** A band's items by column, each column's in order of their start. */
+function band(label: string, items: readonly TimedPlan[], days: readonly WeekDay[], now: number, timeZone: string): Band {
+  return {
     label,
-    items: items.map(list => list.sort((a, b) => Date.parse(a.event.start) - Date.parse(b.event.start) || a.event.id - b.event.id)),
-  })
+    items: days.map(({ column }) => items
+      .filter(item => item.column === column)
+      .map(item => bandItem(item, now, timeZone))
+      .sort((a, b) => Date.parse(a.event.start) - Date.parse(b.event.start) || a.event.id - b.event.id)),
+  }
+}
 
-  let nowLine: NowLine | null = null
-  const todayColumn = columnOf.get(today)
-  if (todayColumn !== undefined) {
-    const minutes = wallMinutes(nowInstant, timeZone)
-    nowLine = {
-      column: todayColumn,
-      position: minutes < rangeStart ? 'early' : minutes >= rangeEnd ? 'late' : minutes - rangeStart,
-      time: formatTime(now, timeZone),
+/** A block, cut to the range, before it has its track. A short one is drawn at least `MIN_BLOCK_MINUTES` long (from the cut, when cut at the top). */
+function timedBlock(item: TimedPlan, range: MinuteRange, now: number, timeZone: string): TimedBlock {
+  const { event, span, column } = item
+  const time = formatTime(new Date(span.start), timeZone)
+  const top = Math.max(item.start, range.start)
+  const bottom = Math.min(top + Math.max(item.end - top, MIN_BLOCK_MINUTES), range.end)
+  return {
+    event,
+    column,
+    top: top - range.start,
+    height: bottom - top,
+    track: 0,
+    tracks: 1,
+    clippedStart: item.start < range.start,
+    clippedEnd: item.end > range.end,
+    time,
+    range: `${time}–${formatTime(new Date(span.end), timeZone)}`,
+    past: span.end <= now,
+    ongoing: span.start <= now && now < span.end,
+    ...itemPeople(event),
+  }
+}
+
+/** The "+N" chips of one column: one for each start time, so two hidden blocks that begin together are "+2" and not two chips on top of each other. */
+function overflowChips(column: number, hidden: TimedBlock[]): OverflowChip[] {
+  hidden.sort((a, b) => a.top - b.top || a.event.id - b.event.id)
+  const chips: OverflowChip[] = []
+  for (const { top, event } of hidden) {
+    const last = chips.at(-1)
+    if (last?.top === top) {
+      last.count++
+      last.events.push(event)
+    } else {
+      chips.push({ column, top, count: 1, events: [event] })
     }
+  }
+  return chips
+}
+
+/** The now line on today's column, or null when today isn't shown. */
+function nowLineOf(days: readonly WeekDay[], range: MinuteRange, now: Date, timeZone: string): NowLine | null {
+  const today = days.find(day => day.today)
+  if (!today) return null
+  const minutes = wallMinutes(now.getTime(), timeZone)
+  const position = minutes < range.start ? 'early' : minutes >= range.end ? 'late' : minutes - range.start
+  return { column: today.column, position, time: formatTime(now, timeZone) }
+}
+
+/** Lays out the week of `weekOf` (or the days from it, with `startAtDate`), `dayCount` days of it: the strip, the blocks, the collapsed bands and the now line. */
+export function weekLayout(input: WeekLayoutInput): WeekLayout {
+  const { now, timeZone, hours, events, maxTracks = Infinity } = input
+  const days = weekDays(input, todayIn(now, timeZone))
+  const range: MinuteRange = { start: hours.from * 60, end: hours.to * 60 }
+  const { bars, timed } = sortEvents(events, days, timeZone)
+  const at = (place: ReturnType<typeof placeOf>) => timed.filter(item => placeOf(item, range) === place)
+
+  const drawn = at('block').map(item => timedBlock(item, range, now.getTime(), timeZone))
+  const blocks: TimedBlock[] = []
+  const overflow: OverflowChip[] = []
+  for (const { column } of days) {
+    const inColumn = drawn.filter(block => block.column === column)
+    // Takes the blocks it returns out of `inColumn`.
+    const hidden = assignTracks(inColumn, maxTracks)
+    blocks.push(...inColumn)
+    overflow.push(...overflowChips(column, hidden))
   }
 
   return {
     title: weekTitle(days[0]!.date, days.at(-1)!.date),
     days,
     hours: Array.from({ length: hours.to - hours.from }, (_, index) => hours.from + index),
-    rangeMinutes,
+    rangeMinutes: range.end - range.start,
     allDay: layoutAllDay(days, bars),
-    blocks: ordered,
+    blocks,
     overflow,
-    early: hours.from === 0 ? null : band(`00–${pad(hours.from)}`, early),
-    late: hours.to === 24 ? null : band(`${pad(hours.to)}–24`, late),
-    now: nowLine,
+    early: hours.from === 0 ? null : band(`00–${pad(hours.from)}`, at('early'), days, now.getTime(), timeZone),
+    late: hours.to === 24 ? null : band(`${pad(hours.to)}–24`, at('late'), days, now.getTime(), timeZone),
+    now: nowLineOf(days, range, now, timeZone),
   }
 }

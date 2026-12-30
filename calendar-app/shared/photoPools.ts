@@ -189,6 +189,15 @@ export interface PhotoPoolsResponse {
   pools: PhotoPoolWithStatus[]
 }
 
+/** What an album source says for itself about videos, Live Photos and animations, in words. Empty when it says nothing and follows the config. */
+function albumMedia({ videos, live_photos, animations }: Extract<PhotoPoolSource, { kind: 'immich_album' }>): string[] {
+  const media: string[] = []
+  if (videos !== undefined) media.push(videos ? 'videos' : 'no videos')
+  if (live_photos !== undefined) media.push(live_photos === 'motion' ? 'moving Live Photos' : 'still Live Photos')
+  if (animations !== undefined) media.push(animations ? 'animations' : 'no animations')
+  return media
+}
+
 /** In a few words, what a source asks for, for a chip or a list: `"mountain lake"`, `collection 317099`, `topic nature`, `album 0b6a…`, or the feed's name. */
 export function poolSourceSummary(source: PhotoPoolSource, feeds: readonly PhotoFeedChoice[] = []): string {
   const shape = 'orientation' in source && source.orientation ? `, ${source.orientation}` : ''
@@ -200,12 +209,8 @@ export function poolSourceSummary(source: PhotoPoolSource, feeds: readonly Photo
     case 'unsplash_topic':
       return `topic ${source.topic}${shape}`
     case 'immich_album': {
-      const media = [
-        source.videos === true ? 'videos' : source.videos === false ? 'no videos' : null,
-        source.live_photos === 'motion' ? 'moving Live Photos' : source.live_photos === 'still' ? 'still Live Photos' : null,
-        source.animations === false ? 'no animations' : source.animations === true ? 'animations' : null,
-      ].filter(Boolean)
-      return `album ${source.album_id.length > 13 ? `${source.album_id.slice(0, 8)}…` : source.album_id}${media.length > 0 ? `, ${media.join(', ')}` : ''}`
+      const album = source.album_id.length > 13 ? `${source.album_id.slice(0, 8)}…` : source.album_id
+      return [`album ${album}`, ...albumMedia(source)].join(', ')
     }
     case 'feed':
       return feeds.find(feed => feed.id === source.feed)?.name ?? source.feed

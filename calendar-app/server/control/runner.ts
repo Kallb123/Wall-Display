@@ -58,6 +58,21 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Whether two runs are in the same window of the same schedule. */
+function isSameWindow(before: ScheduleRun | null, after: ScheduleRun | null): boolean {
+  return before?.id === after?.id && before?.window_start === after?.window_start && before?.override === after?.override
+}
+
+/** What an entry does to the wall, for the log: `the screen goes off`, `the wall shows month, then layout kitchen`. */
+function actionLabel(action: Schedule['entries'][number]['action']): string {
+  if (action.type === 'screen_off') return 'the screen goes off'
+  const steps = action.steps.map((step) => {
+    if (step.view === 'custom') return `layout ${step.layout}`
+    return step.view === 'scene' ? `scene ${step.scene}` : step.view
+  })
+  return `the wall shows ${steps.join(', then ')}`
+}
+
 export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRunner {
   const { displays, schedules, layoutIds, sceneIds, overrideDays = () => ({}), timeZone, control, now = () => new Date(), log = console } = options
   const zone = typeof timeZone === 'function' ? timeZone : () => timeZone
@@ -98,7 +113,7 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
 
   /** Logs a window starting or ending, and a change of schedule. Steps within a window are not logged. */
   function logChange(displayId: string, before: ScheduleRun | null, after: ScheduleRun | null): void {
-    if (before?.id === after?.id && before?.window_start === after?.window_start && before?.override === after?.override) return
+    if (isSameWindow(before, after)) return
     const schedule = after === null ? undefined : schedules().find(candidate => candidate.id === after.id)
     if (after === null || schedule === undefined) {
       if (before !== null) log.info(`[schedule] ${displayId}: runs no schedule`)
@@ -110,9 +125,9 @@ export function createScheduleRunner(options: ScheduleRunnerOptions): ScheduleRu
     }
     const entry = entryAt(schedule, { entry: after.entry, override: overrideIndex(schedule, after.override) })
     if (entry === null) return
-    const overrideName = after.override === null ? undefined : schedule.overrides.find(candidate => candidate.id === after.override)?.name
-    const what = entry.action.type === 'screen_off' ? 'the screen goes off' : `the wall shows ${entry.action.steps.map(step => step.view === 'custom' ? `layout ${step.layout}` : step.view === 'scene' ? `scene ${step.scene}` : step.view).join(', then ')}`
-    log.info(`[schedule] ${displayId}: ${schedule.name} (${overrideName === undefined ? '' : `${overrideName}: `}${entry.from}–${entry.to}) starts: ${what}${after.paused_by === null ? '' : ' (paused)'}`)
+    const override = after.override === null ? undefined : schedule.overrides.find(candidate => candidate.id === after.override)
+    const whose = override ? `${override.name}: ` : ''
+    log.info(`[schedule] ${displayId}: ${schedule.name} (${whose}${entry.from}–${entry.to}) starts: ${actionLabel(entry.action)}${after.paused_by === null ? '' : ' (paused)'}`)
   }
 
   function arm(displayId: string, nextAt: Date | null): void {

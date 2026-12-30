@@ -11,7 +11,7 @@ import type { Db } from '../db/client'
 import { MAX_UNPLAYABLE_LISTED } from '../../shared/settings'
 import type { PhotoMediaItem, PhotoTranscodingStatus, PhotoUnplayableItem } from '../../shared/settings'
 import type { PhotoVideoConfig } from '../config/schema'
-import type { PhotoAssetRow, PhotoOrientation } from '../db/schema'
+import type { PhotoAssetRow } from '../db/schema'
 import { createPhotoCache } from './cache'
 import { isOnShow, listHistory, recordShown } from './history'
 import { peek, take } from './playlist'
@@ -217,6 +217,19 @@ const LEFT_THE_POOL = new Error('The photo is no longer in the pool')
 
 /** A video's still was asked for before its clip was in the cache (or after it was evicted): not a failure of anyone. */
 const NOT_READY = new Error('The clip is not in the cache yet')
+
+/** Whether an item could not be shown for a reason of its own, which says nothing of its provider. */
+const isPassedOver = (error: unknown): boolean => error === LEFT_THE_POOL || error === NOT_READY
+
+/** A provider whose videos are clips already. */
+type ClipProvider = PhotoProvider & Required<Pick<PhotoProvider, 'fetchClip'>>
+const hasClips = (provider: PhotoProvider): provider is ClipProvider => provider.fetchClip !== undefined
+
+/** What a clip was made from, and how long it plays. */
+interface MadeClip {
+  info: MediaInfo
+  playedMs: number
+}
 
 /** How many photos `next` tries before it gives up: a few bad ones in a row shouldn't blank the frame, but a pool of bad ones shouldn't spin. */
 const MAX_ATTEMPTS = 8
@@ -592,57 +605,61 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     })
   }
 
+  /** Has the item's original turned into a clip at `output`. Null when the job was stopped first. */
+  async function transcode(row: PhotoAssetRow, provider: PhotoProvider, output: string, tools: Transcoder, signal: AbortSignal): Promise<MadeClip | null> {
+    const workDir = await mkdtemp(join(cache.workDir(), 'job-'))
+    try {
+      const source = join(workDir, `source${extname(row.providerAssetId).toLowerCase().replace(/[^.a-z0-9]/g, '')}`)
+      if (provider.fetchFile) await provider.fetchFile(row.providerAssetId, source)
+      else await writeFile(source, await provider.fetch(row.providerAssetId))
+      if (signal.aborted) return null
+      const info = await tools.probe(source, { signal })
+      const settings = { maxHeight: video.max_height, maxSeconds: video.max_seconds, signal, workDir, info }
+      const made = row.kind === 'video'
+        ? await tools.transcodeVideo(source, output, settings)
+        : await tools.transcodeAnimation(source, output, settings)
+      return { info, playedMs: made.durationMs }
+    } finally {
+      await rm(workDir, { recursive: true, force: true })
+    }
+  }
+
+  /** Stores the provider's own video at `output`: it is already a clip the display can play (the Shared feed made it when it was uploaded). Null when the job was stopped first. */
+  async function copyClip(row: PhotoAssetRow, provider: ClipProvider, output: string, tools: Transcoder, signal: AbortSignal): Promise<MadeClip | null> {
+    await mkdir(options.dir, { recursive: true })
+    await provider.fetchClip(row.providerAssetId, output)
+    if (signal.aborted) return null
+    const info = await tools.probe(output, { signal })
+    return { info, playedMs: info.durationMs }
+  }
+
   /** Downloads the original, turns it into the clip and stores it. Failures are dealt with here: a bad file is marked, a provider that is down is tried again later. */
   async function makeClip(id: string, tools: Transcoder, signal: AbortSignal): Promise<void> {
     const key = `${id}:video`
     working.set(key, { id, rendition: 'video', file: null })
-    let jobDir: string | undefined
     const output = join(options.dir, `.${randomBytes(8).toString('hex')}.tmp`)
     try {
       const row = getAsset(db, id)
       const provider = row && providerById(row.provider)
       if (!row || !provider || !moves(row) || clipFile(id)) return
-      let info: MediaInfo
-      let length: number
-      if (row.kind === 'video' && provider.fetchClip) {
-        // The provider's video is already a clip the display can play (the Shared feed made it when it was uploaded): it is stored as it is.
-        await mkdir(options.dir, { recursive: true })
-        await provider.fetchClip(row.providerAssetId, output)
-        if (signal.aborted) {
-          await rm(output, { force: true })
-          return
-        }
-        info = await tools.probe(output, { signal })
-        length = info.durationMs
-      } else {
-        jobDir = await mkdtemp(join(cache.workDir(), 'job-'))
-        const source = join(jobDir, `source${extname(row.providerAssetId).toLowerCase().replace(/[^.a-z0-9]/g, '')}`)
-        if (provider.fetchFile) await provider.fetchFile(row.providerAssetId, source)
-        else await writeFile(source, await provider.fetch(row.providerAssetId))
-        if (signal.aborted) return
-        info = await tools.probe(source, { signal })
-        const settings = { maxHeight: video.max_height, maxSeconds: video.max_seconds, signal, workDir: jobDir, info }
-        const made = row.kind === 'video'
-          ? await tools.transcodeVideo(source, output, settings)
-          : await tools.transcodeAnimation(source, output, settings)
-        length = made.durationMs
-      }
+      const made = row.kind === 'video' && hasClips(provider)
+        ? await copyClip(row, provider, output, tools, signal)
+        : await transcode(row, provider, output, tools, signal)
       // The listing may have changed or removed it while it was being made: then the clip is of nothing.
-      if (stopped || signal.aborted || !getAsset(db, id)) {
+      if (!made || stopped || signal.aborted || !getAsset(db, id)) {
         await rm(output, { force: true })
         return
       }
-      const orientation: PhotoOrientation = info.height > info.width ? 'portrait' : 'landscape'
+      const { width, height } = made.info
       // The photo's size stays the source's, upright: the poster is judged by it, not by the clip's.
-      await cache.storeFile(id, 'video', output, { width: info.width, height: info.height, orientation })
-      if (row.kind === 'video') playedLength.set(id, length)
+      await cache.storeFile(id, 'video', output, { width, height, orientation: height > width ? 'portrait' : 'landscape' })
+      if (row.kind === 'video') playedLength.set(id, made.playedMs)
       retryAfter.delete(id)
     } catch (error) {
       await rm(output, { force: true })
       reportClipFailure(id, error)
     } finally {
       working.delete(key)
-      if (jobDir) await rm(jobDir, { recursive: true, force: true })
     }
   }
 
@@ -831,6 +848,36 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     if (clip) markShown(db, asset.id, 'video', now())
   }
 
+  /**
+   * What may be shown now: an item of the display's shape whose clip is made, if
+   * it moves (else it is passed over and keeps its place). Of a provider that is
+   * `down`, only what is already cached. The check of the clip comes last so only
+   * an item that would otherwise be shown has its clip asked for.
+   */
+  function acceptable(rendition: StageRendition, box: PhotoBox | undefined, down: ReadonlySet<string>): (id: string) => boolean {
+    const ready = clipsReady()
+    return id => fits(id, rendition) && (!down.has(providerIdOf(id)) || isReady(id, rendition, box)) && ready(id)
+  }
+
+  /**
+   * Gets an item taken from the playlist ready to show. If it can't be, `skip`
+   * says whether it has had its turn; if not, the playlist goes back to where it
+   * was, so the photos passed over are still to come. A provider that failed is
+   * added to `down`.
+   */
+  async function readied(id: string, rendition: StageRendition, box: PhotoBox | undefined, down: Set<string>): Promise<{ cached: Cached } | { skip: boolean }> {
+    try {
+      const cached = await ensureShown(id, rendition, box)
+      // Its true shape is known only now it has been rendered.
+      return matchOrientation && cached.asset.orientation !== rendition ? { skip: true } : { cached }
+    } catch (error) {
+      // Already noted as broken, so it is not in the pool next time.
+      if (error instanceof PhotoRenderError) return { skip: true }
+      if (!isPassedOver(error)) down.add(noteDown(providerIdOf(id), error))
+      return { skip: false }
+    }
+  }
+
   async function pick(displayId: string, preferred: string | readonly string[], rendition: StageRendition, box: PhotoBox | undefined): Promise<PhotoInfo | null> {
     const chosen = choose(preferred)
     if (!chosen) return null
@@ -841,11 +888,7 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
     let playlist = loadPlaylist(db, displayId, key)
     // Once a provider has failed, only its photos already cached are candidates.
     const down = new Set<string>()
-    // An item that moves is passed over until its clip is made, and keeps its place. The check comes last so only an item that would otherwise be shown has its clip asked for.
-    const accepts = (): (id: string) => boolean => {
-      const ready = clipsReady()
-      return id => fits(id, rendition) && (!down.has(providerIdOf(id)) || isReady(id, rendition, box)) && ready(id)
-    }
+    const accepts = () => acceptable(rendition, box, down)
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS && !stopped; attempt++) {
       const pool = poolOf(members)
@@ -855,21 +898,12 @@ export function createPhotoService(options: PhotoServiceOptions): PhotoService {
         return null
       }
 
-      let cached: Cached
-      try {
-        cached = await ensureShown(taken.id, rendition, box)
-      } catch (error) {
-        // Already noted as broken, so it is not in the pool next time. After any other error the
-        // playlist goes back to where it was, so the photos passed over are still to come.
-        if (error instanceof PhotoRenderError) playlist = taken.playlist
-        else if (error !== LEFT_THE_POOL && error !== NOT_READY) down.add(noteDown(providerIdOf(taken.id), error))
+      const outcome = await readied(taken.id, rendition, box, down)
+      if ('skip' in outcome) {
+        if (outcome.skip) playlist = taken.playlist
         continue
       }
-      // Its true shape is known only now it has been rendered.
-      if (matchOrientation && cached.asset.orientation !== rendition) {
-        playlist = taken.playlist
-        continue
-      }
+      const { cached } = outcome
 
       // The clip of an item that moves; it may have been evicted since the item was chosen.
       const clip = clipOf(cached.asset)

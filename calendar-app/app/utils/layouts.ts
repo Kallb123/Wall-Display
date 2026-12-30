@@ -211,6 +211,27 @@ export interface PaneFit {
   scale: number
 }
 
+/** The options that change how much room a component needs. */
+type PaneFitOptions = Partial<Pick<ResolvedPaneOptions, 'show_sidebar' | 'day_count'> & DayGridTop>
+
+/** The least room a day grid needs: its tiles, under the title and the weekdays if it has them. */
+function daysMinimum(grid: DayGrid | undefined, options: PaneFitOptions | undefined): Minimum {
+  const tile = grid?.start === 'month' ? MIN_MONTH_DAY_TILE : MIN_DAY_TILE
+  const columns = grid?.columns ?? 1
+  return { width: columns * tile.width, height: (grid?.rows ?? 1) * tile.height + dayGridTopHeight(options, columns) }
+}
+
+/** The least room a star chart needs: its cards. */
+function starsMinimum(grid: StarGrid | undefined): Minimum {
+  return { width: (grid?.columns ?? 1) * MIN_STAR_TILE.width, height: (grid?.rows ?? 1) * MIN_STAR_TILE.height }
+}
+
+/** The virtual stage of the box's shape that is at least `least` each way, and the factor that shrinks it to the box. */
+function fitAtLeast(box: { width: number, height: number }, orientation: 'landscape' | 'portrait', least: Minimum): PaneFit {
+  const scale = Math.min(1, box.width / least.width, box.height / least.height)
+  return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation }, scale }
+}
+
 /**
  * Picks the orientation a component draws in for a box, and the virtual stage
  * it is drawn on. A box taller than wide asks for portrait; so does the week
@@ -225,33 +246,29 @@ export interface PaneFit {
  * `MONTH_MINIMUMS_NO_SIDEBAR`, and a week of fewer than seven days
  * (`options.day_count`) needs less width for either of its layouts.
  */
-export function paneFit(component: LayoutComponent, box: { width: number, height: number }, grid?: DayGrid, options?: Partial<Pick<ResolvedPaneOptions, 'show_sidebar' | 'day_count'> & DayGridTop>, starGrid?: StarGrid): PaneFit {
+export function paneFit(component: LayoutComponent, box: { width: number, height: number }, grid?: DayGrid, options?: PaneFitOptions, starGrid?: StarGrid): PaneFit {
   const days = options?.day_count ?? MAX_WEEK_DAYS
   const narrowWeek = component === 'week' && box.width < weekWidth('landscape', WEEK_WIDE_MIN_WIDTH, days)
   const orientation = box.height > box.width || narrowWeek ? 'portrait' : 'landscape'
-  // The photo frame draws to any box, and so do the tiles, which wrap to fit and leave out what does not.
-  if (component === 'photo' || component === 'tiles') return { stage: { width: box.width, height: box.height, orientation }, scale: 1 }
-  if (component === 'days') {
-    const tile = grid?.start === 'month' ? MIN_MONTH_DAY_TILE : MIN_DAY_TILE
-    const columns = grid?.columns ?? 1
-    const scale = Math.min(1, box.width / (columns * tile.width), box.height / ((grid?.rows ?? 1) * tile.height + dayGridTopHeight(options, columns)))
-    return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation: box.height > box.width ? 'portrait' : 'landscape' }, scale }
-  }
-  if (component === 'stars') {
-    const scale = Math.min(1, box.width / ((starGrid?.columns ?? 1) * MIN_STAR_TILE.width), box.height / ((starGrid?.rows ?? 1) * MIN_STAR_TILE.height))
-    return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation: box.height > box.width ? 'portrait' : 'landscape' }, scale }
-  }
-  if (component === 'today') {
-    const least = TODAY_MINIMUMS[todayIsWide(box) ? 'wide' : 'stacked']
-    const scale = Math.min(1, box.width / least.width, box.height / least.height)
-    return { stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation }, scale }
-  }
-  const minimum = component === 'month' && options?.show_sidebar === false ? MONTH_MINIMUMS_NO_SIDEBAR[orientation] : COMPONENT_MINIMUMS[component][orientation]
-  const minimumWidth = component === 'week' ? weekWidth(orientation, minimum.width, days) : minimum.width
-  const scale = Math.min(1, box.width / minimumWidth, box.height / minimum.height)
-  return {
-    stage: { width: Math.round(box.width / scale), height: Math.round(box.height / scale), orientation },
-    scale,
+  switch (component) {
+    // The photo frame draws to any box, and so do the tiles, which wrap to fit and leave out what does not.
+    case 'photo':
+    case 'tiles':
+      return { stage: { width: box.width, height: box.height, orientation }, scale: 1 }
+    case 'days':
+      return fitAtLeast(box, orientation, daysMinimum(grid, options))
+    case 'stars':
+      return fitAtLeast(box, orientation, starsMinimum(starGrid))
+    case 'today':
+      return fitAtLeast(box, orientation, TODAY_MINIMUMS[todayIsWide(box) ? 'wide' : 'stacked'])
+    case 'week': {
+      const { width, height } = COMPONENT_MINIMUMS.week[orientation]
+      return fitAtLeast(box, orientation, { width: weekWidth(orientation, width, days), height })
+    }
+    case 'month':
+      return fitAtLeast(box, orientation, (options?.show_sidebar === false ? MONTH_MINIMUMS_NO_SIDEBAR : COMPONENT_MINIMUMS.month)[orientation])
+    default:
+      return fitAtLeast(box, orientation, COMPONENT_MINIMUMS[component][orientation])
   }
 }
 

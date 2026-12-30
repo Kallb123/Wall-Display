@@ -1,4 +1,4 @@
-import type { Stats } from 'node:fs'
+import type { Dirent, Stats } from 'node:fs'
 import { copyFile, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { exifTakenAt } from './exif'
@@ -78,6 +78,11 @@ export function resolveInside(root: string, assetId: string): string | null {
   return path.startsWith(base.endsWith(sep) ? base : base + sep) ? path : null
 }
 
+/** What a folder's entry is; a link is what it points at. Null for a link to nothing. */
+async function kindOf(entry: Dirent, file: string): Promise<Pick<Stats, 'isDirectory' | 'isFile'> | null> {
+  return entry.isSymbolicLink() ? stat(file).catch(() => null) : entry
+}
+
 export function createLocalProvider(options: LocalProviderOptions): PhotoProvider {
   const feedId = options.id ?? 'local'
   const { log = console, videos = false, animations = true, probe = probeMedia, animated = isAnimated } = options
@@ -98,20 +103,10 @@ export function createLocalProvider(options: LocalProviderOptions): PhotoProvide
       for (const entry of await readdir(dir, { withFileTypes: true })) {
         if (entry.name.startsWith('.')) continue
         const file = join(dir, entry.name)
-        let kind: Pick<Stats, 'isDirectory' | 'isFile'> = entry
-        if (entry.isSymbolicLink()) {
-          try {
-            kind = await stat(file)
-          } catch {
-            continue
-          }
-        }
-        if (kind.isDirectory()) {
-          await visit(file, `${prefix}${entry.name}/`, depth + 1)
-        } else if (kind.isFile()) {
-          const dot = entry.name.lastIndexOf('.')
-          if (dot > 0 && extensions.has(entry.name.slice(dot).toLowerCase())) found.push({ id: `${prefix}${entry.name}`, file })
-        }
+        const id = `${prefix}${entry.name}`
+        const kind = await kindOf(entry, file)
+        if (kind?.isDirectory()) await visit(file, `${id}/`, depth + 1)
+        else if (kind?.isFile() && extensions.has(extensionOf(entry.name))) found.push({ id, file })
       }
     }
     await visit(root, '', 0)
@@ -154,46 +149,43 @@ export function createLocalProvider(options: LocalProviderOptions): PhotoProvide
     return listing
   }
 
+  /** The files in the folder that the provider lists. */
+  async function files(): Promise<{ id: string, file: string }[]> {
+    try {
+      const extensions = await supportedExtensions()
+      return await walk(videos ? new Set([...extensions, ...VIDEO_EXTENSIONS]) : extensions)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      throw new PhotoProviderError(feedId, code === 'ENOENT' || code === 'ENOTDIR'
+        ? `The photo folder ${root} was not found`
+        : `The photo folder ${root} can't be read`)
+    }
+  }
+
+  /** Says in the log how many files were left out, if that is not what it said last. */
+  function noteSkipped(skipped: number): void {
+    if (skipped > 0 && skipped !== lastSkipped) log.warn(`[photos] local: ${skipped} ${skipped === 1 ? 'file' : 'files'} in ${root} could not be read as a picture and ${skipped === 1 ? 'is' : 'are'} left out`)
+    lastSkipped = skipped
+  }
+
   return {
     id: feedId,
     source: 'local',
     ...(options.name === undefined ? {} : { name: options.name }),
 
     async list() {
-      let files: { id: string, file: string }[]
-      try {
-        const extensions = new Set(await supportedExtensions())
-        if (videos) for (const extension of VIDEO_EXTENSIONS) extensions.add(extension)
-        files = await walk(extensions)
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        throw new PhotoProviderError(feedId, code === 'ENOENT' || code === 'ENOTDIR'
-          ? `The photo folder ${root} was not found`
-          : `The photo folder ${root} can't be read`)
-      }
-
-      const listings: PhotoListing[] = []
-      let skipped = 0
-      for (let i = 0; i < files.length; i += CONCURRENCY) {
-        const batch = await Promise.all(files.slice(i, i + CONCURRENCY).map(async ({ id, file }) => {
-          try {
-            return await describe(id, file)
-          } catch {
-            return null
-          }
-        }))
-        for (const listing of batch) {
-          if (listing) listings.push(listing)
-          else skipped++
-        }
+      const found = await files()
+      const described: (PhotoListing | null)[] = []
+      for (let i = 0; i < found.length; i += CONCURRENCY) {
+        described.push(...await Promise.all(found.slice(i, i + CONCURRENCY).map(({ id, file }) => describe(id, file).catch(() => null))))
       }
       // Forget files that have gone, so the memory doesn't grow.
-      const present = new Set(files.map(item => item.id))
+      const present = new Set(found.map(item => item.id))
       for (const id of known.keys()) {
         if (!present.has(id)) known.delete(id)
       }
-      if (skipped > 0 && skipped !== lastSkipped) log.warn(`[photos] local: ${skipped} ${skipped === 1 ? 'file' : 'files'} in ${root} could not be read as a picture and ${skipped === 1 ? 'is' : 'are'} left out`)
-      lastSkipped = skipped
+      const listings = described.filter(listing => listing !== null)
+      noteSkipped(described.length - listings.length)
       return listings
     },
 

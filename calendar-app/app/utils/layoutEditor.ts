@@ -250,6 +250,16 @@ function newPane(which: Orientation, component: LayoutComponent): LayoutPane {
   return pane
 }
 
+/** The arrangement without a component, and without the rows and layers that leaves empty. Null when no row is left: the layers float over the rows, so they must keep a pane. */
+function withoutPanesOf(arrangement: LayoutArrangement, component: LayoutComponent): LayoutArrangement | null {
+  const rows = arrangement.rows
+    .map(row => ({ ...row, panes: row.panes.filter(pane => pane.component !== component) }))
+    .filter(row => row.panes.length > 0)
+  if (rows.length === 0) return null
+  const layers = (arrangement.layers ?? []).map(layer => ({ tiles: layer.tiles.filter(tile => tile.component !== component) }))
+  return withLayers({ ...arrangement, rows }, layers)
+}
+
 /**
  * Puts a component in, or takes it out of, both arrangements. A new one goes at
  * the end of the last row, or in a row of its own below if that row is full.
@@ -262,25 +272,40 @@ export function toggleComponent(input: CustomLayoutInput, component: LayoutCompo
   if (on === present.includes(component)) return input
   if (!on && present.length === 1) return input
   const next = copy(input)
-  for (const which of ['landscape', 'portrait'] as const) {
-    const { rows } = next[which]
-    if (on) {
-      const last = rows.at(-1)!
-      if (last.panes.length < MAX_LAYOUT_PANES_PER_ROW) last.panes.push(newPane(which, component))
-      else if (rows.length < MAX_LAYOUT_ROWS) rows.push({ size: MIN_LAYOUT_SIZE, panes: [newPane(which, component)] })
-      else return input
-    } else {
-      for (const row of rows) row.panes = row.panes.filter(pane => pane.component !== component)
-      next[which].rows = rows.filter(row => row.panes.length > 0)
-      // The rows are what the layers float over, so they must keep a pane.
-      if (next[which].rows.length === 0) return input
-      next[which] = withLayers(next[which], (next[which].layers ?? []).map(layer => ({ tiles: layer.tiles.filter(tile => tile.component !== component) })))
-    }
+  if (on) {
+    const hasRoom = (['landscape', 'portrait'] as const).every(which => addToRows(next[which].rows, newPane(which, component)))
+    return hasRoom ? next : input
   }
-  if (!on) next.options = withoutKey(next.options, component)
+  for (const which of ['landscape', 'portrait'] as const) {
+    const arrangement = withoutPanesOf(next[which], component)
+    if (!arrangement) return input
+    next[which] = arrangement
+  }
+  next.options = withoutKey(next.options, component)
   // A feed means nothing without a photo pane, and the server keeps none for a layout without one.
-  if (!on && component === 'photo') next.photo_feed = null
+  if (component === 'photo') next.photo_feed = null
   return next
+}
+
+/** Swaps a pane with its neighbour in the row, in place. False when it has none on that side. */
+function swapPane({ panes }: LayoutRow, from: number, step: 1 | -1): boolean {
+  const other = panes[from + step]
+  if (!other) return false
+  panes[from + step] = panes[from]!
+  panes[from] = other
+  return true
+}
+
+/** The rows with a pane moved to the end of the row above or below, or to a new row past the first or the last. Null when there is no room for it, or it would only move its own row. */
+function withPaneInRow(rows: LayoutRow[], from: PaneAt, step: 1 | -1): LayoutRow[] | null {
+  const { panes } = rows[from.row]!
+  const target = rows[from.row + step]
+  const hasRoom = target ? target.panes.length < MAX_LAYOUT_PANES_PER_ROW : panes.length > 1 && rows.length < MAX_LAYOUT_ROWS
+  if (!hasRoom) return null
+  const moved = panes.splice(from.pane, 1)
+  if (target) target.panes.push(...moved)
+  else rows.splice(step < 0 ? 0 : rows.length, 0, { size: MIN_LAYOUT_SIZE, panes: moved })
+  return rows.filter(row => row.panes.length > 0)
 }
 
 /**
@@ -293,32 +318,14 @@ export function toggleComponent(input: CustomLayoutInput, component: LayoutCompo
 export function movePane(input: CustomLayoutInput, which: Orientation, from: PaneAt, direction: MoveDirection): CustomLayoutInput {
   const rows = copy(input[which].rows)
   const row = rows[from.row]
-  const pane = row?.panes[from.pane]
-  if (!row || !pane) return input
+  if (!row?.panes[from.pane]) return input
 
+  const step = direction === 'left' || direction === 'up' ? -1 : 1
   if (direction === 'left' || direction === 'right') {
-    const to = from.pane + (direction === 'left' ? -1 : 1)
-    const other = row.panes[to]
-    if (!other) return input
-    row.panes[to] = pane
-    row.panes[from.pane] = other
-    return withArrangement(input, which, { ...input[which], rows })
+    return swapPane(row, from.pane, step) ? withArrangement(input, which, { ...input[which], rows }) : input
   }
-
-  const step = direction === 'up' ? -1 : 1
-  const target = rows[from.row + step]
-  if (target) {
-    if (target.panes.length >= MAX_LAYOUT_PANES_PER_ROW) return input
-    row.panes.splice(from.pane, 1)
-    target.panes.push(pane)
-  } else {
-    if (row.panes.length < 2 || rows.length >= MAX_LAYOUT_ROWS) return input
-    row.panes.splice(from.pane, 1)
-    const added = { size: MIN_LAYOUT_SIZE, panes: [pane] }
-    if (step < 0) rows.unshift(added)
-    else rows.push(added)
-  }
-  return withArrangement(input, which, { ...input[which], rows: rows.filter(candidate => candidate.panes.length > 0) })
+  const moved = withPaneInRow(rows, from, step)
+  return moved ? withArrangement(input, which, { ...input[which], rows: moved }) : input
 }
 
 /** Makes a pane wider (`delta` 1) or narrower (−1) against its row, within the allowed sizes. */

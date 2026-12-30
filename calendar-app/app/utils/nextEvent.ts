@@ -21,33 +21,42 @@ export interface NextEvent {
   time: string
 }
 
+/** A timed event with its start and end as instants. */
+interface TimedEvent {
+  event: CalendarEvent
+  start: number
+  end: number
+}
+
+/** Whether `a` comes before `b`: the earlier start, then the earlier end, then the lower id. */
+function comesFirst(a: TimedEvent, b: TimedEvent): boolean {
+  if (a.start !== b.start) return a.start < b.start
+  if (a.end !== b.end) return a.end < b.end
+  return a.event.id < b.event.id
+}
+
 /** The next event, or null when there is none to show. `events` need not be sorted. */
 export function nextEvent(events: readonly CalendarEvent[], now: Date, timeZone: string): NextEvent | null {
   const nowMs = now.getTime()
   const today = todayIn(now, timeZone)
   const tomorrow = addDays(today, 1)
 
-  let best: { event: CalendarEvent, start: number, end: number } | null = null
+  let best: TimedEvent | null = null
   for (const event of events) {
     if (event.all_day) continue
-    const start = Date.parse(event.start)
-    const end = Date.parse(event.end)
+    const candidate = { event, start: Date.parse(event.start), end: Date.parse(event.end) }
     // Over already. An event with no length counts until the moment it starts.
-    if (!(Math.max(start, end) > nowMs)) continue
+    if (!(Math.max(candidate.start, candidate.end) > nowMs)) continue
     // Starts after tomorrow.
-    if (todayIn(new Date(start), timeZone) > tomorrow) continue
-
-    if (!best || start < best.start || (start === best.start && (end < best.end || (end === best.end && event.id < best.event.id)))) {
-      best = { event, start, end }
-    }
+    if (todayIn(new Date(candidate.start), timeZone) > tomorrow) continue
+    if (!best || comesFirst(candidate, best)) best = candidate
   }
   if (!best) return null
 
-  const ongoing = best.start <= nowMs
-  const startDay = todayIn(new Date(best.start), timeZone)
-  const day = ongoing ? null : startDay === today ? 'Today' : 'Tomorrow'
-  const time = ongoing
-    ? `Until ${formatTime(new Date(best.end), timeZone)}`
-    : `${day === 'Tomorrow' ? 'Tomorrow ' : ''}${formatTime(new Date(best.start), timeZone)}`
-  return { event: best.event, day, ongoing, time }
+  const { event, start, end } = best
+  if (start <= nowMs) return { event, day: null, ongoing: true, time: `Until ${formatTime(new Date(end), timeZone)}` }
+  const time = formatTime(new Date(start), timeZone)
+  return todayIn(new Date(start), timeZone) === today
+    ? { event, day: 'Today', ongoing: false, time }
+    : { event, day: 'Tomorrow', ongoing: false, time: `Tomorrow ${time}` }
 }

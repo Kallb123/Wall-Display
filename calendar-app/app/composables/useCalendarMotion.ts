@@ -109,8 +109,15 @@ export function useCalendarMotion(root: Ref<HTMLElement | null>, props: Calendar
   })
 
   function play(view: HTMLElement, before: Snapshot) {
+    const slid = slideRegions(view, before.regions)
+    moveEvents(view, before.events, slid)
+    changeTexts(view, before.texts)
+  }
+
+  /** Slides the regions whose dates have moved on, and returns them. */
+  function slideRegions(view: HTMLElement, regions: Snapshot['regions']): HTMLElement[] {
     const slid: HTMLElement[] = []
-    for (const [region, { dates, copy }] of before.regions) {
+    for (const [region, { dates, copy }] of regions) {
       if (!view.contains(region)) continue
       const axis = region.dataset.motionDates === 'x' ? 'x' : 'y'
       const slide = dateSlide(dates, datesIn(region), { width: region.offsetWidth, height: region.offsetHeight, gap: gapOf(region, axis), axis })
@@ -121,24 +128,7 @@ export function useCalendarMotion(root: Ref<HTMLElement | null>, props: Calendar
         carryChildren(region)
       }
     }
-
-    // What is in a region that slid goes with it.
-    const travels = (element: HTMLElement) => slid.some(region => region.contains(element))
-    for (const [element, was] of before.events) {
-      if (view.contains(element)) {
-        if (!travels(element)) move(element, was)
-      } else if (!was.ancestors.some(ancestor => slid.includes(ancestor))) {
-        leave(element, was)
-      }
-    }
-    for (const element of marked(view, 'event')) {
-      if (!before.events.has(element) && !travels(element)) fadeIn(element)
-    }
-    for (const [element, was] of before.texts) {
-      if (!view.contains(element) || element.textContent === was.text) continue
-      leave(was.copy, was, '1')
-      element.animate([{ opacity: 0, offset: 0 }], { id: 'calendar-change', duration: ENTER_MS, easing: EASE })
-    }
+    return slid
   }
 
   /** Slides a region's new dates in as a copy of its old ones goes out. */
@@ -196,6 +186,30 @@ function travel(element: HTMLElement, slide: Slide, way: 'in' | 'out'): Animatio
 function fadeIn(element: HTMLElement) {
   // No last keyframe: it ends at whatever the element's own opacity is, which is less for an event that is over.
   element.animate([{ opacity: 0, scale: '0.92', offset: 0 }], { id: 'calendar-change', duration: ENTER_MS, easing: EASE })
+}
+
+/** Glides, fades out and fades in the events that moved, went and came. What is in a region that `slid` goes with it. */
+function moveEvents(view: HTMLElement, events: Snapshot['events'], slid: readonly HTMLElement[]) {
+  const travels = (element: HTMLElement) => slid.some(region => region.contains(element))
+  for (const [element, was] of events) {
+    if (view.contains(element)) {
+      if (!travels(element)) move(element, was)
+    } else if (!was.ancestors.some(ancestor => slid.includes(ancestor))) {
+      leave(element, was)
+    }
+  }
+  for (const element of marked(view, 'event')) {
+    if (!events.has(element) && !travels(element)) fadeIn(element)
+  }
+}
+
+/** Cross-fades the headings whose text changed. */
+function changeTexts(view: HTMLElement, texts: Snapshot['texts']) {
+  for (const [element, was] of texts) {
+    if (!view.contains(element) || element.textContent === was.text) continue
+    leave(was.copy, was, '1')
+    element.animate([{ opacity: 0, offset: 0 }], { id: 'calendar-change', duration: ENTER_MS, easing: EASE })
+  }
 }
 
 /** Glides an event from where it was. */

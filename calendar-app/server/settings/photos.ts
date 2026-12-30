@@ -158,17 +158,15 @@ export function lostPhotoUses(before: RawConfig, after: RawConfig, uses: PhotoUs
   const lost = feedIdsOf(before).filter(id => !kept.has(id))
   const keptBlocks = new Set(blocksOf(after))
   const lostBlocks = blocksOf(before).filter(source => !keptBlocks.has(source))
-  const problems: string[] = []
-  for (const feed of lost) {
-    for (const layout of uses.layouts) if (layout.feed === feed) problems.push(`The feed ${feed} is still shown by the layout ${layout.name}`)
-    for (const schedule of uses.schedules) if (schedule.feeds.includes(feed)) problems.push(`The feed ${feed} is still shown by the schedule ${schedule.name}`)
-    for (const pool of uses.pools) if (pool.feeds.includes(feed)) problems.push(`The feed ${feed} is still a source of the pool ${pool.name}`)
-  }
-  for (const source of lostBlocks) {
-    const label = source === 'immich' ? 'Immich' : 'Unsplash'
-    for (const pool of uses.pools) if (pool.sources.includes(source)) problems.push(`${label} is still a source of the pool ${pool.name}`)
-  }
-  return problems
+  const ofFeeds = lost.flatMap(feed => [
+    ...uses.layouts.filter(layout => layout.feed === feed).map(({ name }) => `The feed ${feed} is still shown by the layout ${name}`),
+    ...uses.schedules.filter(schedule => schedule.feeds.includes(feed)).map(({ name }) => `The feed ${feed} is still shown by the schedule ${name}`),
+    ...uses.pools.filter(pool => pool.feeds.includes(feed)).map(({ name }) => `The feed ${feed} is still a source of the pool ${name}`),
+  ])
+  const ofBlocks = lostBlocks.flatMap(source => uses.pools
+    .filter(pool => pool.sources.includes(source))
+    .map(({ name }) => `${source === 'immich' ? 'Immich' : 'Unsplash'} is still a source of the pool ${name}`))
+  return [...ofFeeds, ...ofBlocks]
 }
 
 /** Refuses a change that takes away something still in use; otherwise passes it on. */
@@ -191,50 +189,59 @@ function hostOf(address: string): string | null {
 
 const isMode = (value: unknown): value is ImmichMode => (IMMICH_MODES as readonly unknown[]).includes(value)
 
+/** The `photos` block of the config in force. */
+type PhotosInForce = NonNullable<AppConfig['photos']>
+
 /** A feed as written, with what it leaves out left out. */
-function feedSettings(feed: NonNullable<AppConfig['photos']>['feeds'][number]): PhotoFeedSettings {
+function feedSettings(feed: PhotosInForce['feeds'][number]): PhotoFeedSettings {
   const copy = JSON.parse(JSON.stringify(feed)) as PhotoFeedSettings
   return { ...copy, source: feed.immich ? 'immich' : feed.unsplash ? 'unsplash' : 'local' }
+}
+
+/** The `photos.immich` block as the config in force has it, with what was `written` for it. */
+function immichSettings(immich: NonNullable<PhotosInForce['immich']>, written: Entry, env: Environment): ImmichSourceSettings {
+  return {
+    where: hostOf(immich.url),
+    api_key: secretState(written.api_key, env),
+    mode: isMode(written.mode) ? written.mode : null,
+    album_ids: [...immich.album_ids],
+    random: {
+      count: immich.random.count,
+      person_ids: [...immich.random.person_ids],
+      taken_after: immich.random.taken_after ?? null,
+      taken_before: immich.random.taken_before ?? null,
+    },
+    videos: immich.videos,
+    live_photos: immich.live_photos,
+    animations: immich.animations,
+  }
+}
+
+/** The `photos.unsplash` block as the config in force has it, with what was `written` for it. */
+function unsplashSettings(unsplash: NonNullable<PhotosInForce['unsplash']>, written: Entry, env: Environment): UnsplashSourceSettings {
+  // A block that names none of the three is a search for "landscape": shown as none chosen, so a save keeps it that way.
+  const chosen = ['query', 'collections', 'topics'].some(key => written[key] !== undefined)
+  return {
+    access_key: secretState(written.access_key, env),
+    query: chosen ? unsplash.query ?? null : null,
+    collections: unsplash.collections ? [...unsplash.collections] : null,
+    topics: unsplash.topics ? [...unsplash.topics] : null,
+    orientation: unsplash.orientation ?? null,
+    content_filter: unsplash.content_filter,
+    count: unsplash.count,
+    pick: unsplash.pick,
+    refresh_minutes: unsplash.refresh_minutes,
+  }
 }
 
 /** The photo sources and sharing as the config in force has them, with what was written for each from `raw`. No address or key. */
 export function photoSourceSettings(config: Pick<AppConfig, 'photos' | 'share'>, raw: RawConfig, env: Environment): PhotoSourceSettings {
   const { photos, share } = config
-  const written = isRecord(raw.photos) ? raw.photos : {}
-  const writtenImmich = isRecord(written.immich) ? written.immich : {}
-  const writtenUnsplash = isRecord(written.unsplash) ? written.unsplash : {}
-  const immich: ImmichSourceSettings | null = photos?.immich
-    ? {
-        where: hostOf(photos.immich.url),
-        api_key: secretState(writtenImmich.api_key, env),
-        mode: isMode(writtenImmich.mode) ? writtenImmich.mode : null,
-        album_ids: [...photos.immich.album_ids],
-        random: {
-          count: photos.immich.random.count,
-          person_ids: [...photos.immich.random.person_ids],
-          taken_after: photos.immich.random.taken_after ?? null,
-          taken_before: photos.immich.random.taken_before ?? null,
-        },
-        videos: photos.immich.videos,
-        live_photos: photos.immich.live_photos,
-        animations: photos.immich.animations,
-      }
-    : null
-  // A block that names none of the three is a search for "landscape": shown as none chosen, so a save keeps it that way.
-  const chosen = ['query', 'collections', 'topics'].some(key => writtenUnsplash[key] !== undefined)
-  const unsplash: UnsplashSourceSettings | null = photos?.unsplash
-    ? {
-        access_key: secretState(writtenUnsplash.access_key, env),
-        query: chosen ? photos.unsplash.query ?? null : null,
-        collections: photos.unsplash.collections ? [...photos.unsplash.collections] : null,
-        topics: photos.unsplash.topics ? [...photos.unsplash.topics] : null,
-        orientation: photos.unsplash.orientation ?? null,
-        content_filter: photos.unsplash.content_filter,
-        count: photos.unsplash.count,
-        pick: photos.unsplash.pick,
-        refresh_minutes: photos.unsplash.refresh_minutes,
-      }
-    : null
+  const written = photosOf(raw)
+  const blockOf = (source: 'immich' | 'unsplash'): Entry => {
+    const block = written[source]
+    return isRecord(block) ? block : {}
+  }
   return {
     photos: photos
       ? {
@@ -243,8 +250,8 @@ export function photoSourceSettings(config: Pick<AppConfig, 'photos' | 'share'>,
           match_orientation: photos.match_orientation || photos.landscape_only,
           cache_max_mb: photos.cache_max_mb,
           video: { max_seconds: photos.video.max_seconds, long: photos.video.long, loop_short: photos.video.loop_short, max_height: photos.video.max_height },
-          immich,
-          unsplash,
+          immich: photos.immich ? immichSettings(photos.immich, blockOf('immich'), env) : null,
+          unsplash: photos.unsplash ? unsplashSettings(photos.unsplash, blockOf('unsplash'), env) : null,
           local: photos.local ? { path: photos.local.path, videos: photos.local.videos, animations: photos.local.animations } : null,
           feeds: photos.feeds.map(feedSettings),
         }

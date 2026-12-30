@@ -113,36 +113,40 @@ interface Call {
   badRequestIsEmpty?: boolean
 }
 
+function requestInit(token: string, body: unknown, timeoutMs: number): RequestInit {
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' }
+  const signal = AbortSignal.timeout(timeoutMs)
+  if (body === undefined) return { headers, signal }
+  return { method: 'POST', body: JSON.stringify(body), headers: { ...headers, 'Content-Type': 'application/json' }, signal }
+}
+
+/** What a failed answer means, or null for a 400 that is allowed to mean there is nothing to give. */
+function failureOf({ status, statusText }: Response, request: Call): WeatherError | null {
+  if (status === 401 || status === 403) return new WeatherError('fetch', `Home Assistant refused the access token (HTTP ${status})`)
+  if (status === 400 && request.badRequestIsEmpty) return null
+  if (status === 400 && request.badRequest) return new WeatherError('fetch', request.badRequest)
+  if (status === 404 && request.notFound) return new WeatherError('fetch', request.notFound)
+  return new WeatherError('fetch', `HTTP ${status} ${statusText}`.trim())
+}
+
 /** One request to Home Assistant, and the body of its answer (null for a 400 when that is allowed to mean none). Throws a WeatherError for anything else. */
 async function exchange(homeassistant: Pick<HomeAssistantConfig, 'url' | 'token'>, request: Call, options: FetchHaWeatherOptions): Promise<string | null> {
   const fetchFn = options.fetch ?? fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
   const url = endpoint(homeassistant.url, request)
-  const headers: Record<string, string> = { 'Authorization': `Bearer ${homeassistant.token}`, 'Accept': 'application/json' }
-  const init: RequestInit = { headers, signal: AbortSignal.timeout(timeoutMs) }
-  if (request.body !== undefined) {
-    init.method = 'POST'
-    init.body = JSON.stringify(request.body)
-    headers['Content-Type'] = 'application/json'
-  }
-
   let response: Response
   try {
-    response = await fetchFn(url, init)
+    response = await fetchFn(url, requestInit(homeassistant.token, request.body, timeoutMs))
   } catch (error) {
     throw new WeatherError('fetch', networkErrorMessage(error, timeoutMs))
   }
 
   if (!response.ok) {
     await discard(response)
-    if (response.status === 401 || response.status === 403) {
-      throw new WeatherError('fetch', `Home Assistant refused the access token (HTTP ${response.status})`)
-    }
-    if (response.status === 400 && request.badRequestIsEmpty) return null
-    if (response.status === 400 && request.badRequest) throw new WeatherError('fetch', request.badRequest)
-    if (response.status === 404 && request.notFound) throw new WeatherError('fetch', request.notFound)
-    throw new WeatherError('fetch', `HTTP ${response.status} ${response.statusText}`.trim())
+    const failure = failureOf(response, request)
+    if (failure) throw failure
+    return null
   }
 
   const tooLarge = () => new WeatherError('fetch', `the weather response is larger than ${sizeText(maxBytes)}`)

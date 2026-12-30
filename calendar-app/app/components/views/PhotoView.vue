@@ -266,8 +266,13 @@ let drifted = 0
 /** The server's photo interval, as of its latest answer. Not known until the first. */
 let intervalSeconds: number | undefined
 
+/** What the two layers have, with `layer` given `value`. */
+function withLayer<T>(pair: readonly [T, T], layer: 0 | 1, value: T): [T, T] {
+  return layer === 0 ? [value, pair[1]] : [pair[0], value]
+}
+
 function setDrift(layer: 0 | 1, drift: LayerDrift | null) {
-  drifts.value = layer === 0 ? [drift, drifts.value[1]] : [drifts.value[0], drift]
+  drifts.value = withLayer(drifts.value, layer, drift)
 }
 
 /** Gives `layer` a drift for the photo now on it. */
@@ -415,46 +420,73 @@ async function preload(url: string): Promise<HTMLImageElement | null> {
   }
 }
 
-/** Puts `photo` on the hidden layer and fades it in. The caller has checked `id` is still the latest. */
-async function show(photo: PhotoInfo, id: number) {
+/** Whether the answer to request `id` is still wanted: no newer one has been made, and the view is still there. */
+const isCurrent = (id: number) => id === latest && !disposed
+
+/** The decoded poster of `photo` and its clip, if it has one to play here. Null when the poster can't be had or request `id` is out of date. */
+async function load(photo: PhotoInfo, id: number): Promise<{ image: HTMLImageElement, clip: HTMLVideoElement | null } | null> {
   // The clip is made while the poster loads, so the two are ready together.
   const preparing = moves(photo) ? prepareClip(photo) : null
   const image = await preload(photo.url)
-  if (!image || id !== latest || disposed) {
+  if (!image || !isCurrent(id)) {
     preparing?.abandon()
-    return
+    return null
   }
   const clip = preparing ? await preparing.ready : null
-  if (id !== latest || disposed) {
-    release(clip)
-    return
-  }
+  if (isCurrent(id)) return { image, clip }
+  release(clip)
+  return null
+}
+
+/** The time `photo` was taken, if its source knows it and it is one. */
+function takenTime(photo: PhotoInfo): Date | null {
+  const taken = photo.taken_at ? new Date(photo.taken_at) : null
+  return taken && !Number.isNaN(taken.getTime()) ? taken : null
+}
+
+/** Puts `photo` and its clip on `layer`, with its drift. */
+function fill(layer: 0 | 1, photo: PhotoInfo, clip: HTMLVideoElement | null) {
+  layers.value = withLayer(layers.value, layer, photo.url)
+  clipElements[layer] = clip
+  clips.value = withLayer(clips.value, layer, clip ? { key: photo.url, kind: photo.kind as MediaKind, width: photo.width, height: photo.height } : null)
+  // A clip never drifts: it moves already.
+  if (props.motion && !clip) startDrift(layer)
+  // Playback may have been suspended while it was being prepared.
+  if (clip && suspended.value) release(clip)
+}
+
+/** Lets go of a layer's picture, and with it its drift and its clip. */
+function empty(layer: 0 | 1) {
+  setDrift(layer, null)
+  layers.value = withLayer(layers.value, layer, null)
+  release(clipElements[layer])
+  clipElements[layer] = null
+  clips.value = withLayer(clips.value, layer, null)
+}
+
+/** Puts `photo` on the hidden layer and fades it in, if request `id` is still the latest by then. */
+async function show(photo: PhotoInfo, id: number) {
+  const loaded = await load(photo, id)
+  if (!loaded) return
+  const { image, clip } = loaded
   // A fade still under way finishes first, so a quick run of skips shows each change as a fade.
   await fading
-  if (id !== latest || disposed) {
+  if (!isCurrent(id)) {
     release(clip)
     return
   }
 
-  const target: 0 | 1 = top.value === 0 ? 1 : 0
   const previous = top.value
+  const target = previous === 0 ? 1 : 0
   // The outgoing clip stops as the fade starts; it is let go of when the fade ends.
   if (previous !== null) clipElements[previous]?.pause()
-  layers.value = target === 0 ? [photo.url, layers.value[1]] : [layers.value[0], photo.url]
+  fill(target, photo, clip)
   under.value = previous
   top.value = target
   credit.value = photo.credit ?? null
-  const taken = photo.taken_at ? new Date(photo.taken_at) : null
-  takenAt.value = taken && !Number.isNaN(taken.getTime()) ? taken : null
+  takenAt.value = takenTime(photo)
   held.clear()
   held.add(image)
-  clipElements[target] = clip
-  const state: ClipState | null = clip ? { key: photo.url, kind: photo.kind as MediaKind, width: photo.width, height: photo.height } : null
-  clips.value = target === 0 ? [state, clips.value[1]] : [clips.value[0], state]
-  // A clip never drifts: it moves already.
-  if (props.motion && !clip) startDrift(target)
-  // Playback may have been suspended while it was being prepared.
-  if (clip && suspended.value) release(clip)
   // The first photo has nothing beneath it to protect, so a skip straight after it need not wait.
   if (previous === null) {
     startClip(target)
@@ -463,12 +495,8 @@ async function show(photo: PhotoInfo, id: number) {
   fading = new Promise<void>((resolve) => {
     fadeTimer = setTimeout(() => {
       under.value = null
-      // Out of sight now, so let go of its picture, and with it its drift and its clip.
-      setDrift(previous, null)
-      layers.value = previous === 0 ? [null, layers.value[1]] : [layers.value[0], null]
-      release(clipElements[previous])
-      clipElements[previous] = null
-      clips.value = previous === 0 ? [null, clips.value[1]] : [clips.value[0], null]
+      // Out of sight now.
+      empty(previous)
       startClip(target)
       resolve()
     }, FADE_MS)
@@ -489,50 +517,62 @@ function replay(layer: 0 | 1) {
   play(video)
 }
 
+/** What a photo is asked for with: the box, and which way up it is. */
+interface Asked {
+  display: string
+  orientation: 'landscape' | 'portrait'
+  box: { width: number, height: number }
+}
+
+/** The server's answer: a photo, null for none, or undefined when it is out of reach or busy. */
+async function ask({ display, orientation, box }: Asked): Promise<PhotoInfo | null | undefined> {
+  try {
+    const answer = photoResponseSchema.parse(await $fetch('/api/photos/next', { query: { display, orientation, ...box, media: 1 }, timeout: REQUEST_TIMEOUT_MS }))
+    intervalSeconds = answer.interval_seconds
+    return answer.photo
+  } catch {
+    return undefined
+  }
+}
+
+/** Shows the photo the server gave for request `id`, and keeps it for when the server is away. */
+async function showAnswer(photo: PhotoInfo, asked: Asked, id: number) {
+  // The only photo there is, or the same again: no use fading to itself.
+  if (photo.url !== shownUrl.value) await show(photo, id)
+  else if (top.value !== null) replay(top.value)
+  if (!isCurrent(id) || photo.url !== shownUrl.value) return
+  const { display, orientation, box } = asked
+  shownFor = { photo, box }
+  keepPhoto(storage, display, { orientation, photo }, intervalSeconds)
+  // The pane may have been resized while this was being asked for or shown.
+  if (stale(photo, box)) void fetchNext()
+}
+
+/** Goes on without the server: a kept photo takes its turn, or what is on show stays. */
+async function goOnOffline({ display, orientation }: Asked, id: number) {
+  await showKept(display, orientation, id)
+  // No `photo.next` comes while the server is away, so the view moves on by itself.
+  if (isCurrent(id) && top.value !== null) offlineTimer = setTimeout(() => void fetchNext(), offlineSeconds(display) * 1000)
+}
+
 /** Asks the server for the display's next photo and shows it. A newer request makes an older answer void. */
 async function fetchNext() {
   const display = props.displayId
   if (!display || disposed) return
   clearTimeout(retry)
-  const orientation = props.stage.orientation
-  const box = boxOf()
+  const asked: Asked = { display, orientation: props.stage.orientation, box: boxOf() }
   const id = ++latest
   // A clip still being prepared for an older request will never be shown.
   for (const abandon of [...abandoners]) abandon()
   inflight++
   try {
-    let photo: PhotoInfo | null = null
-    let reached = false
-    try {
-      const answer = photoResponseSchema.parse(await $fetch('/api/photos/next', { query: { display, orientation, ...box, media: 1 }, timeout: REQUEST_TIMEOUT_MS }))
-      photo = answer.photo
-      intervalSeconds = answer.interval_seconds
-      reached = true
-    } catch {
-      // Offline or busy: what is on show stays, or a kept photo takes its turn (below).
-    }
-    if (id !== latest || disposed) return
+    const photo = await ask(asked)
+    if (!isCurrent(id)) return
     clearTimeout(offlineTimer)
     offlineTimer = undefined
-    if (!reached) {
-      await showKept(display, orientation, id)
-      if (id === latest && !disposed) {
-        // No `photo.next` comes while the server is away, so the view moves on by itself.
-        if (top.value !== null) offlineTimer = setTimeout(() => void fetchNext(), offlineSeconds(display) * 1000)
-        scheduleRetry()
-      }
-      return
-    }
-    // The only photo there is, or the same again: no use fading to itself.
-    if (photo && photo.url !== shownUrl.value) await show(photo, id)
-    else if (photo && top.value !== null) replay(top.value)
-    if (photo && id === latest && !disposed && photo.url === shownUrl.value) {
-      shownFor = { photo, box }
-      keepPhoto(storage, display, { orientation, photo }, intervalSeconds)
-      // The pane may have been resized while this was being asked for or shown.
-      if (stale(photo, box)) void fetchNext()
-    }
-    if (id === latest) scheduleRetry()
+    if (photo === undefined) await goOnOffline(asked, id)
+    else if (photo) await showAnswer(photo, asked, id)
+    if (isCurrent(id)) scheduleRetry()
   } finally {
     inflight--
   }
@@ -542,7 +582,7 @@ async function fetchNext() {
 async function showKept(display: string, orientation: 'landscape' | 'portrait', id: number) {
   for (const photo of keptPhotosAfter(loadKeptPhotos(storage, display).photos, orientation, shownUrl.value)) {
     await show(photo, id)
-    if (id !== latest || disposed || shownUrl.value === photo.url) return
+    if (!isCurrent(id) || shownUrl.value === photo.url) return
   }
 }
 

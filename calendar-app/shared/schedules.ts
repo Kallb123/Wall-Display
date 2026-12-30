@@ -266,6 +266,14 @@ function weekRanges(entry: ScheduleShape['entries'][number]): { start: number, e
   return ranges
 }
 
+/** The first minute of the week two entries' ranges share, or null when they never do. */
+function firstClash(a: readonly { start: number, end: number }[], b: readonly { start: number, end: number }[]): number | null {
+  const clashes = a.flatMap(one => b
+    .filter(other => one.start < other.end && other.start < one.end)
+    .map(other => Math.max(one.start, other.start)))
+  return clashes.length > 0 ? Math.min(...clashes) : null
+}
+
 /**
  * Every pair of entries whose windows overlap on the wall clock, once per pair
  * (at the first clash in the week, from Monday). Back-to-back windows (one
@@ -277,15 +285,7 @@ export function entryOverlaps(entries: ScheduleShape['entries']): EntryOverlap[]
   const found: EntryOverlap[] = []
   for (let second = 1; second < entries.length; second++) {
     for (let first = 0; first < second; first++) {
-      let clash: number | null = null
-      for (const a of ranges[first]!) {
-        for (const b of ranges[second]!) {
-          if (a.start < b.end && b.start < a.end) {
-            const at = Math.max(a.start, b.start)
-            if (clash === null || at < clash) clash = at
-          }
-        }
-      }
+      const clash = firstClash(ranges[first]!, ranges[second]!)
       if (clash !== null) found.push({ first, second, day: WEEKDAYS[Math.floor(clash / (24 * 60))]! })
     }
   }
@@ -401,41 +401,44 @@ interface RankedWindow {
 }
 
 /**
- * Every window that could be open at some point from `from` (minus two days)
- * to `to` (plus one day), with the day rules of the overrides (§2.2): on each
- * local day, the week's entries that start that day unless a `replace_day`
+ * The windows that open on one local day, with the day rules of the overrides
+ * (§2.2): the week's entries that start that day unless a `replace_day`
  * override covers it (the first in the list that does decides), plus that
- * override's entries and those of every `on_top` override that covers it. An
- * entry belongs to the day it starts on, so a week's window that runs past
- * midnight into an override day still runs to its end.
+ * override's entries and those of every `on_top` override that covers it.
+ */
+function windowsOn(schedule: ScheduleShape, timeZone: string, day: Day, overrideDays: OverrideDays): RankedWindow[] {
+  const overrides = schedule.overrides ?? []
+  const date = isoDay(day)
+  const covering = overrides.flatMap((override, index) => overrideCovers(override.dates, date, overrideDays[override.id]) ? [index] : [])
+  const replacing = covering.find(index => overrides[index]!.mode === 'replace_day')
+  const found: RankedWindow[] = []
+  const add = (window: Occurrence | null, owner: Omit<RankedWindow, 'window'>) => {
+    if (window) found.push({ ...owner, window })
+  }
+  if (replacing === undefined) {
+    schedule.entries.forEach((entry, index) => add(occurrenceOn(entry, timeZone, day), { override: null, entry: index, rank: overrides.length + index, action: entry.action }))
+  }
+  for (const index of covering) {
+    const override = overrides[index]!
+    if (override.mode === 'replace_day' && index !== replacing) continue
+    override.entries.forEach((entry, position) => add(overrideOccurrence(entry, timeZone, day), { override: index, entry: position, rank: index, action: entry.action }))
+  }
+  return found
+}
+
+/**
+ * Every window that could be open at some point from `from` (minus two days)
+ * to `to` (plus one day), day by day (`windowsOn`). An entry belongs to the day
+ * it starts on, so a week's window that runs past midnight into an override day
+ * still runs to its end.
  */
 function windowsAround(schedule: ScheduleShape, timeZone: string, from: Date, to: Date, overrideDays: OverrideDays): RankedWindow[] {
   // A window that wraps past midnight started the day before, and the zone's offset can move a day either way.
   const first = shiftDay(dayOf(from, timeZone), -2)
   const last = shiftDay(dayOf(to, timeZone), 1)
-  const overrides = schedule.overrides ?? []
   const count = Math.round((Date.UTC(last.year, last.month - 1, last.day) - Date.UTC(first.year, first.month - 1, first.day)) / DAY_MS)
   const found: RankedWindow[] = []
-  for (let offset = 0; offset <= count; offset++) {
-    const day = shiftDay(first, offset)
-    const date = isoDay(day)
-    const covering = overrides.flatMap((override, index) => overrideCovers(override.dates, date, overrideDays[override.id]) ? [index] : [])
-    const replacing = covering.find(index => overrides[index]!.mode === 'replace_day')
-    if (replacing === undefined) {
-      for (const [index, entry] of schedule.entries.entries()) {
-        const window = occurrenceOn(entry, timeZone, day)
-        if (window) found.push({ override: null, entry: index, rank: overrides.length + index, action: entry.action, window })
-      }
-    }
-    for (const index of covering) {
-      const override = overrides[index]!
-      if (override.mode === 'replace_day' && index !== replacing) continue
-      for (const [position, entry] of override.entries.entries()) {
-        const window = overrideOccurrence(entry, timeZone, day)
-        if (window) found.push({ override: index, entry: position, rank: index, action: entry.action, window })
-      }
-    }
-  }
+  for (let offset = 0; offset <= count; offset++) found.push(...windowsOn(schedule, timeZone, shiftDay(first, offset), overrideDays))
   return found
 }
 

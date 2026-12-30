@@ -21,15 +21,18 @@ const MESSAGES = {
   big: 'That picture is too large to be shared',
 } as const
 
-/** The formats that are kept, by the name sharp gives them, besides `heif` (AVIF, and HEIC where it can be read). */
 /** The longest side an animation has, in pixels: it is decoded and shown frame by frame, so it is smaller than a still. */
 const ANIMATION_MAX_SIDE = 1920
 
-const ACCEPTED = new Set(['jpeg', 'png', 'webp', 'gif', 'tiff'])
+/** The formats that are kept, by the name sharp gives them. A `heif` is AVIF, or HEIC on a build that can decode it (this one may not: then reading it fails). */
+const ACCEPTED = new Set(['jpeg', 'png', 'webp', 'gif', 'tiff', 'heif'])
 
 /** The brands of an ISO base media file (`ftyp`) that mean a still HEIC or HEIF picture, and AVIF. */
 const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1'])
 const AVIF_BRANDS = new Set(['avif', 'avis'])
+
+/** What the other kinds of video start with, a character a byte: Matroska and WebM, MPEG programme streams and video, Ogg, FLV. */
+const VIDEO_STARTS = ['\x1A\x45\xDF\xA3', '\x00\x00\x01\xBA', '\x00\x00\x01\xB3', 'OggS', 'FLV']
 
 /** How much of the start of a file is looked at for an SVG's root element. */
 const SNIFF_BYTES = 64 * 1024
@@ -48,6 +51,9 @@ function ftypBrands(bytes: Buffer): string[] | null {
 /** The most frames of an animation that are kept moving. A longer one is shown as its first frame. */
 export const MAX_ANIMATION_FRAMES = 1800
 
+/** Whether the bytes from `at` on are `text`, a character a byte. False for a file too short to hold it. */
+const holds = (bytes: Buffer, text: string, at = 0): boolean => bytes.toString('latin1', at, at + text.length) === text
+
 /** What the first bytes say a file is, when it is one of the things that are told apart before the image library is asked. */
 export function sniff(bytes: Buffer): 'svg' | 'video' | 'heic' | null {
   const brands = ftypBrands(bytes)
@@ -55,12 +61,8 @@ export function sniff(bytes: Buffer): 'svg' | 'video' | 'heic' | null {
     if (brands.some(brand => AVIF_BRANDS.has(brand))) return null
     return brands.some(brand => HEIC_BRANDS.has(brand)) ? 'heic' : 'video'
   }
-  // Matroska and WebM, AVI, MPEG programme and transport streams, Ogg, FLV.
-  if (bytes.length >= 4 && bytes.readUInt32BE(0) === 0x1A45DFA3) return 'video'
-  if (bytes.length >= 12 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'AVI ') return 'video'
-  if (bytes.length >= 4 && (bytes.readUInt32BE(0) === 0x000001BA || bytes.readUInt32BE(0) === 0x000001B3)) return 'video'
-  if (bytes.length >= 4 && bytes.toString('latin1', 0, 4) === 'OggS') return 'video'
-  if (bytes.length >= 3 && bytes.toString('latin1', 0, 3) === 'FLV') return 'video'
+  if (VIDEO_STARTS.some(start => holds(bytes, start))) return 'video'
+  if (holds(bytes, 'RIFF') && holds(bytes, 'AVI ', 8)) return 'video'
   const head = bytes.subarray(0, SNIFF_BYTES).toString('utf8').replace(/^\uFEFF/, '')
   return SVG_START.test(head) ? 'svg' : null
 }
@@ -107,6 +109,26 @@ async function cleanAnimation(sharp: Awaited<ReturnType<typeof loadSharp>>, byte
   }
 }
 
+/** Re-encodes a picture as a still WebP no longer than `SHARE_MAX_SIDE` on its long side, upright and with no metadata. */
+async function cleanStill(sharp: Awaited<ReturnType<typeof loadSharp>>, bytes: Buffer, takenAt: Date | null): Promise<CleanedPhoto> {
+  // No `keepMetadata`: nothing is carried over. `rotate()` applies the EXIF orientation, so the pixels are upright.
+  const { data, info: { width, height } } = await sharp(bytes)
+    .rotate()
+    .resize({ width: SHARE_MAX_SIDE, height: SHARE_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 90 })
+    .toBuffer({ resolveWithObject: true })
+  return { data, id: idOf(data), width, height, orientation: height > width ? 'portrait' : 'landscape', takenAt, kind: 'photo' }
+}
+
+/** What a file that couldn't be cleaned is refused with. */
+function refusalFor(error: unknown, kind: ReturnType<typeof sniff>): ShareError {
+  if (error instanceof ShareError) return error
+  // A HEIC photo this build can't decode fails to be read, as do files that are not pictures at all.
+  if (kind === 'heic') return new ShareError(415, MESSAGES.heic)
+  if (error instanceof Error && /pixel limit/i.test(error.message)) return new ShareError(413, MESSAGES.big)
+  return new ShareError(415, MESSAGES.other)
+}
+
 /**
  * Cleans an uploaded file: refuses what isn't a picture, otherwise returns the
  * picture turned upright, no longer than `SHARE_MAX_SIDE` on its long side, as a
@@ -120,8 +142,7 @@ export async function cleanSharedPhoto(bytes: Buffer): Promise<CleanedPhoto> {
   const sharp = await loadSharp()
   try {
     const metadata = await sharp(bytes).metadata()
-    // A `heif` is AVIF, or HEIC on a build that can decode it (this one may not: then reading it failed above).
-    if (!ACCEPTED.has(metadata.format ?? '') && metadata.format !== 'heif') throw new ShareError(415, MESSAGES.other)
+    if (!ACCEPTED.has(metadata.format ?? '')) throw new ShareError(415, MESSAGES.other)
 
     const frames = metadata.pages ?? 1
     if ((metadata.format === 'gif' || metadata.format === 'webp') && frames > 1 && frames <= MAX_ANIMATION_FRAMES) {
@@ -129,27 +150,8 @@ export async function cleanSharedPhoto(bytes: Buffer): Promise<CleanedPhoto> {
       if (animation) return animation
     }
 
-    const takenAt = exifTakenAt(metadata.exif)
-    // No `keepMetadata`: nothing is carried over. `rotate()` applies the EXIF orientation, so the pixels are upright.
-    const { data, info } = await sharp(bytes)
-      .rotate()
-      .resize({ width: SHARE_MAX_SIDE, height: SHARE_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 90 })
-      .toBuffer({ resolveWithObject: true })
-    return {
-      data,
-      id: idOf(data),
-      width: info.width,
-      height: info.height,
-      orientation: info.height > info.width ? 'portrait' : 'landscape',
-      takenAt,
-      kind: 'photo',
-    }
+    return await cleanStill(sharp, bytes, exifTakenAt(metadata.exif))
   } catch (error) {
-    if (error instanceof ShareError) throw error
-    // A HEIC photo this build can't decode fails here, as do files that are not pictures at all.
-    if (kind === 'heic') throw new ShareError(415, MESSAGES.heic)
-    if (error instanceof Error && /pixel limit/i.test(error.message)) throw new ShareError(413, MESSAGES.big)
-    throw new ShareError(415, MESSAGES.other)
+    throw refusalFor(error, kind)
   }
 }

@@ -56,6 +56,7 @@ const MAX_PAGES = 500
 const KEEP_SHOWN = 100
 
 const GONE = 'That photo is no longer in Immich'
+const VIDEO_GONE = 'That video is no longer in Immich'
 const STILL_GIF = 'That GIF has only one frame, so it is shown as a photo'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -179,6 +180,41 @@ interface Media {
   videoId?: string
   checksum?: string
 }
+
+/** What to ask Immich for to get an item's file, and what its answer has to be. */
+interface FileRequest {
+  path: string
+  accept: string
+  maxBytes: number
+  /** What the answer's content type starts with, and the error for another. */
+  type: string
+  wrong: string
+  notFound: string
+}
+
+function fileRequest(id: string, { source, videoId }: Media): FileRequest {
+  if (source === 'gif') {
+    return {
+      path: `/assets/${id}/original`,
+      accept: 'image/*',
+      maxBytes: MAX_GIF_BYTES,
+      type: 'image/',
+      wrong: 'Immich did not send an image',
+      notFound: 'That animation is no longer in Immich',
+    }
+  }
+  return {
+    path: `/assets/${source === 'live' ? videoId!.toLowerCase() : id}/video/playback`,
+    accept: 'video/*',
+    maxBytes: MAX_VIDEO_BYTES,
+    type: 'video/',
+    wrong: 'Immich did not send a video',
+    notFound: VIDEO_GONE,
+  }
+}
+
+/** Whether an error says the item was taken out of Immich since it was listed. */
+const isGone = (error: unknown): boolean => error instanceof PhotoProviderError && error.message.endsWith('is no longer in Immich (HTTP 404)')
 
 /** A video's length in milliseconds from Immich's "H:MM:SS.ffffff", or null when it is zero, missing or not that. */
 function durationOf(text: string | null | undefined): number | null {
@@ -334,7 +370,7 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
   }
 
   /** One request, answered with its body written to `dest` (and nothing left there if it fails) and its content type checked. */
-  async function download(path: string, accept: string, maxBytes: number, type: string, wrong: string, dest: string, notFound: string): Promise<void> {
+  async function download({ path, accept, maxBytes, type, wrong, notFound }: FileRequest, dest: string): Promise<void> {
     const response = await request(path, '', undefined, accept, videoTimeoutMs, notFound)
     if (!(response.headers.get('content-type') ?? '').toLowerCase().startsWith(type)) {
       await discard(response)
@@ -469,6 +505,20 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
     return randomPool()
   }
 
+  /** What is known of an item that moves. One not listed since this started (or not any more) is asked about. */
+  async function mediaOf(providerAssetId: string): Promise<Media> {
+    const listed = media.get(providerAssetId)
+    if (listed) return listed
+    const found = await json(`/assets/${providerAssetId.toLowerCase()}`, asset, { notFound: VIDEO_GONE }).catch((error: unknown) => {
+      if (isGone(error)) shown.delete(providerAssetId)
+      throw error
+    })
+    const record = classify(found, undefined, rules)?.media
+    if (!record) throw new PhotoProviderError(feedId, 'That is not a video or an animation in Immich')
+    media.set(providerAssetId, record)
+    return record
+  }
+
   return {
     id: feedId,
     source: 'immich',
@@ -506,7 +556,7 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
         image = await send(`/assets/${providerAssetId.toLowerCase()}/thumbnail`, '?size=preview', undefined, 'image/*', MAX_IMAGE_BYTES, GONE)
       } catch (error) {
         // Taken out of Immich since it was listed: not worth keeping in the pool until the next listing.
-        if (error instanceof PhotoProviderError && error.message === `${GONE} (HTTP 404)`) shown.delete(providerAssetId)
+        if (isGone(error)) shown.delete(providerAssetId)
         throw error
       }
       if (!image.type.toLowerCase().startsWith('image/') || image.bytes.length === 0) {
@@ -527,40 +577,18 @@ export function createImmichProvider(settings: Settings, options: ImmichProvider
     async fetchFile(providerAssetId, dest) {
       if (!UUID.test(providerAssetId)) throw new PhotoProviderError(feedId, 'That is not a photo in Immich')
       if (stills.has(providerAssetId)) throw new PhotoProviderError(feedId, STILL_GIF)
-      const id = providerAssetId.toLowerCase()
 
-      let record = media.get(providerAssetId)
-      if (!record) {
-        // Not listed since this started (or not any more): Immich says what it is.
-        const found = await json(`/assets/${id}`, asset, { notFound: 'That video is no longer in Immich' }).catch((error: unknown) => {
-          if (error instanceof PhotoProviderError && error.message.endsWith('(HTTP 404)')) shown.delete(providerAssetId)
-          throw error
-        })
-        record = classify(found, undefined, rules)?.media
-        if (!record) throw new PhotoProviderError(feedId, 'That is not a video or an animation in Immich')
-        media.set(providerAssetId, record)
-      }
-
-      const gif = record.source === 'gif'
-      const from = record.source === 'live' ? record.videoId!.toLowerCase() : id
+      const record = await mediaOf(providerAssetId)
       try {
-        await download(
-          gif ? `/assets/${id}/original` : `/assets/${from}/video/playback`,
-          gif ? 'image/*' : 'video/*',
-          gif ? MAX_GIF_BYTES : MAX_VIDEO_BYTES,
-          gif ? 'image/' : 'video/',
-          gif ? 'Immich did not send an image' : 'Immich did not send a video',
-          dest,
-          gif ? 'That animation is no longer in Immich' : 'That video is no longer in Immich',
-        )
+        await download(fileRequest(providerAssetId.toLowerCase(), record), dest)
       } catch (error) {
-        if (error instanceof PhotoProviderError && error.message.endsWith('is no longer in Immich (HTTP 404)')) {
+        if (isGone(error)) {
           shown.delete(providerAssetId)
           media.delete(providerAssetId)
         }
         throw error
       }
-      if (gif && !await isAnimated(dest)) {
+      if (record.source === 'gif' && !await isAnimated(dest)) {
         // One frame is a photo. The next listing says so, and the store turns the item into one.
         await rm(dest, { force: true })
         stills.set(providerAssetId, record.checksum)

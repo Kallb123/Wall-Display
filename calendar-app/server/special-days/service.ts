@@ -48,6 +48,8 @@ export const MAX_WAIT_MS = 60 * 60 * 1000
 /** The shortest wait, so a timer that fires just before midnight does not spin until the clock catches up. */
 export const MIN_WAIT_MS = 1000
 
+const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error)
+
 export function createSpecialDaysService(options: SpecialDaysServiceOptions): SpecialDaysService {
   const { load, onChange, onDataChange, now = () => new Date(), log = console } = options
   const zone = typeof options.timeZone === 'function' ? options.timeZone : () => options.timeZone as string
@@ -79,10 +81,8 @@ export function createSpecialDaysService(options: SpecialDaysServiceOptions): Sp
     }, delay)
   }
 
-  /** Resolves for today and schedules the next look. Never throws: a broken read must not take the server down. */
-  function resolve(): void {
-    if (stopped) return
-    const today = todayIn(now(), zone())
+  /** Reads the days and resolves them for `today` into `latest`. False when that failed: the last good resolution stays as it was. */
+  function read(today: string): boolean {
     try {
       const { days, scenes, people } = load()
       const resolution = resolveSpecialDays(days, scenes, { ...resolutionRange(today), today, people })
@@ -91,38 +91,45 @@ export function createSpecialDaysService(options: SpecialDaysServiceOptions): Sp
       if (latest === null) log.info(`[special-days] ${days.length} special ${days.length === 1 ? 'day' : 'days'}`)
       latest = resolution
       const data = JSON.stringify([days, scenes])
-      const dataChanged = lastData !== undefined && data !== lastData
+      if (lastData !== undefined && data !== lastData) pendingDataChange = true
       lastData = data
-      if (dataChanged) pendingDataChange = true
+      return true
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      // The last good resolution stays as it was.
+      const message = errorMessage(error)
       if (message !== loggedError) {
         loggedError = message
         log.warn(`[special-days] ${message}; the last good resolution is kept`)
       }
-      schedule(today)
-      return
+      return false
     }
+  }
+
+  /** Tells the app about a change. A failure of its own is only logged. */
+  function tell(callback: () => void): void {
+    try {
+      callback()
+    } catch (error) {
+      log.error(`[special-days] telling the app about the change failed: ${errorMessage(error)}`)
+    }
+  }
+
+  /** Resolves for today and schedules the next look. Never throws: a broken read must not take the server down. */
+  function resolve(): void {
+    if (stopped) return
+    const today = todayIn(now(), zone())
+    const isRead = read(today)
     schedule(today)
+    if (!isRead) return
 
     if (pendingDataChange) {
       pendingDataChange = false
-      try {
-        onDataChange?.()
-      } catch (error) {
-        log.error(`[special-days] telling the app about the change failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
+      tell(() => onDataChange?.())
     }
 
     const json = JSON.stringify(latest)
     if (json !== sent) {
       sent = json
-      try {
-        onChange(latest)
-      } catch (error) {
-        log.error(`[special-days] telling the app about the change failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
+      tell(() => onChange(latest!))
     }
   }
 

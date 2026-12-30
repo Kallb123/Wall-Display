@@ -103,6 +103,10 @@ function newPoller(calendar: CalendarConfig): Poller {
   }
 }
 
+/** Whether the calendar still reads from the same source at the same interval, so its poller can go on. */
+const pollsAlike = (poller: Poller, calendar: CalendarConfig): boolean =>
+  sourceKeyOf(calendar) === poller.sourceKey && calendar.source.poll_seconds * 1000 === poller.intervalMs
+
 /** How long to wait after `failures` failures in a row: the interval doubled for each, up to an hour. */
 export function retryDelayMs(intervalMs: number, failures: number): number {
   return failures === 0 ? intervalMs : Math.max(intervalMs, Math.min(intervalMs * 2 ** failures, MAX_BACKOFF_MS))
@@ -145,58 +149,75 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
     return running
   }
 
+  /** Notes a good sync, in the log if there is something to say. */
+  function noteSuccess(poller: Poller, { changed, summary, warnings = [] }: SyncOutcome): void {
+    const { id } = poller.calendar
+    if (poller.failures > 0) log.info(`[sync] ${id}: working again after ${poller.failures} failed attempt(s)`)
+    poller.failures = 0
+    if (changed || !poller.reported) {
+      log.info(`[sync] ${id}: ${summary}`)
+      for (const warning of warnings) log.warn(`[sync] ${id}: ${warning}`)
+    }
+    poller.reported = true
+  }
+
+  /** Notes a failed sync. The stored events stay as they were. Only the safe message is logged: the URL is a secret. */
+  function noteFailure(poller: Poller, message: string): void {
+    poller.failures++
+    const delay = retryDelayMs(poller.intervalMs, poller.failures)
+    log.warn(`[sync] ${poller.calendar.id}: ${message}; the last good events are kept, trying again in ${Math.round(delay / 1000)} s (${poller.failures} in a row)`)
+  }
+
+  /** Tells the app about `what`. A failure of its own is only logged. */
+  function tell(calendarId: string, what: string, callback: () => void): void {
+    try {
+      callback()
+    } catch (error) {
+      log.error(`[sync] ${calendarId}: telling the app about the ${what} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   /** One sync, and the next one scheduled. Never rejects: a failing feed must not take the server down. */
   async function poll(poller: Poller): Promise<RefreshResult> {
     const { calendar } = poller
     // A forced poll takes the place of the one that was waiting.
     clearTimeout(poller.timer)
     poller.timer = undefined
+    // After stop() the database may already be closed. Say nothing, do nothing. The same for a calendar that was removed or changed while it ran.
+    const isOver = () => stopped || poller.retired
 
-    let result: RefreshResult
-    let changed = false
-    let succeeded = false
+    let outcome: SyncOutcome
     try {
-      const outcome = await sync(calendar)
-      // After stop() the database may already be closed. Say nothing, do nothing. The same for a calendar that was removed or changed while it ran.
-      if (stopped || poller.retired) return { calendarId: calendar.id, status: outcome.status }
-
-      if (poller.failures > 0) log.info(`[sync] ${calendar.id}: working again after ${poller.failures} failed attempt(s)`)
-      poller.failures = 0
-      if (outcome.changed || !poller.reported) {
-        log.info(`[sync] ${calendar.id}: ${outcome.summary}`)
-        for (const warning of outcome.warnings ?? []) log.warn(`[sync] ${calendar.id}: ${warning}`)
-      }
-      poller.reported = true
-      changed = outcome.changed
-      succeeded = true
-      result = { calendarId: calendar.id, status: outcome.status }
+      outcome = await sync(calendar)
     } catch (error) {
       const message = safeErrorMessage(error)
-      if (stopped || poller.retired) return { calendarId: calendar.id, status: 'error', error: message }
-
-      poller.failures++
-      const delay = retryDelayMs(poller.intervalMs, poller.failures)
-      // The stored events stay as they were. Only the safe message is logged: the URL is a secret.
-      log.warn(`[sync] ${calendar.id}: ${message}; the last good events are kept, trying again in ${Math.round(delay / 1000)} s (${poller.failures} in a row)`)
-      result = { calendarId: calendar.id, status: 'error', error: message }
+      if (!isOver()) {
+        noteFailure(poller, message)
+        schedule(poller, retryDelayMs(poller.intervalMs, poller.failures))
+      }
+      return { calendarId: calendar.id, status: 'error', error: message }
     }
 
-    schedule(poller, retryDelayMs(poller.intervalMs, poller.failures))
-    if (changed) {
-      try {
-        onChange([calendar.id])
-      } catch (error) {
-        log.error(`[sync] ${calendar.id}: telling the app about the change failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
+    if (!isOver()) {
+      noteSuccess(poller, outcome)
+      schedule(poller, poller.intervalMs)
+      if (outcome.changed) tell(calendar.id, 'change', () => onChange([calendar.id]))
+      tell(calendar.id, 'sync', () => onSuccess?.(calendar.id))
     }
-    if (succeeded && onSuccess) {
-      try {
-        onSuccess(calendar.id)
-      } catch (error) {
-        log.error(`[sync] ${calendar.id}: telling the app about the sync failed: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-    return result
+    return { calendarId: calendar.id, status: outcome.status }
+  }
+
+  /** Drops a poller: nothing it still has in flight is acted on. */
+  function retire(poller: Poller): void {
+    poller.retired = true
+    clearTimeout(poller.timer)
+    poller.timer = undefined
+  }
+
+  /** Drops a poller for one that reads `calendar`, and waits for the old one's sync, if one is running. */
+  function replace(poller: Poller, calendar: CalendarConfig): Poller {
+    retire(poller)
+    return { ...newPoller(calendar), predecessor: poller.running ?? poller.predecessor }
   }
 
   /** Polls now. If a sync is in flight, waits for it first, then syncs once more: never two at a time. */
@@ -234,39 +255,30 @@ export function createSyncScheduler(options: SchedulerOptions): SyncScheduler {
       if (stopped) return
       const wanted = new Map(calendars.filter(options.canSync).map(calendar => [calendar.id, calendar]))
       const kept: Poller[] = []
-      const fresh: Poller[] = []
-      const restarted: string[] = []
-      const removed: string[] = []
+      const restarted: Poller[] = []
+      const dropped: Poller[] = []
       for (const poller of pollers) {
         const next = wanted.get(poller.calendar.id)
-        if (next && sourceKeyOf(next) === poller.sourceKey && next.source.poll_seconds * 1000 === poller.intervalMs) {
+        wanted.delete(poller.calendar.id)
+        if (!next) {
+          retire(poller)
+          dropped.push(poller)
+        } else if (pollsAlike(poller, next)) {
           poller.calendar = next
           kept.push(poller)
-          wanted.delete(next.id)
-          continue
-        }
-        poller.retired = true
-        clearTimeout(poller.timer)
-        poller.timer = undefined
-        if (next) {
-          // Its replacement is made below, from `wanted`, and waits for this poller's sync, if one is running.
-          restarted.push(next.id)
-          const replacement = newPoller(next)
-          replacement.predecessor = poller.running ?? poller.predecessor
-          kept.push(replacement)
-          fresh.push(replacement)
-          wanted.delete(next.id)
         } else {
-          removed.push(poller.calendar.id)
+          const replacement = replace(poller, next)
+          kept.push(replacement)
+          restarted.push(replacement)
         }
       }
       const added = [...wanted.values()].map(newPoller)
       pollers = [...kept, ...added]
       // Before start() the first polls are made by start(), with its jitter.
-      if (started) for (const poller of [...fresh, ...added]) schedule(poller, 0)
-      if (added.length + restarted.length + removed.length > 0) {
-        const parts = [added.length > 0 ? `added ${added.map(poller => poller.calendar.id).join(', ')}` : '', restarted.length > 0 ? `restarted ${restarted.join(', ')}` : '', removed.length > 0 ? `dropped ${removed.join(', ')}` : '']
-        log.info(`[sync] calendars changed: ${parts.filter(Boolean).join('; ')}`)
+      if (started) for (const poller of [...restarted, ...added]) schedule(poller, 0)
+      const changes = Object.entries({ added, restarted, dropped }).filter(([, list]) => list.length > 0)
+      if (changes.length > 0) {
+        log.info(`[sync] calendars changed: ${changes.map(([what, list]) => `${what} ${list.map(poller => poller.calendar.id).join(', ')}`).join('; ')}`)
       }
     },
 

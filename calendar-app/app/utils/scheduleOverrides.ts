@@ -273,6 +273,15 @@ export interface UpcomingOverrideDay {
   lines: string[]
 }
 
+/** The overrides covering a day that show something of themselves, highest first. */
+function overridesOnShow(covering: readonly Override[]): Override[] {
+  const onShow: Override[] = []
+  for (const override of covering) {
+    if (!onShow.some(above => hides(above, override))) onShow.push(override)
+  }
+  return onShow
+}
+
 /** The next `days` days (from today) that an override changes, each with what changes, as the editor lists them under the overrides. */
 export function upcomingOverrideDays(overrides: readonly Override[], overrideDays: OverrideDays, timeZone: string, now: Date, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], days = 14, scenes: ScheduleSceneNames = []): UpcomingOverrideDay[] {
   const today = todayIn(now, timeZone)
@@ -281,18 +290,11 @@ export function upcomingOverrideDays(overrides: readonly Override[], overrideDay
     const date = addDays(today, offset)
     const covering = overrides.filter(override => overrideCovers(override.dates, date, overrideDays[override.id]))
     if (covering.length === 0) continue
-    const lines: string[] = []
-    let replaced = false
-    let allDay = false
-    for (const override of covering) {
-      // Below one that runs all day, or a second "replace the day", nothing of it shows.
-      if (allDay || (replaced && override.mode === 'replace_day')) continue
+    const lines = overridesOnShow(covering).map((override) => {
       const name = override.name.trim() || 'An override'
       const how = override.mode === 'replace_day' ? 'replaces the day' : 'on top'
-      lines.push(`${name} ${how}: ${overrideEntriesLabel(override.entries, layouts, scenes)}`)
-      if (override.mode === 'replace_day') replaced = true
-      if (override.entries.some(overrideEntryAllDay)) allDay = true
-    }
+      return `${name} ${how}: ${overrideEntriesLabel(override.entries, layouts, scenes)}`
+    })
     upcoming.push({ date, label: offset === 0 ? `Today, ${overrideDayLabel(date)}` : overrideDayLabel(date), lines })
   }
   return upcoming

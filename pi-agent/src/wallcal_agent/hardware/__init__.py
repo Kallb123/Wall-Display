@@ -53,6 +53,20 @@ class SystemInfo(Protocol):
         """Seconds since the Pi booted."""
         ...
 
+    def cpu_usage(self) -> float | None:
+        """How busy the whole Pi's processor has been since the last reading, as a percentage of all its cores. None for
+        the first reading, for one too soon after the last, and where it can't be read."""
+        ...
+
+    def memory_usage(self) -> float | None:
+        """The percentage of the whole Pi's memory in use, or None where it can't be read. Memory the kernel would give
+        back when asked (its file cache) doesn't count as in use."""
+        ...
+
+    def disk_usage(self) -> float | None:
+        """The percentage of the Pi's disk in use, or None where it can't be read."""
+        ...
+
     def wifi_signal(self) -> float | None:
         """The Wi-Fi signal in dBm, or None where the Pi has no Wi-Fi or it can't be read."""
         ...
@@ -159,7 +173,7 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
 
         fake_inputs = config.presence.inputs if config.sensors.presence else ()
         return Hardware(
-            system=FakeSystemInfo(clock=time.monotonic),
+            system=FakeSystemInfo(clock=time.monotonic, cpu_usage=12.0, memory_usage=40.0, disk_usage=25.0),
             screen=FakeScreen(power=True),
             # Never pressed: there is no finger to press it.
             button=FakeButton() if config.sensors.button else None,

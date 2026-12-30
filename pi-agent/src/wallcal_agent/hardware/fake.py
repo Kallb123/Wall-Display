@@ -19,6 +19,9 @@ class FakeSystemInfo:
         clock: Callable[[], float] | None = None,
         wifi_signal: float | None = None,
         watchdog: WifiWatchdogStatus | None = None,
+        cpu_usage: float | None = None,
+        memory_usage: float | None = None,
+        disk_usage: float | None = None,
     ) -> None:
         # Named `temperature`, not `cpu_temperature`, because the latter is the method the agent calls.
         self.temperature = cpu_temperature
@@ -27,6 +30,10 @@ class FakeSystemInfo:
         self.signal = wifi_signal
         # None is a Pi without the Wi-Fi watchdog.
         self.watchdog = watchdog
+        # Named `cpu`, `memory` and `disk`, as the longer names are the methods. None is one that can't be read.
+        self.cpu = cpu_usage
+        self.memory = memory_usage
+        self.disk = disk_usage
         self._clock = clock
         self._started = clock() if clock is not None else 0.0
 
@@ -37,6 +44,15 @@ class FakeSystemInfo:
         if self._clock is None:
             return self.uptime
         return self.uptime + (self._clock() - self._started)
+
+    def cpu_usage(self) -> float | None:
+        return self.cpu
+
+    def memory_usage(self) -> float | None:
+        return self.memory
+
+    def disk_usage(self) -> float | None:
+        return self.disk
 
     def wifi_signal(self) -> float | None:
         return self.signal

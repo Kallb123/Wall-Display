@@ -467,6 +467,14 @@ def test_uptime_payloads_pass_the_schema(contract: dict[str, Any], seconds: floa
     assert accepts(contract, topics.UPTIME, payload), payload
 
 
+@pytest.mark.parametrize("name", [topics.CPU_USAGE, topics.MEMORY_USAGE, topics.DISK_USAGE])
+@pytest.mark.parametrize("percent", [-0.4, 0, 0.5, 9.5, 12.5, 99.4, 99.5, 100, 100.2])
+def test_usage_payloads_pass_the_schema(contract: dict[str, Any], name: str, percent: float) -> None:
+    payload = topics.percentage_payload(percent)
+
+    assert accepts(contract, name, payload), payload
+
+
 def test_online_and_offline_pass_the_availability_schema(contract: dict[str, Any]) -> None:
     assert accepts(contract, topics.AVAILABILITY, topics.ONLINE)
     assert accepts(contract, topics.AVAILABILITY, topics.OFFLINE)
@@ -632,6 +640,7 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.system.signal = -56.0
     rig.system.watchdog = WifiWatchdogStatus(actions=2, last_action="restart_networkmanager", ssid="Home")
+    rig.system.cpu, rig.system.memory, rig.system.disk = 12.4, 46.2, 30.5
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

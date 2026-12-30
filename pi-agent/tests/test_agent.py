@@ -301,6 +301,22 @@ def test_the_wifi_signal_is_published_with_the_diagnostics(rig: AgentRig) -> Non
     assert by_topic(rig.client)[WIFI].payload == "-72"
 
 
+def test_the_usage_is_published_with_the_diagnostics(rig: AgentRig) -> None:
+    rig.system.memory = 46.2
+    rig.system.disk = 30.5
+    rig.client.broker_accepts()
+    published = by_topic(rig.client)
+    assert "wallcal/hallway/pi/cpu_usage" not in published
+    for name, payload in (("memory", "46"), ("disk", "31")):
+        topic = f"wallcal/hallway/pi/{name}_usage"
+        assert published[topic] == Published(topic, payload, 1, False)
+
+    rig.client.clear()
+    rig.system.cpu = 12.4
+    rig.agent.publish_diagnostics()
+    assert by_topic(rig.client)["wallcal/hallway/pi/cpu_usage"].payload == "12"
+
+
 def test_the_wifi_watchdogs_work_is_published_with_the_diagnostics(rig: AgentRig) -> None:
     rig.system.watchdog = WifiWatchdogStatus(actions=0, last_action="none")
     rig.client.broker_accepts()
@@ -586,6 +602,7 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.system.signal = -56.0  # a Pi on Wi-Fi, so the signal is published too
     rig.system.watchdog = WifiWatchdogStatus(1, "reconnect", "Home")  # and with the Wi-Fi watchdog
+    rig.system.cpu, rig.system.memory, rig.system.disk = 12.4, 46.2, 30.5
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

@@ -25,6 +25,11 @@ BASE = "wallcal/{display_id}"
 AVAILABILITY = "pi/availability"
 CPU_TEMPERATURE = "pi/cpu_temperature"
 UPTIME = "pi/uptime"
+# How busy the whole Pi is, not just the agent, each as a whole percentage: the processor since the last reading, the
+# memory in use, and the disk in use. With the diagnostics: measurements, so not retained.
+CPU_USAGE = "pi/cpu_usage"
+MEMORY_USAGE = "pi/memory_usage"
+DISK_USAGE = "pi/disk_usage"
 # The Wi-Fi signal in dBm, with the diagnostics: a measurement, so not retained. Not published on a Pi with no Wi-Fi.
 WIFI_SIGNAL = "pi/wifi_signal"
 # When the agent last connected to the broker, and how many times it has connected again since it started. An
@@ -140,6 +145,9 @@ PUBLISHED: dict[str, bool] = {
     AVAILABILITY: True,
     CPU_TEMPERATURE: False,
     UPTIME: False,
+    CPU_USAGE: False,
+    MEMORY_USAGE: False,
+    DISK_USAGE: False,
     WIFI_SIGNAL: False,
     CONNECTED_AT: True,
     RECONNECTS: True,
@@ -206,6 +214,14 @@ def cpu_temperature_payload(celsius: float) -> str:
 def uptime_payload(seconds: float) -> str:
     """Whole seconds since boot. Fractions are dropped, and a clock that steps backwards gives 0, never a minus."""
     return str(max(0, math.floor(seconds)))
+
+
+def percentage_payload(percent: float) -> str:
+    """A whole percentage ("0" to "100"), for the CPU, memory and disk usage. A value outside that is clamped."""
+    if not math.isfinite(percent):
+        raise ValueError(f"cannot format a percentage of {percent}")
+    rounded = int(Decimal(repr(percent)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return str(min(100, max(0, rounded)))
 
 
 def wifi_signal_payload(dbm: float) -> str:

@@ -19,7 +19,7 @@ import { BIRTH_ONLINE, birthTopic, discoveryMessages } from './discovery'
 import type { ScreenBackend } from './topics'
 import { NO_PI_SETTINGS, parsePiSettingsResult, parsePiSettingsState, parsePiSnapshot } from '../../shared/piSettings'
 import type { PiSettingsChange, PiSettingsResult, PiSettingsState, PiSettingsStatus, PiSnapshot } from '../../shared/piSettings'
-import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePausedPayload, parseSchedulePayload, parseScreenInputPayload, PI_BUTTON_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_SNAPSHOT_GET_TOPIC, PI_CAMERA_SNAPSHOT_TOPIC, PI_KIOSK_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_AGENT_RESTART_TOPIC, PI_SETTINGS_RESULT_TOPIC, PI_SETTINGS_SET_TOPIC, PI_SETTINGS_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, PI_SCREEN_SCHEDULE_TOPIC, piScreenSchedulePayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, scheduleStatePayload, SCHEDULE_STEP_TOPIC, scheduleStepPayload, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
+import { AVAILABILITY_TOPIC, buttonPayloadReason, cameraSetPayload, cameraStatePayloadReason, COMMAND_TOPICS, illuminancePayloadReason, LAST_SYNC_TOPIC, lastSyncPayload, LAYOUT_SET_TOPIC, LAYOUT_STATE_TOPIC, layoutStatePayload, MONITOR_INPUT_TOPIC, monitorInputPayload, OFFLINE, ONLINE, parseCameraStatePayload, parseCommandPayload, parseButtonPayload, parseCommandTopic, parseIlluminancePayload, parseLayoutPayload, parsePresenceDetailPayload, parsePresencePayload, parseSchedulePausedPayload, parseSchedulePayload, parseScreenInputPayload, PI_BUTTON_TOPIC, PI_CAMERA_IGNORED_TOPIC, PI_CAMERA_SET_TOPIC, PI_CAMERA_SNAPSHOT_GET_TOPIC, PI_CAMERA_SNAPSHOT_TOPIC, PI_KIOSK_SET_TOPIC, PI_CAMERA_STATE_TOPIC, PI_AGENT_RESTART_TOPIC, PI_SETTINGS_RESULT_TOPIC, PI_SETTINGS_SET_TOPIC, PI_SETTINGS_STATE_TOPIC, PI_ILLUMINANCE_TOPIC, PI_PRESENCE_DETAIL_TOPIC, PI_PRESENCE_TOPIC, PI_SCREEN_BACKEND_TOPIC, PI_SCREEN_INPUT_TOPIC, PI_SCREEN_ROUTE_TOPIC, PI_SCREEN_TOPIC, PI_SCREEN_WALL_PAYLOAD, piCameraIgnoredPayload, piScreenPayload, piScreenRoutePayload, parseScreenBackendPayload, parseSharedPayload, screenBackendPayloadReason, presenceDetailPayloadReason, presencePayloadReason, PI_SCREEN_SCHEDULE_TOPIC, piScreenSchedulePayload, SCHEDULE_NEXT_TOPIC, SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload, SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_PAUSED_STATE_TOPIC, schedulePausedPayload, SCHEDULE_SET_TOPIC, SCHEDULE_STATE_TOPIC, scheduleStatePayload, SCHEDULE_STEP_TOPIC, scheduleStepPayload, screenInputPayloadReason, SHARED_SET_TOPIC, SHARED_STATE_TOPIC, sharedStatePayload, SPECIAL_DAY_ATTRIBUTES_TOPIC, SPECIAL_DAY_TOPIC, specialDayAttributesPayload, specialDayPayload, statePayloads, topicFor } from './topics'
 
 // Keeps each display's state on an MQTT broker and takes commands from it
 // (architecture §7.3, contracts/mqtt.json). MQTT allows one last will per
@@ -98,6 +98,8 @@ export interface MqttBridgeOptions {
   presence?: { report: (displayId: string, present: boolean | null) => void }
   /** Told what the Pi agent's light sensor reads, per display, in lux. Normally the auto brightness policy's `report`. Default: nobody listens. */
   brightness?: { report: (displayId: string, lux: number) => void }
+  /** Until when presence can't change the screen of a display in this state (`presenceIgnoredUntil`), or null when it can, for `pi/camera/ignored`. Called on every check, so it should be cheap. Default: never ignored. */
+  presenceIgnored?: (state: DisplayState, now: Date) => Date | null
   control: Pick<DisplayControl, 'getState' | 'applyCommand' | 'weekStartOf'>
   bus: EventBus
   /** For tests. Default: `connect` from MQTT.js. */
@@ -154,7 +156,7 @@ export interface MqttBridge {
 export const MIN_RECONNECT_MS = 1000
 /** A retry never waits longer than this. */
 export const MAX_RECONNECT_MS = 60_000
-/** `month/state` and `week/state` follow the calendar when nothing else changes, so every connection is checked this often. */
+/** `month/state` and `week/state` follow the calendar, and `pi/camera/ignored` the quiet hours, when nothing else changes, so every connection is checked this often. */
 export const RECHECK_MS = 60_000
 /** A connection has to stay up this long before the backoff starts again from a second. A broker that accepts and then drops at once (two apps with the same client id, which it keeps swapping) still backs off. */
 export const STABLE_MS = 30_000
@@ -213,7 +215,7 @@ interface Link {
   client: MqttLink | undefined
   state: MqttBridgeStatus['state']
   lastError: string | null
-  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `shared/state`, `pi/screen/set`, `pi/screen/route`, `monitor_input/state`, `schedule/state`, `schedule/paused/state` and `schedule/step/state`). Emptied on every connect, so a connect publishes everything. */
+  /** What this connection last published on each state topic (and on `last_sync/state`, `special_day/state`, `special_day/attributes`, `layout/state`, `shared/state`, `pi/screen/set`, `pi/screen/route`, `pi/camera/ignored`, `monitor_input/state`, `schedule/state`, `schedule/paused/state` and `schedule/step/state`). Emptied on every connect, so a connect publishes everything. */
   published: Map<string, string>
   /** The windows of the `pi/screen/schedule` this connection last published (the payload without its `generated_at`), or undefined before it has. Emptied on every connect. */
   timetable: string | undefined
@@ -245,7 +247,7 @@ interface Link {
 }
 
 export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
-  const { config, timeZone, control, bus, connect = connectWithMqttJs, now = () => new Date(), random = Math.random, log = console, button = DEFAULT_BUTTON, presence, brightness, lastSync = () => null, specialDay = () => undefined, layouts = () => [], scenes = () => [], schedules = () => [], schedule = () => null, overrideDays = () => ({}) } = options
+  const { config, timeZone, control, bus, connect = connectWithMqttJs, now = () => new Date(), random = Math.random, log = console, button = DEFAULT_BUTTON, presence, brightness, lastSync = () => null, specialDay = () => undefined, layouts = () => [], scenes = () => [], schedules = () => [], schedule = () => null, overrideDays = () => ({}), presenceIgnored = () => null } = options
   const broker = brokerName(config.url)
   let stopped = false
   let stopping: Promise<void> | undefined
@@ -393,6 +395,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
       [SCHEDULE_OVERRIDE_TOPIC, scheduleOverridePayload(state, library)],
       [PI_SCREEN_TOPIC, piScreenPayload(state)],
       [PI_SCREEN_ROUTE_TOPIC, piScreenRoutePayload(link.monitor)],
+      [PI_CAMERA_IGNORED_TOPIC, piCameraIgnoredPayload(presenceIgnored(state, now()), state.auto_brightness)],
       [LAYOUT_STATE_TOPIC, layoutStatePayload(state, layoutsNow(link))],
       [MONITOR_INPUT_TOPIC, monitorInputPayload(state)],
       [SHARED_STATE_TOPIC, sharedStatePayload(state)],

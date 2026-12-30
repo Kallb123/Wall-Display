@@ -5151,6 +5151,8 @@ class FakeCameraInput(FakeEvidenceInput):
         self.presence_before_start: list[bool] = []
         # How many times `note_screen` was called.
         self.screen_notes = 0
+        # Every `set_ignored` call, in order.
+        self.ignored: list[topics.CameraIgnored] = []
         # The room's light: whether this camera estimates it, and where the agent asked for the estimates to go.
         self.estimates_light = False
         self.lux_listener: Callable[[float, float], None] | None = None
@@ -5166,6 +5168,9 @@ class FakeCameraInput(FakeEvidenceInput):
 
     def note_screen(self) -> None:
         self.screen_notes += 1
+
+    def set_ignored(self, ignored: topics.CameraIgnored) -> None:
+        self.ignored.append(ignored)
 
     def set_switch(self, on: bool) -> None:
         self.switch_calls.append(on)
@@ -6719,3 +6724,30 @@ def test_a_retained_snapshot_request_takes_no_picture(camera_rig: CameraRig) -> 
 
 def test_without_a_camera_there_is_no_snapshot_subscription(presence_rig: AgentRig) -> None:
     assert (CAMERA_SNAPSHOT_GET, 1) not in presence_rig.client.subscriptions
+
+
+CAMERA_IGNORED = "wallcal/hallway/pi/camera/ignored"
+
+
+def test_the_camera_is_told_until_when_the_app_ignores_it(
+    camera_rig: CameraRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert (CAMERA_IGNORED, 1) in camera_rig.client.subscriptions
+
+    # Retained, so this is also what an agent that starts in the night hears.
+    night = '{"until":"2026-10-29T06:30:00.000Z","light_used":false}'
+    camera_rig.client.message_arrives(CAMERA_IGNORED, night, retain=True)
+    with caplog.at_level(logging.WARNING, logger="wallcal_agent.agent"):
+        camera_rig.client.message_arrives(CAMERA_IGNORED, '{"until":"tonight"}')
+    camera_rig.client.message_arrives(CAMERA_IGNORED, "")
+
+    assert camera_rig.camera.ignored == [
+        topics.CameraIgnored(datetime(2026, 10, 29, 6, 30, tzinfo=UTC), light_used=False),
+        topics.CameraIgnored(),
+    ]
+    assert "Ignoring wallcal/hallway/pi/camera/ignored" in caplog.text
+
+
+def test_no_ignored_subscription_without_a_camera(presence_rig: AgentRig) -> None:
+    presence_rig.client.broker_accepts()
+    assert (CAMERA_IGNORED, 1) not in presence_rig.client.subscriptions

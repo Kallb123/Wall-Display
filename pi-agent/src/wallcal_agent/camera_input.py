@@ -40,6 +40,12 @@ once at the start), with the `presence` message: it is what makes the person det
 `person.still_interval_s` while the room is occupied and nothing moves, and not look at all while it is empty and
 nothing moves. It is sent with the settings and `enabled` on every connection, and again each time it changes.
 
+The app can also say that it ignores what the camera says until some time (`set_ignored`, from pi/camera/ignored: quiet
+hours, or a schedule's screen-off window). With `pause_when_ignored` the camera is not allowed then either, up to
+`IGNORED_LEAD` before that time, so that it is open and has watched the room by the time its answer counts again. The
+end comes with the message and is judged by the Pi's own clock, so an app that goes away can't leave the camera closed.
+A camera that estimates the room's light stays open while the app uses the light.
+
 What it says while it is switched off is "don't know", never "nobody": `Evidence.off`, which comes with blind and no
 reading. A camera someone has switched off is not a room that has been seen empty, so the fusion leaves it out as it
 does a dark one, and only the wording of the reasons ("switched off") differs. A service that is not there is still
@@ -61,12 +67,13 @@ import socket
 import stat
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from .camera_light import CameraLight, estimate_lux
 from .fusion import Evidence
 from .hardware import PresenceError
 from .off_hours import OffHours
+from .topics import CameraIgnored
 from .vision.protocol import (
     DEFAULT_SCREEN_SETTLE_S,
     MAX_SERVICE_LINE_BYTES,
@@ -92,6 +99,9 @@ logger = logging.getLogger(__name__)
 # there, when motion is all the camera has. Seconds. With person detection working it is twice the person detector's
 # `still_interval_s` instead, because someone sitting still is found by that and not by motion.
 QUIET_S = 30.0
+# How long before the app stops ignoring the camera it is opened again: enough to start and to watch `QUIET_S` of a
+# still room, or twice a usual `person.still_interval_s`.
+IGNORED_LEAD = timedelta(minutes=2)
 # How sure a yes from motion alone is. The most the fusion will take from it anyway.
 MOTION_CONFIDENCE = 0.4
 # A light reading older than this says nothing about the room now, and is ignored. Seconds.
@@ -310,7 +320,7 @@ class CameraInput:
     any time, before `start` as well, so it never blocks the caller (the MQTT thread). The thread looks at it every
     `poll`, and when "allowed" differs from what the service was last told it sends the new `enabled` message and hands
     in fresh evidence, so every use of the socket stays on the one thread. A new connection is sent the settings, then
-    `enabled`, then the fused presence, in one write.
+    `enabled`, then the fused presence, in one write. `set_ignored` works the same way, with `pause_when_ignored`.
 
     `note_presence` is the same for the agent's fused presence (True, False or None before there is one): it records it,
     under the lock, from any thread, and the thread sends the `presence` message when it differs from what this
@@ -339,6 +349,7 @@ class CameraInput:
         wall_clock: Callable[[], datetime] = datetime.now,
         light: CameraLight | None = None,
         screen_settle_s: float = DEFAULT_SCREEN_SETTLE_S,
+        pause_when_ignored: bool = True,
     ) -> None:
         self._id = input_id
         self._settings = settings
@@ -356,6 +367,9 @@ class CameraInput:
         self._warned_no_exposure = False
         # The switch, which `set_switch` sets from any thread, under the lock. On until something says otherwise.
         self._switch = True
+        # What the app does with the camera, which `set_ignored` sets from any thread, under the lock.
+        self._pause_when_ignored = pause_when_ignored
+        self._ignored = CameraIgnored()
         # The agent's fused presence, which `note_presence` sets from any thread, under the lock. None until it has one.
         self._presence: bool | None = None
         # Used by the thread only, once it runs: what the service was last told (None: nothing, on this connection),
@@ -367,6 +381,7 @@ class CameraInput:
         self._evidence_allowed = True
         self._logged_switch = True
         self._logged_in_hours = False
+        self._logged_ignored = False
         # `_evidence` is used by the thread and by `note_lux` (the agent's light worker), so its lock guards it. The
         # evidence is handed in outside the lock.
         self._lock = threading.Lock()
@@ -411,6 +426,7 @@ class CameraInput:
         self._evidence_allowed = True
         self._logged_switch = True
         self._logged_in_hours = False
+        self._logged_ignored = False
         with self._lock:
             self._evidence = self._new_evidence()
         self._stopping = threading.Event()
@@ -437,6 +453,11 @@ class CameraInput:
         blocks and is safe from any thread. Before `start` it sets the value the input starts with."""
         with self._lock:
             self._switch = on
+
+    def set_ignored(self, ignored: CameraIgnored) -> None:
+        """Until when the app ignores the camera. Like `set_switch` it only records it, and is safe from any thread."""
+        with self._lock:
+            self._ignored = ignored
 
     def note_presence(self, present: bool | None) -> None:
         """The agent's fused presence, which the person detector's gate uses: with presence on and nothing moving it
@@ -572,11 +593,16 @@ class CameraInput:
     def request_snapshot(self, done: Callable[[Snapshot], None]) -> None:
         """Asks the vision service for one picture, to draw the motion mask on (issue 219). `done` is called once, on
         this input's thread or at once on the caller's, with the picture or why there is none. Refused while the
-        camera is switched off or in its off hours: then it is closed, and stays closed for this."""
+        camera is switched off, in its off hours or ignored: then it is closed, and stays closed for this."""
         if not self._allowed():
             with self._lock:
                 switch = self._switch
-            reason = "the camera is switched off" if not switch else "the camera is in its off hours"
+            if not switch:
+                reason = "the camera is switched off"
+            elif self._in_off_hours():
+                reason = "the camera is in its off hours"
+            else:
+                reason = "the camera is off while quiet hours or a screen-off window ignore it"
             done(Snapshot("", None, None, None, reason))
             return
         request_id = secrets.token_hex(8)
@@ -616,13 +642,23 @@ class CameraInput:
             done(Snapshot(request_id, None, None, None, reason))
 
     def _allowed(self) -> bool:
-        """Whether the camera may be on now: the switch is on and the time is not in the off hours."""
+        """Whether the camera may be on now: the switch is on, the time is not in the off hours, and the app is not
+        ignoring it."""
         with self._lock:
             switch = self._switch
-        return switch and not self._in_off_hours()
+        return switch and not self._in_off_hours() and not self._is_ignored()
 
     def _in_off_hours(self) -> bool:
         return self._off_hours is not None and self._off_hours.contains(self._wall_clock())
+
+    def _is_ignored(self) -> bool:
+        """Whether the camera is to be closed because nothing uses what it says now, or will within `IGNORED_LEAD`."""
+        with self._lock:
+            ignored = self._ignored
+        if not self._pause_when_ignored or ignored.until is None or (self._light is not None and ignored.light_used):
+            return False
+        # The wall clock is the Pi's local time with no zone, which `astimezone` takes it as.
+        return self._wall_clock().astimezone(UTC) < ignored.until - IGNORED_LEAD
 
     def _sync(self) -> None:
         """Looks at the switch and the clock, logs a change, and when "allowed" is not what the service was told, tells
@@ -630,6 +666,7 @@ class CameraInput:
         with self._lock:
             switch = self._switch
         in_hours = self._in_off_hours()
+        ignored = self._is_ignored()
         if switch != self._logged_switch:
             self._logged_switch = switch
             logger.info("Camera input %s: switched %s", self._id, "on" if switch else "off")
@@ -639,7 +676,13 @@ class CameraInput:
                 logger.info("Camera input %s: off for its off_hours (%s)", self._id, self._off_hours.describe())
             else:
                 logger.info("Camera input %s: off_hours are over", self._id)
-        allowed = switch and not in_hours
+        if ignored != self._logged_ignored:
+            self._logged_ignored = ignored
+            if ignored:
+                logger.info("Camera input %s: off while quiet hours or a screen-off window ignore it", self._id)
+            else:
+                logger.info("Camera input %s: no longer ignored", self._id)
+        allowed = switch and not in_hours and not ignored
         evidence = None
         if allowed != self._evidence_allowed:
             # Known to the evidence even with no service, so that its next report is read the right way.

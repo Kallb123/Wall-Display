@@ -91,6 +91,7 @@ INPUT_PATHS: dict[str, tuple[str, ...]] = {
         "dark_lux",
         "screen_settle_s",
         "off_hours",
+        "pause_when_ignored",
         "light",
         "motion.fps",
         "motion.idle_fps",
@@ -285,6 +286,7 @@ def _input_values(item: PresenceInputConfig) -> dict[str, Any]:
                 "off_hours": None
                 if item.off_hours is None
                 else {"from": _clock(item.off_hours.start), "to": _clock(item.off_hours.end)},
+                "pause_when_ignored": item.pause_when_ignored,
                 "light": False
                 if light is None
                 else {"scale": _number(light.scale), "gain_unity": _number(light.gain_unity)},

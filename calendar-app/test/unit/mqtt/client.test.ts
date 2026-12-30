@@ -118,7 +118,7 @@ function emitSpecialDays(bus: EventBus): void {
 }
 
 
-function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[], library?: Schedule[], chosen?: Record<string, string | null>, overrideDays?: (schedule: Schedule) => Record<string, string[]> } = {}) {
+function setup(options: { displays?: string[], monitors?: Record<string, { track_input: boolean, power: boolean }>, config?: MqttConfig, button?: ButtonConfig, presence?: { report: (displayId: string, present: boolean | null) => void }, brightness?: { report: (displayId: string, lux: number) => void }, random?: () => number, lastSync?: () => Date | null, specialDay?: () => { name: string | null, person: string | null } | undefined, layouts?: LayoutSummary[], library?: Schedule[], chosen?: Record<string, string | null>, overrideDays?: (schedule: Schedule) => Record<string, string[]>, presenceIgnored?: (state: DisplayState, now: Date) => Date | null } = {}) {
   const displays = options.displays ?? ['hallway']
   const bus = createEventBus()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -161,6 +161,7 @@ function setup(options: { displays?: string[], monitors?: Record<string, { track
     schedules: () => scheduleLibrary,
     schedule: displayId => chosen[displayId] ?? null,
     overrideDays: options.overrideDays,
+    presenceIgnored: options.presenceIgnored,
     timeZone: 'Europe/London',
     button: options.button,
     presence: options.presence,
@@ -252,7 +253,7 @@ describe('connecting', () => {
     const [first, ...rest] = client().published
     expect(first).toEqual({ topic: 'wallcal/hallway/availability', payload: 'online', qos: 1, retain: true })
     expect(client().subscribed).toEqual([{ topics: OWN_TOPICS, qos: 1 }])
-    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, ...SCHEDULE_STATES, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC, 'pi/screen/schedule'].map(suffix => `wallcal/hallway/${suffix}`))
+    expect(rest.map(message => message.topic)).toEqual([...STATE_TOPICS, ...SCHEDULE_STATES, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, 'pi/camera/ignored', LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC, 'pi/screen/schedule'].map(suffix => `wallcal/hallway/${suffix}`))
     expect(rest.every(message => message.qos === 1 && message.retain)).toBe(true)
     expect(Object.fromEntries(rest.map(message => [message.topic.replace('wallcal/hallway/', ''), message.payload]))).toEqual({
       'view/state': 'month',
@@ -266,6 +267,7 @@ describe('connecting', () => {
       'overlay/state': '',
       'pi/screen/set': 'on',
       'pi/screen/route': 'agent',
+      'pi/camera/ignored': '{"until":null,"light_used":true}',
       'layout/state': 'Month',
       'monitor_input/state': 'unknown',
       'shared/state': 'OFF',
@@ -288,7 +290,7 @@ describe('connecting', () => {
     expect(topics).toEqual([
       'wallcal/hallway/availability',
       ...configs,
-      ...[...STATE_TOPICS, ...SCHEDULE_STATES, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC, 'pi/screen/schedule'].map(suffix => `wallcal/hallway/${suffix}`),
+      ...[...STATE_TOPICS, ...SCHEDULE_STATES, PI_SCREEN_TOPIC, PI_SCREEN_ROUTE_TOPIC, 'pi/camera/ignored', LAYOUT_STATE_TOPIC, MONITOR_INPUT_TOPIC, SHARED_STATE_TOPIC, 'pi/screen/schedule'].map(suffix => `wallcal/hallway/${suffix}`),
     ])
   })
 
@@ -439,6 +441,23 @@ describe('publishing the state', () => {
     client().clear()
     vi.advanceTimersByTime(RECHECK_MS)
     expect(client().published).toEqual([])
+  })
+
+  it('tells the Pi agent until when its camera is ignored, within a minute of the quiet hours starting and ending', () => {
+    // Quiet for the ten minutes from 12:00:30, with nothing else happening.
+    const from = START.getTime() + 30 * SECOND
+    const end = new Date(from + 600 * SECOND)
+    const { client } = setup({ presenceIgnored: (_, now) => now.getTime() >= from && now < end ? end : null })
+    client().up()
+    client().clear()
+
+    vi.advanceTimersByTime(RECHECK_MS)
+    expect(client().published).toEqual([{ topic: 'wallcal/hallway/pi/camera/ignored', payload: JSON.stringify({ until: end.toISOString(), light_used: true }), qos: 1, retain: true }])
+    client().clear()
+    vi.advanceTimersByTime(9 * RECHECK_MS)
+    expect(client().published).toEqual([])
+    vi.advanceTimersByTime(RECHECK_MS)
+    expect(client().payloadsOn('wallcal/hallway/pi/camera/ignored')).toEqual(['{"until":null,"light_used":true}'])
   })
 
   it('republishes week/state when the week rolls over, and only that', () => {

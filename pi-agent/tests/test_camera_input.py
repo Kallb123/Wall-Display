@@ -12,7 +12,8 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -22,6 +23,7 @@ from wallcal_agent.camera_light import CameraLight, estimate_lux
 from wallcal_agent.fusion import Evidence
 from wallcal_agent.hardware import PresenceError
 from wallcal_agent.off_hours import OffHours
+from wallcal_agent.topics import CameraIgnored
 from wallcal_agent.vision.protocol import (
     DEFAULT_SCREEN_SETTLE_S,
     CameraMotion,
@@ -1448,3 +1450,85 @@ def test_the_input_leaves_motion_out_after_being_told_the_screen_was_switched(so
     # The thread isn't started: this is the evidence it would hand in.
     assert camera._evidence.report(report(moving=True), 101.0).present is None
     assert camera._evidence.report(report(moving=True), 105.0).present is True
+
+
+NIGHT = CameraIgnored(datetime(2026, 1, 6, 6, 30).astimezone(UTC), light_used=True)
+
+
+def ignored_input(sock_dir: str, moment: list[datetime], **options: Any) -> CameraInput:
+    return CameraInput(
+        "camera",
+        SETTINGS,
+        time.monotonic,
+        os.path.join(sock_dir, "v.sock"),
+        "no-such-group-wallcal",
+        silence=10,
+        poll=0.02,
+        wall_clock=lambda: moment[0],
+        **options,
+    )
+
+
+def test_the_camera_is_closed_while_the_app_ignores_it_and_opened_two_minutes_before_the_end(
+    sock_dir: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    moment = [datetime(2026, 1, 5, 23, 0)]
+    camera = ignored_input(sock_dir, moment)
+    evidences = Evidences()
+    with caplog.at_level(logging.INFO, logger="wallcal_agent.camera_input"):
+        camera.start(evidences)
+        try:
+            service = Service(camera.socket_path)
+            service.settings()
+            assert service.enabled() is True
+
+            camera.set_ignored(NIGHT)
+            assert service.enabled() is False
+            assert evidences.wait_for(1)[0].off is True
+
+            answers = Answers()
+            camera.request_snapshot(answers)
+            assert answers.items[0].error == "the camera is off while quiet hours or a screen-off window ignore it"
+
+            # With nothing more from the app: the Pi's own clock opens it.
+            moment[0] = datetime(2026, 1, 6, 6, 27, 59)
+            assert camera._allowed() is False
+            moment[0] = datetime(2026, 1, 6, 6, 28)
+            assert service.enabled() is True
+        finally:
+            camera.stop()
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.INFO] == [
+        "Camera input camera: off while quiet hours or a screen-off window ignore it",
+        "Camera input camera: no longer ignored",
+    ]
+
+
+def test_the_camera_comes_back_when_the_app_uses_it_again_early(sock_dir: str) -> None:
+    camera = ignored_input(sock_dir, [datetime(2026, 1, 5, 23, 0)])
+    camera.set_ignored(NIGHT)
+    assert camera._allowed() is False
+    camera.set_ignored(CameraIgnored())
+    assert camera._allowed() is True
+
+
+def test_the_switch_still_wins_over_a_camera_that_is_not_ignored(sock_dir: str) -> None:
+    camera = ignored_input(sock_dir, [datetime(2026, 1, 6, 6, 29)])
+    camera.set_ignored(NIGHT)
+    assert camera._allowed() is True
+    camera.set_switch(False)
+    assert camera._allowed() is False
+
+
+def test_an_ignored_camera_stays_open_when_told_to(sock_dir: str) -> None:
+    camera = ignored_input(sock_dir, [datetime(2026, 1, 5, 23, 0)], pause_when_ignored=False)
+    camera.set_ignored(NIGHT)
+    assert camera._allowed() is True
+
+
+def test_an_ignored_camera_stays_open_for_its_light_only_while_the_app_uses_it(sock_dir: str) -> None:
+    camera = ignored_input(sock_dir, [datetime(2026, 1, 5, 23, 0)], light=CameraLight())
+    camera.set_ignored(NIGHT)
+    assert camera._allowed() is True
+    camera.set_ignored(replace(NIGHT, light_used=False))
+    assert camera._allowed() is False

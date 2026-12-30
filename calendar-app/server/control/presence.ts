@@ -1,7 +1,7 @@
 import type { Command, DisplayState } from '../../shared/display'
 import type { PoliciesConfig } from '../config/schema'
 import type { EventBus } from '../events/bus'
-import { wallTimeOf } from '../sources/time'
+import { wallTimeOf, zonedWallTimeToUtc } from '../sources/time'
 import { MAX_TIMER_MS } from './service'
 import type { DisplayControl } from './service'
 
@@ -57,6 +57,35 @@ export function inQuietHours(now: Date, timeZone: string, quiet: { from: string,
   const { hour, minute } = wallTimeOf(now, timeZone)
   const at = hour * 60 + minute
   return from < to ? at >= from && at < to : at >= from || at < to
+}
+
+/** When the quiet window that `at` is in ends, or null when it is in none. */
+function quietEnd(at: Date, timeZone: string, quiet: { from: string, to: string } | undefined): Date | null {
+  if (!quiet || !inQuietHours(at, timeZone, quiet)) return null
+  const today = wallTimeOf(at, timeZone)
+  const to = minutesOf(quiet.to)
+  const end = (day: number) => zonedWallTimeToUtc({ year: today.year, month: today.month, day, hour: Math.floor(to / 60), minute: to % 60 }, timeZone)
+  const next = end(today.day)
+  return next.getTime() > at.getTime() ? next : end(today.day + 1)
+}
+
+/**
+ * Until when presence can't change the screen, or null when it can now. That
+ * is while quiet hours or a schedule's screen-off window leave the screen
+ * alone, whichever ends last, and the Pi agent closes its camera for it. With
+ * `auto_presence` off the answer is null: Home Assistant may have taken the
+ * presence over, and this app can't tell whether it uses it.
+ */
+export function presenceIgnoredUntil(now: Date, timeZone: string, quiet: { from: string, to: string } | undefined, state: Pick<DisplayState, 'auto_presence' | 'schedule'>): Date | null {
+  if (!state.auto_presence) return null
+  const windowEnd = scheduleKeepsScreen(state) && state.schedule?.entry_ends_at ? new Date(state.schedule.entry_ends_at) : null
+  let until = windowEnd !== null && windowEnd.getTime() > now.getTime() ? windowEnd : null
+  // Quiet hours that are on now, or that will be when the window ends, carry on from it.
+  for (const at of until === null ? [now] : [now, until]) {
+    const end = quietEnd(at, timeZone, quiet)
+    if (end !== null && (until === null || end.getTime() > until.getTime())) until = end
+  }
+  return until
 }
 
 export interface PresencePolicyOptions {

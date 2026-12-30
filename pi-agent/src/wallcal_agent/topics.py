@@ -67,6 +67,9 @@ ROUTE_HOME_ASSISTANT = "homeassistant"
 # The screen-off windows of the schedule the display runs (schedules P.8), from the app, retained: the agent keeps them
 # and its offline fallback follows them while it is in charge. See `parse_screen_schedule_payload`.
 SCREEN_SCHEDULE = "pi/screen/schedule"
+# Until when the app ignores the camera's presence (quiet hours, a screen-off window), from the app, retained: the
+# camera is closed for it. See `parse_camera_ignored_payload`.
+CAMERA_IGNORED = "pi/camera/ignored"
 # The camera switch: the request to turn the camera on or off (from Home Assistant, and later the app; the agent
 # subscribes to it) and the switch's own state. The state is the switch, the saved choice, not whether the camera is
 # open at this moment: during the camera's `off_hours` the switch stays ON and the input's detail says `off`.
@@ -175,13 +178,14 @@ PUBLISHED: dict[str, bool] = {
 }
 
 # Each topic the agent listens to. The contract's `to_pi` topics are exactly these. The agent only subscribes to
-# CAMERA_SET and CAMERA_SNAPSHOT_GET when a camera is configured. SCREEN_ROUTE is the app's retained word on who
-# switches the monitor's power.
+# CAMERA_SET, CAMERA_IGNORED and CAMERA_SNAPSHOT_GET when a camera is configured. SCREEN_ROUTE is the app's
+# retained word on who switches the monitor's power.
 # SCREEN_SCHEDULE only while the offline fallback is in use, as only it reads the timetable.
 SUBSCRIBED: tuple[str, ...] = (
     SCREEN_SET,
     SCREEN_ROUTE,
     CAMERA_SET,
+    CAMERA_IGNORED,
     CAMERA_SNAPSHOT_GET,
     KIOSK_SET,
     SCREEN_SCHEDULE,
@@ -348,6 +352,30 @@ def parse_screen_schedule_payload(text: str) -> tuple[ScreenWindow, ...] | None:
             return None
         windows.append(ScreenWindow(start, end, wake))
     return tuple(sorted(windows, key=lambda window: window.start))
+
+
+@dataclass(frozen=True)
+class CameraIgnored:
+    """What the app does with the camera: until when it ignores its presence (an aware UTC datetime, None for not now),
+    and whether it uses the room's light, which a camera can estimate."""
+
+    until: datetime | None = None
+    light_used: bool = True
+
+
+def parse_camera_ignored_payload(text: str) -> CameraIgnored | None:
+    """What a pi/camera/ignored payload says, or None when it is not one the contract allows (an empty text, a cleared
+    retained message, is None too; the caller tells that from a bad one)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or set(data) != {"until", "light_used"} or not isinstance(data["light_used"], bool):
+        return None
+    if data["until"] is None:
+        return CameraIgnored(None, data["light_used"])
+    until = _parse_instant(data["until"])
+    return None if until is None else CameraIgnored(until, data["light_used"])
 
 
 def screen_backend_payload(backend: str) -> str:

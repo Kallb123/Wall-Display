@@ -90,6 +90,8 @@ it is loaded before the camera input starts, so the camera never opens for a mom
 told the switch (`set_switch`, from paho's thread, which only notes it: the input does its own socket work on its own
 thread) and tells the vision service, which closes the device. The switch is not the whole story, because the input has
 `off_hours` as well: the state topic carries the switch, and the detail says when the camera is off for either reason.
+The app also says until when it ignores the camera (`pi/camera/ignored`, retained: quiet hours, or a screen-off window),
+and the input keeps it closed until shortly before then (`set_ignored`).
 A retained `pi/camera/set` is ignored, as a request replayed by the broker after a restart must not undo what someone
 chose at the wall. A save that fails is a warning and not an error: the switch still applies until the agent restarts.
 
@@ -229,6 +231,8 @@ class Agent:
         self._kiosk_control_path = default_request_path() if kiosk_control_path is None else kiosk_control_path
         # The inputs that take the switch (the camera's `set_switch`), found when presence starts.
         self._switch_listeners: list[Any] = []
+        # The inputs that are told until when the app ignores them (the camera's `set_ignored`).
+        self._ignored_listeners: list[Any] = []
         # The camera inputs that take a picture for the motion mask (`request_snapshot`), by input id.
         self._snapshot_sources: dict[str, Any] = {}
         # The inputs that are told the fused presence (the camera's `note_presence`), found when presence starts.
@@ -584,6 +588,8 @@ class Agent:
         if self._camera_configured:
             # Not retained, so nothing arrives at once: the saved choice is the agent's own, and it publishes it below.
             client.subscribe(self._topic(topics.CAMERA_SET), qos=1)
+            # Retained, so an agent that starts in the middle of the night closes the camera straight away.
+            client.subscribe(self._topic(topics.CAMERA_IGNORED), qos=1)
             # Not retained: a request takes one picture, for the app that asked, while it waits.
             client.subscribe(self._topic(topics.CAMERA_SNAPSHOT_GET), qos=1)
         # Not retained, so nothing arrives at once. Subscribed to on every Pi: one without the kiosk's control logs why
@@ -672,6 +678,8 @@ class Agent:
             self._on_screen_route(message.topic, text)
         elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SET):
             self._on_camera_request(message.topic, text, message.retain)
+        elif self._camera_configured and message.topic == self._topic(topics.CAMERA_IGNORED):
+            self._on_camera_ignored(message.topic, text)
         elif self._camera_configured and message.topic == self._topic(topics.CAMERA_SNAPSHOT_GET):
             self._on_snapshot_request(message.topic, text, message.retain)
         elif message.topic == self._topic(topics.KIOSK_SET):
@@ -866,6 +874,20 @@ class Agent:
                     logger.exception("Camera input failed to take the switch")
         # Always, so a switch in Home Assistant that was already in this position is confirmed all the same.
         self._publish_camera_state()
+
+    def _on_camera_ignored(self, topic: str, text: str) -> None:
+        """Runs on paho's thread. Tells the camera input until when the app ignores it, which it only notes. A bad
+        payload is logged and changes nothing; an empty one (the retained message cleared) is "not ignored"."""
+        ignored = topics.CameraIgnored() if text == "" else topics.parse_camera_ignored_payload(text)
+        if ignored is None:
+            shown = text if len(text) <= MAX_LOGGED_PAYLOAD else text[:MAX_LOGGED_PAYLOAD] + "..."
+            logger.warning("Ignoring %s: not a payload the contract allows: %r", topic, shown)
+            return
+        for source in self._ignored_listeners:
+            try:
+                source.set_ignored(ignored)
+            except Exception:
+                logger.exception("Camera input failed to take until when it is ignored")
 
     def _on_snapshot_request(self, topic: str, text: str, retained: bool) -> None:
         """Runs on paho's thread. Asks a camera input for one picture for the motion mask, and publishes the answer
@@ -1312,6 +1334,7 @@ class Agent:
         self._presence_inputs = opened
         self._lux_listeners = [source for _, source in opened if callable(getattr(source, "note_lux", None))]
         self._switch_listeners = [source for _, source in opened if callable(getattr(source, "set_switch", None))]
+        self._ignored_listeners = [source for _, source in opened if callable(getattr(source, "set_ignored", None))]
         self._presence_listeners = [source for _, source in opened if callable(getattr(source, "note_presence", None))]
         self._screen_listeners = [source for _, source in opened if callable(getattr(source, "note_screen", None))]
         self._snapshot_sources = {

@@ -1203,6 +1203,45 @@
         ""
       ]
     },
+    "pi/camera/ignored": {
+      "direction": "to_pi",
+      "retained": true,
+      "description": "Until when the app ignores what the camera says about presence, so the agent can close the camera for that time. A JSON object with until (an ISO 8601 UTC instant, or null while presence is used) and light_used (whether the app uses the room's light, because auto brightness is on: a camera that estimates the light stays open then). Presence is ignored in quiet hours and in a schedule's screen-off window that presence may not wake, while auto presence is on. The agent opens the camera again 2 minutes before until, whether or not it hears from the app. Only acted on when a camera input is configured with pause_when_ignored on. The app publishes it on every connect and when it changes.",
+      "payload": {
+        "encoding": "json",
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "until",
+            "light_used"
+          ],
+          "properties": {
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+            },
+            "light_used": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "examples": [
+        "{\"until\":null,\"light_used\":true}",
+        "{\"until\":\"2026-10-29T06:30:00.000Z\",\"light_used\":false}"
+      ],
+      "invalid_examples": [
+        "{\"until\":null}",
+        "{\"until\":\"tonight\",\"light_used\":true}",
+        "{\"until\":null,\"light_used\":\"no\"}",
+        "[]",
+        ""
+      ]
+    },
     "pi/camera/state": {
       "direction": "from_pi",
       "retained": true,

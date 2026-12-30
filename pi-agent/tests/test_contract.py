@@ -1053,3 +1053,14 @@ def test_every_example_timetable_is_read_and_no_invalid_one_is(contract: dict[st
         assert topics.parse_screen_schedule_payload(payload) is not None, payload
     for payload in topic["invalid_examples"]:
         assert topics.parse_screen_schedule_payload(payload) is None, payload
+
+
+def test_every_example_of_an_ignored_camera_is_read_and_no_invalid_one_is(contract: dict[str, Any]) -> None:
+    topic = contract["topics"][topics.CAMERA_IGNORED]
+
+    assert topic["direction"] == "to_pi"
+    assert topic["retained"] is True
+    for payload in topic["examples"]:
+        assert topics.parse_camera_ignored_payload(payload) is not None, payload
+    for payload in topic["invalid_examples"]:
+        assert topics.parse_camera_ignored_payload(payload) is None, payload

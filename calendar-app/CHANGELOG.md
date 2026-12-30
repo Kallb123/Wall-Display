@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.19.0
+
+### Minor Changes
+
+- A workflow comments on each pull request to say whether it makes the code more complex
+
 ## 0.18.0
 
 ### Minor Changes

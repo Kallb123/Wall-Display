@@ -1,0 +1,76 @@
+# Comments on every pull request to say whether it makes the app's code more complex (see "Complexity" in
+# docs/development.md). It informs, and doesn't block: a high score doesn't fail the check.
+name: Complexity
+
+on:
+  pull_request:
+
+concurrency:
+  group: complexity-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs the pull request's own code, so it gets no token that can write.
+  measure:
+    # Dependabot's pull requests don't touch the app's code.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: calendar-app
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      # The pull request merged into its base. Its first parent is the base, which is what it is compared with.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: calendar-app/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: calendar-app/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Measure the complexity
+        id: report
+        run: |
+          pnpm complexity HEAD^1 --out "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          end="end-$(openssl rand -hex 16)"
+          { echo "report<<$end"; cat "$RUNNER_TEMP/report.md"; echo "$end"; } >> "$GITHUB_OUTPUT"
+
+  comment:
+    needs: measure
+    # A fork's pull request can't have a token that comments. Its report is in the measure job's summary.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      # One comment per pull request, updated on each push.
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.measure.outputs.report }}
+          COMMENTS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments
+          COMMENT: repos/${{ github.repository }}/issues/comments
+        run: |
+          id=$(gh api --paginate "$COMMENTS?per_page=100" --jq '.[]
+            | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- complexity-report -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --silent -X PATCH "$COMMENT/$id" -f body="$REPORT"
+          else
+            gh api --silent -X POST "$COMMENTS" -f body="$REPORT"
+          fi

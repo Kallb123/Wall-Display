@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- The Pi's camera turns off while quiet hours or a schedule's screen-off window ignore it, and comes back on 2 minutes before they end
+- The Pi reports its CPU, memory and disk usage, and its disk read and write speeds, to Home Assistant
 
 ## 0.19.0
 

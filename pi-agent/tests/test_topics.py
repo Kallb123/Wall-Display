@@ -21,6 +21,11 @@ def test_published_retains_the_states_and_the_connection_only() -> None:
         "pi/availability": True,
         "pi/cpu_temperature": False,
         "pi/uptime": False,
+        "pi/cpu_usage": False,
+        "pi/memory_usage": False,
+        "pi/disk_usage": False,
+        "pi/disk_read": False,
+        "pi/disk_write": False,
         "pi/wifi_signal": False,
         "pi/connected_at": True,
         "pi/reconnects": True,
@@ -188,6 +193,32 @@ def test_uptime_is_whole_seconds_and_never_negative(seconds: float, expected: st
 @pytest.mark.parametrize(("dbm", "expected"), [(-56.0, "-56"), (-56.4, "-56"), (-71.5, "-72"), (-0.2, "0"), (3, "0")])
 def test_the_wifi_signal_is_whole_dbm_and_never_above_zero(dbm: float, expected: str) -> None:
     assert topics.wifi_signal_payload(dbm) == expected
+
+
+@pytest.mark.parametrize(
+    ("percent", "expected"),
+    [(0, "0"), (0.4, "0"), (12.5, "13"), (99.6, "100"), (100.0, "100"), (-0.3, "0"), (101, "100")],
+)
+def test_a_percentage_is_whole_and_from_0_to_100(percent: float, expected: str) -> None:
+    assert topics.percentage_payload(percent) == expected
+
+
+def test_a_percentage_that_is_not_a_number_is_refused() -> None:
+    with pytest.raises(ValueError, match="cannot format"):
+        topics.percentage_payload(float("nan"))
+
+
+@pytest.mark.parametrize(
+    ("rate", "expected"), [(0, "0"), (499, "0"), (500, "1"), (1_250_000, "1250"), (2e9, "2000000")]
+)
+def test_a_speed_is_whole_kilobytes_a_second(rate: float, expected: str) -> None:
+    assert topics.data_rate_payload(rate) == expected
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), float("inf")])
+def test_a_speed_below_zero_or_not_a_number_is_refused(bad: float) -> None:
+    with pytest.raises(ValueError, match="cannot format"):
+        topics.data_rate_payload(bad)
 
 
 def test_a_signal_that_is_not_a_number_is_refused() -> None:

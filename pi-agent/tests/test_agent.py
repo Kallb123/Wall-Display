@@ -35,7 +35,7 @@ from wallcal_agent.config import (
 from wallcal_agent.discovery import discovery_messages
 from wallcal_agent.fallback import FallbackPolicy
 from wallcal_agent.fusion import Evidence
-from wallcal_agent.hardware import Hardware, PresenceError, WifiWatchdogStatus
+from wallcal_agent.hardware import DiskSpeed, Hardware, PresenceError, WifiWatchdogStatus
 from wallcal_agent.hardware.fake import FakeButton, FakeLight, FakePresence, FakeScreen, FakeSystemInfo
 from wallcal_agent.presence_record import PresenceRecorder, RecordedEvidence, RecordedForget, read_recording
 from wallcal_agent.state import load_screen_schedule, save_screen_schedule
@@ -299,6 +299,33 @@ def test_the_wifi_signal_is_published_with_the_diagnostics(rig: AgentRig) -> Non
     rig.system.signal = -71.5
     rig.agent.publish_diagnostics()
     assert by_topic(rig.client)[WIFI].payload == "-72"
+
+
+def test_the_usage_is_published_with_the_diagnostics(rig: AgentRig) -> None:
+    rig.system.memory = 46.2
+    rig.system.disk = 30.5
+    rig.client.broker_accepts()
+    published = by_topic(rig.client)
+    assert "wallcal/hallway/pi/cpu_usage" not in published
+    for name, payload in (("memory", "46"), ("disk", "31")):
+        topic = f"wallcal/hallway/pi/{name}_usage"
+        assert published[topic] == Published(topic, payload, 1, False)
+
+    rig.client.clear()
+    rig.system.cpu = 12.4
+    rig.agent.publish_diagnostics()
+    assert by_topic(rig.client)["wallcal/hallway/pi/cpu_usage"].payload == "12"
+
+
+def test_the_disk_speeds_are_published_with_the_diagnostics(rig: AgentRig) -> None:
+    read, write = "wallcal/hallway/pi/disk_read", "wallcal/hallway/pi/disk_write"
+    rig.client.broker_accepts()
+    assert read not in by_topic(rig.client)
+
+    rig.system.speed = DiskSpeed(0.0, 1_250_000.0)
+    rig.agent.publish_diagnostics()
+    assert by_topic(rig.client)[read] == Published(read, "0", 1, False)
+    assert by_topic(rig.client)[write] == Published(write, "1250", 1, False)
 
 
 def test_the_wifi_watchdogs_work_is_published_with_the_diagnostics(rig: AgentRig) -> None:
@@ -586,6 +613,8 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     rig = make_agent(replace(config, sensors=SensorsConfig(button=True, presence=True, light=True)))
     rig.system.signal = -56.0  # a Pi on Wi-Fi, so the signal is published too
     rig.system.watchdog = WifiWatchdogStatus(1, "reconnect", "Home")  # and with the Wi-Fi watchdog
+    rig.system.cpu, rig.system.memory, rig.system.disk = 12.4, 46.2, 30.5
+    rig.system.speed = DiskSpeed(0.0, 1_250_000.0)
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

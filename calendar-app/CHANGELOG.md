@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- The Pi's camera turns off while quiet hours or a schedule's screen-off window ignore it, and comes back on 2 minutes before they end
+- A workflow comments on each pull request to say whether it makes the code more complex
 
 ## 0.18.0
 

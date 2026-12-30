@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.21.0
+
+### Minor Changes
+
+- The Pi's camera turns off while quiet hours or a schedule's screen-off window ignore it, and comes back on 2 minutes before they end
+
 ## 0.20.0
 
 ### Minor Changes

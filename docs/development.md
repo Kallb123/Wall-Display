@@ -47,6 +47,29 @@ Playwright is pinned to an exact version in `package.json` because the baselines
 
 `pnpm lint:fix` fixes what ESLint can. After `pnpm build`, `node .output/server/index.mjs` runs the production server.
 
+## Complexity
+
+A workflow (`.github/workflows/complexity.yml`) comments on every pull request to say whether it makes the app's code more complex. It is advice: a high score doesn't fail the check. To see the same report before pushing:
+
+```sh
+pnpm complexity              # this branch, with what isn't committed yet, against origin/main
+```
+
+It scores each function in the changed files of `app/`, `server/` and `shared/`, before and after, on two measures:
+
+- **Cognitive complexity**, limit 15: how hard the function is to follow. Each branch or loop costs a point, and another for each level it is nested. It is SonarSource's measure, from `eslint-plugin-sonarjs`, with their limit.
+- **Cyclomatic complexity**, limit 20: how many paths there are through the function, and so how many cases it takes to test. It is ESLint's `complexity` rule, with its limit. It counts `??` and `?.` too.
+
+The comment says the code is more complex if any of these is true, unless the points over the limits went down overall, as when a very complex function is split up:
+
+- A function is new and over a limit, or went over it.
+- A function that was already over a limit gained 3 points or more.
+- The functions that were already there gained more than 15 cognitive points between them.
+
+New functions within the limits don't count against a pull request, however many there are, since a new feature always adds code. The numbers are at the top of `calendar-app/scripts/complexity-report.mjs`.
+
+Some measures are left out on purpose. Studies find that [no measure predicts well how hard code is to understand](https://arxiv.org/abs/2303.07722), so a few that people can act on are better than one combined score, such as the maintainability index. Function length is left out because the services here are long functions that hold small ones (`createMqttBridge` is over 800 lines and scores 1). Vue templates aren't measured, only the scripts.
+
 ## The README's pictures
 
 The pictures in the [README](../README.md) are the real pages showing a made-up family. The family, its events and its layouts are in `calendar-app/test/demo/`, and the photos on its wall are drawn by `scripts/draw-demo-photos.py`. To take the pictures again after a change to how the wall looks:

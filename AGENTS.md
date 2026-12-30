@@ -44,6 +44,11 @@ run `pnpm test:visual` before pushing a change to anything under `app/`**
 `pnpm test:visual` serves the built app (`.output/`), so run `pnpm build` first
 and again after every change.
 
+**Complexity comment:** a separate workflow comments on the pull request if it
+makes the code more complex. It doesn't block, but run `pnpm complexity` before
+pushing and split up a function that it flags, where that makes it clearer. See
+"Complexity" in `docs/development.md`.
+
 ### Visual baselines
 
 The screenshots in `test/visual/*-snapshots/` are pixel baselines

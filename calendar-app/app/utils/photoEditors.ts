@@ -292,23 +292,31 @@ export interface PhotoFeedDraft {
   animations: FollowSwitch
 }
 
+/** The first source with a block that is set up, else a folder. */
+function firstSource(photos: PhotoSourceSettings['photos']): PhotoFeedSource {
+  if (photos?.immich) return 'immich'
+  return photos?.unsplash ? 'unsplash' : 'local'
+}
+
 /** A feed's draft. A new one takes its source from the first block that is set up, else a folder. */
 export function photoFeedDraftFrom(feed: PhotoFeedSettings | null, photos: PhotoSourceSettings['photos'] = null): PhotoFeedDraft {
-  const source: PhotoFeedSource = feed?.source ?? (photos?.immich ? 'immich' : photos?.unsplash ? 'unsplash' : 'local')
+  const immich: ImmichFeedOverrides = feed?.immich ?? {}
+  const unsplash: UnsplashFeedOverrides = feed?.unsplash ?? {}
+  const local: Partial<NonNullable<PhotoFeedSettings['local']>> = feed?.local ?? {}
   return {
     name: feed?.name ?? '',
-    source,
-    immichMode: feed?.immich?.mode ?? '',
-    albumIds: idText(feed?.immich?.album_ids),
-    unsplashWhat: feed?.unsplash ? unsplashWhatOf(feed.unsplash) : 'default',
-    query: feed?.unsplash?.query ?? '',
-    collections: idText(feed?.unsplash?.collections),
-    topics: idText(feed?.unsplash?.topics),
-    orientation: feed?.unsplash?.orientation ?? '',
-    count: numberText(feed?.unsplash?.count),
-    path: feed?.local?.path ?? '',
-    videos: switchOf(feed?.immich?.videos ?? feed?.local?.videos),
-    animations: switchOf(feed?.immich?.animations ?? feed?.local?.animations),
+    source: feed?.source ?? firstSource(photos),
+    immichMode: immich.mode ?? '',
+    albumIds: idText(immich.album_ids),
+    unsplashWhat: unsplashWhatOf(unsplash),
+    query: unsplash.query ?? '',
+    collections: idText(unsplash.collections),
+    topics: idText(unsplash.topics),
+    orientation: unsplash.orientation ?? '',
+    count: numberText(unsplash.count),
+    path: local.path ?? '',
+    videos: switchOf(immich.videos ?? local.videos),
+    animations: switchOf(immich.animations ?? local.animations),
   }
 }
 

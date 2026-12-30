@@ -204,48 +204,58 @@ export function createSharingService(options: SharingServiceOptions): SharingSer
     return due
   }
 
+  /** Writes an item's files, and its row. */
+  function store(item: PreparedItem, share: { caption: string | null, displayId: string, now: Date }): void {
+    const { id, width, height, orientation, takenAt } = item
+    const row = { id, width, height, orientation, takenAt, ...share }
+    if (item.kind !== 'video') {
+      writeSharedFile(dir, id, item.data)
+      upsertShared(db, { ...row, bytes: item.data.length, kind: item.kind, durationMs: null })
+      return
+    }
+    // The MP4 is moved in by a rename and the poster written beside it. A video stored before has neither to give.
+    if (item.clip !== null) moveSharedClip(dir, id, item.clip)
+    if (item.poster !== null) writeSharedFile(dir, id, item.poster)
+    upsertShared(db, { ...row, bytes: item.bytes, kind: 'video', durationMs: item.durationMs })
+  }
+
+  /** Makes the clip of an item that moves, and says whether the item can be shown. An animation with no clip (no ffmpeg) is shown as its first frame; a video has nothing to show without one. */
+  async function canShow({ id, kind }: PreparedItem): Promise<boolean> {
+    if (kind === 'photo') return true
+    const isPlayable = await options.prepareClip(`${SHARED_FEED_ID}:${id}`)
+    return isPlayable || kind === 'animation'
+  }
+
+  /** How long a share is held, for the log. */
+  function holdLabel(minutes: number | null | undefined): string {
+    if (minutes === null) return 'until changed'
+    return `${minutes ?? options.config().hold_minutes} min`
+  }
+
   return {
     prepare,
 
     async share({ displayId, items, caption, minutes }) {
-      const stored = new Map<string, PreparedItem>()
-      for (const item of items) {
-        if (!stored.has(item.id)) stored.set(item.id, item)
-      }
+      // The first of each id, in upload order.
+      const stored = items.filter((item, index) => items.findIndex(other => other.id === item.id) === index)
       const at = now()
-      for (const item of stored.values()) {
-        if (item.kind === 'video') {
-          // The MP4 is moved in by a rename and the poster written beside it. A video stored before has neither to give.
-          if (item.clip !== null) moveSharedClip(dir, item.id, item.clip)
-          if (item.poster !== null) writeSharedFile(dir, item.id, item.poster)
-          upsertShared(db, { id: item.id, bytes: item.bytes, width: item.width, height: item.height, orientation: item.orientation, kind: 'video', durationMs: item.durationMs, takenAt: item.takenAt, caption, displayId, now: at })
-        } else {
-          writeSharedFile(dir, item.id, item.data)
-          upsertShared(db, { id: item.id, bytes: item.data.length, width: item.width, height: item.height, orientation: item.orientation, kind: item.kind, durationMs: null, takenAt: item.takenAt, caption, displayId, now: at })
-        }
-      }
+      for (const item of stored) store(item, { caption, displayId, now: at })
       await refreshFeed()
       try {
-        await prune(stored.keys())
+        await prune(stored.map(item => item.id))
       } catch (error) {
         log.warn(`[share] could not delete old shared photos: ${error instanceof Error ? error.message : String(error)}`)
       }
       // The wall is told once every item that moves has its clip, so the first one is ready when it is shown. A video that can't be played is left out.
       const ready: PreparedItem[] = []
-      for (const item of stored.values()) {
-        if (item.kind === 'photo') {
-          ready.push(item)
-          continue
-        }
-        const playable = await options.prepareClip(`${SHARED_FEED_ID}:${item.id}`)
-        // An animation with no clip (no ffmpeg) is shown as its first frame, so it stays; a video has nothing to show without one.
-        if (playable || item.kind === 'animation') ready.push(item)
+      for (const item of stored) {
+        if (await canShow(item)) ready.push(item)
         else log.warn(`[share] ${displayId}: a shared video could not be made ready to play and is left out`)
       }
       if (ready.length === 0) throw new ShareError(415, "That video can't be played")
       const command: Command = { type: 'show_shared', photos: ready.map(item => item.id), wake: true, ...(minutes === undefined ? {} : { minutes }) }
       control.applyCommand(displayId, command)
-      log.info(`[share] ${displayId}: ${ready.length} ${ready.length === 1 ? 'item' : 'items'} shared, held ${minutes === undefined ? `${options.config().hold_minutes} min` : minutes === null ? 'until changed' : `${minutes} min`}`)
+      log.info(`[share] ${displayId}: ${ready.length} ${ready.length === 1 ? 'item' : 'items'} shared, held ${holdLabel(minutes)}`)
       return ready.map(({ id, width, height, kind }) => ({ id, width, height, kind }))
     },
 

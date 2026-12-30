@@ -191,56 +191,61 @@ function durationOf(text: string | null | undefined): number | null {
 const isGif = (item: ImmichAsset): boolean =>
   item.originalMimeType ? item.originalMimeType.toLowerCase() === 'image/gif' : /\.gif$/i.test(item.originalFileName ?? '')
 
+/** Whether an asset is something to show: an image (or a video, if they are wanted) that is not in the bin, archived or hidden (the motion part of a Live Photo is), with an id that can be fetched. */
+function isShown(item: ImmichAsset, rules: ListingRules): boolean {
+  const isWanted = item.type === 'IMAGE' || (item.type === 'VIDEO' && rules.videos)
+  const isPutAway = item.isTrashed === true || item.isArchived === true || (item.visibility ?? 'timeline') !== 'timeline'
+  return isWanted && !isPutAway && UUID.test(item.id)
+}
+
+/**
+ * The size an asset is shown at, or nothing when Immich doesn't know it. The EXIF
+ * size is the size as stored. Immich's previews are turned upright already, so a
+ * photo saved on its side (orientation 5 to 8) is shown the other way round.
+ */
+function sizeOf(exif: ImmichAsset['exifInfo']): Pick<PhotoListing, 'width' | 'height'> {
+  const width = exif?.exifImageWidth ?? 0
+  const height = exif?.exifImageHeight ?? 0
+  if (!(width > 0 && height > 0)) return {}
+  const isTurned = [5, 6, 7, 8].includes(Number(exif?.orientation))
+  return isTurned ? { width: Math.round(height), height: Math.round(width) } : { width: Math.round(width), height: Math.round(height) }
+}
+
+/** How an asset that moves is listed, and what to download for it, or null for a still photo. */
+function movingPart(item: ImmichAsset, rules: ListingRules): { listed: Pick<PhotoListing, 'kind' | 'durationMs' | 'version'>, media: Media } | null {
+  const checksum = item.checksum || undefined
+  const checked = checksum === undefined ? {} : { checksum }
+  const version = checksum === undefined ? {} : { version: checksum }
+  if (item.type === 'VIDEO') {
+    return { listed: { kind: 'video', durationMs: durationOf(item.duration), ...version }, media: { source: 'video', ...checked } }
+  }
+  // The motion part is learnt when it is transcoded, so its length isn't known here. It is listed
+  // under the photo's own id, so that the details, the link and the history stay the photo's.
+  const videoId = item.livePhotoVideoId
+  if (rules.live === 'motion' && videoId && UUID.test(videoId)) {
+    return { listed: { kind: 'video', durationMs: null, version: `${checksum ?? ''}:${videoId}` }, media: { source: 'live', videoId, ...checked } }
+  }
+  if (rules.animations && isGif(item)) {
+    return { listed: { kind: 'animation', ...version }, media: { source: 'gif', ...checked } }
+  }
+  return null
+}
+
 /**
  * The listing for an asset, and what to download for it if it moves, or null if
- * it isn't something to show: not an image (or a video, if they are wanted), in
- * the bin, archived, hidden (the motion part of a Live Photo is), or with an id
- * that can't be fetched. `baseUrl` is the configured Immich address, for the link
- * to the photo in its web app.
+ * it isn't something to show. `baseUrl` is the configured Immich address, for the
+ * link to the photo in its web app.
  */
 function classify(item: ImmichAsset, baseUrl: string | undefined, rules: ListingRules): { listing: PhotoListing, media?: Media } | null {
-  const video = item.type === 'VIDEO' && rules.videos
-  if ((item.type !== 'IMAGE' && !video) || item.isTrashed === true || item.isArchived === true) return null
-  if (item.visibility != null && item.visibility !== 'timeline') return null
-  if (!UUID.test(item.id)) return null
-
+  if (!isShown(item, rules)) return null
   const listing: PhotoListing = {
     providerAssetId: item.id,
     takenAt: date(item.exifInfo?.dateTimeOriginal) ?? date(item.localDateTime) ?? date(item.fileCreatedAt),
     details: detailsOf(item, baseUrl),
+    ...sizeOf(item.exifInfo),
   }
-  // The EXIF size is the size as stored. Immich's previews are turned upright already, so a
-  // photo saved on its side (orientation 5 to 8) is shown the other way round.
-  const width = item.exifInfo?.exifImageWidth
-  const height = item.exifInfo?.exifImageHeight
-  if (width && height && width > 0 && height > 0) {
-    const turned = [5, 6, 7, 8].includes(Number(item.exifInfo?.orientation))
-    listing.width = Math.round(turned ? height : width)
-    listing.height = Math.round(turned ? width : height)
-  }
-  const checksum = item.checksum || undefined
-  const checked = checksum === undefined ? {} : { checksum }
-
-  if (video) {
-    listing.kind = 'video'
-    listing.durationMs = durationOf(item.duration)
-    if (checksum !== undefined) listing.version = checksum
-    return { listing, media: { source: 'video', ...checked } }
-  }
-  // The motion part is learnt when it is transcoded, so its length isn't known here. It is listed
-  // under the photo's own id, so that the details, the link and the history stay the photo's.
-  if (rules.live === 'motion' && item.livePhotoVideoId && UUID.test(item.livePhotoVideoId)) {
-    listing.kind = 'video'
-    listing.durationMs = null
-    listing.version = `${checksum ?? ''}:${item.livePhotoVideoId}`
-    return { listing, media: { source: 'live', videoId: item.livePhotoVideoId, ...checked } }
-  }
-  if (rules.animations && item.type === 'IMAGE' && isGif(item)) {
-    listing.kind = 'animation'
-    if (checksum !== undefined) listing.version = checksum
-    return { listing, media: { source: 'gif', ...checked } }
-  }
-  return { listing }
+  const moving = movingPart(item, rules)
+  return moving ? { listing: { ...listing, ...moving.listed }, media: moving.media } : { listing }
 }
 
 /** The listing for an asset, or null if it isn't one to show. By default only photos are shown. */

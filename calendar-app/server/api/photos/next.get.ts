@@ -1,6 +1,30 @@
+import type { H3Event } from 'h3'
 import { boxQuery, renditionQuery } from '../../../shared/photos'
-import type { PhotoResponse } from '../../../shared/photos'
+import type { PhotoInfo, PhotoResponse } from '../../../shared/photos'
 import { photoFeedPreferences } from '../../control/photoFeed'
+
+const badRequest = (message: string) => createError({ statusCode: 400, statusMessage: 'Bad Request', message })
+
+/** What the request asks for. Throws a 400 when it can't be read. */
+function readRequest(event: H3Event) {
+  const { display, orientation, width, height, media } = getQuery(event)
+  if (typeof display !== 'string' || display === '') throw badRequest('display is required')
+  const rendition = orientation === undefined ? 'landscape' : renditionQuery(orientation)
+  if (!rendition) throw badRequest('orientation must be landscape or portrait')
+  const box = boxQuery(width, height)
+  if (box === null) throw badRequest('width and height must be given together, as whole numbers of pixels')
+  return { display, rendition, box, withMedia: media === '1' }
+}
+
+/** The photo as it is answered: with what a clip needs, holding the display's timer for a video's length, or without those fields as a still. */
+function handOut(photo: PhotoInfo, display: string, withMedia: boolean): PhotoInfo {
+  if (!withMedia) {
+    const { kind: _kind, video_url: _videoUrl, duration_ms: _duration, loop: _loop, ...stillOnly } = photo
+    return stillOnly
+  }
+  if (photo.kind === 'video' && photo.duration_ms) usePhotoRotation()?.hold(display, photo.duration_ms + 1000)
+  return photo
+}
 
 // Moves a display on to its next photo and answers it (architecture §5.1):
 // `{ photo: { id, url, width, height, orientation, taken_at, provider }, interval_seconds }`, or
@@ -35,14 +59,7 @@ import { photoFeedPreferences } from '../../control/photoFeed'
 // display's timer for its length, as in the feed. Without it a shared item is its still. With no `photos`
 // block the photo service runs on the Shared feed alone, and an empty one answers `{ photo: null }`.
 export default defineEventHandler(async (event): Promise<PhotoResponse> => {
-  const { display, orientation, width, height, media } = getQuery(event)
-  if (typeof display !== 'string' || display === '') {
-    throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: 'display is required' })
-  }
-  const rendition = orientation === undefined ? 'landscape' : renditionQuery(orientation)
-  if (!rendition) throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: 'orientation must be landscape or portrait' })
-  const box = boxQuery(width, height)
-  if (box === null) throw createError({ statusCode: 400, statusMessage: 'Bad Request', message: 'width and height must be given together, as whole numbers of pixels' })
+  const { display, rendition, box, withMedia } = readRequest(event)
   const control = useDisplayControl()
   if (!control.hasDisplay(display)) throw createError({ statusCode: 404, statusMessage: 'Not Found', message: `Unknown display "${display}"` })
 
@@ -51,25 +68,14 @@ export default defineEventHandler(async (event): Promise<PhotoResponse> => {
   const photos = usePhotos()
   if (!photos) return { photo: null }
   const state = control.getState(display)
-  // With no `photos` block the interval is the default one, though an answer with no photo doesn't give it.
   const configuredInterval = useSettings().config().photos?.interval_seconds
   const interval_seconds = configuredInterval ?? 60
-  const shown = state.shared ? state.shared.photos[state.shared.index] : undefined
-  if (shown !== undefined) {
-    const sharedPhoto = await photos.showShared(display, `shared:${shown}`, rendition, box)
-    if (sharedPhoto) {
-      const { kind: _kind, video_url: _videoUrl, duration_ms: _duration, loop: _loop, ...stillOnly } = sharedPhoto
-      if (media === '1' && sharedPhoto.kind === 'video' && sharedPhoto.duration_ms) usePhotoRotation()?.hold(display, sharedPhoto.duration_ms + 1000)
-      return { photo: media === '1' ? sharedPhoto : stillOnly, interval_seconds }
-    }
-  }
+
+  const shown = state.shared?.photos[state.shared.index]
+  const sharedPhoto = shown === undefined ? null : await photos.showShared(display, `shared:${shown}`, rendition, box)
   // The feed to show: the schedule window's, then the layout's, then the display's own choice (control/photoFeed.ts). The service uses the first that is set up.
-  const handedOut = await photos.next(display, photoFeedPreferences(state, useLayouts().summaries()), rendition, box)
-  if (media !== '1') {
-    if (!handedOut) return { photo: null, interval_seconds: configuredInterval }
-    const { kind: _kind, video_url: _videoUrl, duration_ms: _duration, loop: _loop, ...stillOnly } = handedOut
-    return { photo: stillOnly, interval_seconds }
-  }
-  if (handedOut?.kind === 'video' && handedOut.duration_ms) usePhotoRotation()?.hold(display, handedOut.duration_ms + 1000)
-  return { photo: handedOut, interval_seconds }
+  const photo = sharedPhoto ?? await photos.next(display, photoFeedPreferences(state, useLayouts().summaries()), rendition, box)
+  if (photo) return { photo: handOut(photo, display, withMedia), interval_seconds }
+  // With no `photos` block the interval is the default one, though an answer with no photo only gives it with `?media=1`.
+  return { photo: null, interval_seconds: withMedia ? interval_seconds : configuredInterval }
 })

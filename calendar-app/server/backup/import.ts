@@ -264,59 +264,84 @@ function sharedNames(kind: string, items: readonly { id: string, name: string }[
   return problems
 }
 
-/** What is wrong with the settings as they would be, against the config they would have. */
-export function settingsProblems(state: SettingsState, config: AppConfig): string[] {
-  const problems: string[] = [
-    ...sharedNames('layouts', state.layouts),
-    ...sharedNames('schedules', state.schedules),
-    ...sharedNames('photo pools', state.photo_pools),
-  ]
-  const tileIds = state.tiles.map(tile => tile.id)
-  const poolIds = state.photo_pools.map(pool => pool.id)
-  const displayIds = config.displays.map(display => display.id)
-  const personIds = new Set(config.people.map(person => person.id))
-  const sceneIds = state.special_day_scenes.map(scene => scene.id)
-
-  for (const layout of state.layouts) {
+function layoutProblems({ layouts, tiles, photo_pools: pools }: SettingsState, config: AppConfig): string[] {
+  const tileIds = tiles.map(tile => tile.id)
+  const poolIds = pools.map(pool => pool.id)
+  return layouts.flatMap((layout) => {
     const tile = unknownChosenTile(layout, tileIds)
-    if (tile) problems.push(`The layout ${layout.name} shows the tile "${tile.id}", which there would not be`)
     const feed = photoFeedRefusal(layoutPhotoFeed(layout), config.photos, poolIds, config.share)
-    if (feed) problems.push(`The layout ${layout.name}: ${feed}`)
-  }
+    return [
+      ...(tile ? [`The layout ${layout.name} shows the tile "${tile.id}", which there would not be`] : []),
+      ...(feed ? [`The layout ${layout.name}: ${feed}`] : []),
+    ]
+  })
+}
+
+function scheduleProblems(state: SettingsState, config: AppConfig): string[] {
   const context = {
     layoutIds: state.layouts.map(layout => layout.id),
     photosConfigured: config.photos !== undefined || config.share.enabled,
-    feeds: configuredFeedIds(config.photos, poolIds, config.share),
+    feeds: configuredFeedIds(config.photos, state.photo_pools.map(pool => pool.id), config.share),
     specialDayIds: state.special_days.map(day => day.id),
-    sceneIds,
+    sceneIds: state.special_day_scenes.map(scene => scene.id),
   }
-  for (const schedule of state.schedules) {
+  return state.schedules.flatMap((schedule) => {
     const problem = checkScheduleSteps(schedule, context)
-    if (problem) problems.push(`The schedule ${schedule.name}: ${problem}`)
-  }
-  for (const tile of state.tiles) {
+    return problem ? [`The schedule ${schedule.name}: ${problem}`] : []
+  })
+}
+
+function tileProblems(tiles: SettingsState['tiles'], config: AppConfig): string[] {
+  const displayIds = config.displays.map(display => display.id)
+  return tiles.flatMap((tile) => {
     const display = unknownDisplay(tile, displayIds)
-    if (display !== undefined) problems.push(`The tile ${tile.label} is for the display "${display}", which there would not be`)
-  }
-  for (const pool of state.photo_pools) {
-    for (const problem of sourceProblems(pool.sources, config.photos, config.share)) {
-      if (problem) problems.push(`The photo pool ${pool.name}: ${problem}`)
-    }
-  }
-  for (const day of state.special_days) {
-    if (day.scene_id !== null && !sceneIds.includes(day.scene_id)) problems.push(`The special day ${day.name} uses the scene "${day.scene_id}", which there would not be`)
-    if (day.person_id !== null && !personIds.has(day.person_id)) problems.push(`The special day ${day.name} is for the person "${day.person_id}", who would not be in the config`)
-  }
-  for (const settings of state.star_settings) {
-    if (!personIds.has(settings.person_id)) problems.push(`The star chart settings are for the person "${settings.person_id}", who would not be in the config`)
-  }
-  const night = unknownNightLayout(config.policies.auto_brightness.night_layout, state.layouts.map(layout => layout.id))
-  if (night !== undefined) problems.push(`The layout for a dark room is "${night}", which there would not be`)
-  const scheduleIds = new Set(state.schedules.map(schedule => schedule.id))
-  for (const display of config.displays) {
-    if (display.schedule !== null && display.schedule !== undefined && !scheduleIds.has(display.schedule)) problems.push(`The display ${display.name} runs the schedule "${display.schedule}", which there would not be`)
-  }
-  return problems
+    return display === undefined ? [] : [`The tile ${tile.label} is for the display "${display}", which there would not be`]
+  })
+}
+
+function poolProblems(pools: SettingsState['photo_pools'], config: AppConfig): string[] {
+  return pools.flatMap(pool => sourceProblems(pool.sources, config.photos, config.share)
+    .filter(Boolean)
+    .map(problem => `The photo pool ${pool.name}: ${problem}`))
+}
+
+function specialDayProblems(state: SettingsState, personIds: ReadonlySet<string>): string[] {
+  const sceneIds = new Set(state.special_day_scenes.map(scene => scene.id))
+  return state.special_days.flatMap(({ name, scene_id: scene, person_id: person }) => [
+    ...(scene !== null && !sceneIds.has(scene) ? [`The special day ${name} uses the scene "${scene}", which there would not be`] : []),
+    ...(person !== null && !personIds.has(person) ? [`The special day ${name} is for the person "${person}", who would not be in the config`] : []),
+  ])
+}
+
+/** What the config itself names in the library: the layout for a dark room, and each display's schedule. */
+function configNameProblems({ layouts, schedules }: SettingsState, config: AppConfig): string[] {
+  const night = unknownNightLayout(config.policies.auto_brightness.night_layout, layouts.map(layout => layout.id))
+  const scheduleIds = new Set<string | null | undefined>(schedules.map(schedule => schedule.id))
+  return [
+    ...(night === undefined ? [] : [`The layout for a dark room is "${night}", which there would not be`]),
+    ...config.displays
+      .filter(display => (display.schedule ?? null) !== null && !scheduleIds.has(display.schedule))
+      .map(display => `The display ${display.name} runs the schedule "${display.schedule}", which there would not be`),
+  ]
+}
+
+/** What is wrong with the settings as they would be, against the config they would have. */
+export function settingsProblems(state: SettingsState, config: AppConfig): string[] {
+  const personIds = new Set(config.people.map(person => person.id))
+  return [
+    ...sharedNames('layouts', state.layouts),
+    ...sharedNames('schedules', state.schedules),
+    ...sharedNames('photo pools', state.photo_pools),
+    ...layoutProblems(state, config),
+    ...scheduleProblems(state, config),
+    ...tileProblems(state.tiles, config),
+    ...poolProblems(state.photo_pools, config),
+    ...specialDayProblems(state, personIds),
+    ...state.star_settings
+      .filter(settings => !personIds.has(settings.person_id))
+      .map(settings => `The star chart settings are for the person "${settings.person_id}", who would not be in the config`),
+    ...configNameProblems(state, config),
+  ]
 }
 
 // Planning --------------------------------------------------------------------
@@ -345,106 +370,121 @@ export interface ImportPlan {
   pi: { display_id: string, overrides: Record<string, unknown> }[]
 }
 
-/** Works out what importing `incoming` into `current` would make, and what is wrong with it. Saves nothing. */
-export function planImport(current: SettingsState, incoming: IncomingFile, options: PlanOptions): ImportPlan {
-  const { mode } = options
+const starCountKey = (item: { person_id: string, date: string }) => `${item.person_id}/${item.date}`
+
+/** The settings as they would be. A config.yaml changes only the config. */
+function settingsAfter(current: SettingsState, incoming: IncomingFile, mode: ImportMode): SettingsState {
   const theirsConfig = incoming.source === 'backup' ? incoming.manifest.config : incoming.config
   const raw = mode === 'replace' ? structuredClone(theirsConfig) as RawConfig : mergeConfig(current.raw, theirsConfig)
+  if (incoming.source === 'config') return { ...current, raw }
 
-  let next: SettingsState = { ...current, raw }
-  if (incoming.source === 'backup') {
-    const theirs = incoming.manifest
-    const byId = <T extends { id: string }>(ours: T[], incomingItems: T[]) => mode === 'replace' ? incomingItems : mergeBy(ours, incomingItems, item => item.id)
-    next = {
-      raw,
-      layouts: byId(current.layouts, theirs.layouts),
-      schedules: byId(current.schedules, theirs.schedules),
-      tiles: byId(current.tiles, theirs.tiles),
-      photo_pools: byId(current.photo_pools, theirs.photo_pools),
-      special_day_scenes: byId(current.special_day_scenes, theirs.special_day_scenes),
-      special_days: byId(current.special_days, theirs.special_days),
-      star_settings: mode === 'replace' ? theirs.star_settings : mergeBy(current.star_settings, theirs.star_settings, item => item.person_id),
-      // A backup made without the stars leaves the stars here as they are.
-      star_counts: theirs.star_counts === null
-        ? current.star_counts
-        : mode === 'replace' ? theirs.star_counts : mergeBy(current.star_counts, theirs.star_counts, item => `${item.person_id}/${item.date}`),
-    }
+  const theirs = incoming.manifest
+  const combine = <T>(ours: T[], items: T[], key: (item: T) => string) => mode === 'replace' ? items : mergeBy(ours, items, key)
+  const byId = <T extends { id: string }>(ours: T[], items: T[]) => combine(ours, items, item => item.id)
+  return {
+    raw,
+    layouts: byId(current.layouts, theirs.layouts),
+    schedules: byId(current.schedules, theirs.schedules),
+    tiles: byId(current.tiles, theirs.tiles),
+    photo_pools: byId(current.photo_pools, theirs.photo_pools),
+    special_day_scenes: byId(current.special_day_scenes, theirs.special_day_scenes),
+    special_days: byId(current.special_days, theirs.special_days),
+    star_settings: combine(current.star_settings, theirs.star_settings, item => item.person_id),
+    // A backup made without the stars leaves the stars here as they are.
+    star_counts: theirs.star_counts === null ? current.star_counts : combine(current.star_counts, theirs.star_counts, starCountKey),
   }
+}
 
-  // The secrets: the file's, then what was typed in, for the names the config will use.
+/** The secrets to save (the file's, then what was typed in, for the names the config will use), and the names still without a value. */
+function secretsAfter(raw: RawConfig, incoming: IncomingFile, { given, saved, env }: PlanOptions): { secrets: Record<string, string>, missing: string[] } {
   const used = secretNamesIn(raw)
   const fromFile = incoming.source === 'backup' ? incoming.manifest.secrets ?? {} : incoming.secrets
-  const secrets: Record<string, string> = {}
-  for (const [name, value] of [...Object.entries(fromFile), ...Object.entries(options.given)]) {
-    if (used.has(name) && value !== '') secrets[name] = value
-  }
-  const fromEnv = (name: string) => (options.env[secretEnvName(name)] ?? '').trim() !== ''
-  const missing = [...used].filter(name => secrets[name] === undefined && options.saved(name) === undefined && !fromEnv(name)).sort()
+  const secrets = Object.fromEntries([...Object.entries(fromFile), ...Object.entries(given)].filter(([name, value]) => used.has(name) && value !== ''))
+  const isInEnv = (name: string) => (env[secretEnvName(name)] ?? '').trim() !== ''
+  const missing = [...used].filter(name => secrets[name] === undefined && saved(name) === undefined && !isInEnv(name)).sort()
+  return { secrets, missing }
+}
 
-  // The config, checked as it would be saved, then everything else against it.
-  const problems: string[] = []
-  let config: AppConfig | undefined
+/** What is wrong with the settings as they would be: the config, checked as it would be saved, then everything else against it. */
+function problemsAfter(next: SettingsState, secrets: Record<string, string>, missing: readonly string[], { baseDir, env, saved }: PlanOptions): string[] {
+  let config: AppConfig
   try {
-    config = resolveConfig(raw, {
-      baseDir: options.baseDir,
-      env: options.env,
+    config = resolveConfig(next.raw, {
+      baseDir,
+      env,
       header: 'The imported config is not valid',
       lookup: (name) => {
-        const value = secrets[name] ?? options.saved(name)
+        const value = secrets[name] ?? saved(name)
         return value !== undefined ? { value } : { missing: 'a value to import' }
       },
     })
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error
     // A secret that has no value yet is listed as missing, not as a problem.
-    problems.push(...error.problems.filter(problem => !missing.some(name => problem.includes(`secret "${name}" is not set`))))
+    return error.problems.filter(problem => !missing.some(name => problem.includes(`secret "${name}" is not set`)))
   }
-  if (config) problems.push(...settingsProblems(next, config))
+  return settingsProblems(next, config)
+}
 
-  // Art: what the file brings that isn't here yet, and what nothing would name any more.
-  const art = incoming.source === 'backup' ? incoming.art : new Map<string, Uint8Array>()
-  const before = artOf(current)
-  const after = artOf(next)
-  const changes = Object.fromEntries(IMPORT_KINDS.map(kind => [kind, { added: [], changed: [], removed: [] }])) as unknown as Record<ImportKind, ImportChanges>
-  changes.config = configChanges(current.raw, raw)
-  if (incoming.source === 'backup') {
-    changes.layouts = changesOf(current.layouts, next.layouts, item => item.id, item => item.name)
-    changes.schedules = changesOf(current.schedules, next.schedules, item => item.id, item => item.name)
-    changes.tiles = changesOf(current.tiles, next.tiles, item => item.id, item => item.label)
-    changes.photo_pools = changesOf(current.photo_pools, next.photo_pools, item => item.id, item => item.name)
-    changes.special_day_scenes = changesOf(current.special_day_scenes, next.special_day_scenes, item => item.id, item => item.name)
-    changes.special_days = changesOf(current.special_days, next.special_days, item => item.id, item => item.name)
-    changes.star_settings = changesOf(current.star_settings, next.star_settings, item => item.person_id, item => item.person_id)
-    changes.star_counts = changesOf(current.star_counts, next.star_counts, item => `${item.person_id}/${item.date}`, item => `${item.person_id} ${item.date}`)
-    changes.art = {
-      added: [...after].filter(name => !options.artOnDisk.has(name) && art.has(name)).sort(),
+/** What the import would add, change and remove of each kind. A config.yaml changes only the config. */
+function changesAfter(current: SettingsState, next: SettingsState, incoming: IncomingFile, artOnDisk: ReadonlySet<string>): Record<ImportKind, ImportChanges> {
+  const config = configChanges(current.raw, next.raw)
+  if (incoming.source === 'config') {
+    const none = Object.fromEntries(IMPORT_KINDS.map(kind => [kind, { added: [], changed: [], removed: [] }])) as unknown as Record<ImportKind, ImportChanges>
+    return { ...none, config }
+  }
+  const named = <T extends { id: string, name: string }>(before: T[], after: T[]) => changesOf(before, after, item => item.id, item => item.name)
+  const artBefore = artOf(current)
+  const artAfter = artOf(next)
+  return {
+    config,
+    layouts: named(current.layouts, next.layouts),
+    schedules: named(current.schedules, next.schedules),
+    tiles: changesOf(current.tiles, next.tiles, item => item.id, item => item.label),
+    photo_pools: named(current.photo_pools, next.photo_pools),
+    special_day_scenes: named(current.special_day_scenes, next.special_day_scenes),
+    special_days: named(current.special_days, next.special_days),
+    star_settings: changesOf(current.star_settings, next.star_settings, item => item.person_id, item => item.person_id),
+    star_counts: changesOf(current.star_counts, next.star_counts, starCountKey, item => `${item.person_id} ${item.date}`),
+    // What the file brings that isn't here yet, and what nothing would name any more.
+    art: {
+      added: [...artAfter].filter(name => !artOnDisk.has(name) && incoming.art.has(name)).sort(),
       changed: [],
-      removed: [...before].filter(name => !after.has(name)).sort(),
-    }
+      removed: [...artBefore].filter(name => !artAfter.has(name)).sort(),
+    },
   }
+}
 
-  const nextDisplays = Array.isArray(next.raw.displays) ? (next.raw.displays as Entry[]).map(display => String(display.id)) : []
-  const pi = incoming.source === 'backup' && incoming.manifest.pi_settings
-    ? Object.entries(incoming.manifest.pi_settings)
-        .filter(([id]) => nextDisplays.includes(id))
-        .map(([display_id, overrides]) => ({ display_id, overrides }))
-        .sort((a, b) => a.display_id.localeCompare(b.display_id))
-    : []
+/** The Pi agents' settings a backup brings, for the displays there would be. */
+function piSettingsFor(raw: RawConfig, incoming: IncomingFile): ImportPlan['pi'] {
+  if (incoming.source === 'config' || !Array.isArray(raw.displays)) return []
+  const displayIds = (raw.displays as Entry[]).map(display => String(display.id))
+  return Object.entries(incoming.manifest.pi_settings ?? {})
+    .filter(([id]) => displayIds.includes(id))
+    .map(([display_id, overrides]) => ({ display_id, overrides }))
+    .sort((a, b) => a.display_id.localeCompare(b.display_id))
+}
 
+/** Works out what importing `incoming` into `current` would make, and what is wrong with it. Saves nothing. */
+export function planImport(current: SettingsState, incoming: IncomingFile, options: PlanOptions): ImportPlan {
+  const { mode } = options
+  const next = settingsAfter(current, incoming, mode)
+  const { secrets, missing } = secretsAfter(next.raw, incoming, options)
+  const pi = piSettingsFor(next.raw, incoming)
   return {
     preview: {
       source: incoming.source,
       mode,
       exported_at: incoming.source === 'backup' ? incoming.manifest.exported_at : null,
-      changes,
+      changes: changesAfter(current, next, incoming, options.artOnDisk),
       missing_secrets: missing,
-      problems,
+      problems: problemsAfter(next, secrets, missing, options),
       applied: false,
       pi_settings: pi.map(({ display_id, overrides }) => ({ display_id, count: Object.keys(overrides).length, outcome: null, message: null })),
     },
     next,
     secrets,
-    art,
+    art: incoming.source === 'backup' ? incoming.art : new Map(),
     pi,
   }
 }

@@ -502,12 +502,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** A press from the Pi agent's button: looks up what the config says the gesture does and applies it. `ha` and `none` do nothing here, and are not logged, as Home Assistant sees every press either way. */
-  function onButton(link: Link, topic: string, payload: string, retained: boolean): void {
-    // A retained press would run again on every connect. The agent never retains one, so this is someone else's.
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onButton(link: Link, payload: string): void {
     const gesture = parseButtonPayload(payload)
     if (!gesture) {
       log.warn(`[mqtt] ${link.displayId}: ignored a message: ${buttonPayloadReason(payload)}`)
@@ -537,11 +532,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** Why the agent's presence answer is what it is. The agent never retains it (an old detail is not the state now), so a retained one is someone else's and is ignored with a warning, like a retained reading. One that is not a detail is warned about and ignored, and the last good one stays. */
-  function onPresenceDetail(link: Link, topic: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onPresenceDetail(link: Link, payload: string): void {
     const detail = parsePresenceDetailPayload(payload)
     if (!detail) {
       log.warn(`[mqtt] ${link.displayId}: ignored a message: ${presenceDetailPayloadReason(payload)}`)
@@ -605,11 +596,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** The Pi agent's answer to a settings request. Only for whoever asked, so the agent never retains one: a retained one is someone else's and is ignored, like a retained reading. An answer nobody here is waiting for (another app's, or one too late) is dropped quietly. */
-  function onPiSettingsResult(link: Link, topic: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onPiSettingsResult(link: Link, payload: string): void {
     const result = parsePiSettingsResult(payload)
     if (!result) {
       log.warn(`[mqtt] ${link.displayId}: ignored a message on ${PI_SETTINGS_RESULT_TOPIC}: not a settings answer`)
@@ -622,11 +609,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** A picture the Pi agent took for a snapshot request. Only for whoever asked, so a retained one is ignored, and one nobody here is waiting for is dropped quietly. Never logged or kept: it is a picture of the room. */
-  function onPiSnapshot(link: Link, topic: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onPiSnapshot(link: Link, payload: string): void {
     const snapshot = parsePiSnapshot(payload)
     if (!snapshot) {
       log.warn(`[mqtt] ${link.displayId}: ignored a message on ${PI_CAMERA_SNAPSHOT_TOPIC}: not a snapshot answer`)
@@ -639,11 +622,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** What the Pi agent's light sensor reads. A reading is a measurement and the agent never retains one, so a retained message is someone else's and old news, which must not be taken for the light now. It is ignored with a warning, as a retained press is. An empty message says nothing, and is ignored without a warning. */
-  function onIlluminance(link: Link, topic: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onIlluminance(link: Link, payload: string): void {
     if (payload === '') return
     const lux = parseIlluminancePayload(payload)
     if (lux === null) {
@@ -658,11 +637,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** A layout chosen in Home Assistant's select, or published by hand: its id or exact name. Retained messages are ignored like every other set topic's, and one that names no layout is warned about and ignored. */
-  function onLayout(link: Link, topic: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onLayout(link: Link, payload: string): void {
     const parsed = parseLayoutPayload(payload, layoutsNow(link))
     if (!parsed.ok) {
       log.warn(`[mqtt] ${link.displayId}: ignored a message: ${parsed.reason}`)
@@ -676,11 +651,7 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** Shared photos put on the wall from an automation: `OFF`, or the ids to show. Retained messages are ignored like every other set topic's. One that is not a payload the contract allows is warned about and ignored, and so is one naming a photo that is not stored (the photo may have been deleted since the automation was written). */
-  function onShared(link: Link, topic: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onShared(link: Link, payload: string): void {
     const parsed = parseSharedPayload(payload)
     if (!parsed.ok) {
       log.warn(`[mqtt] ${link.displayId}: ignored a message: ${parsed.reason}`)
@@ -698,20 +669,12 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
   }
 
   /** The schedule chosen in Home Assistant's select, or published by hand: a library schedule's id or exact name, or `None`. Retained messages are ignored like every other set topic's, and one that names no schedule is warned about and ignored. */
-  function onSchedule(link: Link, topic: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onSchedule(link: Link, payload: string): void {
     apply(link, parseSchedulePayload(payload, schedulesNow(link)), SCHEDULE_SET_TOPIC)
   }
 
   /** The pause switch, and the next step button, whose payload is ignored. Retained messages are ignored like every other set topic's. */
-  function onScheduleControl(link: Link, topic: string, suffix: string, payload: string, retained: boolean): void {
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  function onScheduleControl(link: Link, suffix: string, payload: string): void {
     apply(link, suffix === SCHEDULE_NEXT_TOPIC ? { ok: true, command: { type: 'next_step' } } : parseSchedulePausedPayload(payload), suffix)
   }
 
@@ -728,91 +691,56 @@ export function createMqttBridge(options: MqttBridgeOptions): MqttBridge {
     }
   }
 
-  function onMessage(link: Link, topic: string, payload: Buffer, retained: boolean): void {
-    if (config.discovery && topic === birthTopic(config.discovery_prefix)) {
-      // A retained `online` is old news: the connect that subscribed has just published every config.
-      if (!retained && !stopped && link.state === 'connected' && payload.toString('utf8') === BIRTH_ONLINE) {
-        log.info(`[mqtt] ${link.displayId}: Home Assistant says it is online, so the discovery configs are published again`)
-        publishDiscovery(link)
-      }
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_BUTTON_TOPIC)) {
-      onButton(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_PRESENCE_TOPIC)) {
-      onPresence(link, payload.toString('utf8'))
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_PRESENCE_DETAIL_TOPIC)) {
-      onPresenceDetail(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_CAMERA_STATE_TOPIC)) {
-      onCameraState(link, payload.toString('utf8'))
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_ILLUMINANCE_TOPIC)) {
-      onIlluminance(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_SCREEN_INPUT_TOPIC)) {
-      onScreenInput(link, payload.toString('utf8'))
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_SCREEN_BACKEND_TOPIC)) {
-      onScreenBackend(link, payload.toString('utf8'))
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_SETTINGS_STATE_TOPIC)) {
-      onPiSettingsState(link, payload.toString('utf8'))
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_SETTINGS_RESULT_TOPIC)) {
-      onPiSettingsResult(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    if (topic === topicFor(link.displayId, PI_CAMERA_SNAPSHOT_TOPIC)) {
-      onPiSnapshot(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    if (topic === topicFor(link.displayId, LAYOUT_SET_TOPIC)) {
-      onLayout(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    if (topic === topicFor(link.displayId, SHARED_SET_TOPIC)) {
-      onShared(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    if (topic === topicFor(link.displayId, SCHEDULE_SET_TOPIC)) {
-      onSchedule(link, topic, payload.toString('utf8'), retained)
-      return
-    }
-    for (const suffix of [SCHEDULE_PAUSED_SET_TOPIC, SCHEDULE_NEXT_TOPIC]) {
-      if (topic === topicFor(link.displayId, suffix)) {
-        onScheduleControl(link, topic, suffix, payload.toString('utf8'), retained)
-        return
-      }
-    }
-    const parsedTopic = parseCommandTopic(topic)
-    if (!parsedTopic || parsedTopic.displayId !== link.displayId) return
-    // A retained command would run again on every connect. Publish it empty to clear it from the broker.
-    if (retained) {
-      log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
-      return
-    }
+  type Handler = (link: Link, payload: string, message: { topic: string, retained: boolean }) => void
 
-    const parsed = parseCommandPayload(parsedTopic.suffix, payload.toString('utf8'))
-    if (!parsed.ok) {
-      log.warn(`[mqtt] ${link.displayId}: ignored a message: ${parsed.reason}`)
+  /** A handler for a message that must not be retained: it would run, or be taken for the state now, on every connect. A retained one is warned about and ignored. */
+  function fresh(handle: (link: Link, payload: string) => void): Handler {
+    return (link, payload, { topic, retained }) => {
+      if (retained) log.warn(`[mqtt] ${link.displayId}: ignored the retained message on ${topic} (publish an empty retained message there to remove it)`)
+      else handle(link, payload)
+    }
+  }
+
+  /** What handles each topic with a meaning of its own, by the part after the display's base. The rest are commands (`parseCommandTopic`). */
+  const handlers: Record<string, Handler> = {
+    [PI_BUTTON_TOPIC]: fresh(onButton),
+    [PI_PRESENCE_TOPIC]: onPresence,
+    [PI_PRESENCE_DETAIL_TOPIC]: fresh(onPresenceDetail),
+    [PI_CAMERA_STATE_TOPIC]: onCameraState,
+    [PI_ILLUMINANCE_TOPIC]: fresh(onIlluminance),
+    [PI_SCREEN_INPUT_TOPIC]: onScreenInput,
+    [PI_SCREEN_BACKEND_TOPIC]: onScreenBackend,
+    [PI_SETTINGS_STATE_TOPIC]: onPiSettingsState,
+    [PI_SETTINGS_RESULT_TOPIC]: fresh(onPiSettingsResult),
+    [PI_CAMERA_SNAPSHOT_TOPIC]: fresh(onPiSnapshot),
+    [LAYOUT_SET_TOPIC]: fresh(onLayout),
+    [SHARED_SET_TOPIC]: fresh(onShared),
+    [SCHEDULE_SET_TOPIC]: fresh(onSchedule),
+    [SCHEDULE_PAUSED_SET_TOPIC]: fresh((link, payload) => onScheduleControl(link, SCHEDULE_PAUSED_SET_TOPIC, payload)),
+    [SCHEDULE_NEXT_TOPIC]: fresh((link, payload) => onScheduleControl(link, SCHEDULE_NEXT_TOPIC, payload)),
+  }
+
+  /** Home Assistant saying it has started: it wants the discovery configs again. A retained `online` is old news: the connect that subscribed has just published every config. */
+  function onBirth(link: Link, payload: string, retained: boolean): void {
+    if (retained || stopped || link.state !== 'connected' || payload !== BIRTH_ONLINE) return
+    log.info(`[mqtt] ${link.displayId}: Home Assistant says it is online, so the discovery configs are published again`)
+    publishDiscovery(link)
+  }
+
+  function onMessage(link: Link, topic: string, payload: Buffer, retained: boolean): void {
+    const text = payload.toString('utf8')
+    if (config.discovery && topic === birthTopic(config.discovery_prefix)) {
+      onBirth(link, text, retained)
       return
     }
-    try {
-      control.applyCommand(link.displayId, parsed.command)
-    } catch (error) {
-      log.error(`[mqtt] ${link.displayId}: could not apply the command from ${parsedTopic.suffix}: ${describe(error)}`)
+    const own = Object.keys(handlers).find(suffix => topic === topicFor(link.displayId, suffix))
+    if (own !== undefined) {
+      handlers[own]!(link, text, { topic, retained })
+      return
     }
+    const command = parseCommandTopic(topic)
+    if (command?.displayId !== link.displayId) return
+    fresh(() => apply(link, parseCommandPayload(command.suffix, text), command.suffix))(link, text, { topic, retained })
   }
 
   function open(link: Link): void {

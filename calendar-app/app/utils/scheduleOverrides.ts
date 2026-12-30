@@ -129,6 +129,63 @@ function isIsoDate(text: string): boolean {
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 
+/** What is wrong with an override's name, or null. `earlier` are the overrides before it. */
+function nameProblem(override: Override, earlier: readonly Override[]): string | null {
+  const name = override.name.trim()
+  if (name === '') return 'Name is needed.'
+  if (name.length > MAX_SCHEDULE_NAME) return `Name must be at most ${MAX_SCHEDULE_NAME} characters.`
+  const isTaken = earlier.some(other => other.name.trim().toLowerCase() === name.toLowerCase())
+  return isTaken ? 'Another override has this name.' : null
+}
+
+/** What is wrong with the special day or scene an override follows. Only checked once they are known, so a slow read doesn't mark a good one as gone. */
+function followedProblems(dates: Extract<OverrideDates, { type: 'special_day' }>, followables: OverrideFollowables | null): string[] {
+  if (dates.special_day === '') return ['Pick a special day or a scene. There are none yet: add one on the Special days tab.']
+  if (!followables) return []
+  const { specialDays, scenes } = followables
+  const isGone = (id: string | undefined, known: readonly { id: string }[]) => id !== undefined && !known.some(item => item.id === id)
+  return [
+    ...(isGone(dates.special_day, specialDays) ? ['That special day no longer exists. Pick another.'] : []),
+    ...(isGone(dates.scene, scenes) ? ['That scene no longer exists. Pick another.'] : []),
+  ]
+}
+
+/** What is wrong with an override's days. */
+function datesProblems(dates: OverrideDates, followables: OverrideFollowables | null): string[] {
+  switch (dates.type) {
+    case 'date': return isIsoDate(dates.date) ? [] : ['Pick a date.']
+    case 'range':
+      if (!isIsoDate(dates.from) || !isIsoDate(dates.to)) return ['Pick both dates.']
+      return dates.to < dates.from ? ['The last day must not be before the first.'] : []
+    // A month that isn't one has no days.
+    case 'yearly': return dates.day >= 1 && dates.day <= (MONTH_DAYS[dates.month - 1] ?? 0) ? [] : ['That day is not in that month.']
+    case 'special_day': return followedProblems(dates, followables)
+  }
+}
+
+const hasTimes = (entry: OverrideEntry): boolean => TIME.test(entry.from) && TIME.test(entry.to)
+
+/** What is wrong with one entry of an override, at paths under `at`. */
+function entryErrors(entry: OverrideEntry, at: string, context: ScheduleEditorContext): ScheduleEditorError[] {
+  const errors: ScheduleEditorError[] = []
+  if (!hasTimes(entry)) errors.push({ path: `${at}.to`, message: 'Give the start and end as 24-hour times, like 07:00 and 09:00.' })
+  if (entry.action.type !== 'playlist') return errors
+  const { steps } = entry.action
+  if (steps.length === 0) errors.push({ path: `${at}.steps`, message: 'Add at least one step.' })
+  if (steps.length > MAX_STEPS) errors.push({ path: `${at}.steps`, message: `A playlist can have at most ${MAX_STEPS} steps.` })
+  return [...errors, ...steps.flatMap((step, index) => scheduleStepErrors(step, context).map(message => ({ path: `${at}.steps.${index}`, message })))]
+}
+
+/** The entries that overlap an earlier one, at paths under `at`. One without good times can't be compared. */
+function overlapErrors(entries: readonly OverrideEntry[], at: string): ScheduleEditorError[] {
+  const checkable = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => hasTimes(entry))
+  return overrideEntryOverlaps(checkable.map(({ entry }) => entry)).map((clash) => {
+    const first = checkable[clash.first]!
+    const second = checkable[clash.second]!
+    return { path: `${at}.${second.index}`, message: `${overrideEntryLabel(second.entry)} overlaps ${overrideEntryLabel(first.entry)}.` }
+  })
+}
+
 /**
  * What is wrong with the overrides, at paths under `overrides.<n>`: `name`,
  * `dates`, `entries`, `entries.<m>`, `entries.<m>.to`, `entries.<m>.steps`,
@@ -138,49 +195,17 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 export function scheduleOverrideErrors(overrides: readonly Override[], context: ScheduleEditorContext & { followables: OverrideFollowables | null }): ScheduleEditorError[] {
   const errors: ScheduleEditorError[] = []
   if (overrides.length > MAX_OVERRIDES) errors.push({ path: 'overrides', message: `There can be at most ${MAX_OVERRIDES} overrides.` })
-  overrides.forEach((override, index) => {
+  for (const [index, override] of overrides.entries()) {
     const at = `overrides.${index}`
-    const name = override.name.trim()
-    if (name === '') errors.push({ path: `${at}.name`, message: 'Name is needed.' })
-    else if (name.length > MAX_SCHEDULE_NAME) errors.push({ path: `${at}.name`, message: `Name must be at most ${MAX_SCHEDULE_NAME} characters.` })
-    else if (overrides.some((other, otherIndex) => otherIndex < index && other.name.trim().toLowerCase() === name.toLowerCase())) errors.push({ path: `${at}.name`, message: 'Another override has this name.' })
-
-    const dates = override.dates
-    if (dates.type === 'date' && !isIsoDate(dates.date)) errors.push({ path: `${at}.dates`, message: 'Pick a date.' })
-    if (dates.type === 'range') {
-      if (!isIsoDate(dates.from) || !isIsoDate(dates.to)) errors.push({ path: `${at}.dates`, message: 'Pick both dates.' })
-      else if (dates.to < dates.from) errors.push({ path: `${at}.dates`, message: 'The last day must not be before the first.' })
-    }
-    if (dates.type === 'yearly' && (dates.month < 1 || dates.month > 12 || dates.day < 1 || dates.day > MONTH_DAYS[dates.month - 1]!)) errors.push({ path: `${at}.dates`, message: 'That day is not in that month.' })
-    if (dates.type === 'special_day') {
-      if (dates.special_day === '') errors.push({ path: `${at}.dates`, message: 'Pick a special day or a scene. There are none yet: add one on the Special days tab.' })
-      else if (context.followables) {
-        // Only once the special days are known, so a slow read doesn't mark a good one as gone.
-        const { specialDays, scenes } = context.followables
-        if (dates.special_day !== undefined && !specialDays.some(day => day.id === dates.special_day)) errors.push({ path: `${at}.dates`, message: 'That special day no longer exists. Pick another.' })
-        if (dates.scene !== undefined && !scenes.some(scene => scene.id === dates.scene)) errors.push({ path: `${at}.dates`, message: 'That scene no longer exists. Pick another.' })
-      }
-    }
-
-    if (override.entries.length === 0) errors.push({ path: `${at}.entries`, message: 'Add at least one entry.' })
-    if (override.entries.length > MAX_OVERRIDE_ENTRIES) errors.push({ path: `${at}.entries`, message: `An override can have at most ${MAX_OVERRIDE_ENTRIES} entries.` })
-    override.entries.forEach((entry, entryIndex) => {
-      const entryAt = `${at}.entries.${entryIndex}`
-      if (!TIME.test(entry.from) || !TIME.test(entry.to)) errors.push({ path: `${entryAt}.to`, message: 'Give the start and end as 24-hour times, like 07:00 and 09:00.' })
-      if (entry.action.type !== 'playlist') return
-      if (entry.action.steps.length === 0) errors.push({ path: `${entryAt}.steps`, message: 'Add at least one step.' })
-      if (entry.action.steps.length > MAX_STEPS) errors.push({ path: `${entryAt}.steps`, message: `A playlist can have at most ${MAX_STEPS} steps.` })
-      entry.action.steps.forEach((step, stepIndex) => {
-        for (const message of scheduleStepErrors(step, context)) errors.push({ path: `${entryAt}.steps.${stepIndex}`, message })
-      })
-    })
-    const checkable = override.entries.map((entry, entryIndex) => ({ entry, entryIndex })).filter(({ entry }) => TIME.test(entry.from) && TIME.test(entry.to))
-    for (const clash of overrideEntryOverlaps(checkable.map(({ entry }) => entry))) {
-      const first = checkable[clash.first]!
-      const second = checkable[clash.second]!
-      errors.push({ path: `${at}.entries.${second.entryIndex}`, message: `${overrideEntryLabel(second.entry)} overlaps ${overrideEntryLabel(first.entry)}.` })
-    }
-  })
+    const { dates, entries } = override
+    const name = nameProblem(override, overrides.slice(0, index))
+    if (name) errors.push({ path: `${at}.name`, message: name })
+    errors.push(...datesProblems(dates, context.followables).map(message => ({ path: `${at}.dates`, message })))
+    if (entries.length === 0) errors.push({ path: `${at}.entries`, message: 'Add at least one entry.' })
+    if (entries.length > MAX_OVERRIDE_ENTRIES) errors.push({ path: `${at}.entries`, message: `An override can have at most ${MAX_OVERRIDE_ENTRIES} entries.` })
+    errors.push(...entries.flatMap((entry, entryIndex) => entryErrors(entry, `${at}.entries.${entryIndex}`, context)))
+    errors.push(...overlapErrors(entries, `${at}.entries`))
+  }
   return errors
 }
 

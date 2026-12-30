@@ -3,7 +3,7 @@ import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
-import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions, TimeAnimation } from '../../shared/layouts'
+import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutRow, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions, TimeAnimation } from '../../shared/layouts'
 import { sameJson } from '../../shared/same-json'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
@@ -657,6 +657,39 @@ export function layerOf(arrangement: LayoutArrangement, component: LayoutCompone
   return at ? at.layer + 1 : null
 }
 
+/** The rows and layers without `component`, which is on layer `from`, or null when that would leave no rows. */
+function withoutComponent(arrangement: LayoutArrangement, component: LayoutComponent, from: number): Required<LayoutArrangement> | null {
+  const { rows, layers = [] } = copy(arrangement)
+  if (from > 0) {
+    const layer = layers[from - 1]!
+    layer.tiles = layer.tiles.filter(tile => tile.component !== component)
+    return { rows, layers }
+  }
+  for (const row of rows) row.panes = row.panes.filter(pane => pane.component !== component)
+  const kept = rows.filter(row => row.panes.length > 0)
+  return kept.length > 0 ? { rows: kept, layers } : null
+}
+
+/** Adds a pane at the end of the last row, or in a new row below if that row is full. False when there is no room for one. */
+function addToRows(rows: LayoutRow[], pane: LayoutPane): boolean {
+  const last = rows.at(-1)!
+  if (last.panes.length < MAX_LAYOUT_PANES_PER_ROW) last.panes.push(pane)
+  else if (rows.length < MAX_LAYOUT_ROWS) rows.push({ size: MIN_LAYOUT_SIZE, panes: [pane] })
+  else return false
+  return true
+}
+
+/** The cells `source` takes among `tiles`: its own if it has some and they are free, or the first free place of the same size (`NEW_TILE` for a pane), or of one cell. Null when the layer is full. */
+function cellsFor(source: LayoutPane | LayoutTile, tiles: readonly LayoutTile[]): Pick<LayoutTile, 'x' | 'y' | 'width' | 'height'> | null {
+  if ('x' in source && !tiles.some(tile => tilesOverlap(tile, source))) return { x: source.x, y: source.y, width: source.width, height: source.height }
+  const { width, height } = 'x' in source ? source : NEW_TILE
+  for (const size of [{ width, height }, { width: 1, height: 1 }]) {
+    const spot = freeSpot(tiles, size.width, size.height)
+    if (spot) return { ...spot, ...size }
+  }
+  return null
+}
+
 /**
  * Moves a component to another layer of one arrangement: `to` is 0 for the
  * rows, 1 and up for a layer over them, and one more than there are layers
@@ -670,36 +703,22 @@ export function layerOf(arrangement: LayoutArrangement, component: LayoutCompone
 export function moveToLayer(input: CustomLayoutInput, which: Orientation, component: LayoutComponent, to: number): CustomLayoutInput {
   const arrangement = input[which]
   const from = layerOf(arrangement, component)
-  const layerCount = arrangement.layers?.length ?? 0
-  if (from === null || from === to || to < 0 || to > Math.min(layerCount + 1, MAX_LAYOUT_LAYERS)) return input
+  const highest = Math.min((arrangement.layers?.length ?? 0) + 1, MAX_LAYOUT_LAYERS)
+  if (from === null || from === to || to < 0 || to > highest) return input
+  const rest = withoutComponent(arrangement, component, from)
+  if (!rest) return input
+  const { rows, layers } = rest
+
   const source = placed(arrangement, component)!
-  const grids = { ...(source.grid && { grid: source.grid }), ...(source.star_grid && { star_grid: source.star_grid }) }
-
-  let rows = copy(arrangement.rows)
-  const layers = copy(arrangement.layers ?? [])
-  if (from === 0) {
-    for (const row of rows) row.panes = row.panes.filter(pane => pane.component !== component)
-    rows = rows.filter(row => row.panes.length > 0)
-    if (rows.length === 0) return input
-  } else {
-    layers[from - 1]!.tiles = layers[from - 1]!.tiles.filter(tile => tile.component !== component)
-  }
-
+  const grids = copy({ ...(source.grid && { grid: source.grid }), ...(source.star_grid && { star_grid: source.star_grid }) })
   if (to === 0) {
-    const pane: LayoutPane = { component, size: MIN_LAYOUT_SIZE, ...copy(grids) }
-    const last = rows.at(-1)!
-    if (last.panes.length < MAX_LAYOUT_PANES_PER_ROW) last.panes.push(pane)
-    else if (rows.length < MAX_LAYOUT_ROWS) rows.push({ size: MIN_LAYOUT_SIZE, panes: [pane] })
-    else return input
+    if (!addToRows(rows, { component, size: MIN_LAYOUT_SIZE, ...grids })) return input
   } else {
     if (to > layers.length) layers.push({ tiles: [] })
-    const target = layers[to - 1]!
-    const size = 'x' in source ? source : NEW_TILE
-    const here = 'x' in source && !target.tiles.some(tile => tilesOverlap(tile, source)) ? { x: source.x, y: source.y } : null
-    const spot = here ?? freeSpot(target.tiles, size.width, size.height)
-    const small = spot ? null : freeSpot(target.tiles, 1, 1)
-    if (!spot && !small) return input
-    target.tiles.push({ component, ...(spot ? { ...spot, width: size.width, height: size.height } : { ...small!, width: 1, height: 1 }), ...copy(grids) })
+    const { tiles } = layers[to - 1]!
+    const cells = cellsFor(source, tiles)
+    if (!cells) return input
+    tiles.push({ component, ...cells, ...grids })
   }
   const next = withLayers({ ...arrangement, rows }, layers)
   // Raising the only tile of the top layer onto a new layer changes nothing once the empty layer is dropped.

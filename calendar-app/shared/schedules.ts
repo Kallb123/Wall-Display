@@ -439,6 +439,31 @@ function windowsAround(schedule: ScheduleShape, timeZone: string, from: Date, to
   return found
 }
 
+/** The step of a playlist on show at `now` in `window`, when it went up, and when the next one does (null when there is only one). Its cycle is counted from the run's anchor, if that is for this window. */
+function stepOnShow(steps: readonly { seconds: number }[], window: Occurrence, now: number, anchor: ScheduleAnchor | null | undefined): { step: number, startedAt: number, endsAt: number | null } {
+  const isAnchored = anchor && anchor.window_start.getTime() === window.start.getTime() && anchor.at.getTime() <= now
+  const from = (isAnchored ? anchor.at : window.start).getTime()
+  // A playlist of one step never changes step: it has been up since the cycle began.
+  if (steps.length === 1) return { step: 0, startedAt: from, endsAt: null }
+
+  const lengths = steps.map(step => step.seconds * 1000)
+  const cycle = lengths.reduce((total, length) => total + length, 0)
+  let into = (now - from) % cycle
+  let step = 0
+  while (into >= lengths[step]!) {
+    into -= lengths[step]!
+    step++
+  }
+  return { step, startedAt: now - into, endsAt: now - into + lengths[step]! }
+}
+
+/** The window open at `now` that comes first by rank, or null in a gap. */
+function windowInForce(windows: readonly RankedWindow[], now: number): RankedWindow | null {
+  return windows
+    .filter(({ window }) => window.start.getTime() <= now && now < window.end.getTime())
+    .reduce<RankedWindow | null>((best, candidate) => best === null || candidate.rank < best.rank ? candidate : best, null)
+}
+
 /**
  * What a schedule shows at `instant`: the entry in force (the first in list
  * order whose window holds the instant, its start included and its end not),
@@ -448,66 +473,27 @@ export function scheduleAt(schedule: ScheduleShape, timeZone: string, instant: D
   const now = instant.getTime()
   const horizon = new Date(now + SCHEDULE_LOOKAHEAD_DAYS * DAY_MS)
   const windows = windowsAround(schedule, timeZone, instant, horizon, overrideDays)
-
-  let current: RankedWindow | null = null
-  for (const candidate of windows) {
-    const { start, end } = candidate.window
-    if (start.getTime() <= now && now < end.getTime() && (current === null || candidate.rank < current.rank)) current = candidate
-  }
-
-  // The next change: any entry boundary still ahead, a pause ending, and below, the next step.
-  let next: number | null = null
-  const consider = (at: number) => {
-    if (at > now && at <= horizon.getTime() && (next === null || at < next)) next = at
-  }
-  for (const { window } of windows) {
-    consider(window.start.getTime())
-    consider(window.end.getTime())
-  }
+  const current = windowInForce(windows, now)
+  const steps = current?.action.type === 'playlist' ? current.action.steps : []
+  const shown = current && steps.length > 0 ? stepOnShow(steps, current.window, now, run.anchor) : null
   const pausedUntil = run.paused_until?.getTime() ?? null
-  if (pausedUntil !== null) consider(pausedUntil)
 
-  const answer: ScheduleAt = {
-    override: null,
-    entry: null,
-    kind: null,
-    window: null,
-    step: null,
-    step_started_at: null,
+  // What can change the answer: an entry boundary, a pause ending and the next step. The first still ahead does.
+  const next = [...windows.flatMap(({ window }) => [window.start.getTime(), window.end.getTime()]), pausedUntil, shown?.endsAt ?? null]
+    .filter(at => at !== null)
+    .filter(at => at > now && at <= horizon.getTime())
+    .reduce((first, at) => Math.min(first, at), Infinity)
+
+  return {
+    override: current?.override ?? null,
+    entry: current?.entry ?? null,
+    kind: current?.action.type ?? null,
+    window: current?.window ?? null,
+    step: shown?.step ?? null,
+    step_started_at: shown && new Date(shown.startedAt),
     paused: pausedUntil !== null && now < pausedUntil,
-    next_change_at: null,
+    next_change_at: next === Infinity ? null : new Date(next),
   }
-
-  if (current) {
-    const action = current.action
-    answer.override = current.override
-    answer.entry = current.entry
-    answer.window = current.window
-    answer.kind = action.type
-    if (action.type === 'playlist' && action.steps.length > 0) {
-      const anchor = run.anchor && run.anchor.window_start.getTime() === current.window.start.getTime() && run.anchor.at.getTime() <= now ? run.anchor.at.getTime() : null
-      const from = anchor ?? current.window.start.getTime()
-      const cycle = action.steps.reduce((total, step) => total + step.seconds * 1000, 0)
-      let into = (now - from) % cycle
-      let index = 0
-      while (into >= action.steps[index]!.seconds * 1000) {
-        into -= action.steps[index]!.seconds * 1000
-        index++
-      }
-      answer.step = index
-      if (action.steps.length > 1) {
-        const startedAt = now - into
-        answer.step_started_at = new Date(startedAt)
-        consider(startedAt + action.steps[index]!.seconds * 1000)
-      } else {
-        // A playlist of one step never changes step: it has been up since the cycle began.
-        answer.step_started_at = new Date(from)
-      }
-    }
-  }
-
-  answer.next_change_at = next === null ? null : new Date(next)
-  return answer
 }
 
 /**

@@ -58,43 +58,48 @@ export function remoteScheduleStatus(
 ): RemoteScheduleStatus | null {
   if (!run || !schedule || schedule.id !== run.id) return null
   const anchor = run.anchor ? { window_start: new Date(run.anchor.window_start), at: new Date(run.anchor.at) } : null
-  const at = scheduleAt(schedule, timeZone, now, { anchor }, overrideDays)
-  const entry = entryAt(schedule, at)
-  const override = at.override === null ? null : schedule.overrides[at.override]?.name ?? null
-  const playlist = entry?.action.type === 'playlist' ? entry.action.steps : null
-  const canNext = playlist !== null && playlist.length > 1
-  const clock = (instant: Date) => scheduleClockLabel(instant, timeZone, now)
-
-  if (run.paused_by === 'night') {
-    return { title: 'Paused for the night', detail: 'It picks up again when the room is light', override, paused: 'night', canNext, canPause: false }
+  const look = (instant: Date) => {
+    const at = scheduleAt(schedule, timeZone, instant, { anchor }, overrideDays)
+    return { at, action: entryAt(schedule, at)?.action ?? null }
   }
-  if (run.paused_by === 'manual') {
-    const until = run.paused_until ? new Date(run.paused_until) : null
-    return { title: 'Paused', detail: until && until.getTime() > now.getTime() ? `until ${clock(until)}` : 'until the next entry', override, paused: 'manual', canNext, canPause: false }
-  }
-
-  if (entry === null) {
-    // A gap: the wall stays as it is until the next entry starts.
-    const next = at.next_change_at
-    return { title: 'Between entries', detail: next ? `The wall stays as it is until ${clock(next)}` : 'The wall stays as it is', override, paused: null, canNext: false, canPause: false }
-  }
-  if (entry.action.type === 'screen_off') {
-    return { title: 'Screen off', detail: at.window ? `until ${clock(at.window.end)}` : null, override, paused: null, canNext: false, canPause: true }
+  const { at, action } = look(now)
+  const steps = action?.type === 'playlist' ? action.steps : []
+  const canNext = steps.length > 1
+  const until = (instant: Date) => `until ${scheduleClockLabel(instant, timeZone, now)}`
+  const status = {
+    override: at.override === null ? null : schedule.overrides[at.override]?.name ?? null,
+    paused: run.paused_by,
+    canNext,
+    canPause: run.paused_by === null && action !== null,
   }
 
-  const step = playlist![at.step ?? 0]!
-  const title = scheduleStepLabel(step, layouts, scenes)
+  if (run.paused_by !== null) return { ...status, ...pausedLines(run, now, until) }
+
   const change = at.next_change_at
-  if (!change) return { title, detail: null, override, paused: null, canNext, canPause: true }
-  const after = scheduleAt(schedule, timeZone, change, { anchor }, overrideDays)
-  const afterEntry = entryAt(schedule, after)
-  let then: string
-  if (afterEntry === null) then = 'then the wall stays as it is'
-  else if (afterEntry.action.type === 'screen_off') then = 'then the screen goes off'
-  else then = `then ${scheduleStepLabel(afterEntry.action.steps[after.step ?? 0]!, layouts, scenes)}`
+  // A gap: the wall stays as it is until the next entry starts.
+  if (action === null) return { ...status, title: 'Between entries', detail: `The wall stays as it is${change ? ` ${until(change)}` : ''}` }
+  if (action.type === 'screen_off') return { ...status, title: 'Screen off', detail: at.window ? until(at.window.end) : null }
+
+  const title = scheduleStepLabel(steps[at.step ?? 0]!, layouts, scenes)
+  if (!change) return { ...status, title, detail: null }
+  const after = look(change)
   // A single-step playlist (or the last step before the window ends) reads better against the clock.
-  const left = playlist!.length > 1 && after.entry === at.entry && after.override === at.override ? timeLeftLabel(change.getTime() - now.getTime()) : `until ${clock(change)}`
-  return { title, detail: `${left}, ${then}`, override, paused: null, canNext, canPause: true }
+  const isStepNext = canNext && after.at.entry === at.entry && after.at.override === at.override
+  const left = isStepNext ? timeLeftLabel(change.getTime() - now.getTime()) : until(change)
+  return { ...status, title, detail: `${left}, then ${afterLabel(after.action, after.at.step, layouts, scenes)}` }
+}
+
+/** The two lines of a paused schedule. */
+function pausedLines(run: RunState, now: Date, until: (instant: Date) => string): Pick<RemoteScheduleStatus, 'title' | 'detail'> {
+  if (run.paused_by === 'night') return { title: 'Paused for the night', detail: 'It picks up again when the room is light' }
+  const end = run.paused_until ? new Date(run.paused_until) : null
+  return { title: 'Paused', detail: end && end > now ? until(end) : 'until the next entry' }
+}
+
+/** What the wall does once the schedule moves on to `action`, for "3 min left, then ...". */
+function afterLabel(action: Schedule['entries'][number]['action'] | null, step: number | null, layouts: readonly Pick<CustomLayout, 'id' | 'name'>[], scenes: ScheduleSceneNames): string {
+  if (action === null) return 'the wall stays as it is'
+  return action.type === 'screen_off' ? 'the screen goes off' : scheduleStepLabel(action.steps[step ?? 0]!, layouts, scenes)
 }
 
 // The remote's "For" picker (docs/schedules-plan.md §1, PR P.9): run a schedule

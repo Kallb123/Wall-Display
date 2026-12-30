@@ -42,55 +42,53 @@ interface Mapped {
   event: HaCalendarEvent
 }
 
+/** `1 event`, `3 events`. */
+const eventCount = (count: number): string => `${count} ${count === 1 ? 'event' : 'events'}`
+
 export function mapHaEvents(raw: readonly HaCalendarEvent[], window: SyncWindow, options: MapOptions): MapResult {
   const warnings: string[] = []
-  const mapped: Mapped[] = []
-  let unreadable = 0
-  for (const event of raw) {
+  const mapped = raw.flatMap((event): Mapped[] => {
     const span = spanOf(event, options.timeZone)
-    if (!span) {
-      unreadable++
-      continue
-    }
-    mapped.push({ uid: uidOf(event), recurrenceId: event.recurrence_id?.trim() ?? '', span, event })
-  }
-  if (unreadable > 0) warnings.push(`${unreadable} ${unreadable === 1 ? 'event' : 'events'} with an unreadable start or end ${unreadable === 1 ? 'was' : 'were'} left out`)
+    return span ? [{ uid: uidOf(event), recurrenceId: event.recurrence_id?.trim() ?? '', span, event }] : []
+  })
+  const unreadable = raw.length - mapped.length
+  if (unreadable > 0) warnings.push(`${eventCount(unreadable)} with an unreadable start or end ${unreadable === 1 ? 'was' : 'were'} left out`)
 
   // Counted before the window is applied, so an instance keeps its key as its
   // neighbours move in and out of the window.
   const uidCounts = new Map<string, number>()
   for (const { uid } of mapped) uidCounts.set(uid, (uidCounts.get(uid) ?? 0) + 1)
 
-  const events: NormalisedEvent[] = []
-  const keys = new Set<string>()
+  const events = new Map<string, NormalisedEvent>()
   let duplicates = 0
-  for (const { uid, recurrenceId, span, event } of mapped) {
-    if (!overlaps(span, window)) continue
+  for (const item of mapped) {
+    if (!overlaps(item.span, window)) continue
     // Several events with one uid are the instances of a series. Each needs
     // its own recurrence id, and its start is what tells them apart.
-    const id = recurrenceId || (uidCounts.get(uid)! > 1 ? instanceId(span) : '')
-    const key = JSON.stringify([uid, id])
-    if (keys.has(key)) {
-      duplicates++
-      continue
-    }
-    keys.add(key)
-    events.push({
-      uid,
-      recurrenceId: id,
-      title: event.summary?.trim() || NO_TITLE,
-      description: event.description?.trim() ? event.description : null,
-      location: event.location?.trim() ? event.location : null,
-      startAt: new Date(span.startAt),
-      endAt: new Date(span.endAt),
-      allDay: span.allDay,
-      startDate: span.startDate,
-      endDate: span.endDate,
-    })
+    const recurrenceId = item.recurrenceId || (uidCounts.get(item.uid)! > 1 ? instanceId(item.span) : '')
+    const key = JSON.stringify([item.uid, recurrenceId])
+    if (events.has(key)) duplicates++
+    else events.set(key, normalised(item, recurrenceId))
   }
-  if (duplicates > 0) warnings.push(`${duplicates} ${duplicates === 1 ? 'event' : 'events'} appeared more than once with the same id; only the first of each was kept`)
+  if (duplicates > 0) warnings.push(`${eventCount(duplicates)} appeared more than once with the same id; only the first of each was kept`)
 
-  return { events, warnings }
+  return { events: [...events.values()], warnings }
+}
+
+/** The event as the store keeps it, under the recurrence id settled for it. */
+function normalised({ uid, span, event }: Mapped, recurrenceId: string): NormalisedEvent {
+  return {
+    uid,
+    recurrenceId,
+    title: event.summary?.trim() || NO_TITLE,
+    description: event.description?.trim() ? event.description : null,
+    location: event.location?.trim() ? event.location : null,
+    startAt: new Date(span.startAt),
+    endAt: new Date(span.endAt),
+    allDay: span.allDay,
+    startDate: span.startDate,
+    endDate: span.endDate,
+  }
 }
 
 /** The uid Home Assistant gave, or one made from the event itself, so the same event has the same uid on every poll. */

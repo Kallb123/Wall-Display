@@ -397,23 +397,24 @@ export function hasOwnPicture(source: Pick<SpecialDay, PictureField>): boolean {
  * values and the defaults.
  */
 export function effectiveLook(day: LookSource, scene?: LookSource | null): SpecialDayLook {
-  const leadFrom = day.lead !== null ? day : scene && scene.lead !== null ? scene : null
-  const takeoverLeadFrom = day.takeover_lead !== null ? day : scene && scene.takeover_lead !== null ? scene : null
-  const artFrom = hasOwnPicture(day) ? day : scene
+  const sources = scene ? [day, scene] : [day]
+  /** The day's own value, or its scene's, or the default. */
+  const valueOf = <Field extends Exclude<LookField, PictureField>>(field: Field) => (day[field] ?? scene?.[field] ?? DEFAULT_LOOK[field]) as SpecialDayLook[Field]
+  const picture = (hasOwnPicture(day) ? day : scene) ?? DEFAULT_LOOK
   return {
-    lead: leadFrom?.lead ?? DEFAULT_LOOK.lead,
-    lead_days: leadFrom ? leadFrom.lead_days : DEFAULT_LOOK.lead_days,
-    tile_art: day.tile_art ?? scene?.tile_art ?? DEFAULT_LOOK.tile_art,
-    takeover: day.takeover ?? scene?.takeover ?? DEFAULT_LOOK.takeover,
-    takeover_lead: takeoverLeadFrom?.takeover_lead ?? DEFAULT_LOOK.takeover_lead,
-    takeover_lead_days: takeoverLeadFrom ? takeoverLeadFrom.takeover_lead_days : DEFAULT_LOOK.takeover_lead_days,
-    full_art: artFrom?.full_art ?? DEFAULT_LOOK.full_art,
-    full_art_portrait: artFrom?.full_art_portrait ?? DEFAULT_LOOK.full_art_portrait,
-    backdrop_art: artFrom?.backdrop_art ?? DEFAULT_LOOK.backdrop_art,
-    backdrop_art_portrait: artFrom?.backdrop_art_portrait ?? DEFAULT_LOOK.backdrop_art_portrait,
-    greeting: day.greeting ?? scene?.greeting ?? DEFAULT_LOOK.greeting,
-    palette: day.palette ?? scene?.palette ?? DEFAULT_LOOK.palette,
-    animation: day.animation ?? scene?.animation ?? DEFAULT_LOOK.animation,
+    lead: valueOf('lead'),
+    lead_days: (sources.find(source => source.lead !== null) ?? DEFAULT_LOOK).lead_days,
+    tile_art: valueOf('tile_art'),
+    takeover: valueOf('takeover'),
+    takeover_lead: valueOf('takeover_lead'),
+    takeover_lead_days: (sources.find(source => source.takeover_lead !== null) ?? DEFAULT_LOOK).takeover_lead_days,
+    full_art: picture.full_art,
+    full_art_portrait: picture.full_art_portrait,
+    backdrop_art: picture.backdrop_art,
+    backdrop_art_portrait: picture.backdrop_art_portrait,
+    greeting: valueOf('greeting'),
+    palette: valueOf('palette'),
+    animation: valueOf('animation'),
   }
 }
 

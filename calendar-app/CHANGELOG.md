@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.20.0
+
+### Minor Changes
+
+- The Pi reports its CPU, memory and disk usage, and its disk read and write speeds, to Home Assistant
+
 ## 0.19.0
 
 ### Minor Changes

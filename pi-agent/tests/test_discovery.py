@@ -34,6 +34,11 @@ BASE_TOPICS = [
 DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/cpu_temperature/config",
     "homeassistant/sensor/wallcal_pi_hallway/uptime/config",
+    "homeassistant/sensor/wallcal_pi_hallway/cpu_usage/config",
+    "homeassistant/sensor/wallcal_pi_hallway/memory_usage/config",
+    "homeassistant/sensor/wallcal_pi_hallway/disk_usage/config",
+    "homeassistant/sensor/wallcal_pi_hallway/disk_read/config",
+    "homeassistant/sensor/wallcal_pi_hallway/disk_write/config",
     "homeassistant/sensor/wallcal_pi_hallway/wifi_signal/config",
     "homeassistant/sensor/wallcal_pi_hallway/connected_at/config",
     "homeassistant/sensor/wallcal_pi_hallway/reconnects/config",
@@ -119,6 +124,35 @@ def test_uptime_config() -> None:
     assert config["device_class"] == "duration"
     assert config["unit_of_measurement"] == "s"
     assert config["icon"] == "mdi:timer-outline"
+
+
+@pytest.mark.parametrize(
+    ("object_id", "name"),
+    [("cpu_usage", "CPU usage"), ("memory_usage", "Memory usage"), ("disk_usage", "Disk usage")],
+)
+def test_usage_configs(object_id: str, name: str) -> None:
+    config = configs()[f"homeassistant/sensor/wallcal_pi_hallway/{object_id}/config"]
+
+    assert config["name"] == name
+    assert config["unique_id"] == f"wallcal_pi_hallway_{object_id}"
+    assert config["state_topic"] == f"wallcal/hallway/pi/{object_id}"
+    assert config["unit_of_measurement"] == "%"
+    assert config["state_class"] == "measurement"
+    assert config["entity_category"] == "diagnostic"
+    assert "expire_after" in config
+
+
+@pytest.mark.parametrize(("object_id", "name"), [("disk_read", "Disk read speed"), ("disk_write", "Disk write speed")])
+def test_disk_speed_configs(object_id: str, name: str) -> None:
+    config = configs()[f"homeassistant/sensor/wallcal_pi_hallway/{object_id}/config"]
+
+    assert config["name"] == name
+    assert config["state_topic"] == f"wallcal/hallway/pi/{object_id}"
+    assert config["device_class"] == "data_rate"
+    assert config["unit_of_measurement"] == "kB/s"
+    assert config["state_class"] == "measurement"
+    assert config["entity_category"] == "diagnostic"
+    assert "expire_after" in config
 
 
 def test_wifi_signal_config() -> None:

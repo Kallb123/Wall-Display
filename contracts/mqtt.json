@@ -1655,6 +1655,127 @@
         "1e3"
       ]
     },
+    "pi/cpu_usage": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "How busy the Pi's processor has been since the last reading, as a whole percentage of all its cores. The whole Pi, not just the agent. Published every diagnostics interval from the second one, as the first has nothing to count from.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]?|100)$"
+        }
+      },
+      "examples": [
+        "0",
+        "12",
+        "100"
+      ],
+      "invalid_examples": [
+        "-1",
+        "101",
+        "12.5",
+        "",
+        "07",
+        "12%"
+      ]
+    },
+    "pi/memory_usage": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "The Pi's memory in use, as a whole percentage. The whole Pi, not just the agent; file cache that the kernel would give back doesn't count. Published every diagnostics interval, and not at all where it can't be read.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]?|100)$"
+        }
+      },
+      "examples": [
+        "0",
+        "46",
+        "100"
+      ],
+      "invalid_examples": [
+        "-1",
+        "101",
+        "12.5",
+        "",
+        "07",
+        "12%"
+      ]
+    },
+    "pi/disk_usage": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "The Pi's disk in use, as a whole percentage of what can be used. Published every diagnostics interval, and not at all where it can't be read.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]?|100)$"
+        }
+      },
+      "examples": [
+        "0",
+        "31",
+        "100"
+      ],
+      "invalid_examples": [
+        "-1",
+        "101",
+        "12.5",
+        "",
+        "07",
+        "12%"
+      ]
+    },
+    "pi/disk_read": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "How fast the Pi has read from its disks since the last reading, in whole kB/s (1000 bytes), all of them together. The whole Pi, not just the agent. Published every diagnostics interval from the second one, as the first has nothing to count from.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "examples": [
+        "0",
+        "1250"
+      ],
+      "invalid_examples": [
+        "-1",
+        "12.5",
+        "",
+        "012",
+        "1e3"
+      ]
+    },
+    "pi/disk_write": {
+      "direction": "from_pi",
+      "retained": false,
+      "description": "How fast the Pi has written to its disks since the last reading, in whole kB/s (1000 bytes), all of them together. The whole Pi, not just the agent. Published every diagnostics interval from the second one, as the first has nothing to count from.",
+      "payload": {
+        "encoding": "text",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "examples": [
+        "0",
+        "1250"
+      ],
+      "invalid_examples": [
+        "-1",
+        "12.5",
+        "",
+        "012",
+        "1e3"
+      ]
+    },
     "pi/wifi_signal": {
       "direction": "from_pi",
       "retained": false,

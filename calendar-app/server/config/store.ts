@@ -279,60 +279,72 @@ function copyFromYaml({ db, env = process.env, configFile, secretsFile, log = co
   log.info(`[config] copied ${yaml.file} into the database: ${Object.keys(moved.raw).length} parts and ${Object.keys(storedSecrets).length} secrets${saved.length > 0 ? ', with the preferences saved on the settings page' : ''}. From now on the config is the database's, and the file is not read.${fromEnv.length > 0 ? ` The secrets ${fromEnv.join(', ')} were not copied, as they come from the environment: keep setting them there.` : ''}`)
 }
 
-/** Compares config.yaml with what was copied from it, and copies again the parts `recopy` names. */
-function followYaml(store: ConfigStore, { db, configFile, secretsFile, log = console }: StartConfigStoreOptions, recopy: { sections: Set<ConfigSection>, secrets: boolean }): void {
-  let yaml: ConfigFile
+const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)
+
+/** config.yaml as it is now, or null, with a line in the log, when it can't be read. */
+function readChangedYaml(configFile: string, log: Pick<Console, 'warn'>): { file: string, written: RawConfig } | null {
+  let file = configFile
   try {
-    yaml = readConfigFile(configFile)
+    const yaml = readConfigFile(configFile)
+    file = yaml.file
+    return { file, written: sectionsOf(yaml.raw) }
   } catch (error) {
     // No file is fine: the database has the config. A broken one is worth a line, as someone may be editing it.
-    if (error instanceof ConfigError && error.message.startsWith('Cannot load config')) return
-    log.warn(`[config] ${configFile} was not read: ${error instanceof Error ? error.message : String(error)}`)
-    return
+    const isMissing = error instanceof ConfigError && error.message.startsWith('Cannot load config')
+    if (!isMissing) log.warn(`[config] ${file} was not read: ${errorText(error)}`)
+    return null
   }
-  let written: RawConfig
-  try {
-    written = sectionsOf(yaml.raw)
-  } catch (error) {
-    log.warn(`[config] ${yaml.file} was not read: ${error instanceof Error ? error.message : String(error)}`)
-    return
+}
+
+/** `into` with the sections `keys` as `from` has them: replaced, or removed when it has none. */
+function withSections<T>(into: Record<string, T>, from: Record<string, T>, keys: readonly ConfigSection[]): Record<string, T> {
+  const next = { ...into }
+  for (const key of keys) {
+    const value = from[key]
+    if (value === undefined) Reflect.deleteProperty(next, key)
+    else next[key] = value
   }
+  return next
+}
+
+/** Compares config.yaml with what was copied from it, and copies again the parts `recopy` names. */
+function followYaml(store: ConfigStore, { db, configFile, secretsFile, log = console }: StartConfigStoreOptions, recopy: { sections: Set<ConfigSection>, secrets: boolean }): void {
+  const yaml = readChangedYaml(configFile, log)
+  if (!yaml) return
+  const { file, written } = yaml
 
   const copyRow = db.select().from(configCopy).where(eq(configCopy.id, 1)).get()!
   const hashes = sectionHashes(written)
-  const changed = CONFIG_SECTIONS.filter(key => hashes[key] !== copyRow.sectionHashes[key])
-  const secretsFileNow = readSecretsFile(secretsFile)
-  const secretsHash = secretsFileNow.text === undefined ? null : hashText(secretsFileNow.text)
-  const secretsChanged = secretsHash !== copyRow.secretsHash
+  const secretsNow = readSecretsFile(secretsFile)
+  const secretsHash = secretsNow.text === undefined ? null : hashText(secretsNow.text)
 
-  const toCopy = changed.filter(key => recopy.sections.has(key))
-  const copySecrets = secretsChanged && recopy.secrets
-  const notCopied = changed.filter(key => !recopy.sections.has(key))
-  if (notCopied.length > 0 || (secretsChanged && !copySecrets)) {
-    const parts = [...notCopied, ...(secretsChanged && !copySecrets ? ['secrets'] : [])]
-    log.warn(`[config] ${yaml.file} has changed since it was copied into the database (${parts.join(', ')}). The config in use is the database's, and the file is not read. To copy ${parts.length === 1 ? 'that part' : 'those parts'} of it again, replacing what the database has, start the app with WALLCAL_CONFIG_RECOPY=${parts.join(',')}`)
-  }
-  if (toCopy.length === 0 && !copySecrets) return
+  const changed: (ConfigSection | 'secrets')[] = CONFIG_SECTIONS.filter(key => hashes[key] !== copyRow.sectionHashes[key])
+  if (secretsHash !== copyRow.secretsHash) changed.push('secrets')
+  const isAskedFor = (part: ConfigSection | 'secrets') => part === 'secrets' ? recopy.secrets : recopy.sections.has(part)
+  const toCopy = changed.filter(isAskedFor)
+  const notCopied = changed.filter(part => !isAskedFor(part))
 
-  const next = store.raw() as Record<string, unknown>
-  for (const key of toCopy) {
-    if (written[key] === undefined) Reflect.deleteProperty(next, key)
-    else next[key] = written[key]
+  if (notCopied.length > 0) {
+    log.warn(`[config] ${file} has changed since it was copied into the database (${notCopied.join(', ')}). The config in use is the database's, and the file is not read. To copy ${notCopied.length === 1 ? 'that part' : 'those parts'} of it again, replacing what the database has, start the app with WALLCAL_CONFIG_RECOPY=${notCopied.join(',')}`)
   }
-  const copied = Object.fromEntries(toCopy.map(key => [key, written[key]])) as RawConfig
-  const secrets = { ...secretsFrom(copied, secretsFileNow), ...(copySecrets ? secretsFrom(next as RawConfig, secretsFileNow) : {}) }
+  if (toCopy.length === 0) return
+
+  const sections = toCopy.filter(part => part !== 'secrets')
+  const copySecrets = toCopy.includes('secrets')
+  const next = withSections<unknown>(store.raw(), written, sections) as RawConfig
+  // The secrets of the parts copied, or of the whole config when secrets.yaml is copied too.
+  const secrets = secretsFrom(copySecrets ? next : withSections<unknown>({}, written, sections) as RawConfig, secretsNow)
   try {
-    store.write(next as RawConfig, { secrets })
+    store.write(next, { secrets })
   } catch (error) {
-    const problems = error instanceof ConfigRefusedError ? error.problems : [error instanceof Error ? error.message : String(error)]
-    log.error(`[config] ${[...toCopy, ...(copySecrets ? ['secrets'] : [])].join(', ')} could not be copied again from ${yaml.file}, so the database's config is unchanged:\n${problems.map(problem => `  ${problem}`).join('\n')}`)
+    const problems = error instanceof ConfigRefusedError ? error.problems : [errorText(error)]
+    log.error(`[config] ${toCopy.join(', ')} could not be copied again from ${file}, so the database's config is unchanged:\n${problems.map(problem => `  ${problem}`).join('\n')}`)
     return
   }
-  const nextHashes = { ...copyRow.sectionHashes }
-  for (const key of toCopy) {
-    if (hashes[key] === undefined) Reflect.deleteProperty(nextHashes, key)
-    else nextHashes[key] = hashes[key]
-  }
-  db.update(configCopy).set({ sectionHashes: nextHashes, ...(copySecrets ? { secretsHash } : {}), updatedAt: new Date() }).where(eq(configCopy.id, 1)).run()
-  log.info(`[config] copied ${[...toCopy, ...(copySecrets ? ['secrets'] : [])].join(', ')} again from ${yaml.file}, replacing what the database had (WALLCAL_CONFIG_RECOPY)`)
+  db.update(configCopy).set({
+    sectionHashes: withSections(copyRow.sectionHashes, hashes, sections),
+    ...(copySecrets ? { secretsHash } : {}),
+    updatedAt: new Date(),
+  }).where(eq(configCopy.id, 1)).run()
+  log.info(`[config] copied ${toCopy.join(', ')} again from ${file}, replacing what the database had (WALLCAL_CONFIG_RECOPY)`)
 }

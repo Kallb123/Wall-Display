@@ -374,51 +374,64 @@ export function displayNames(ids: readonly string[] | null, displays: readonly {
   return listNames(ids.map(id => displays.find(display => display.id === id)?.name ?? id))
 }
 
+/** The names behind the ids a command holds. */
+interface CommandNames {
+  camera: (id: string) => string
+  layout: (id: string) => string
+}
+
+/** The words for a move of the dates: one of `steps`, or what `other` makes of a date. */
+function stepLabel(value: string, steps: Record<'current' | 'next' | 'prev', string>, other: (date: string) => string): string {
+  return value === 'current' || value === 'next' || value === 'prev' ? steps[value] : other(value)
+}
+
+const onOff = (on: boolean) => on ? 'on' : 'off'
+
+/** What each command does, in words: a fixed line, or one made from what the command says. */
+const COMMAND_LABELS: { [Type in Command['type']]: string | ((command: Extract<Command, { type: Type }>, names: CommandNames) => string) } = {
+  set_view: ({ view }) => view === 'custom' ? 'Show the last layout of your own' : `Show the layout ${premadeLayout(view).name}`,
+  next_view: 'Go to the next layout',
+  set_month: ({ month }) => stepLabel(month, { current: 'Show this month', next: 'Show next month', prev: 'Show last month' }, date => `Show ${monthLabel(date)}`),
+  set_week: ({ week }) => stepLabel(week, { current: 'Show this week', next: 'Show next week', prev: 'Show last week' }, date => `Show the week of ${date}`),
+  set_days: ({ days, by = 'day' }) => stepLabel(days, { current: 'Show the days from today', next: `Move the days shown a ${by} on`, prev: `Move the days shown a ${by} back` }, date => `Show the days from ${date}`),
+  set_screen: ({ screen }) => `Turn the screen ${screen}`,
+  set_brightness: ({ brightness }) => `Set the brightness to ${brightness}%`,
+  set_photo_source: ({ photo_source: source }) => `Take photos from ${photoSourceLabel(source)}`,
+  set_auto_presence: ({ auto_presence: on }) => `Turn auto presence ${onOff(on)}`,
+  set_auto_brightness: ({ auto_brightness: on }) => `Turn auto brightness ${onOff(on)}`,
+  set_schedule: ({ schedule }) => schedule === null ? 'Run no schedule' : `Run the schedule ${schedule}`,
+  pause_schedule: ({ minutes }) => minutes === null ? 'Pause the schedule until its next entry' : `Pause the schedule for ${lengthLabel(minutes * 60)}`,
+  resume_schedule: 'Resume the schedule',
+  next_step: 'Move the schedule on to its next step',
+  set_layout: ({ layout }, names) => `Show the layout ${names.layout(layout)}`,
+  set_overlay: ({ overlay }) => {
+    if (overlay === null) return 'Clear the message'
+    const ttl = overlay.ttl ? ` for ${lengthLabel(overlay.ttl)}` : ''
+    return `Show the message “${overlay.text}”${ttl}`
+  },
+  set_camera: ({ camera, seconds, wake }, names) =>
+    camera === null ? 'Take the camera down' : `Show the camera ${names.camera(camera)} for ${lengthLabel(seconds)}${wake ? ', waking the screen' : ''}`,
+  set_presence_camera: ({ on }) => `Switch the presence camera ${onOff(on)}`,
+  set_kiosk: ({ mode }) => mode === 'console' ? 'Show a command-line login on the Pi\'s screen' : 'Bring the kiosk back on the Pi\'s screen',
+  photo_next: 'Go to the next photo',
+  toggle_photo: 'Turn the photo frame on or off',
+  refresh: 'Reload the wall',
+  reload: 'Hard reload the wall\'s page',
+  show_wall: 'Show the wall (switch the monitor back to the Pi)',
+  show_shared: ({ photos, minutes }) => {
+    const what = photos.length === 1 ? 'a shared photo' : `${photos.length} shared photos`
+    if (minutes === undefined) return `Show ${what}`
+    return `Show ${what}${minutes === null ? ' until someone changes the wall' : ` for ${lengthLabel(minutes * 60)}`}`
+  },
+  end_shared: 'End the shared photos',
+  preview_special_day: ({ id, scene, seconds }) => `Preview the special ${id !== undefined ? `day ${id}` : `scene ${scene}`} for ${lengthLabel(seconds)}`,
+}
+
 /** One command a trigger applies, in words: `Show the camera Front door for 2 minutes`, `Show the layout Agenda`. */
 export function commandLabel(command: Command, cameraName: (id: string) => string = id => id, layoutName: (id: string) => string = id => id): string {
-  switch (command.type) {
-    case 'set_view': return command.view === 'custom' ? 'Show the last layout of your own' : `Show the layout ${premadeLayout(command.view).name}`
-    case 'next_view': return 'Go to the next layout'
-    case 'set_month': return command.month === 'current' ? 'Show this month' : command.month === 'next' ? 'Show next month' : command.month === 'prev' ? 'Show last month' : `Show ${monthLabel(command.month)}`
-    case 'set_week': return command.week === 'current' ? 'Show this week' : command.week === 'next' ? 'Show next week' : command.week === 'prev' ? 'Show last week' : `Show the week of ${command.week}`
-    case 'set_days': {
-      const by = command.by ?? 'day'
-      return command.days === 'current' ? 'Show the days from today' : command.days === 'next' ? `Move the days shown a ${by} on` : command.days === 'prev' ? `Move the days shown a ${by} back` : `Show the days from ${command.days}`
-    }
-    case 'set_screen': return command.screen === 'on' ? 'Turn the screen on' : 'Turn the screen off'
-    case 'set_brightness': return `Set the brightness to ${command.brightness}%`
-    case 'set_photo_source': return `Take photos from ${photoSourceLabel(command.photo_source)}`
-    case 'set_auto_presence': return `Turn auto presence ${command.auto_presence ? 'on' : 'off'}`
-    case 'set_auto_brightness': return `Turn auto brightness ${command.auto_brightness ? 'on' : 'off'}`
-    case 'set_schedule': return command.schedule === null ? 'Run no schedule' : `Run the schedule ${command.schedule}`
-    case 'pause_schedule': return command.minutes === null ? 'Pause the schedule until its next entry' : `Pause the schedule for ${lengthLabel(command.minutes * 60)}`
-    case 'resume_schedule': return 'Resume the schedule'
-    case 'next_step': return 'Move the schedule on to its next step'
-    case 'set_layout': return `Show the layout ${layoutName(command.layout)}`
-    case 'set_overlay': {
-      if (command.overlay === null) return 'Clear the message'
-      const ttl = command.overlay.ttl ? ` for ${lengthLabel(command.overlay.ttl)}` : ''
-      return `Show the message “${command.overlay.text}”${ttl}`
-    }
-    case 'set_camera': {
-      if (command.camera === null) return 'Take the camera down'
-      return `Show the camera ${cameraName(command.camera)} for ${lengthLabel(command.seconds)}${command.wake ? ', waking the screen' : ''}`
-    }
-    case 'set_presence_camera': return `Switch the presence camera ${command.on ? 'on' : 'off'}`
-    case 'set_kiosk': return command.mode === 'console' ? 'Show a command-line login on the Pi\'s screen' : 'Bring the kiosk back on the Pi\'s screen'
-    case 'photo_next': return 'Go to the next photo'
-    case 'toggle_photo': return 'Turn the photo frame on or off'
-    case 'refresh': return 'Reload the wall'
-    case 'reload': return 'Hard reload the wall\'s page'
-    case 'show_wall': return 'Show the wall (switch the monitor back to the Pi)'
-    case 'show_shared': {
-      const count = command.photos.length
-      const hold = command.minutes === undefined ? '' : command.minutes === null ? ' until someone changes the wall' : ` for ${lengthLabel(command.minutes * 60)}`
-      return `Show ${count === 1 ? 'a shared photo' : `${count} shared photos`}${hold}`
-    }
-    case 'end_shared': return 'End the shared photos'
-    case 'preview_special_day': return `Preview the special ${command.id !== undefined ? `day ${command.id}` : `scene ${command.scene}`} for ${lengthLabel(command.seconds)}`
-  }
+  // The label is this command's own, which TypeScript can't tell from the lookup.
+  const label = COMMAND_LABELS[command.type] as string | ((command: Command, names: CommandNames) => string)
+  return typeof label === 'string' ? label : label(command, { camera: cameraName, layout: layoutName })
 }
 
 /** The Displays tab's Monitor line for a display's `monitor` block: which entity, which source is the Pi, and what Home Assistant does with the power and the input. */

@@ -607,90 +607,84 @@ function placesOf(arrangement: LayoutArrangement): Array<{ pane: LayoutPane | La
   ]
 }
 
+/** Reports one broken rule, at `path`. */
+type Refuse = (path: (string | number)[], message: string) => void
+
+/** Refuses a pane whose component is already in `seen`, and a grid or star grid that is missing or on the wrong component. */
+function checkPane(pane: LayoutPane | LayoutTile, which: 'landscape' | 'portrait', seen: ReadonlySet<LayoutComponent>, refuse: Refuse): void {
+  const { component } = pane
+  if (seen.has(component)) refuse(['component'], `must not be used twice (${component} is already in the ${which} arrangement)`)
+  if (component === 'days' && !pane.grid) refuse(['grid'], 'must have a grid (rows, columns and start) on a days pane')
+  if (component !== 'days' && pane.grid) refuse(['grid'], `must not be set on a ${component} pane, only on a days pane`)
+  if (component === 'stars' && !pane.star_grid) refuse(['star_grid'], 'must have a star grid (rows and columns) on a stars pane')
+  if (component !== 'stars' && pane.star_grid) refuse(['star_grid'], `must not be set on a ${component} pane, only on a stars pane`)
+}
+
+/** Refuses a tile that reaches outside the stage, or covers a cell of one before it in the layer. */
+function checkTile(tile: LayoutTile, earlier: readonly LayoutTile[], refuse: Refuse): void {
+  if (tile.x + tile.width > LAYER_COLUMNS) refuse(['width'], `must keep the tile inside the ${LAYER_COLUMNS} columns`)
+  if (tile.y + tile.height > LAYER_ROWS) refuse(['height'], `must keep the tile inside the ${LAYER_ROWS} rows`)
+  const clash = earlier.find(other => tilesOverlap(tile, other))
+  if (clash) refuse([], `must not overlap ${clash.component} in the same layer`)
+}
+
+/** Checks one arrangement on its own, and returns the components in it. */
+function checkArrangement(arrangement: LayoutArrangement, which: 'landscape' | 'portrait', refuse: Refuse): Set<LayoutComponent> {
+  const seen = new Set<LayoutComponent>()
+  for (const { pane, path } of placesOf(arrangement)) {
+    checkPane(pane, which, seen, (at, message) => refuse([...path, ...at], message))
+    seen.add(pane.component)
+  }
+  for (const [l, { tiles }] of (arrangement.layers ?? []).entries()) {
+    for (const [t, tile] of tiles.entries()) {
+      checkTile(tile, tiles.slice(0, t), (at, message) => refuse(['layers', l, 'tiles', t, ...at], message))
+    }
+  }
+  return seen
+}
+
+/** The options that apply to one component alone, and which. */
+const OPTION_OWNERS = {
+  tile_ids: 'tiles',
+  tile_size: 'tiles',
+  background_opacity: 'tiles',
+  foreground_opacity: 'tiles',
+  tile_styles: 'tiles',
+  time_animation: 'photo',
+  day_count: 'week',
+  panel_days: 'today',
+  ...PANE_CARD_STYLE_KEYS,
+} as const satisfies { [Key in 'tile_ids' | (typeof PANE_TILE_STYLE_KEYS)[number]]: 'tiles' } & Partial<Record<keyof PaneOptions, LayoutComponent>>
+
+/** The options that mean nothing on a `component` pane, so may not be set on one. */
+function foreignOptions(component: LayoutComponent): (keyof PaneOptions)[] {
+  return [
+    ...PANE_OPTION_KEYS.filter(key => !PANE_OPTIONS[component].includes(key)),
+    ...PANE_CORNER_KEYS.filter(key => !PANE_CORNERS[component].includes(key)),
+    ...PANE_SIZE_KEYS.filter(key => !PANE_SIZES[component].includes(key)),
+    ...(isStyledComponent(component) ? [] : ['style' as const]),
+    ...(Object.keys(OPTION_OWNERS) as (keyof typeof OPTION_OWNERS)[]).filter(key => OPTION_OWNERS[key] !== component),
+  ]
+}
+
 /** The rules that cut across fields: no component twice in an arrangement (rows and layers together), the same components in both, a grid on the day grid pane only, a star grid on the star chart pane only, layer tiles inside the stage and not overlapping, and options only where they apply. */
 function checkArrangements(value: CustomLayoutInput, ctx: z.RefinementCtx): void {
-  const sets = {} as Record<'landscape' | 'portrait', Set<LayoutComponent>>
-  for (const which of ['landscape', 'portrait'] as const) {
-    const seen = new Set<LayoutComponent>()
-    for (const { pane, path } of placesOf(value[which])) {
-      if (seen.has(pane.component)) {
-        ctx.addIssue({ code: 'custom', path: [which, ...path, 'component'], message: `must not be used twice (${pane.component} is already in the ${which} arrangement)` })
-      }
-      seen.add(pane.component)
-      if (pane.component === 'days' && !pane.grid) {
-        ctx.addIssue({ code: 'custom', path: [which, ...path, 'grid'], message: 'must have a grid (rows, columns and start) on a days pane' })
-      }
-      if (pane.component !== 'days' && pane.grid) {
-        ctx.addIssue({ code: 'custom', path: [which, ...path, 'grid'], message: `must not be set on a ${pane.component} pane, only on a days pane` })
-      }
-      if (pane.component === 'stars' && !pane.star_grid) {
-        ctx.addIssue({ code: 'custom', path: [which, ...path, 'star_grid'], message: 'must have a star grid (rows and columns) on a stars pane' })
-      }
-      if (pane.component !== 'stars' && pane.star_grid) {
-        ctx.addIssue({ code: 'custom', path: [which, ...path, 'star_grid'], message: `must not be set on a ${pane.component} pane, only on a stars pane` })
-      }
-    }
-    ;(value[which].layers ?? []).forEach((layer, l) => layer.tiles.forEach((tile, t) => {
-      if (tile.x + tile.width > LAYER_COLUMNS) {
-        ctx.addIssue({ code: 'custom', path: [which, 'layers', l, 'tiles', t, 'width'], message: `must keep the tile inside the ${LAYER_COLUMNS} columns` })
-      }
-      if (tile.y + tile.height > LAYER_ROWS) {
-        ctx.addIssue({ code: 'custom', path: [which, 'layers', l, 'tiles', t, 'height'], message: `must keep the tile inside the ${LAYER_ROWS} rows` })
-      }
-      const clash = layer.tiles.slice(0, t).find(other => tilesOverlap(tile, other))
-      if (clash) {
-        ctx.addIssue({ code: 'custom', path: [which, 'layers', l, 'tiles', t], message: `must not overlap ${clash.component} in the same layer` })
-      }
-    }))
-    sets[which] = seen
-  }
-  const missing = LAYOUT_COMPONENTS.filter(component => sets.landscape.has(component) !== sets.portrait.has(component))
-  if (missing.length > 0) {
-    ctx.addIssue({ code: 'custom', path: ['portrait'], message: `must show the same components as landscape (they differ on ${missing.join(', ')})` })
-  }
+  const refuse: Refuse = (path, message) => ctx.addIssue({ code: 'custom', path, message })
+  const landscape = checkArrangement(value.landscape, 'landscape', (path, message) => refuse(['landscape', ...path], message))
+  const portrait = checkArrangement(value.portrait, 'portrait', (path, message) => refuse(['portrait', ...path], message))
+
+  const missing = LAYOUT_COMPONENTS.filter(component => landscape.has(component) !== portrait.has(component))
+  if (missing.length > 0) refuse(['portrait'], `must show the same components as landscape (they differ on ${missing.join(', ')})`)
+
   for (const component of LAYOUT_COMPONENTS) {
-    const set = value.options[component]
-    if (!set) continue
-    if (!sets.landscape.has(component)) {
-      ctx.addIssue({ code: 'custom', path: ['options', component], message: `must not be set when the layout does not show a ${component} pane` })
+    const options = value.options[component]
+    if (!options) continue
+    if (!landscape.has(component)) {
+      refuse(['options', component], `must not be set when the layout does not show a ${component} pane`)
       continue
     }
-    for (const key of PANE_OPTION_KEYS) {
-      if (set[key] !== undefined && !PANE_OPTIONS[component].includes(key)) {
-        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
-      }
-    }
-    for (const key of PANE_CORNER_KEYS) {
-      if (set[key] !== undefined && !PANE_CORNERS[component].includes(key)) {
-        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
-      }
-    }
-    for (const key of PANE_SIZE_KEYS) {
-      if (set[key] !== undefined && !PANE_SIZES[component].includes(key)) {
-        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
-      }
-    }
-    if (set.style !== undefined && !isStyledComponent(component)) {
-      ctx.addIssue({ code: 'custom', path: ['options', component, 'style'], message: `must not be set on a ${component} pane` })
-    }
-    for (const key of ['tile_ids', ...PANE_TILE_STYLE_KEYS] as const) {
-      if (set[key] !== undefined && component !== 'tiles') {
-        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
-      }
-    }
-    if (set.time_animation !== undefined && component !== 'photo') {
-      ctx.addIssue({ code: 'custom', path: ['options', component, 'time_animation'], message: `must not be set on a ${component} pane` })
-    }
-    if (set.day_count !== undefined && component !== 'week') {
-      ctx.addIssue({ code: 'custom', path: ['options', component, 'day_count'], message: `must not be set on a ${component} pane` })
-    }
-    if (set.panel_days !== undefined && component !== 'today') {
-      ctx.addIssue({ code: 'custom', path: ['options', component, 'panel_days'], message: `must not be set on a ${component} pane` })
-    }
-    for (const [key, owner] of Object.entries(PANE_CARD_STYLE_KEYS) as [PaneCardStyleKey, LayoutComponent][]) {
-      if (set[key] !== undefined && component !== owner) {
-        ctx.addIssue({ code: 'custom', path: ['options', component, key], message: `must not be set on a ${component} pane` })
-      }
+    for (const key of foreignOptions(component)) {
+      if (options[key] !== undefined) refuse(['options', component, key], `must not be set on a ${component} pane`)
     }
   }
 }

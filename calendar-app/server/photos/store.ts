@@ -29,6 +29,60 @@ export interface SyncResult {
 
 const orientationOf = (width: number, height: number): PhotoOrientation => height > width ? 'portrait' : 'landscape'
 
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
+type NewAsset = typeof photoAssets.$inferInsert
+
+/** The size a listing gives a photo, with the orientation it makes, or null when it doesn't know. */
+function sizeOf({ width, height }: PhotoListing): Pick<PhotoAssetRow, 'width' | 'height' | 'orientation'> | null {
+  return width && height && width > 0 && height > 0 ? { width, height, orientation: orientationOf(width, height) } : null
+}
+
+/** The row for a photo that is listed for the first time. */
+function newAsset(provider: string, item: PhotoListing, now: Date): NewAsset {
+  return {
+    id: assetId(provider, item.providerAssetId),
+    provider,
+    providerAssetId: item.providerAssetId,
+    ...(sizeOf(item) ?? { width: 0, height: 0, orientation: 'landscape' }),
+    kind: item.kind ?? 'photo',
+    durationMs: item.durationMs ?? null,
+    version: item.version ?? null,
+    takenAt: item.takenAt ?? null,
+    credit: item.credit ?? null,
+    details: item.details ?? null,
+    createdAt: now,
+  }
+}
+
+/** What a listing says differently from the stored row. What the listing leaves out (undefined) stays as it is stored. */
+function changesTo(row: PhotoAssetRow, item: PhotoListing): Partial<NewAsset> {
+  const size = sizeOf(item)
+  const resized = size !== null && (size.width !== row.width || size.height !== row.height)
+  // A listing that doesn't say a kind means a photo, so a video that turns into one changes kind too.
+  const listed = { takenAt: item.takenAt, credit: item.credit, details: item.details, kind: item.kind ?? 'photo', durationMs: item.durationMs, version: item.version }
+  // Compared as text: a date or an object from the database is never the same instance.
+  const changed = Object.entries(listed).filter(([key, value]) => value !== undefined && JSON.stringify(value) !== JSON.stringify(row[key as keyof typeof listed]))
+  return { ...(resized ? size : {}), ...Object.fromEntries(changed) }
+}
+
+/** Forgets the rendered files of a photo, and returns their names. */
+function dropRenditions(tx: Tx, id: string): string[] {
+  const files = tx.select().from(photoRenditions).where(eq(photoRenditions.assetId, id)).all().map(rendition => rendition.cacheFile)
+  tx.delete(photoRenditions).where(eq(photoRenditions.assetId, id)).run()
+  return files
+}
+
+/** Brings a stored photo up to date with its listing. Returns the cache files that are no longer of it. */
+function updateAsset(tx: Tx, row: PhotoAssetRow, item: PhotoListing): string[] {
+  const changes = changesTo(row, item)
+  // The original is not the file that was transcoded: forget the failure and the renditions made from it.
+  const isNewFile = changes.kind !== undefined || (changes.version !== undefined && row.version !== null)
+  if (isNewFile) changes.unplayable = null
+  const files = isNewFile ? dropRenditions(tx, row.id) : []
+  if (Object.keys(changes).length > 0) tx.update(photoAssets).set(changes).where(eq(photoAssets.id, row.id)).run()
+  return files
+}
+
 /**
  * Makes the stored pool of `provider` match a fresh listing: new photos are
  * added, changed ones updated, and photos no longer listed removed. A listing that doesn't know a photo's size leaves what is stored; a new photo
@@ -39,66 +93,25 @@ export function syncListing(db: Db, provider: string, listing: readonly PhotoLis
     const stored = new Map(tx.select().from(photoAssets).where(eq(photoAssets.provider, provider)).all().map(row => [row.id, row]))
     const listed = new Set<string>()
     const files: string[] = []
-    const inserts: (typeof photoAssets.$inferInsert)[] = []
+    const inserts: NewAsset[] = []
 
     for (const item of listing) {
       const id = assetId(provider, item.providerAssetId)
       if (listed.has(id)) continue
       listed.add(id)
       const row = stored.get(id)
-      const sized = item.width !== undefined && item.height !== undefined && item.width > 0 && item.height > 0
-      if (!row) {
-        inserts.push({
-          id,
-          provider,
-          providerAssetId: item.providerAssetId,
-          width: sized ? item.width! : 0,
-          height: sized ? item.height! : 0,
-          orientation: sized ? orientationOf(item.width!, item.height!) : 'landscape',
-          kind: item.kind ?? 'photo',
-          durationMs: item.durationMs ?? null,
-          version: item.version ?? null,
-          takenAt: item.takenAt ?? null,
-          credit: item.credit ?? null,
-          details: item.details ?? null,
-          createdAt: now,
-        })
-        continue
-      }
-      const changes: Partial<typeof photoAssets.$inferInsert> = {}
-      if (sized && (row.width !== item.width || row.height !== item.height)) {
-        Object.assign(changes, { width: item.width, height: item.height, orientation: orientationOf(item.width!, item.height!) })
-      }
-      if (item.takenAt !== undefined && (item.takenAt?.getTime() ?? null) !== (row.takenAt?.getTime() ?? null)) changes.takenAt = item.takenAt
-      if (item.credit !== undefined && item.credit !== row.credit) changes.credit = item.credit
-      // Compared as text: the stored object comes back from JSON, so it is never the same instance.
-      if (item.details !== undefined && JSON.stringify(item.details) !== JSON.stringify(row.details)) changes.details = item.details
-      // A listing that doesn't say a kind means a photo, so a video that turns into one changes kind too.
-      const kind = item.kind ?? 'photo'
-      if (kind !== row.kind) changes.kind = kind
-      if (item.durationMs !== undefined && item.durationMs !== row.durationMs) changes.durationMs = item.durationMs
-      const newVersion = item.version !== undefined && row.version !== null && item.version !== row.version
-      if (item.version !== undefined && item.version !== row.version) changes.version = item.version
-      // The original is not the file that was transcoded: forget the failure and the renditions made from it.
-      if (newVersion || kind !== row.kind) {
-        changes.unplayable = null
-        for (const rendition of tx.select().from(photoRenditions).where(eq(photoRenditions.assetId, id)).all()) files.push(rendition.cacheFile)
-        tx.delete(photoRenditions).where(eq(photoRenditions.assetId, id)).run()
-      }
-      if (Object.keys(changes).length > 0) tx.update(photoAssets).set(changes).where(eq(photoAssets.id, id)).run()
+      if (row) files.push(...updateAsset(tx, row, item))
+      else inserts.push(newAsset(provider, item, now))
     }
     for (let i = 0; i < inserts.length; i += BATCH) tx.insert(photoAssets).values(inserts.slice(i, i + BATCH)).run()
 
-    let removed = 0
-    for (const row of stored.values()) {
-      if (listed.has(row.id)) continue
+    const gone = [...stored.keys()].filter(id => !listed.has(id))
+    for (const id of gone) {
       // The renditions would go with the photo anyway; deleted here so their files are known.
-      for (const rendition of tx.select().from(photoRenditions).where(eq(photoRenditions.assetId, row.id)).all()) files.push(rendition.cacheFile)
-      tx.delete(photoRenditions).where(eq(photoRenditions.assetId, row.id)).run()
-      tx.delete(photoAssets).where(eq(photoAssets.id, row.id)).run()
-      removed++
+      files.push(...dropRenditions(tx, id))
+      tx.delete(photoAssets).where(eq(photoAssets.id, id)).run()
     }
-    return { added: inserts.length, removed, files }
+    return { added: inserts.length, removed: gone.length, files }
   })
 }
 

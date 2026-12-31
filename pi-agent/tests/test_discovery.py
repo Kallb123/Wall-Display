@@ -39,6 +39,7 @@ DIAGNOSTIC_TOPICS = [
     "homeassistant/sensor/wallcal_pi_hallway/disk_usage/config",
     "homeassistant/sensor/wallcal_pi_hallway/disk_read/config",
     "homeassistant/sensor/wallcal_pi_hallway/disk_write/config",
+    "homeassistant/sensor/wallcal_pi_hallway/power_estimate/config",
     "homeassistant/sensor/wallcal_pi_hallway/wifi_signal/config",
     "homeassistant/sensor/wallcal_pi_hallway/connected_at/config",
     "homeassistant/sensor/wallcal_pi_hallway/reconnects/config",
@@ -150,6 +151,18 @@ def test_disk_speed_configs(object_id: str, name: str) -> None:
     assert config["state_topic"] == f"wallcal/hallway/pi/{object_id}"
     assert config["device_class"] == "data_rate"
     assert config["unit_of_measurement"] == "kB/s"
+    assert config["state_class"] == "measurement"
+    assert config["entity_category"] == "diagnostic"
+    assert "expire_after" in config
+
+
+def test_estimated_power_config() -> None:
+    config = configs()["homeassistant/sensor/wallcal_pi_hallway/power_estimate/config"]
+
+    assert config["name"] == "Estimated power"
+    assert config["state_topic"] == "wallcal/hallway/pi/power_estimate"
+    assert config["device_class"] == "power"
+    assert config["unit_of_measurement"] == "W"
     assert config["state_class"] == "measurement"
     assert config["entity_category"] == "diagnostic"
     assert "expire_after" in config

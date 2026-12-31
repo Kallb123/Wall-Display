@@ -642,6 +642,7 @@ def test_a_run_of_the_agent_only_publishes_what_the_contract_describes(
     rig.system.watchdog = WifiWatchdogStatus(actions=2, last_action="restart_networkmanager", ssid="Home")
     rig.system.cpu, rig.system.memory, rig.system.disk = 12.4, 46.2, 30.5
     rig.system.speed = DiskSpeed(0.0, 1_250_000.0)
+    rig.system.power = 4.23
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

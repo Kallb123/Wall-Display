@@ -913,6 +913,7 @@ The base is `wallcal/<display_id>/`.
 | `…/pi/uptime` | pi → | seconds since the Pi booted, a whole number. Published every diagnostics interval. |
 | `…/pi/cpu_usage`, `…/pi/memory_usage`, `…/pi/disk_usage` | pi → | how busy or full the whole Pi is, each a whole percentage, such as `12`. Published every diagnostics interval; the CPU's is the average since the last one. Not retained. |
 | `…/pi/disk_read`, `…/pi/disk_write` | pi → | how fast the Pi's disks were read and written since the last reading, in whole kB/s, such as `1250`. Published every diagnostics interval. Not retained. |
+| `…/pi/power_estimate` | pi → | roughly what the Pi draws, in watts to one decimal place, such as `4.2`, averaged over the last minute. Published every diagnostics interval, only on a Pi 5 with the power meter (`pi/power-meter`). Not retained. |
 | `…/pi/screen/set` | app → pi | `on` \| `off` (retained): the display's `screen` state, published on every change and every connect. The agent then turns the panel on or off. Or `WALL`, not retained, for Show the wall: the agent sends CEC Active Source, and ignores a retained `WALL` (§8.3). |
 | `…/pi/screen/route` | app → pi | `agent` \| `homeassistant` (retained): who switches the monitor's power. `homeassistant` when the display's `monitor.power` is on, `agent` otherwise, published on every connect. The agent only warns when it gets `homeassistant` with the `cec` back end, and `doctor` reads it too (§8.3). |
 | `…/pi/screen/backend` | pi → | `black` \| `cec` \| `output` (retained): the agent's `screen.backend`, published on every connect. The app keeps it for the settings page's warning, and clears it on an empty message. |
@@ -978,7 +979,7 @@ The app and the agent publish **MQTT discovery** configs, so HA creates two devi
 | Presence <input id> | `binary_sensor` (occupancy), one for each input. Only with more than one input. Diagnostic. |
 | Illuminance | `sensor` (lx) |
 | Panel power | `binary_sensor` (actual state, if detectable) |
-| CPU temperature, uptime, CPU usage, memory usage, disk usage, disk read and write speed | diagnostic sensors |
+| CPU temperature, uptime, CPU usage, memory usage, disk usage, disk read and write speed, estimated power | diagnostic sensors |
 
 The per-schedule switches ("Schedule <name>") that earlier versions published are gone: the app clears their retained discovery configs, so HA drops them.
 

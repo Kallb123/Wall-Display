@@ -40,6 +40,8 @@ services:
       WALLCAL_WIRELESS_PATH: /run/host-net/wireless
       # The Wi-Fi watchdog's state (pi/wifi-watchdog), mounted below, for its two sensors and the Wi-Fi network's name.
       WALLCAL_WIFI_WATCHDOG_PATH: /run/host-wifi-watchdog/status
+      # The power meter's result (pi/power-meter), mounted below, for the Estimated power sensor.
+      WALLCAL_POWER_METER_PATH: /run/host-power-meter/status
       # Where the remote's Console on the Pi and Back to the kiosk are handed to the kiosk's control, mounted below.
       WALLCAL_KIOSK_CONTROL_PATH: /run/host-kiosk-control/request
 
@@ -75,6 +77,8 @@ services:
       # replaces the file each time it writes it. Docker makes an empty folder if the watchdog isn't installed, and the
       # agent then publishes nothing for it.
       - /run/wallcal-wifi-watchdog:/run/host-wifi-watchdog:ro
+      # The power meter's result, in RAM on the host (pi/power-meter). The same goes for it as for the watchdog's state.
+      - /run/wallcal-power-meter:/run/host-power-meter:ro
       # The kiosk's control (kiosk/bin/wallcal-kiosk-control), in RAM on the host. The agent writes a request into it,
       # console or kiosk, and the control switches the Pi's screen. Writable: the folder is made at boot so that any
       # user may drop a file in but none may list it (0733), and the control only acts on those two words. Docker makes

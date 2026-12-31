@@ -33,6 +33,9 @@ DISK_USAGE = "pi/disk_usage"
 # How fast the whole Pi has read from and written to its disks since the last reading, in whole kB/s (1000 bytes).
 DISK_READ = "pi/disk_read"
 DISK_WRITE = "pi/disk_write"
+# Roughly what the Pi draws, in watts, with the diagnostics. The power meter (pi/power-meter) measures it on the host,
+# so it is only published on a Pi 5 that has the meter.
+POWER_ESTIMATE = "pi/power_estimate"
 # The Wi-Fi signal in dBm, with the diagnostics: a measurement, so not retained. Not published on a Pi with no Wi-Fi.
 WIFI_SIGNAL = "pi/wifi_signal"
 # When the agent last connected to the broker, and how many times it has connected again since it started. An
@@ -156,6 +159,7 @@ PUBLISHED: dict[str, bool] = {
     DISK_USAGE: False,
     DISK_READ: False,
     DISK_WRITE: False,
+    POWER_ESTIMATE: False,
     WIFI_SIGNAL: False,
     CONNECTED_AT: True,
     RECONNECTS: True,
@@ -238,6 +242,13 @@ def data_rate_payload(bytes_per_second: float) -> str:
     if not math.isfinite(bytes_per_second) or bytes_per_second < 0:
         raise ValueError(f"cannot format a speed of {bytes_per_second}")
     return str(int(Decimal(repr(bytes_per_second / 1000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
+
+
+def power_payload(watts: float) -> str:
+    """Watts to one decimal place ("4.2")."""
+    if not math.isfinite(watts) or watts < 0:
+        raise ValueError(f"cannot format a power of {watts}")
+    return format(Decimal(repr(watts)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP), "f")
 
 
 def wifi_signal_payload(dbm: float) -> str:

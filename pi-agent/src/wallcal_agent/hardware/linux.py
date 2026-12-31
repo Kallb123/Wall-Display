@@ -1,4 +1,5 @@
-"""Reading the Pi's own temperature, uptime, load and Wi-Fi signal from the kernel, and the Wi-Fi watchdog's state."""
+"""Reading the Pi's own temperature, uptime, load and Wi-Fi signal from the kernel, and what the Wi-Fi watchdog and the
+power meter leave for the agent."""
 
 import logging
 import os
@@ -39,6 +40,16 @@ WIRELESS_PATH = Path("/proc/net/wireless")
 # container and points this variable at the file.
 WATCHDOG_PATH_VARIABLE = "WALLCAL_WIFI_WATCHDOG_PATH"
 WATCHDOG_PATH = Path("/run/wallcal-wifi-watchdog/status")
+# The power meter's result (pi/power-meter), in RAM on the host, mounted into the container like the watchdog's.
+POWER_PATH_VARIABLE = "WALLCAL_POWER_METER_PATH"
+POWER_PATH = Path("/run/wallcal-power-meter/status")
+# The meter writes every 5 seconds. A result older than this is from one that has stopped.
+POWER_MAX_AGE = 60.0
+# The meter adds up what the Pi 5's power chip measures, which is less than the Pi draws: it misses the 5 V supply and
+# the losses in the conversion. This line turns one into the other, fitted by the author of
+# https://github.com/jfikar/RPi5-power to their own Pi 5 and a USB-C power meter, so it is close for another, not exact.
+POWER_SCALE = 1.1451
+POWER_OFFSET_WATTS = 0.5879
 
 
 def parse_cpu_times(text: str) -> tuple[int, int] | None:
@@ -126,6 +137,16 @@ def parse_watchdog_status(text: str) -> WifiWatchdogStatus | None:
     return WifiWatchdogStatus(actions=int(actions), last_action=last_action, ssid=values.get("ssid", ""))
 
 
+def parse_power_status(text: str) -> tuple[int, int] | None:
+    """The milliwatts the power chip measured and the uptime in seconds when the meter wrote them, from its `key=value`
+    status file, or None if either is missing or not a whole number."""
+    values = dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+    milliwatts, uptime = values.get("milliwatts", ""), values.get("uptime", "")
+    if not all(value.isascii() and value.isdigit() for value in (milliwatts, uptime)):
+        return None
+    return int(milliwatts), int(uptime)
+
+
 class LinuxSystemInfo:
     """Reads /sys and /proc. The paths can be changed so a test can point them at temporary files."""
 
@@ -140,6 +161,7 @@ class LinuxSystemInfo:
         disk_path: Path = DISK_PATH,
         diskstats_path: Path = DISKSTATS_PATH,
         clock: Callable[[], float] = time.monotonic,
+        power_path: Path | None = None,
     ) -> None:
         self._stat_path = stat_path
         self._meminfo_path = meminfo_path
@@ -160,6 +182,7 @@ class LinuxSystemInfo:
         if watchdog_path is None:
             watchdog_path = Path(os.environ.get(WATCHDOG_PATH_VARIABLE) or WATCHDOG_PATH)
         self._watchdog_path = watchdog_path
+        self._power_path = power_path or Path(os.environ.get(POWER_PATH_VARIABLE) or POWER_PATH)
         # The agent asks every minute, so say why the temperature is missing once, not every time.
         self._unreadable_logged = False
 
@@ -244,6 +267,17 @@ class LinuxSystemInfo:
         read = sum(max(0, after[0] - before[0]) for after, before in both)
         write = sum(max(0, after[1] - before[1]) for after, before in both)
         return DiskSpeed(read * SECTOR_BYTES / seconds, write * SECTOR_BYTES / seconds)
+
+    def power_estimate(self) -> float | None:
+        """What the power meter last measured, corrected to what the Pi draws, or None where there is no meter (no
+        status file) or it has stopped."""
+        try:
+            status = parse_power_status(self._power_path.read_text())
+            if status is None or self.uptime_seconds() - status[1] > POWER_MAX_AGE:
+                return None
+        except (OSError, ValueError):
+            return None
+        return status[0] / 1000 * POWER_SCALE + POWER_OFFSET_WATTS
 
     def wifi_signal(self) -> float | None:
         """The Wi-Fi signal in dBm, or None for a Pi with no Wi-Fi interface up or a file that can't be read."""

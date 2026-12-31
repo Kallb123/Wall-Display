@@ -239,6 +239,20 @@ def discovery_messages(
         ),
         (
             "sensor",
+            "power_estimate",
+            "Estimated power",
+            diagnostics_expiry,
+            True,
+            {
+                "state_topic": topics.topic_for(display_id, topics.POWER_ESTIMATE),
+                "device_class": "power",
+                "unit_of_measurement": "W",
+                "state_class": "measurement",
+                "suggested_display_precision": 1,
+            },
+        ),
+        (
+            "sensor",
             "wifi_signal",
             "Wi-Fi signal",
             diagnostics_expiry,

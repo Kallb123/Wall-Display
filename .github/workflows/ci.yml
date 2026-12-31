@@ -176,6 +176,9 @@ jobs:
       # The Wi-Fi watchdog, which kiosk/setup.sh installs.
       - run: shellcheck pi/wifi-watchdog/wallcal-wifi-watchdog pi/wifi-watchdog/install.sh pi/wifi-watchdog/test/*.sh
       - run: pi/wifi-watchdog/test/watchdog.test.sh
+      # The power meter, which kiosk/setup.sh installs too.
+      - run: shellcheck pi/power-meter/wallcal-power-meter pi/power-meter/install.sh pi/power-meter/test/*.sh
+      - run: pi/power-meter/test/power-meter.test.sh
 
   pi-agent:
     runs-on: ubuntu-latest

@@ -4,7 +4,7 @@ This folder turns a Raspberry Pi running Raspberry Pi OS Lite into a wall displa
 
 The kiosk is the one part of the Pi that stays a native install and doesn't run in Docker. It needs the console's auto-login, the GPU, DRM and a real Wayland session on the Pi's own screen, which a container would make fragile and gain nothing from. The Pi agent, which turns the panel on and off and reads the sensors, runs in Docker from the [`pi/`](../pi) folder (see "Run with Docker" in [`pi-agent/README.md`](../pi-agent/README.md#run-with-docker)).
 
-`setup.sh` installs a Wayland compositor (`labwc` by default), Chromium and a few small scripts, and the [Wi-Fi watchdog](../pi/wifi-watchdog/README.md) from `pi/wifi-watchdog`, which brings the Pi back onto its Wi-Fi when it drops off. At boot:
+`setup.sh` installs a Wayland compositor (`labwc` by default), Chromium and a few small scripts, and the [Wi-Fi watchdog](../pi/wifi-watchdog/README.md) from `pi/wifi-watchdog`, which brings the Pi back onto its Wi-Fi when it drops off, and the [power meter](../pi/power-meter/README.md) from `pi/power-meter`, which estimates what a Pi 5 draws. At boot:
 
 1. The Pi logs the kiosk user in on the console (`tty1`) without a password.
 2. The login hook in the user's `~/.profile` starts `wallcal-kiosk-session`.
@@ -57,12 +57,12 @@ You need a Pi 4 or 5, a microSD card, an HDMI display and the Wall Display serve
    git clone --depth 1 https://github.com/kallb123/wall-display.git
    ```
 
-   or copy just this folder and the Wi-Fi watchdog from your computer, from the repo root:
+   or copy just this folder, the Wi-Fi watchdog and the power meter from your computer, from the repo root:
 
    ```sh
    ssh <username>@wallcal-pi.local mkdir -p wall-display/pi
    scp -r kiosk <username>@wallcal-pi.local:wall-display/
-   scp -r pi/wifi-watchdog <username>@wallcal-pi.local:wall-display/pi/
+   scp -r pi/wifi-watchdog pi/power-meter <username>@wallcal-pi.local:wall-display/pi/
    ```
 
 7. Run the setup script with your display URL. Keep the quotes: the `?` and any `&` in the URL mean something to the shell.

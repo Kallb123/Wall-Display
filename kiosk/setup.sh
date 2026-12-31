@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the wall-display kiosk on a Raspberry Pi: auto-login on tty1, labwc (or cage)
 # and Chromium in kiosk mode, the kiosk's control (so the remote can switch tty1 to a console login and back), and the
-# Wi-Fi watchdog from pi/wifi-watchdog. Run it with sudo on the Pi. See kiosk/README.md.
+# Wi-Fi watchdog and power meter from pi/. Run it with sudo on the Pi. See kiosk/README.md.
 #
 # Hidden test hook (not in --help): --target DIR prefixes every path with DIR and skips
 # everything that needs root or a real system (root check, apt, usermod, chown, systemctl).
@@ -382,13 +382,13 @@ install_kiosk_control() {
   run_system systemctl enable --now wallcal-kiosk-control.path
 }
 
-# The Wi-Fi watchdog lives with the rest of the Pi's set-up in pi/, so this works from a clone of the whole repo. With
-# only this folder copied to the Pi it is skipped, with a warning.
-install_wifi_watchdog() {
+# The Wi-Fi watchdog and the power meter live with the rest of the Pi's set-up in pi/, so this works from a clone of the
+# whole repo. With only this folder copied to the Pi they are skipped, with a warning for each.
+install_from_pi() { # folder what-it-is
   local installer
-  installer=$(cd "$SRC_DIR/.." && pwd)/pi/wifi-watchdog/install.sh
+  installer=$(cd "$SRC_DIR/.." && pwd)/pi/$1/install.sh
   if [[ ! -f $installer ]]; then
-    warn "no $installer, so the Wi-Fi watchdog is not installed; copy the repo's pi/wifi-watchdog folder too and run its install.sh"
+    warn "no $installer, so the $2 is not installed; copy the repo's pi/$1 folder too and run its install.sh"
     return 0
   fi
   if in_target; then
@@ -436,7 +436,8 @@ main() {
   write_login_hook
   disable_console_blanking
   install_kiosk_control
-  install_wifi_watchdog
+  install_from_pi wifi-watchdog "Wi-Fi watchdog"
+  install_from_pi power-meter "power meter"
   set_boot_target
   print_summary
 }

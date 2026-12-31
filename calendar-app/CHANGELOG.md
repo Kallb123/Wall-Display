@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.23.0
+
+### Minor Changes
+
+- The Pi agent reports an estimate of the power a Pi 5 is using, in watts, to Home Assistant
+
 ## 0.22.0
 
 ### Minor Changes

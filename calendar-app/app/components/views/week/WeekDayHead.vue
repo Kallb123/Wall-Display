@@ -8,7 +8,7 @@ import type { DayForecast } from '~/utils/weekView'
 // the weekday, a decorated day's art in the corner and the forecast under the
 // date. Any part that is not known is left out. The parent places it in its
 // column of the grid.
-defineProps<{
+const props = defineProps<{
   day: WeekDay
   /** The art beside the date, by name, for a special day; none or empty draws nothing. */
   art?: string[]
@@ -16,7 +16,11 @@ defineProps<{
   portrait: boolean
 }>()
 
+const { days: binDays } = useBins()
+
 const classic = inject(WEEK_CLASSIC, ref(false))
+/** Whether several bins leave the wind no room: only where the forecast is on the date's own line. */
+const crowded = computed(() => classic.value && !props.portrait && (binDays.value.get(props.day.date)?.length ?? 0) > 1)
 </script>
 
 <template>
@@ -28,6 +32,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
         :data-testid="day.today ? 'today-number' : undefined"
       >{{ day.day }}</span>
       <span class="weekday">{{ day.weekday }}</span>
+      <BinMarks :date="day.date" :size="portrait ? 28 : 32" />
     </div>
     <div v-if="art?.length" class="tile-art">
       <img
@@ -42,7 +47,7 @@ const classic = inject(WEEK_CLASSIC, ref(false))
     <div v-if="forecast" class="day-weather" data-testid="day-weather">
       <AppIcon v-if="forecast.icon" :icon="forecast.icon" :size="portrait || classic ? 26 : 32" />
       <span v-if="forecast.text">{{ forecast.text }}</span>
-      <WindMark v-if="forecast.wind" :wind="forecast.wind" short />
+      <WindMark v-if="forecast.wind && !crowded" :wind="forecast.wind" short />
     </div>
   </div>
 </template>

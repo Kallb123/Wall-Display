@@ -60,6 +60,10 @@ const headArt = (cell: DayCell): string[] => fillsCell(cell) ? [] : props.decora
 /** Whether a special day's art or its person's badge holds the top-right of a tile. */
 const hasArtOn = (cell: DayCell) => !!(headArt(cell).length || props.decorated.get(cell.date)?.people.length)
 
+const { days: binDays } = useBins()
+/** Whether a day has too many bins beside its number for the wind to fit as well. */
+const crowded = (cell: DayCell) => (binDays.value.get(cell.date)?.length ?? 0) > 1
+
 const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, props.today, {
   shown: props.cellWeather,
   compact: props.compactTiles,
@@ -98,10 +102,11 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
       </div>
       <div class="date" :style="{ gridColumn: cell.column + 1 }">
         <span class="number" :style="numberColours(cell)" :data-testid="cell.today ? 'today-number' : undefined">{{ cell.day }}</span>
+        <BinMarks class="cell-bins" :date="cell.date" :size="30" />
         <span v-if="weatherOf(cell)" class="cell-weather" data-testid="cell-weather" :data-date="cell.date">
           <AppIcon v-if="weatherOf(cell)!.icon" :icon="weatherOf(cell)!.icon!" :size="30" />
           <span v-if="weatherOf(cell)!.text">{{ weatherOf(cell)!.text }}</span>
-          <WindMark v-if="weatherOf(cell)!.wind" :wind="weatherOf(cell)!.wind!" short />
+          <WindMark v-if="weatherOf(cell)!.wind && !crowded(cell)" :wind="weatherOf(cell)!.wind!" short />
         </span>
       </div>
     </template>
@@ -238,6 +243,11 @@ const weatherOf = (cell: DayCell) => cellWeatherOf(cell.date, props.weather, pro
   font-family: var(--font-day-number, inherit);
   font-size: 27px;
   font-weight: 700;
+}
+
+/* Beside the number. */
+.cell-bins {
+  margin: 0 6px 0 4px;
 }
 
 /* The forecast at the right end of the date row: it may shrink and clip itself, never the day number. */

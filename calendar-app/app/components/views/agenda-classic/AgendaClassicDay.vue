@@ -77,9 +77,13 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
 
     <div class="inner" :style="listStyle">
       <header class="head">
-        <h2 class="name">
-          {{ day.label }}
-        </h2>
+        <div class="top">
+          <h2 class="name">
+            {{ day.label }}
+          </h2>
+          <BinMarks :date="day.date" :size="56" />
+          <BinReminder v-if="first && day.isToday" class="bin-reminder" />
+        </div>
         <p class="date">
           <span>{{ day.longDate }}</span>
           <span v-if="weather" class="weather" data-testid="agenda-weather">
@@ -200,6 +204,17 @@ const dotsOf = (row: Exclude<AgendaRow, { kind: 'now' }>) => row.item.event.peop
   flex: none;
   flex-direction: column;
   gap: 10px;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.bin-reminder {
+  margin-left: auto;
+  font-size: 32px;
 }
 
 .name {

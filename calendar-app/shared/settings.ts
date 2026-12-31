@@ -515,6 +515,25 @@ export interface EventStyleSettings {
   styles: EventStyle[]
 }
 
+/** A kind of bin. An event of any calendar whose text matches is its collection day. */
+export interface BinType {
+  /** What the reminder calls it. */
+  name: string
+  /** A regular expression, matched ignoring capitals. */
+  match: string
+  /** Where it looks. */
+  match_in: ('title' | 'description')[]
+  /** `#RRGGBB`. */
+  colour: string
+}
+
+/** `GET /api/settings/bins`, the body of its `PUT` (the whole list; `match_in` left out is the title) and that write's answer. */
+export interface BinSettings {
+  /** `HH:MM`: when the wall starts to say, the evening before, that a bin goes out tonight. Null for never. */
+  remind_from: string | null
+  types: BinType[]
+}
+
 /** `GET /api/settings/calendar-settings`, and the answer to every calendar write below. */
 export interface CalendarSettingsStatus {
   /** In config order. */

@@ -2,7 +2,8 @@
 import SpecialPerson from './SpecialPerson.vue'
 import { Leaf } from 'lucide-vue-next'
 import type { CalendarEvent } from '../../../shared/types/events'
-import { agendaDays, PORTRAIT_MAX_ROWS } from '~/utils/agenda'
+import { agendaDays, DEFAULT_MAX_ROWS, PORTRAIT_MAX_ROWS } from '~/utils/agenda'
+import { todayIn } from '../../../shared/dates'
 import { eventLabel } from '~/utils/eventLabel'
 import type { AgendaDay, AgendaItem } from '~/utils/agenda'
 import { formatTime } from '~/utils/format'
@@ -66,8 +67,17 @@ type Row
   = | { kind: 'all-day' | 'timed', item: AgendaItem }
     | { kind: 'now' }
 
+const { reminder } = useBins()
+/** Whether the first card has this evening's bin reminder: only when it is today's, not a pinned day's. */
+const showsReminder = computed(() => reminder.value !== null && (props.daysFrom ?? todayIn(props.now, props.timezone)) === todayIn(props.now, props.timezone))
+/** The rows each day may have: today's has one fewer with the reminder over it. */
+const maxRows = computed<[number, number]>(() => {
+  const [first, second] = portrait.value ? PORTRAIT_MAX_ROWS : [DEFAULT_MAX_ROWS, DEFAULT_MAX_ROWS]
+  return [first - (showsReminder.value ? 1 : 0), second]
+})
+
 const portrait = computed(() => props.stage.orientation === 'portrait')
-const days = computed(() => agendaDays(props.events, props.now, props.timezone, { from: props.daysFrom, ...(portrait.value && { maxRows: PORTRAIT_MAX_ROWS }) }).map(day => ({ ...day, weather: weatherLine(day) })))
+const days = computed(() => agendaDays(props.events, props.now, props.timezone, { from: props.daysFrom, maxRows: maxRows.value }).map(day => ({ ...day, weather: weatherLine(day) })))
 const time = computed(() => formatTime(props.now, props.timezone))
 
 /** The day's rows in order. The marker is only worth drawing among timed events. */
@@ -135,6 +145,7 @@ function barColour(event: CalendarEvent): string {
           </h2>
           <p class="date">
             {{ day.longDate }}
+            <BinMarks class="day-bins" :date="day.date" :size="48" />
           </p>
           <p v-if="day.weather" class="weather" data-testid="agenda-weather">
             <AppIcon v-if="day.weather.icon" :icon="day.weather.icon" :size="48" />
@@ -152,6 +163,8 @@ function barColour(event: CalendarEvent): string {
         {{ specialDays.takeover.greeting }}
         <SpecialPerson v-if="specialDays.takeover.person" :person="specialDays.takeover.person" variant='badge' size="0.7em" inline />
       </p>
+
+      <BinReminder v-if="index === 0 && showsReminder" class="bin-reminder" />
 
       <div v-if="isEmpty(day)" class="empty" data-motion="event" data-testid="empty-day">
         <AppIcon :icon="Leaf" :size="120" />
@@ -275,6 +288,9 @@ function barColour(event: CalendarEvent): string {
 }
 
 .date {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   margin: 12px 0 0;
   font-size: 48px;
   font-weight: 600;
@@ -303,6 +319,13 @@ span + .range {
 
 .range {
   font-variant-numeric: tabular-nums;
+}
+
+/* A line between the heading and the list, which has a row fewer for it. */
+.bin-reminder {
+  flex: none;
+  margin: -12px 0 28px;
+  font-size: 40px;
 }
 
 .clock {

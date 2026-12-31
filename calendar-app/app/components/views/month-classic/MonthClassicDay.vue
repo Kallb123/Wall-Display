@@ -22,6 +22,7 @@ defineProps<{
       <h2 class="label" :class="{ today }">
         {{ day.label }}
       </h2>
+      <BinMarks class="day-bins" :date="day.date" :size="size === 'strip' ? 30 : 34" />
       <span v-if="size !== 'strip'" class="date">{{ day.dateLabel }}</span>
       <template v-else>
         <span class="spacer" />
@@ -68,6 +69,10 @@ defineProps<{
 
 .label.today {
   color: var(--accent-ink);
+}
+
+.day-bins {
+  align-self: center;
 }
 
 .date {

@@ -9,6 +9,21 @@ export interface EventPerson {
   colour: string
 }
 
+/** A bin, as the wall draws it. */
+export interface EventBin {
+  name: string
+  /** `#RRGGBB`. */
+  colour: string
+}
+
+/** What makes an event a bin day. */
+export interface EventBins {
+  /** The bins that go out, in the order they are set up. Never empty. */
+  types: EventBin[]
+  /** `HH:MM`: when the wall starts to say so the evening before. Null for never. */
+  remind_from: string | null
+}
+
 /** One event, or one instance of a recurring event, as the display and the remote see it. */
 export interface CalendarEvent {
   id: number
@@ -32,6 +47,8 @@ export interface CalendarEvent {
   people: EventPerson[]
   /** The background an event style, or else its calendar, gives the whole event, in place of its people's colours: `#RRGGBB`, or `transparent` for none. Left out when neither does. */
   style_colour?: string
+  /** Set on a bin day: the wall draws the bins beside the day's number and leaves the event out of its lists. */
+  bins?: EventBins
 }
 
 export interface EventsResponse {

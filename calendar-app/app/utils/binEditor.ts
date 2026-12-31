@@ -31,6 +31,8 @@ export interface BinDraft {
   matchIn: ('title' | 'description')[]
   /** `#RRGGBB`. */
   colour: string
+  /** One character, or empty for none. */
+  initial: string
 }
 
 export interface BinsDraft {
@@ -48,6 +50,7 @@ export function newBinDraft(bin: Partial<BinType> = {}): BinDraft {
     match: bin.match ?? '',
     matchIn: [...(bin.match_in ?? ['title'])],
     colour: normaliseHex(bin.colour ?? '') ?? BIN_PALETTE[0]!.colour,
+    initial: bin.initial ?? '',
   }
 }
 
@@ -65,6 +68,7 @@ export function binsBody(draft: BinsDraft): BinSettings {
       match: bin.match.trim(),
       match_in: (['title', 'description'] as const).filter(where => bin.matchIn.includes(where)),
       colour: bin.colour,
+      ...(bin.initial.trim() && { initial: bin.initial.trim() }),
     })),
   }
 }
@@ -79,6 +83,7 @@ export function binErrors(draft: BinsDraft): Record<string, string> {
     if (bin.name.trim() === '') errors[`${path}.name`] = 'must not be empty'
     if (bin.match.trim() === '') errors[`${path}.match`] = 'must not be empty'
     else if (problem) errors[`${path}.match`] = `isn't a valid regular expression: ${problem}`
+    if ([...bin.initial.trim()].length > 1) errors[`${path}.initial`] = 'must be a single character'
     if (bin.matchIn.length === 0) errors[`${path}.match_in`] = 'must include the title, the description or both'
   })
   return errors

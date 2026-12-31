@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.24.0
+
+### Minor Changes
+
+- Bins can have a letter, to tell apart two of the same colour, and are drawn softer. The month panel no longer cuts a long bin reminder short
+
 ## 0.23.0
 
 ### Minor Changes

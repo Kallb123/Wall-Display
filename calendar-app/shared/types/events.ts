@@ -14,6 +14,8 @@ export interface EventBin {
   name: string
   /** `#RRGGBB`. */
   colour: string
+  /** One character drawn on it. */
+  initial?: string
 }
 
 /** What makes an event a bin day. */

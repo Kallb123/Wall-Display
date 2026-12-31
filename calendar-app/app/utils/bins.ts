@@ -1,6 +1,9 @@
 import { addDays, wallClockIn } from '../../shared/dates'
 import { eventSpan } from '../../shared/event-days'
+import { contrastRatio } from './contrast'
+import type { Rgb } from './contrast'
 import { layoutPanes } from './layouts'
+import { hexToRgb } from './personColour'
 import type { Stage } from './views'
 import { layoutComponents, paneOptions } from '../../shared/layouts'
 import type { WallLayout } from '../../shared/premade-layouts'
@@ -24,6 +27,20 @@ export function binsByDate(events: readonly CalendarEvent[], timeZone: string): 
     days.set(date, day)
   }
   return days
+}
+
+/** A warm mid grey. A little of it in every bin takes the edge off strong colours and keeps black and white ones off the page's own. */
+const SOFTENER: Rgb = [0xA6, 0x9C, 0x8E]
+const SOFTENING = 0.2
+/** What a bin's letter can be: `--color-neutral-900`, or a warm white. */
+const LETTERS = ['#2E2B25', '#FFFDF8'] as const
+
+/** How a bin of a colour (`#RRGGBB`) is drawn: its colour softened, to sit with the rest of the calendar, and whichever letter colour reads better on that. */
+export function binLook(colour: string): { face: string, letter: string } {
+  const face = hexToRgb(colour).map((channel, index) => Math.round(channel * (1 - SOFTENING) + SOFTENER[index]! * SOFTENING)) as [number, number, number]
+  const [dark, light] = LETTERS
+  const contrast = (letter: string) => contrastRatio(hexToRgb(letter), face)
+  return { face: `rgb(${face.join(', ')})`, letter: contrast(dark) >= contrast(light) ? dark : light }
 }
 
 /** What the wall says the evening before a bin day. */

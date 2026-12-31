@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { binReminder, binsByDate, layoutShowsReminder, reminderPill, withoutBins } from '../../../app/utils/bins'
+import { binLook, binReminder, binsByDate, layoutShowsReminder, reminderPill, withoutBins } from '../../../app/utils/bins'
+import { BIN_PALETTE } from '../../../app/utils/binEditor'
+import { LARGE_TEXT_CONTRAST, contrastRatio } from '../../../app/utils/contrast'
+import type { Rgb } from '../../../app/utils/contrast'
+import { hexToRgb } from '../../../app/utils/personColour'
 import { premadeLayoutFor } from '../../../shared/premade-layouts'
 import { ALL_SOFT } from '../../../shared/styles'
 import type { CalendarEvent, EventBin } from '../../../shared/types/events'
@@ -58,6 +62,13 @@ describe('binReminder', () => {
 
   it('is never there when it is turned off', () => {
     expect(binReminder([event('2026-10-29', [BLUE], {}, null)], new Date('2026-10-28T20:00:00Z'), LONDON)).toBeNull()
+  })
+})
+
+describe('binLook', () => {
+  it.each(BIN_PALETTE)('has a letter that reads on $label', ({ colour }) => {
+    const { face, letter } = binLook(colour)
+    expect(contrastRatio(hexToRgb(letter), face.match(/\d+/g)!.map(Number) as unknown as Rgb)).toBeGreaterThanOrEqual(LARGE_TEXT_CONTRAST)
   })
 })
 

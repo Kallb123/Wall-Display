@@ -10,7 +10,7 @@ const { reminder } = useBins()
 <template>
   <div v-if="reminder" class="reminder" :class="pill && ['pill', pill]" data-testid="bin-reminder">
     <span class="icons">
-      <BinIcon v-for="bin in reminder.bins" :key="bin.name" :colour="bin.colour" />
+      <BinIcon v-for="bin in reminder.bins" :key="bin.name" :colour="bin.colour" :initial="bin.initial" />
     </span>
     <span class="words">{{ reminder.text }}</span>
   </div>

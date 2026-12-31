@@ -9,14 +9,15 @@ import { fixtureEvents } from '../helpers/fixtureEvents'
 import { playServer, settle } from './helpers'
 import fixture from './fixtures/weather.json' with { type: 'json' }
 
-// Bin days, on the evening of Wednesday 28 October: general waste and food go
-// out on Thursday the 29th, so the wall reminds of them. Every day of the
+// Bin days, on the evening of Wednesday 28 October: garden waste and
+// recycling, both brown and told apart by their letters, go out on Thursday the
+// 29th, so the wall reminds of them, in as long a pair of names as is likely. Every day of the
 // forecast has the widest wind there is beside its date.
 
 const EVENING = new Date('2026-10-28T19:41:00Z')
 const BINS: Record<string, EventBin[]> = {
-  'General waste bin': [{ name: 'General waste', colour: '#3B3B3B' }, { name: 'Food', colour: '#7A4E2D' }],
-  'Recycling bin': [{ name: 'Recycling', colour: '#2F6FBF' }],
+  'General waste bin': [{ name: 'Garden waste', colour: '#7A4E2D', initial: 'G' }, { name: 'Recycling', colour: '#7A4E2D', initial: 'R' }],
+  'Recycling bin': [{ name: 'General waste', colour: '#3B3B3B' }],
 }
 const events = fixtureEvents({ configFile: 'test/visual/config.visual.yaml' })
   .map(event => BINS[event.title] ? { ...event, bins: { types: BINS[event.title]!, remind_from: '18:00' } } : event)
@@ -51,7 +52,7 @@ for (const style of ['soft', 'classic'] satisfies Style[]) {
       await expect(page.getByTestId('bins').first()).toBeVisible()
       await expect(page.getByTestId('event').filter({ hasText: /bin$/ })).toHaveCount(0)
       await expect(page.getByTestId('bin-reminder')).toHaveCount(1)
-      await expect(page.getByTestId('bin-reminder')).toHaveText('General waste and Food out tonight')
+      await expect(page.getByTestId('bin-reminder').locator('.words')).toHaveText('Garden waste and Recycling out tonight')
       await expect(page).toHaveScreenshot(`bins-${name}-${style}.png`)
     })
   }

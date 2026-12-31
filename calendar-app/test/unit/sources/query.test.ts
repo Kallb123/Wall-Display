@@ -262,7 +262,7 @@ describe('listEvents', () => {
       event({ uid: 'gala', title: 'Gala', startAt: at('11:00'), endAt: at('12:00') }),
     ])
     const blue = { name: 'Recycling', colour: '#2F6FBF' }
-    const brown = { name: 'Garden', colour: '#7A4E2D' }
+    const brown = { name: 'Garden', colour: '#7A4E2D', initial: 'G' }
     const bins = { remind_from: '18:00', types: [{ ...blue, match: 'recycling', match_in: ['title' as const] }, { ...brown, match: 'garden', match_in: ['title' as const, 'description' as const] }] }
 
     expect(list(db, at('00:00'), at('23:00'), { bins }).map(e => e.bins)).toEqual([{ types: [blue, brown], remind_from: '18:00' }, { types: [brown], remind_from: '18:00' }, undefined])

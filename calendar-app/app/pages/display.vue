@@ -19,6 +19,7 @@ import { currentWeather, withWindAbove } from '../../shared/weather'
 import type { WeatherSnapshot } from '../../shared/weather'
 import CustomLayoutView from '~/components/views/CustomLayoutView.vue'
 import { animationFor } from '~/utils/animationScenes'
+import { binReminder, binsByDate, reminderPill, withoutBins } from '~/utils/bins'
 import { burnInOffset, pillCorner } from '~/utils/burnIn'
 import { browserStorage, loadCache, loadLastDisplayId, saveCache, saveLastDisplayId } from '~/utils/displayCache'
 import { addDays, dayGridRanges, displayEventRanges, todayIn } from '~/utils/eventRanges'
@@ -165,6 +166,14 @@ useWakeLock()
 const timezone = computed(() => settings.value?.timezone ?? null)
 const today = computed(() => timezone.value ? todayIn(now.value, timezone.value) : null)
 
+// Bin days are drawn beside the day's number, not as events, wherever on the wall that is.
+provide(BINS, {
+  days: computed(() => timezone.value ? binsByDate(events.value, timezone.value) : new Map()),
+  reminder: computed(() => timezone.value ? binReminder(events.value, now.value, timezone.value) : null),
+})
+/** The views' events: all but the bin days. */
+const viewEvents = computed(() => withoutBins(events.value))
+
 // Opened here, ahead of the page's own state, because the preview asks again when the socket sends special days. It loads events once it opens or is told to.
 const socket = useDisplaySocket(() => unknown.value ? null : displayId.value, {
   onOpen: () => void loadEvents(),
@@ -247,6 +256,8 @@ const photoCorner = computed(() => burnIn.value ? pillCorner(now.value, { overla
 const motion = computed(() => motionRuns({ motion: settings.value?.motion, screen: state.value.screen, view: state.value.view, brightness: state.value.brightness }))
 // A video or an animation plays while the screen is on and not dimmed to nothing; unlike drift it does not depend on the `motion` setting, which is about ambient movement.
 const mediaPlays = computed(() => mediaMayPlay({ screen: state.value.screen, brightness: state.value.brightness }))
+/** How big a pill this evening's bin reminder needs, or null when the layout has a place for it (or the banner is where it would be). */
+const binPill = computed(() => overlayShowing.value ? null : reminderPill(currentLayout.value, stage.value, daysFrom.value === today.value))
 /** The corners the photo frame's pills are in: wherever the layout puts them, or the walking corner. */
 const photoPillCorners = computed(() => photoPills(paneOptions(currentLayout.value, 'photo'), photoCorner.value, overlayShowing.value).map(pill => pill.corner))
 /** The offline badge is top right, which a photo pane's pill or the cards of a Tiles pane may have, and then it takes the other side. */
@@ -286,7 +297,7 @@ const viewProps = computed<ViewProps | null>(() => {
     layout: currentLayout.value,
     stars: stars.value,
     tiles: tiles.value,
-    events: events.value,
+    events: viewEvents.value,
     now: now.value,
     timezone: display.timezone,
     month,
@@ -532,6 +543,8 @@ const dimming = computed(() => state.value.screen === 'off' ? 1 : (100 - state.v
           <AppIcon :icon="Eye" :size="32" />
           Preview
         </div>
+
+        <BinReminder v-if="viewProps && binPill && !unknown" :pill="binPill" />
 
         <!-- Outside the view's transition, so a view change doesn't fade it out and back. Under the dimmer, so screen off blacks it out too. -->
         <OverlayBanner v-if="!unknown" :overlay="state.overlay" :now="now" />

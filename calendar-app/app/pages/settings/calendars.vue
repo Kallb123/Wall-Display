@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { House, Pencil, Plus, RefreshCw, Rss, WifiOff } from 'lucide-vue-next'
-import type { BehaviourSettings, CalendarSettingsStatus, CalendarStatus, EventStyleSettings } from '../../../shared/settings'
+import type { BehaviourSettings, BinSettings, CalendarSettingsStatus, CalendarStatus, EventStyleSettings } from '../../../shared/settings'
 import CalendarEditor from '~/components/calendars/CalendarEditor.vue'
 import { requestFailure } from '~/utils/remote'
 import {
@@ -33,6 +33,8 @@ const { data: calendars, failed, reload } = usePolledFetch<CalendarStatus[]>('/a
 const { data: behaviour } = useSettingsRead<BehaviourSettings>('/api/settings/behaviour-settings')
 
 const { data: eventStyles } = useSettingsRead<EventStyleSettings>('/api/settings/event-styles')
+
+const { data: bins } = useSettingsRead<BinSettings>('/api/settings/bins')
 
 const pin = usePinRequest(SERVER_UNREACHABLE)
 const refreshing = ref(false)
@@ -212,6 +214,16 @@ function lastSyncTitle(calendar: CalendarStatus): string | undefined {
         Change how events look by the words in them, whichever calendar they are on.
       </p>
       <SettingsEventStylesForm :settings="eventStyles" :pin="pin" @saved="eventStyles = $event" />
+    </SettingsCard>
+
+    <SettingsCard v-if="bins" data-testid="bins-card">
+      <SettingsCardHead title="Bin days">
+        <code>bins</code>
+      </SettingsCardHead>
+      <p class="kept">
+        Show bin collections as a coloured bin beside the day's number, instead of as events.
+      </p>
+      <SettingsBinsForm :settings="bins" :pin="pin" @saved="bins = $event" />
     </SettingsCard>
 
     <SettingsCard v-if="behaviour" data-testid="events-kept-card">

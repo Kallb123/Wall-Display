@@ -13,14 +13,17 @@ defineProps<{
   initials?: boolean
   locations?: boolean
 }>()
+
+const { days } = useBins()
 </script>
 
 <template>
-  <section class="day" data-testid="panel-day" :data-date="day.date">
+  <section class="day" :class="{ binned: days.has(day.date) }" data-testid="panel-day" :data-date="day.date">
     <header class="day-head">
       <h2 class="day-label">
         {{ day.label }}
       </h2>
+      <BinMarks :date="day.date" :size="34" />
       <div v-if="day.weather" class="day-weather" :class="{ windy: day.weather.wind }" data-testid="day-weather">
         <AppIcon v-if="day.weather.icon" :icon="day.weather.icon" :size="34" />
         <span v-if="day.weather.text">{{ day.weather.text.split(' / ')[0] }}<span v-if="day.weather.text.includes(' / ')" class="low"> / {{ day.weather.text.split(' / ')[1] }}</span></span>
@@ -72,7 +75,14 @@ defineProps<{
   flex: none;
 }
 
-/* The wind beside a long weekday: a narrow heading drops its unit, and a very narrow one the low too. */
+/* With bins beside the name there is no room for the wind's unit, even in a heading as wide as the panel's. */
+@container (max-width: 640px) {
+  .binned .windy :deep(.unit) {
+    display: none;
+  }
+}
+
+/* The wind beside a long weekday: a narrow heading drops its unit, and a very narrow one the low too (and all of the wind, with bins beside the name). */
 @container (max-width: 510px) {
   .windy :deep(.unit) {
     display: none;
@@ -85,7 +95,8 @@ defineProps<{
     font-size: 24px;
   }
 
-  .windy .low {
+  .windy .low,
+  .binned .windy :deep(.wind) {
     display: none;
   }
 }

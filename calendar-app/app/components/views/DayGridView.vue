@@ -151,6 +151,10 @@ const title = computed(() => splitTitle(layout.value.title))
 /** The weekdays above the columns, or null when they are on the tiles. */
 const weekdays = computed(() => options.value.weekdays_on_top ? layout.value.weekdays : null)
 
+const { days: binDays } = useBins()
+/** Whether a day has too many bins beside its number for the wind to fit as well. */
+const crowded = (date: string) => (binDays.value.get(date)?.length ?? 0) > 2
+
 /** The weather icon and the day's high, or null when the forecast has neither, the pane's option is off, or the day is over (the grid can start at the week's beginning). */
 function forecastOf(date: string) {
   if (!(props.paneOptions?.weather_on_dates ?? true)) return null
@@ -346,6 +350,7 @@ const cssVars = computed(() => classic.value
               <span v-if="!weekdays" class="weekday">{{ cell.weekday }}</span>
               <span v-if="cell.month" class="month" data-testid="tile-month">{{ cell.month }}</span>
             </span>
+            <BinMarks :date="cell.date" :size="compact ? 30 : 36" />
             <span v-if="headArt(cell).length || decorated.get(cell.date)?.people.length" class="tile-art">
               <SpecialPerson
                 v-for="person in decorated.get(cell.date)!.people"
@@ -366,7 +371,7 @@ const cssVars = computed(() => classic.value
             <span v-if="forecastOf(cell.date)" class="weather" data-testid="day-weather">
               <AppIcon v-if="forecastOf(cell.date)!.icon" :icon="forecastOf(cell.date)!.icon!" :size="classic ? 26 : 30" />
               <span v-if="forecastOf(cell.date)!.text">{{ forecastOf(cell.date)!.text }}</span>
-              <WindMark v-if="forecastOf(cell.date)!.wind" :wind="forecastOf(cell.date)!.wind!" short />
+              <WindMark v-if="forecastOf(cell.date)!.wind && !crowded(cell.date)" :wind="forecastOf(cell.date)!.wind!" short />
             </span>
           </div>
           <div v-if="!compact" class="count" data-testid="tile-count">

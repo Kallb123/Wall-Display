@@ -252,6 +252,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
                 :data-testid="row.today ? 'today-number' : undefined"
               >{{ row.day }}</span>
               <span class="weekday">{{ row.weekday }}</span>
+              <BinMarks :date="row.date" :size="30" />
               <div v-if="forecasts[row.row]" class="day-weather" data-testid="day-weather">
                 <AppIcon v-if="forecasts[row.row]!.icon" :icon="forecasts[row.row]!.icon!" :size="26" />
                 <span v-if="forecasts[row.row]!.text">{{ forecasts[row.row]!.text }}</span>
@@ -289,6 +290,7 @@ const fillOf = (colour: string | null): string => colour ? personFill(colour) : 
                 :data-testid="row.today ? 'today-number' : undefined"
               >{{ row.day }}</span>
               <span class="weekday">{{ row.weekday }}</span>
+              <BinMarks :date="row.date" :size="30" />
               <div v-if="!classic && decorated.get(row.date)?.art.length" class="tile-art">
                 <img
                   v-for="(name, index) in decorated.get(row.date)!.art"

@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.22.0
+
+### Minor Changes
+
+- Bin days: a coloured bin beside the day's number instead of an event, and a reminder the evening before
+
 ## 0.21.3
 
 ### Patch Changes

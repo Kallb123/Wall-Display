@@ -24,6 +24,7 @@ defineProps<{
         <span class="weather-text">{{ weather.text }}</span>
       </div>
       <slot />
+      <BinReminder class="bin-reminder" />
     </div>
   </div>
 </template>
@@ -61,6 +62,12 @@ defineProps<{
   font-size: 32px;
   font-weight: 600;
   line-height: 1.1;
+}
+
+.bin-reminder {
+  margin-top: 14px;
+  font-family: var(--font-body);
+  font-size: 26px;
 }
 
 .weather-now svg {

@@ -89,8 +89,8 @@ export default defineNitroPlugin((nitroApp) => {
       if (sections.includes('timezone')) void scheduler.refreshAll()
     }
 
-    // The styles are worked out as events are read, so nothing stored changes, but every wall must read its events again.
-    if (sections.includes('event_styles')) {
+    // The styles and the bins are worked out as events are read, so nothing stored changes, but every wall must read its events again.
+    if (sections.includes('event_styles') || sections.includes('bins')) {
       useEventBus().emit('events.updated', { calendarIds: useConfig().calendars.map(calendar => calendar.id) })
     }
 

@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Measures the power that a Raspberry Pi 5's own chips use, and leaves it where the Pi agent reads it. See
+# pi/power-meter/README.md.
+#
+# The Pi 5's power chip measures the current and voltage of 12 of its supplies (`vcgencmd pmic_read_adc`). One reading
+# jumps about, so this takes one every 5 seconds and writes the average of the last minute. It runs on the host because
+# the device vcgencmd uses can do far more than read power (it can reboot the Pi and write its one-time memory), which
+# is too much to hand to the agent's container.
+set -euo pipefail
+export LC_ALL=C
+
+# Where the result goes, in RAM. The rest can be changed for the tests only.
+STATE_DIR=${WALLCAL_POWER_STATE_DIR:-/run/wallcal-power-meter}
+UPTIME_PATH=${WALLCAL_POWER_UPTIME_PATH:-/proc/uptime}
+SAMPLE_SECONDS=${WALLCAL_POWER_SAMPLE_SECONDS:-5}
+# How many readings to average: a minute of them.
+KEEP=12
+
+samples=()
+failing=0
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  wallcal-power-meter          Measure every 5 seconds and keep the last minute's average up to date (what the
+                               service runs).
+  wallcal-power-meter --once   Measure once, print the milliwatts, and exit.
+  wallcal-power-meter --help
+
+The figure is what the Pi 5's own chips use. It leaves out USB devices and the Pi's own conversion losses.
+USAGE
+}
+
+# Adds up current times voltage over every supply that has both, in whole milliwatts, from lines such as
+# `VDD_CORE_A current(7)=2.10000000A` and `VDD_CORE_V volt(15)=0.89745940V`. The 5 V input and the clock's battery have
+# a voltage only, so they don't count. Fails if there is nothing to add up.
+sum_milliwatts() {
+  awk '
+    $2 ~ /^current\([0-9]+\)=[0-9.]+A$/ { name = $1; sub(/_A$/, "", name); sub(/.*=/, "", $2); amps[name] = $2 + 0 }
+    $2 ~ /^volt\([0-9]+\)=[0-9.]+V$/ { name = $1; sub(/_V$/, "", name); sub(/.*=/, "", $2); volts[name] = $2 + 0 }
+    END {
+      for (name in amps) if (name in volts) total += amps[name] * volts[name]
+      if (total <= 0) exit 1
+      printf "%.0f\n", total * 1000
+    }'
+}
+
+measure() {
+  timeout 5 vcgencmd pmic_read_adc 2>/dev/null | sum_milliwatts
+}
+
+# Written to a temporary file and renamed, so a reader never sees half of it. The uptime says when it was written, so
+# the agent can tell an old one: the Pi has no clock of its own to trust before it is on the network.
+save() {
+  local total=0 value up tmp=$STATE_DIR/.status.$$
+  for value in "${samples[@]}"; do total=$((total + value)); done
+  read -r up _ <"$UPTIME_PATH"
+  {
+    printf '# Written by wallcal-power-meter: the average of the last minute, and the uptime in seconds at the time.\n'
+    printf 'milliwatts=%s\n' "$((total / ${#samples[@]}))"
+    printf 'uptime=%s\n' "${up%%.*}"
+  } >"$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$STATE_DIR/status"
+}
+
+sample() {
+  local value
+  if value=$(measure); then
+    ((failing == 0)) || printf 'The power readings are back\n'
+    failing=0
+    samples+=("$value")
+    if ((${#samples[@]} > KEEP)); then samples=("${samples[@]:1}"); fi
+    save
+    return 0
+  fi
+  # Say it once, not every 5 seconds. The old average is left to go out of date, and a new one starts afresh.
+  if ((failing == 0)); then
+    printf "Can't read the power chip with 'vcgencmd pmic_read_adc'. Only a Raspberry Pi 5 has one. Still trying.\n"
+  fi
+  failing=1
+  samples=()
+}
+
+main() {
+  case ${1:-} in
+    '') ;;
+    --once)
+      measure || {
+        printf "wallcal-power-meter: can't read the power chip with 'vcgencmd pmic_read_adc' (it needs a Raspberry Pi 5, and sudo)\n" >&2
+        exit 1
+      }
+      return 0
+      ;;
+    -h | --help)
+      usage
+      return 0
+      ;;
+    *)
+      printf "wallcal-power-meter: unknown option: %s\nTry 'wallcal-power-meter --help' for usage.\n" "$1" >&2
+      exit 2
+      ;;
+  esac
+  mkdir -p "$STATE_DIR"
+  while true; do
+    sample
+    sleep "$SAMPLE_SECONDS"
+  done
+}
+
+main "$@"

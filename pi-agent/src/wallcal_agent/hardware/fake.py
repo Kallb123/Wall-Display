@@ -23,6 +23,7 @@ class FakeSystemInfo:
         memory_usage: float | None = None,
         disk_usage: float | None = None,
         disk_speed: DiskSpeed | None = None,
+        power_estimate: float | None = None,
     ) -> None:
         # Named `temperature`, not `cpu_temperature`, because the latter is the method the agent calls.
         self.temperature = cpu_temperature
@@ -37,6 +38,8 @@ class FakeSystemInfo:
         self.memory = memory_usage
         self.disk = disk_usage
         self.speed = disk_speed
+        # Named `power`, as `power_estimate` is the method. None is a Pi without the power meter.
+        self.power = power_estimate
         self._clock = clock
         self._started = clock() if clock is not None else 0.0
 
@@ -59,6 +62,9 @@ class FakeSystemInfo:
 
     def disk_speed(self) -> DiskSpeed | None:
         return self.speed
+
+    def power_estimate(self) -> float | None:
+        return self.power
 
     def wifi_signal(self) -> float | None:
         return self.signal

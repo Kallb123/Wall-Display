@@ -328,6 +328,16 @@ def test_the_disk_speeds_are_published_with_the_diagnostics(rig: AgentRig) -> No
     assert by_topic(rig.client)[write] == Published(write, "1250", 1, False)
 
 
+def test_the_estimated_power_is_published_with_the_diagnostics(rig: AgentRig) -> None:
+    topic = "wallcal/hallway/pi/power_estimate"
+    rig.client.broker_accepts()
+    assert topic not in by_topic(rig.client)
+
+    rig.system.power = 4.23
+    rig.agent.publish_diagnostics()
+    assert by_topic(rig.client)[topic] == Published(topic, "4.2", 1, False)
+
+
 def test_the_wifi_watchdogs_work_is_published_with_the_diagnostics(rig: AgentRig) -> None:
     rig.system.watchdog = WifiWatchdogStatus(actions=0, last_action="none")
     rig.client.broker_accepts()
@@ -615,6 +625,7 @@ def test_topics_published_are_the_ones_declared(config: Config, make_agent: Call
     rig.system.watchdog = WifiWatchdogStatus(1, "reconnect", "Home")  # and with the Wi-Fi watchdog
     rig.system.cpu, rig.system.memory, rig.system.disk = 12.4, 46.2, 30.5
     rig.system.speed = DiskSpeed(0.0, 1_250_000.0)
+    rig.system.power = 4.23  # and with the power meter
     rig.agent.start()
     rig.client.broker_accepts()
     rig.agent.run_screen_work()

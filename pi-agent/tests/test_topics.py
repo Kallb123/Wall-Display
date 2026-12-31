@@ -26,6 +26,7 @@ def test_published_retains_the_states_and_the_connection_only() -> None:
         "pi/disk_usage": False,
         "pi/disk_read": False,
         "pi/disk_write": False,
+        "pi/power_estimate": False,
         "pi/wifi_signal": False,
         "pi/connected_at": True,
         "pi/reconnects": True,
@@ -213,6 +214,17 @@ def test_a_percentage_that_is_not_a_number_is_refused() -> None:
 )
 def test_a_speed_is_whole_kilobytes_a_second(rate: float, expected: str) -> None:
     assert topics.data_rate_payload(rate) == expected
+
+
+@pytest.mark.parametrize(("watts", "expected"), [(0.5879, "0.6"), (4.25, "4.3"), (5, "5.0"), (12.94, "12.9")])
+def test_power_is_watts_to_one_decimal_place(watts: float, expected: str) -> None:
+    assert topics.power_payload(watts) == expected
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), float("inf")])
+def test_a_power_below_zero_or_not_a_number_is_refused(bad: float) -> None:
+    with pytest.raises(ValueError, match="cannot format"):
+        topics.power_payload(bad)
 
 
 @pytest.mark.parametrize("bad", [-1, float("nan"), float("inf")])

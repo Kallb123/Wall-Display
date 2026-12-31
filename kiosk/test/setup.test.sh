@@ -30,12 +30,13 @@ assert_contains() { # name file text
 }
 
 # A copy of the real kiosk dir, with stand-ins for any file the other PR parts haven't supplied, and the Wi-Fi watchdog
-# beside it where a clone of the repo has it.
+# and power meter beside it where a clone of the repo has it.
 K=$WORK/kiosk
 make_kiosk_copy() {
   local f
   mkdir -p "$K/bin" "$WORK/pi"
   cp -rp "$REAL_KIOSK/../pi/wifi-watchdog" "$WORK/pi/wifi-watchdog"
+  cp -rp "$REAL_KIOSK/../pi/power-meter" "$WORK/pi/power-meter"
   cp -rp "$REAL_KIOSK/systemd" "$K/systemd"
   cp "$REAL_KIOSK/setup.sh" "$K/setup.sh"
   for f in bin/wallcal-kiosk bin/wallcal-kiosk-session bin/wallcal-kiosk-control startup.html chromium-flags.conf chromium-policy.json; do
@@ -183,6 +184,8 @@ assert_eq "cmdline keeps the other arguments" "$CMDLINE consoleblank=0" "$(cat "
 assert_true "Wi-Fi watchdog installed" test -x "$T/usr/local/bin/wallcal-wifi-watchdog"
 assert_true "Wi-Fi watchdog service installed" test -f "$T/etc/systemd/system/wallcal-wifi-watchdog.service"
 assert_true "Wi-Fi watchdog settings written" test -f "$T/etc/default/wallcal-wifi-watchdog"
+assert_true "power meter installed" test -x "$T/usr/local/bin/wallcal-power-meter"
+assert_true "power meter service installed" test -f "$T/etc/systemd/system/wallcal-power-meter.service"
 assert_eq "a fresh run warns about nothing" "" "$(cat "$WORK/err")"
 
 # 5. Idempotence
@@ -264,7 +267,7 @@ SUDO_USER=kiosk "$K/setup.sh" --target "$T" --url "$URL" >/dev/null 2>&1 || RC=$
 assert_eq "--user defaults to SUDO_USER" 0 "$RC"
 assert_contains "drop-in uses SUDO_USER" "$T/etc/systemd/system/getty@tty1.service.d/wallcal-autologin.conf" "--autologin kiosk"
 
-# 12b. Only the kiosk folder copied to the Pi: the watchdog is skipped with a warning
+# 12b. Only the kiosk folder copied to the Pi: the watchdog and the power meter are skipped with a warning
 new_target
 with_cmdline "$CMDLINE"
 mv "$WORK/pi" "$WORK/pi.away"
@@ -272,6 +275,7 @@ setup --target "$T" --url "$URL" --user kiosk
 mv "$WORK/pi.away" "$WORK/pi"
 assert_eq "no watchdog folder still exits 0" 0 "$RC"
 assert_contains "no watchdog folder warns" "$WORK/err" "the Wi-Fi watchdog is not installed"
+assert_contains "no power meter folder warns" "$WORK/err" "the power meter is not installed"
 assert_true "no watchdog folder installs no watchdog" test ! -e "$T/usr/local/bin/wallcal-wifi-watchdog"
 
 # 12. A missing source file is named

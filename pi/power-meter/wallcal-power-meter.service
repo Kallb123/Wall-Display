@@ -1,0 +1,27 @@
+[Unit]
+Description=Wall Display power meter
+Documentation=https://github.com/kallb123/wall-display/tree/main/pi/power-meter
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/wallcal-power-meter
+Restart=always
+RestartSec=10
+# It reads one device and writes one file in RAM, so it gets nothing else: no network, no capabilities, a read-only
+# file system and no other device. vcgencmd tries vcio_gencmd first, on kernels that have it.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=/dev/vcio_gencmd rw
+DeviceAllow=/dev/vcio rw
+# Kept when the service restarts, so the Pi agent's Docker container, which mounts this folder, keeps seeing it.
+RuntimeDirectory=wallcal-power-meter
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

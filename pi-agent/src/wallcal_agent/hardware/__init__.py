@@ -80,6 +80,11 @@ class SystemInfo(Protocol):
         `cpu_usage` would be: for the first reading, for one too soon after the last, and where it can't be read."""
         ...
 
+    def power_estimate(self) -> float | None:
+        """Roughly what the Pi draws in watts, without its USB devices, averaged over the last minute. None where the
+        power meter (pi/power-meter) isn't installed or has no recent reading, as on a Pi that isn't a Pi 5."""
+        ...
+
     def wifi_signal(self) -> float | None:
         """The Wi-Fi signal in dBm, or None where the Pi has no Wi-Fi or it can't be read."""
         ...
@@ -192,6 +197,7 @@ def build_hardware(fake: bool, config: "Config") -> Hardware:
                 memory_usage=40.0,
                 disk_usage=25.0,
                 disk_speed=DiskSpeed(0.0, 20_000.0),
+                power_estimate=4.2,
             ),
             screen=FakeScreen(power=True),
             # Never pressed: there is no finger to press it.

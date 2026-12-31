@@ -255,6 +255,19 @@ describe('listEvents', () => {
     expect(found.map(e => [e.icon, e.style_colour])).toEqual([['🍔', '#6BA368'], [null, '#6BA368'], ['🏅', undefined]])
   })
 
+  it('marks the bin days of any calendar with every bin they match', () => {
+    const { db } = setup([
+      event({ uid: 'both', title: 'Bins: Recycling and garden', startAt: at('07:00'), endAt: at('08:00') }),
+      event({ uid: 'described', title: 'Collection', description: 'Garden waste', startAt: at('08:00'), endAt: at('09:00') }),
+      event({ uid: 'gala', title: 'Gala', startAt: at('11:00'), endAt: at('12:00') }),
+    ])
+    const blue = { name: 'Recycling', colour: '#2F6FBF' }
+    const brown = { name: 'Garden', colour: '#7A4E2D' }
+    const bins = { remind_from: '18:00', types: [{ ...blue, match: 'recycling', match_in: ['title' as const] }, { ...brown, match: 'garden', match_in: ['title' as const, 'description' as const] }] }
+
+    expect(list(db, at('00:00'), at('23:00'), { bins }).map(e => e.bins)).toEqual([{ types: [blue, brown], remind_from: '18:00' }, { types: [brown], remind_from: '18:00' }, undefined])
+  })
+
   it('gives events their calendar\'s background, unless a style has one', () => {
     const { db } = setup([
       event({ uid: 'food', title: 'Food shop', startAt: at('09:00'), endAt: at('10:00') }),

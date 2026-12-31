@@ -243,6 +243,24 @@ export const eventStyle = z.strictObject({
   if (value.colour === undefined && value.icon === undefined && value.casing === undefined) ctx.addIssue({ code: 'custom', message: 'must set a colour, an icon, a casing, or a mix of them' })
 })
 
+/** A kind of bin: the events of any calendar whose text matches are its collection days. */
+export const binType = z.strictObject({
+  name: text,
+  match: rulePattern,
+  match_in: calendarFields.detect_in.default(['title']),
+  colour,
+})
+
+/** When the wall starts to say that tomorrow's bins go out tonight; null for never. */
+export const binRemindFrom = time.nullable()
+
+// Bin days: the matching events leave every list of events, and are drawn as a
+// bin in its own colour beside the day's number instead.
+const bins = z.strictObject({
+  remind_from: binRemindFrom.default('18:00'),
+  types: z.array(binType).default([]),
+})
+
 // One window of a built-in schedule (PR 5.4): the wall shows `view` from `from` until `to`, in the config's time zone,
 // on the days listed (the custom view needs the `layout` it shows). A window with `from` after `to` runs past midnight, and `days` names the day it starts.
 const scheduleRule = z.strictObject({
@@ -922,6 +940,7 @@ export function createConfigSchema(baseDir: string) {
     groups: z.array(group).default([]),
     calendars: z.array(calendar(baseDir)).default([]),
     event_styles: z.array(eventStyle).default([]),
+    bins: bins.prefault({}),
     homeassistant: z.strictObject({ url: httpUrl, token: text }).optional(),
     displays: z.array(display).min(1, 'at least one display is required'),
     button: buttonSchema.prefault({}),
@@ -1120,6 +1139,7 @@ export type CalendarConfig = AppConfig['calendars'][number]
 export type CalendarSource = CalendarConfig['source']
 export type CalendarRule = CalendarConfig['rules'][number]
 export type EventStyleConfig = AppConfig['event_styles'][number]
+export type BinsConfig = AppConfig['bins']
 export type DisplayConfig = AppConfig['displays'][number]
 export type ScheduleConfig = DisplayConfig['schedules'][number]
 export type ScheduleRule = ScheduleConfig['rules'][number]

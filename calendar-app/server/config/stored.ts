@@ -16,6 +16,7 @@ export const CONFIG_SECTIONS = [
   'groups',
   'calendars',
   'event_styles',
+  'bins',
   'homeassistant',
   'displays',
   'button',

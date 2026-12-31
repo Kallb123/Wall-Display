@@ -3,9 +3,9 @@ import { z } from 'zod'
 import { applyCasing } from '../../shared/casing'
 import { startsWithEmoji } from '../../shared/emoji'
 import { isHiddenEvent } from '../../shared/hidden'
-import { createCasingResolver, createIconResolver, createStyleResolver } from '../../shared/people'
+import { createCasingResolver, createIconResolver, createStyleResolver, createTextMatcher } from '../../shared/people'
 import type { CalendarEvent, EventPerson } from '../../shared/types/events'
-import type { CalendarConfig, EventStyleConfig, Person } from '../config/schema'
+import type { BinsConfig, CalendarConfig, EventStyleConfig, Person } from '../config/schema'
 import type { Db } from '../db/client'
 import { events } from '../db/schema'
 import { zonedWallTimeToUtc } from './time'
@@ -91,6 +91,8 @@ export interface ListEventsArgs extends EventRange {
   people: readonly Person[]
   /** The styles for the events of every calendar. */
   styles?: readonly EventStyleConfig[]
+  /** The kinds of bin whose collection days are events, and when to remind of them. */
+  bins?: BinsConfig
   /** The wall's time zone, for rules with a time or days. */
   timeZone?: string
 }
@@ -102,7 +104,7 @@ export interface ListEventsArgs extends EventRange {
  * order they were found; a person no longer in the config is left out. An event
  * whose description has a line that is just "hide" is left out.
  */
-export function listEvents(db: Db, { from, to, calendars, people, styles = [], timeZone }: ListEventsArgs): CalendarEvent[] {
+export function listEvents(db: Db, { from, to, calendars, people, styles = [], bins, timeZone }: ListEventsArgs): CalendarEvent[] {
   if (calendars.length === 0) return []
 
   const rows = db.select().from(events).where(and(
@@ -118,8 +120,10 @@ export function listEvents(db: Db, { from, to, calendars, people, styles = [], t
   const colourOf = new Map(calendars.map(calendar => [calendar.id, calendar.colour]))
   const known = new Map<string, EventPerson>(people.map(person => [person.id, { id: person.id, name: person.name, initial: person.initial, colour: person.colour }]))
   const styleOf = createStyleResolver(styles)
+  const binsOf = createTextMatcher(bins?.types ?? [])
   return rows.filter(row => !isHiddenEvent(row.description)).map((row) => {
     const style = styleOf(row)
+    const types = binsOf(row).map(({ name, colour }) => ({ name, colour }))
     // A style's colour, else the calendar's. Left out, the event has its people's.
     const colour = style.colour ?? colourOf.get(row.calendarId)
     return {
@@ -138,6 +142,7 @@ export function listEvents(db: Db, { from, to, calendars, people, styles = [], t
       icon: startsWithEmoji(row.displayTitle) ? null : style.icon ?? iconOf.get(row.calendarId)?.(row) ?? null,
       people: row.personIds.flatMap(id => known.get(id) ?? []),
       ...(colour !== undefined && { style_colour: colour }),
+      ...(bins && types.length > 0 && { bins: { types, remind_from: bins.remind_from } }),
     }
   })
 }

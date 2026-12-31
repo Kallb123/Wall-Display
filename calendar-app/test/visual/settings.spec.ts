@@ -279,6 +279,7 @@ async function playSettings(page: Page, status: ConnectionsStatus = connections,
   })
   await page.route('**/api/settings/calendars', route => route.fulfill({ json: calendars }))
   await page.route('**/api/settings/event-styles', route => route.fulfill({ json: { styles: [{ match: 'food', match_in: ['title'], colour: '#6BA368', icon: '🍔' }] } }))
+  await page.route('**/api/settings/bins', route => route.fulfill({ json: { remind_from: '18:00', types: [{ name: 'Recycling', match: 'recycling', match_in: ['title'], colour: '#2F6FBF' }] } }))
   await page.route('**/api/layouts', route => route.fulfill({ json: [bedtime] }))
   await page.route('**/api/settings/displays', route => route.fulfill({ json: displays }))
   await page.route('**/api/settings/display-settings', route => route.fulfill({ json: displaySetup }))

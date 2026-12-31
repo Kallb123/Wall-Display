@@ -408,20 +408,32 @@ export interface EventStyleRule {
   casing?: Casing | undefined
 }
 
+/** Something the events of every calendar are matched against by their text. */
+export type TextRule = Pick<EventStyleRule, 'match' | 'match_in'>
+
+/** Builds the function that finds the rules an event's text matches, in their order, whichever calendar it is on. */
+export function createTextMatcher<Rule extends TextRule>(rules: readonly Rule[]): (event: Pick<DetectableEvent, 'title' | 'description'>) => Rule[] {
+  const compiled = rules.map(rule => ({ rule, pattern: new RegExp(rule.match, 'i') }))
+  const readsDescription = rules.some(rule => rule.match_in.includes('description'))
+
+  return (event) => {
+    const lines = readsDescription && event.description ? descriptionLines(event.description) : []
+    return compiled.filter(({ rule, pattern }) =>
+      (rule.match_in.includes('title') && pattern.test(event.title))
+      || (rule.match_in.includes('description') && lines.some(line => pattern.test(line)))).map(({ rule }) => rule)
+  }
+}
+
 /**
  * Builds the function that finds an event's style, whichever calendar it is on:
  * the colour of the first matching style that has one, the icon of the first
  * that has one, and the casing likewise, each null when none does.
  */
 export function createStyleResolver(styles: readonly EventStyleRule[]): (event: Pick<DetectableEvent, 'title' | 'description'>) => { colour: string | null, icon: string | null, casing: Casing | null } {
-  const compiled = styles.map(style => ({ ...style, pattern: new RegExp(style.match, 'i') }))
-  const readsDescription = styles.some(style => style.match_in.includes('description'))
+  const matcher = createTextMatcher(styles)
 
   return (event) => {
-    const lines = readsDescription && event.description ? descriptionLines(event.description) : []
-    const matching = compiled.filter(({ pattern, match_in }) =>
-      (match_in.includes('title') && pattern.test(event.title))
-      || (match_in.includes('description') && lines.some(line => pattern.test(line))))
+    const matching = matcher(event)
     return {
       colour: matching.find(style => style.colour)?.colour ?? null,
       icon: matching.find(style => style.icon)?.icon ?? null,

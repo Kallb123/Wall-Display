@@ -48,6 +48,8 @@ const root = ref<HTMLElement | null>(null)
 useWrapFit(root, () => options.value.wrap_titles)
 useCalendarMotion(root, props)
 
+const { reminder } = useBins()
+
 const wide = computed(() => todayIsWide(props.stage))
 const today = computed(() => todayIn(props.now, props.timezone))
 const weather = computed(() => options.value.show_weather ? props.weather : null)
@@ -67,7 +69,7 @@ const nowWeather = computed(() => {
 /** The days that fit, each with the rows it may have. */
 const days = computed(() => {
   const all = panelDays(today.value, props.events, props.timezone, options.value.panel_days)
-  const room = todayRoom({ stage: props.stage, style: style.value, pane: props.pane ?? false, greeting: greeting.value, card: card.value })
+  const room = todayRoom({ stage: props.stage, style: style.value, pane: props.pane ?? false, greeting: greeting.value, card: card.value, reminder: reminder.value !== null })
   const rows = fitTodayDays(all.map(day => day.allDay.length + day.timed.length), room, { style: style.value, wide: wide.value, filled: options.value.fill_events || all.some(day => [...day.allDay, ...day.timed].some(item => isFilled(item.event))) })
   return all.slice(0, rows.length).map((day, index) => ({ day, rows: rows[index]! }))
 })
@@ -89,7 +91,10 @@ const cssVars = computed(() => ({
     <div class="today-panel">
       <template v-if="classic">
         <MonthClassicGreeting v-if="greeting" class="today-greeting" :greeting="greeting" :person="person" />
-        <MonthClassicCard v-if="card" class="aside" :card="card" />
+        <div v-if="card || reminder" class="aside">
+          <MonthClassicCard v-if="card" :card="card" />
+          <BinReminder class="bin-reminder" />
+        </div>
       </template>
       <template v-else>
         <MonthGreeting v-if="greeting" class="today-greeting" :greeting="greeting" :person="person" />
@@ -145,6 +150,24 @@ const cssVars = computed(() => ({
 .aside,
 .today-greeting {
   flex: none;
+}
+
+/* Classic's weather card with the bin reminder's line (`CLASSIC_REMINDER_HEIGHT`) under it. */
+div.aside:not(.now) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--today-gap);
+}
+
+.bin-reminder {
+  height: 40px;
+  padding: 0 8px;
+  font-size: 30px;
+}
+
+.bin-reminder :deep(.words) {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
 }
 
 .today-greeting {

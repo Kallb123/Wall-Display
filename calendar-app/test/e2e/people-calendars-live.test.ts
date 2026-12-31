@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { $fetch, fetch, setup } from '@nuxt/test-utils/e2e'
-import type { CalendarSettingsStatus, EventStyleSettings, PeopleStatus } from '../../shared/settings'
+import type { BinSettings, CalendarSettingsStatus, EventStyleSettings, PeopleStatus } from '../../shared/settings'
 import type { EventsResponse } from '../../shared/types/events'
 import { builtApp } from '../helpers/builtApp'
 import { calendar, vevent } from '../unit/sources/helpers'
@@ -86,6 +86,25 @@ describe('people, groups and calendars follow a save', async () => {
 
     await $fetch('/api/settings/event-styles', { method: 'PUT', body: { styles: [] } })
     expect((await find('Piano')).icon).toBeNull()
+  })
+
+  it('PUT /api/settings/bins marks matching events as bin days, and an empty list puts them back', async () => {
+    const find = async (title: string) => (await clubEvents()).find(event => event.title === title)!
+    const put = (body: unknown) => fetch('/api/settings/bins', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const saved = { remind_from: '19:00', types: [{ name: 'Blue', match: 'piano', match_in: ['title'], colour: '#2F6FBF' }] }
+
+    expect(await $fetch<BinSettings>('/api/settings/bins')).toEqual({ remind_from: '18:00', types: [] })
+    expect(await (await put({ remind_from: '19:00', types: [{ name: 'Blue', match: 'piano', colour: '#2F6FBF' }] })).json()).toEqual(saved)
+    expect(await $fetch<BinSettings>('/api/settings/bins')).toEqual(saved)
+    expect((await find('Piano')).bins).toEqual({ types: [{ name: 'Blue', colour: '#2F6FBF' }], remind_from: '19:00' })
+    expect(await find('Tay: Cubs')).not.toHaveProperty('bins')
+
+    const refused = await put({ remind_from: '7pm', types: [{ name: '', match: '(', colour: 'transparent' }] })
+    expect(refused.status).toBe(400)
+    expect(Object.keys((await refused.json()).data.fields).sort()).toEqual(['remind_from', 'types[0].colour', 'types[0].match', 'types[0].name'])
+
+    await put({ remind_from: null, types: [] })
+    expect(await find('Piano')).not.toHaveProperty('bins')
   })
 
   it('PUT /api/settings/calendars/:id with a background gives it to the calendar\'s events, and without one takes it away', async () => {

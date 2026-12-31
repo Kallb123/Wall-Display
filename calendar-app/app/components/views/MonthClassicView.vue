@@ -92,13 +92,18 @@ const greeting = computed(() => props.specialDays.takeover?.greeting ?? null)
 /** Each week's lane spans for wrapping titles, or nulls when the option is off. */
 const spans = computed(() => layout.value.rows.map(week => options.value.wrap_titles ? laneSpans(week, portrait.value ? PORTRAIT_LANES : LANES) : null))
 
+const { reminder } = useBins()
+
 /** The weather card, or null for no weather (or none of it known). The forecast row is for the three days after today. */
 const card = computed(() => classicWeatherCard(props.weather, props.now, today.value, layout.value.panel.slice(1).map(day => day.date)))
+
+/** Portrait: whether the band has anything at the left of today's list. */
+const hasBandNow = computed(() => !!(card.value || greeting.value || reminder.value))
 
 /** Landscape: each of the layout's days trimmed to the rows that fit, then as many whole days as the column has height for. */
 const sideDays = computed(() => {
   const days = layout.value.panel.map((day, index) => classicDayView(day, props.now, index === 0, props.weather))
-  const available = classicListHeight({ stageHeight: props.stage.height, showTitle: options.value.show_title, greeting: greeting.value, card: card.value })
+  const available = classicListHeight({ stageHeight: props.stage.height, showTitle: options.value.show_title, greeting: greeting.value, card: card.value, reminder: reminder.value !== null })
   return days.slice(0, fitClassicDays(days.map(classicRowsOf), available))
 })
 
@@ -122,10 +127,11 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
     <template v-if="options.show_sidebar && portrait">
       <MonthClassicTitle v-if="options.show_title" :month="month" />
 
-      <div class="band" :class="{ alone: !card && !greeting }" data-testid="today-band">
-        <div v-if="card || greeting" class="band-now">
+      <div class="band" :class="{ alone: !hasBandNow }" data-testid="today-band">
+        <div v-if="hasBandNow" class="band-now">
           <MonthClassicGreeting v-if="greeting" :greeting="greeting" :person="takeoverPerson" />
           <MonthClassicCard v-if="card" :card="card" />
+          <BinReminder class="bin-reminder" />
         </div>
         <MonthClassicDay :day="bandDay" size="today" today />
       </div>
@@ -149,6 +155,7 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
       <MonthClassicTitle v-if="options.show_title" :month="month" />
       <MonthClassicGreeting v-if="greeting" :greeting="greeting" :person="takeoverPerson" />
       <MonthClassicCard v-if="card" :card="card" />
+      <BinReminder class="bin-reminder" />
 
       <div class="list" data-motion-dates="y" data-testid="panel" data-wrap-box>
         <MonthClassicDay
@@ -192,6 +199,19 @@ const decorated = computed(() => decorationsOf(props.specialDays.tiles))
   gap: 28px;
   min-width: 0;
   min-height: 0;
+}
+
+/* One line, `CLASSIC_REMINDER_HEIGHT` high, so the days under it are fitted to what is left. */
+.bin-reminder {
+  flex: none;
+  height: 40px;
+  padding: 0 8px;
+  font-size: 30px;
+}
+
+.bin-reminder :deep(.words) {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
 }
 
 /* Today and the days after it, as many whole days as fit; what the pane's height cannot hold is not drawn, so nothing is cut. */

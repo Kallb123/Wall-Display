@@ -185,6 +185,9 @@ export function classicGreetingHeight(greeting: string, width = CLASSIC_SIDE_COL
   return lines * size * CLASSIC_SIDE.greetingLeading
 }
 
+/** The bin reminder's line in the side column (px). */
+export const CLASSIC_REMINDER_HEIGHT = 40
+
 export interface SideInput {
   /** The stage's height (px). */
   stageHeight: number
@@ -193,15 +196,18 @@ export interface SideInput {
   greeting: string | null
   /** The weather card, or null for none. */
   card: Parameters<typeof classicCardHeight>[0]
+  /** Whether this evening's bin reminder has its line under the card. */
+  reminder?: boolean
 }
 
 /** The height left for the day list under what else is in the side column (px). */
-export function classicListHeight({ stageHeight, showTitle, greeting, card }: SideInput): number {
+export function classicListHeight({ stageHeight, showTitle, greeting, card, reminder }: SideInput): number {
   const { gap, titleHeight, greetingOverlap } = CLASSIC_SIDE
   let used = 0
   if (showTitle) used += titleHeight + gap
   if (greeting) used += classicGreetingHeight(greeting) - greetingOverlap + gap
   if (card) used += classicCardHeight(card) + gap
+  if (reminder) used += CLASSIC_REMINDER_HEIGHT + gap
   return stageHeight - 2 * CLASSIC_PADDING.landscape.y - used
 }
 

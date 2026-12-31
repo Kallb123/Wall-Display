@@ -1,4 +1,4 @@
-import { classicCardHeight } from './monthClassic'
+import { CLASSIC_REMINDER_HEIGHT, classicCardHeight } from './monthClassic'
 import type { WeatherCard } from './monthClassic'
 import { greetingSize } from './specialDays'
 import type { Style } from '../../shared/styles'
@@ -54,14 +54,23 @@ export interface TodayRoomInput {
   greeting: string | null
   /** Classic's weather card, or null for none. */
   card: WeatherCard | null
+  /** Whether Classic's line for this evening's bin reminder is under the card. Soft's is beside the date, which has the room. */
+  reminder?: boolean
+}
+
+/** Classic's weather card and the bin reminder under it, either of which can be missing. */
+function classicSideHeight(card: WeatherCard | null, reminder: boolean): number {
+  const height = classicCardHeight(card)
+  if (!reminder) return height
+  return height + (height > 0 ? TODAY_GAP.classic : 0) + CLASSIC_REMINDER_HEIGHT
 }
 
 /** The box the days have, once the greeting, and the date or the weather card, have theirs. */
-export function todayRoom({ stage, style, pane, greeting, card }: TodayRoomInput): { width: number, height: number } {
+export function todayRoom({ stage, style, pane, greeting, card, reminder = false }: TodayRoomInput): { width: number, height: number } {
   const padding = pane ? TODAY_PADDING.pane : TODAY_PADDING.stage
   const width = stage.width - 2 * padding - (style === 'soft' ? 2 * SOFT_PANEL_PADDING.x : 0)
   const height = stage.height - 2 * padding - (style === 'soft' ? 2 * SOFT_PANEL_PADDING.y : 0) - todayGreetingHeight(greeting, width, style)
-  const side = style === 'soft' ? NOW_HEIGHT : classicCardHeight(card)
+  const side = style === 'soft' ? NOW_HEIGHT : classicSideHeight(card, reminder)
   if (side === 0) return { width, height }
   return todayIsWide(stage)
     ? { width: width - TODAY_SIDE[style] - TODAY_COLUMN_GAP, height }

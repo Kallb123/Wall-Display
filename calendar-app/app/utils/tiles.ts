@@ -4,8 +4,8 @@ import {
   Mail, Moon, Music, Package, Plug, Power, Recycle, Shirt, ShoppingCart, Snowflake, Sun, Thermometer, Trash2, Tv, Umbrella,
   WashingMachine, Wifi, Wind, Zap,
 } from 'lucide-vue-next'
-import { isTileIcon, tileValueAt, tileVisible } from '../../shared/tiles'
-import type { Tile, TileIcon, TileValue, WallTiles } from '../../shared/tiles'
+import { isTileIcon, tileUnderline, tileValueAt, tileVisible } from '../../shared/tiles'
+import type { Tile, TileIcon, TileUnderline, TileValue, WallTiles } from '../../shared/tiles'
 import type { CardStyle, ResolvedPaneOptions } from '../../shared/layouts'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
@@ -63,6 +63,8 @@ export interface ShownTile {
   /** The tint of the icon and the value, or null for the theme's text colour. */
   colour: string | null
   value: TileValue
+  /** The bar along its bottom, or null for none. */
+  underline: TileUnderline | null
 }
 
 /** How a pane draws one of its tiles: the factor it is drawn at (1 for `m`), how opaque its card's background and its icon and text are, from 0 to 1, and what the card is (the theme's tile colour, or glass). */
@@ -98,13 +100,19 @@ export function chosenTiles(tiles: WallTiles, tileIds: readonly string[] | null)
 export function shownTiles(tiles: WallTiles, now: Date, timeZone: string): ShownTile[] {
   return tiles.tiles
     .filter(tile => tileVisible(tile, tiles.readings, now, timeZone))
-    .map(tile => ({
-      id: tile.id,
-      label: tile.label,
-      icon: iconOf(tile),
-      colour: tile.colour ?? null,
-      value: tileValueAt(tile, tiles.readings, now),
-    }))
+    .map(tile => shownTile(tile, tiles.readings, now))
+}
+
+/** One tile as it is drawn at `now`, whether or not its conditions hold. */
+export function shownTile(tile: Tile, readings: WallTiles['readings'], now: Date): ShownTile {
+  return {
+    id: tile.id,
+    label: tile.label,
+    icon: iconOf(tile),
+    colour: tile.colour ?? null,
+    value: tileValueAt(tile, readings, now),
+    underline: tileUnderline(tile, readings),
+  }
 }
 
 function iconOf(tile: Pick<Tile, 'icon'>): Component | string | null {

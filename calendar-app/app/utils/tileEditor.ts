@@ -1,8 +1,8 @@
-import { TILE_ICON_COMPONENTS } from './tiles'
+import { TILE_ICON_COMPONENTS, shownTile } from './tiles'
 import type { ShownTile } from './tiles'
 import { WEEKDAYS } from '../../shared/schedule-windows'
-import { conditionHolds, isTileIcon, tileBodySchema, tileValueAt, tileVisible } from '../../shared/tiles'
-import type { EntityReading, SavedTile, Tile, TileBodyInput, TileCheck, TileCondition, TileIcon } from '../../shared/tiles'
+import { conditionHolds, tileBodySchema, tileVisible } from '../../shared/tiles'
+import type { EntityReading, SavedTile, Tile, TileBodyInput, TileCheck, TileCondition, TileIcon, WallTiles } from '../../shared/tiles'
 
 // The tile editor on Settings › Tiles (issue 73): a form's worth of a tile,
 // what it sends, what is wrong with it, and the preview card. Every field of
@@ -48,6 +48,13 @@ export interface TileDraft {
   /** Whether the icon and the value are tinted with `colour`. */
   tinted: boolean
   colour: string
+  /** Whether it has a bar along its bottom, filled by a number between the two bounds. */
+  underline: boolean
+  /** The entity the bar follows, or empty for the tile's own. */
+  underlineEntityId: string
+  underlineAttribute: string
+  underlineMin: string
+  underlineMax: string
   /** Whether it shows the time left rather than the value. */
   countdown: boolean
   /** How long a run takes, in minutes, when the entity's time is its start. Empty when it is its end. */
@@ -102,6 +109,7 @@ export function emptyTileDraft(): TileDraft {
     icon: '',
     tinted: false,
     colour: DEFAULT_TILE_COLOUR,
+    ...underlineDraftOf(undefined),
     countdown: false,
     countdownMinutes: '',
     decimals: '',
@@ -115,6 +123,17 @@ export function emptyTileDraft(): TileDraft {
 }
 
 const text = (value: number | undefined) => value === undefined ? '' : String(value)
+
+/** The form's fields for a tile's underline. A new one starts at a minimum of 0, as most things measured do. */
+function underlineDraftOf(underline: Tile['underline']) {
+  return {
+    underline: underline !== undefined,
+    underlineEntityId: underline?.entity_id ?? '',
+    underlineAttribute: underline?.attribute ?? '',
+    underlineMin: text(underline?.min ?? 0),
+    underlineMax: text(underline?.max),
+  }
+}
 
 function conditionDraftOf(condition: TileCondition): ConditionDraft {
   const draft = newConditionDraft(condition.type)
@@ -136,6 +155,7 @@ export function tileDraftOf(tile: SavedTile): TileDraft {
     icon: tile.icon ?? '',
     tinted: tile.colour !== undefined,
     colour: tile.colour ?? DEFAULT_TILE_COLOUR,
+    ...underlineDraftOf(tile.underline),
     countdown: tile.countdown !== undefined,
     countdownMinutes: text(tile.countdown?.minutes),
     decimals: text(tile.decimals),
@@ -177,6 +197,15 @@ function compact<T extends Record<string, unknown>>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T
 }
 
+function underlineInputOf(draft: TileDraft): Record<string, unknown> {
+  return compact({
+    entity_id: optional(draft.underlineEntityId),
+    attribute: optional(draft.underlineAttribute),
+    min: numberOf(draft.underlineMin),
+    max: numberOf(draft.underlineMax),
+  })
+}
+
 /** What the form sends to the server. Empty fields are left out, so they take their defaults. */
 export function tileInputOf(draft: TileDraft): TileBodyInput {
   const states = draft.states.filter(row => row.from.trim() !== '' || row.to.trim() !== '')
@@ -186,6 +215,7 @@ export function tileInputOf(draft: TileDraft): TileBodyInput {
     attribute: optional(draft.attribute),
     icon: optional(draft.icon),
     colour: draft.tinted ? draft.colour : undefined,
+    underline: draft.underline ? underlineInputOf(draft) : undefined,
     countdown: draft.countdown ? compact({ minutes: numberOf(draft.countdownMinutes) }) : undefined,
     // A countdown uses none of the three, and the form hides them.
     decimals: draft.countdown ? undefined : numberOf(draft.decimals),
@@ -230,16 +260,27 @@ function previewTileOf(draft: TileDraft): Tile {
     decimals,
     unit: input.unit,
     states: input.states,
+    underline: tileBodySchema.shape.underline.safeParse(input.underline).data,
     conditions: [],
   }
 }
 
-/** The preview card: the tile as the wall would draw it, at the middle size, with the reading from the last check (none before one), at `now`. */
-export function previewTile(draft: TileDraft, reading: EntityReading | null, now: Date): ShownTile {
-  const tile = previewTileOf(draft)
-  const readings = reading ? { [tile.entity_id]: reading } : {}
-  const icon = tile.icon === undefined ? null : isTileIcon(tile.icon) ? TILE_ICON_COMPONENTS[tile.icon] : tile.icon
-  return { id: 'preview', label: tile.label, icon, colour: tile.colour ?? null, value: tileValueAt(tile, readings, now) }
+/** The preview card: the tile as the wall would draw it, at the middle size, with what has been read of its entities, at `now`. */
+export function previewTile(draft: TileDraft, readings: WallTiles['readings'], now: Date): ShownTile {
+  return shownTile(previewTileOf(draft), readings, now)
+}
+
+/** The entity a form's underline follows: the one it names, or the tile's own. */
+export const underlineEntityOf = (draft: TileDraft): string => draft.underlineEntityId.trim() || draft.entityId.trim()
+
+/** The readings the last checks gave, by entity id. Two of one entity are put together, as each check reads only the attribute it asked for. */
+export function readingsOfChecks(checks: readonly (TileCheck | null)[]): Record<string, EntityReading> {
+  const readings: Record<string, EntityReading> = {}
+  for (const check of checks) {
+    if (!check) continue
+    readings[check.entity_id] = { ...check.reading, attributes: { ...readings[check.entity_id]?.attributes, ...check.reading.attributes } }
+  }
+  return readings
 }
 
 /**
@@ -267,6 +308,7 @@ export function previewShowsNow(draft: TileDraft, check: TileCheck | null, now: 
 export function tileSummary(tile: SavedTile, displayNames: ReadonlyMap<string, string>): string[] {
   const parts = [tile.attribute ? `${tile.entity_id} · ${tile.attribute}` : tile.entity_id]
   if (tile.countdown) parts.push('Time left')
+  if (tile.underline) parts.push(`Underline: ${[tile.underline.entity_id ?? tile.entity_id, tile.underline.attribute].filter(Boolean).join(' · ')}`)
   parts.push(tile.conditions.length === 0 ? (tile.countdown ? 'Shows while it runs' : 'Always shows') : `${tile.conditions.length} ${tile.conditions.length === 1 ? 'condition' : 'conditions'}`)
   parts.push(tile.displays === null ? 'Every display' : tile.displays.map(id => displayNames.get(id) ?? id).join(', '))
   return parts

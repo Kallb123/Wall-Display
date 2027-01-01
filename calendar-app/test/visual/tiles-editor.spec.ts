@@ -68,6 +68,19 @@ test.describe('the settings tab', () => {
     await expect(page.getByTestId('tile-editor')).toHaveScreenshot('tiles-editor.png')
   })
 
+  test('gives a tile an underline that follows another entity', async ({ page }) => {
+    await editOutside(page)
+    await page.route('**/api/tiles/check', route => route.fulfill({ json: { ...CHECK, entity_id: 'sensor.solar_power', name: 'Solar power', reading: { ...CHECK.reading, state: '2480', unit: 'W' } } }))
+    await page.getByTestId('tile-underline-switch').click()
+    await page.getByTestId('tile-underline-entity').fill('sensor.solar_power')
+    await page.getByTestId('tile-underline-max').fill('4000')
+    await page.getByTestId('tile-underline-read').click()
+
+    await expect(page.getByTestId('tile-underline-read-result')).toContainText('Solar power')
+    await expect(page.getByTestId('tile-editor-preview').getByTestId('tile-underline')).toBeVisible()
+    await expect(page.getByTestId('tile-editor')).toHaveScreenshot('tiles-editor-underline.png')
+  })
+
   test('edits a tile as code, the preview following it (issue 202)', async ({ page }) => {
     await editOutside(page)
     await page.getByTestId('editor-mode-code').click()

@@ -7,6 +7,7 @@ import {
   newConditionDraft,
   previewShowsNow,
   previewTile,
+  readingsOfChecks,
   sameTileDraft,
   tileDraftErrors,
   tileDraftOf,
@@ -36,6 +37,7 @@ describe('the form', () => {
       decimals: 0,
       unit: '',
       states: { on: 'Running', off: 'Stopped' },
+      underline: { entity_id: 'sensor.solar_power', attribute: 'now', min: -5, max: 4000 },
       conditions: [
         { type: 'state', entity_id: 'binary_sensor.door', is: ['on'], not: ['unavailable'] },
         { type: 'numeric', attribute: 'temperature', above: -5, below: 5.5 },
@@ -74,6 +76,13 @@ describe('the form', () => {
     expect(tileDraftErrors({ ...draft, countdownMinutes: '0' })['countdown.minutes']).toBeDefined()
   })
 
+  it('sends an underline only while it is switched on, and says what it needs', () => {
+    const draft = { ...tileDraftOf(saved()), underlineMax: '4000' }
+    expect(tileInputOf(draft).underline).toBeUndefined()
+    expect(tileInputOf({ ...draft, underline: true }).underline).toEqual({ min: 0, max: 4000 })
+    expect(tileDraftErrors({ ...draft, underline: true, underlineMax: '' })['underline.max']).toBe('must be a number')
+  })
+
   it('finds what is wrong, by field, in the server\'s words', () => {
     const draft = {
       ...emptyTileDraft(),
@@ -99,15 +108,26 @@ describe('the form', () => {
 describe('the preview', () => {
   it('draws the tile with the reading and its words', () => {
     const draft = tileDraftOf(saved({ icon: '🧺', colour: '#C67139', states: { on: 'Running' } }))
-    const card = previewTile(draft, { state: 'on', unit: null, attributes: {}, stale: false }, NOW)
+    const card = previewTile(draft, { 'sensor.outside': { state: 'on', unit: null, attributes: {}, stale: false } }, NOW)
 
     expect(card).toMatchObject({ label: 'Outside', icon: '🧺', colour: '#C67139', value: { text: 'Running', known: true } })
-    expect(previewTile(draft, null, NOW).value.text).toBe('–')
+    expect(previewTile(draft, {}, NOW).value.text).toBe('–')
   })
 
   it('draws what it can of a form that is not valid yet', () => {
-    const card = previewTile({ ...emptyTileDraft(), colour: 'nope', tinted: true }, null, NOW)
+    const card = previewTile({ ...emptyTileDraft(), colour: 'nope', tinted: true }, {}, NOW)
     expect(card).toMatchObject({ label: 'Label', icon: null, colour: null })
+  })
+
+  it('fills the underline from its own reading, once its bounds are valid', () => {
+    const draft = tileDraftOf(saved({ underline: { entity_id: 'sensor.solar_power', min: 0, max: 4000 } }))
+    const check = (entity_id: string, state: string, attributes = {}) => ({ entity_id, name: null, reading: { state, unit: null, attributes, stale: false }, attributes: [] })
+    const readings = readingsOfChecks([check('sensor.outside', '12'), check('sensor.solar_power', '1000')])
+
+    expect(previewTile(draft, readings, NOW)).toMatchObject({ value: { text: '12' }, underline: { fill: 0.25, stale: false } })
+    expect(previewTile({ ...draft, underlineMax: '' }, readings, NOW).underline).toBeNull()
+    // The same entity read twice, each time for another attribute.
+    expect(readingsOfChecks([check('sensor.a', '1', { b: 2 }), null, check('sensor.a', '1', { c: 3 })])['sensor.a']!.attributes).toEqual({ b: 2, c: 3 })
   })
 
   it('counts down, and says when there is nothing to count', () => {
@@ -115,7 +135,7 @@ describe('the preview', () => {
     const check = (state: string, attributes = {}) => ({ entity_id: 'timer.washing', name: null, reading: { state, unit: null, attributes, stale: false }, attributes: [] })
     const running = check('active', { finishes_at: '2026-12-16T10:23:00+00:00' })
 
-    expect(previewTile(draft, running.reading, NOW).value.text).toBe('42 min')
+    expect(previewTile(draft, readingsOfChecks([running]), NOW).value.text).toBe('42 min')
     expect(previewShowsNow(draft, running, NOW, 'Europe/London')).toEqual({ shows: true, failing: null })
     expect(previewShowsNow(draft, check('idle'), NOW, 'Europe/London')).toEqual({ shows: false, failing: null })
     expect(previewShowsNow(draft, null, NOW, 'Europe/London')).toEqual({ shows: true, failing: null })
@@ -140,6 +160,7 @@ describe('the list\'s words', () => {
     const names = new Map([['hallway', 'Hallway']])
     expect(tileSummary(saved({ attribute: 'temperature', conditions: [{ type: 'numeric', below: 5 }] }), names)).toEqual(['sensor.outside · temperature', '1 condition', 'Every display'])
     expect(tileSummary(saved({ displays: ['hallway', 'garage'] }), names)).toEqual(['sensor.outside', 'Always shows', 'Hallway, garage'])
+    expect(tileSummary(saved({ underline: { entity_id: 'sensor.solar_power', min: 0, max: 1 } }), names)).toEqual(['sensor.outside', 'Underline: sensor.solar_power', 'Always shows', 'Every display'])
     expect(tileSummary(saved({ entity_id: 'timer.washing', countdown: {} }), names)).toEqual(['timer.washing', 'Time left', 'Shows while it runs', 'Every display'])
   })
 

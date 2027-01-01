@@ -63,6 +63,16 @@ describe('TilesView', () => {
     expect(ids(wrapper)).toEqual([])
   })
 
+  it('fills a tile\'s underline from its other entity, and draws none without a number', async () => {
+    const tiles = [tile({ id: 'solar', label: 'Solar', entity_id: 'sensor.solar_energy', underline: { entity_id: 'sensor.solar_power', min: 0, max: 4000 } })]
+    const wall = (power: string): WallTiles => ({ tiles, readings: { 'sensor.solar_energy': reading('12.4', { unit: 'kWh' }), 'sensor.solar_power': reading(power) } })
+    const wrapper = await open({ tiles: wall('1500') })
+    expect(wrapper.get('[data-testid="tile-value"]').text()).toBe('12.4kWh')
+    expect(wrapper.get('[data-testid="tile-underline"] .fill').attributes('style')).toContain('width: 37.5%')
+    await wrapper.setProps({ tiles: wall('unavailable') })
+    expect(wrapper.find('[data-testid="tile-underline"]').exists()).toBe(false)
+  })
+
   it('draws the tiles whose conditions hold, in order, with label, value and unit', async () => {
     const wrapper = await open()
 

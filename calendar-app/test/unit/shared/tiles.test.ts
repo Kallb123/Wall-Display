@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NO_VALUE, TILE_ICONS, conditionHolds, formatNumber, formatTimeLeft, isTileIcon, readingOf, tileAttributes, tileConditionSchema, tileEntities, tileSchema, tileValue, tileValueAt, tileVisible,
+  NO_VALUE, TILE_ICONS, conditionHolds, formatNumber, formatTimeLeft, isTileIcon, readingOf, tileAttributes, tileConditionSchema, tileEntities, tileSchema, tileUnderline, tileValue, tileValueAt, tileVisible,
   timeConditionHolds, wallTilesSchema,
 } from '../../../shared/tiles'
 import type { EntityReading, TileInput, WallTiles } from '../../../shared/tiles'
@@ -270,6 +270,38 @@ describe('wallTilesSchema', () => {
 
   it('turns away a tile with a field the display does not know, such as displays', () => {
     expect(wallTilesSchema.safeParse({ tiles: [{ ...tile(), displays: ['kitchen'] }], readings: {} }).success).toBe(false)
+  })
+})
+
+describe('an underline', () => {
+  const solar = (input: Partial<NonNullable<TileInput['underline']>> = {}) => tile({ entity_id: 'sensor.solar_energy', underline: { entity_id: 'sensor.solar_power', min: 0, max: 4000, ...input } })
+  const fill = (state: string, t = solar()) => tileUnderline(t, { 'sensor.solar_power': reading(state) })?.fill
+
+  it('is filled by how far the number is from the minimum to the maximum, and no further', () => {
+    expect(['0', '1000', '4000', '-20', '5000'].map(state => fill(state))).toEqual([0, 0.25, 1, 0, 1])
+    expect(fill('-5', solar({ min: -10, max: 10 }))).toBe(0.25)
+  })
+
+  it('is not drawn without a number, or on a tile that has none', () => {
+    for (const state of ['unavailable', 'unknown', '']) expect(fill(state)).toBeUndefined()
+    expect(tileUnderline(solar(), {})).toBeNull()
+    expect(tileUnderline(tile(), { 'sensor.outside': reading('5') })).toBeNull()
+  })
+
+  it('follows the tile\'s own entity when it names none, or an attribute', () => {
+    const own = tile({ underline: { attribute: 'battery', min: 0, max: 100 } })
+    expect(tileUnderline(own, { 'sensor.outside': reading('5', { attributes: { battery: 40 }, stale: true }) })).toEqual({ fill: 0.4, stale: true })
+  })
+
+  it('has the server read its entity and attribute', () => {
+    const t = solar({ attribute: 'now' })
+    expect(tileEntities(t)).toEqual(['sensor.solar_energy', 'sensor.solar_power'])
+    expect([...tileAttributes([t])].map(([id, set]) => [id, [...set]])).toEqual([['sensor.solar_energy', []], ['sensor.solar_power', ['now']]])
+  })
+
+  it('needs both bounds, the right way round', () => {
+    expect(problem({ underline: { min: 0 } })).toBe('underline.max: must be a number')
+    expect(problem({ underline: { min: 5, max: 5 } })).toBe('underline.max: must be more than the minimum')
   })
 })
 

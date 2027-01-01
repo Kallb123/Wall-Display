@@ -123,8 +123,8 @@ async function check(entityId: string, attribute: string | undefined): Promise<{
 }
 
 const now = useNow(30_000)
-/** A card's preview: the tile as drawn, with the server's last reading of its entity (none before one). */
-const cardPreview = (tile: SavedTile) => previewTile(tileDraftOf(tile), response.value?.readings[tile.entity_id] ?? null, now.value)
+/** A card's preview: the tile as drawn, with the server's last readings of its entities (none before one). */
+const cardPreview = (tile: SavedTile) => previewTile(tileDraftOf(tile), response.value?.readings ?? {}, now.value)
 </script>
 
 <template>

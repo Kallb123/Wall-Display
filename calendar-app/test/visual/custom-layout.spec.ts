@@ -296,6 +296,23 @@ const wallTiles: WallTiles = {
   },
 }
 
+// Tiles with an underline: the solar power now, 62% of the most there can be,
+// under the energy made today; an empty one in the theme's colour, and a full,
+// stale one on a tile with no icon.
+const underlinedTiles: WallTiles = {
+  tiles: [
+    tile({ id: 'solar', label: 'Solar today', entity_id: 'sensor.solar_energy', icon: 'sun', colour: '#C67139', decimals: 1, underline: { entity_id: 'sensor.solar_power', min: 0, max: 4000 } }),
+    tile({ id: 'car', label: 'Car', entity_id: 'sensor.car', icon: 'car', underline: { min: 20, max: 80 } }),
+    tile({ id: 'tank', label: 'Water tank', entity_id: 'sensor.tank', colour: '#5F94C4', underline: { min: 0, max: 100 } }),
+  ],
+  readings: {
+    'sensor.solar_energy': { state: '12.43', unit: 'kWh', attributes: {}, stale: false },
+    'sensor.solar_power': { state: '2480', unit: 'W', attributes: {}, stale: false },
+    'sensor.car': { state: '20', unit: '%', attributes: {}, stale: false },
+    'sensor.tank': { state: '100', unit: '%', attributes: {}, stale: true },
+  },
+}
+
 // A strip of tiles under the week, and in portrait a block of them under the
 // week. The layout draws the bins at XL and the power at S.
 const tilesStrip = layout(
@@ -502,6 +519,16 @@ test.describe('landscape tiles', () => {
     await expect(page.locator('[data-testid^="tile-"]:is(article)')).toHaveCount(5)
     await expect(page.getByTestId('tile-door')).toHaveCount(0)
     await expect(page).toHaveScreenshot('custom-tiles-strip-light.png')
+  })
+
+  test('underlines along the bottom of the tiles, light and dark', async ({ page }) => {
+    await open(page, 'hallway', tilesStrip, undefined, underlinedTiles)
+    await expect(page.getByTestId('tile-underline')).toHaveCount(3)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-underline-light.png')
+
+    await open(page, 'kitchen', tilesStrip, undefined, underlinedTiles)
+    await expect(page.getByTestId('tile-underline')).toHaveCount(3)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-underline-dark.png')
   })
 
   test('the display\'s highlight font on the titles, the clock and the tiles', async ({ page }) => {

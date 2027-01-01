@@ -7,7 +7,9 @@ import type { ShownTile, TileLook } from '../../utils/tiles'
 // settings page's tile editor previews it. The tile's icon (a named icon or an
 // emoji) is on the left, and on the right its label over its value and unit.
 // The tile's colour tints the icon and the value; without one they are the
-// theme's text colour. How the pane draws it (`look`, from its layout) scales
+// theme's text colour. A tile with an underline has a thin bar along its bottom,
+// in the same tint, filled by how far its number is from its minimum to its
+// maximum. It sits in the card's padding, so it takes no room. How the pane draws it (`look`, from its layout) scales
 // the whole card, on the photo frame's overlay scale (`OVERLAY_SIZE_SCALES`),
 // and fades the card's background and, apart from it, the icon and the text.
 // The card is the theme's tile colour, or the photo frame's dark glass, which
@@ -45,11 +47,15 @@ const style = computed(() => ({
       </span>
       <span class="value" data-testid="tile-value">{{ tile.value.text }}<span v-if="tile.value.unit" class="unit">{{ tile.value.unit }}</span></span>
     </div>
+    <span v-if="tile.underline" class="underline" :class="{ stale: tile.underline.stale }" aria-hidden="true" data-testid="tile-underline">
+      <span class="fill" :style="{ width: `${Math.round(tile.underline.fill * 1000) / 10}%` }" />
+    </span>
   </article>
 </template>
 
 <style scoped>
 .tile {
+  position: relative;
   --card: var(--tile);
   --tint: var(--text);
   --quiet: var(--muted);
@@ -140,6 +146,31 @@ const style = computed(() => ({
 
 .tile.unknown .value {
   color: var(--quiet);
+}
+
+/* A quiet bar in the padding under the icon and the text: a faint track, filled from the left. */
+.underline {
+  position: absolute;
+  right: 40px;
+  bottom: 14px;
+  left: 40px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--tint) 18%, transparent);
+  opacity: var(--content-alpha, 1);
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--tint);
+  opacity: 0.75;
+}
+
+.underline.stale {
+  opacity: calc(var(--content-alpha, 1) * 0.5);
 }
 
 /* The last known value, not refreshed for a while: faded, with a clock by the label. */

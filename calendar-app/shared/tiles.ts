@@ -109,6 +109,20 @@ export type StateCondition = z.output<typeof stateCondition>
 export type NumericCondition = z.output<typeof numericCondition>
 export type TimeCondition = z.output<typeof timeCondition>
 
+/**
+ * A bar along the bottom of the tile, filled by how far a number is from `min`
+ * to `max`: an extra, quiet reading, such as the solar power now under the
+ * energy made today. The number is the state (or `attribute`) of `entity_id`,
+ * or of the tile's own entity when that is left out. It is empty at `min` and
+ * below, and full at `max` and above.
+ */
+const tileUnderlineSchema = z.strictObject({
+  entity_id: entityIdSchema.optional(),
+  attribute: attributeSchema.optional(),
+  min: z.number({ error: 'must be a number' }).finite(),
+  max: z.number({ error: 'must be a number' }).finite(),
+}).refine(value => value.min < value.max, { message: 'must be more than the minimum', path: ['max'] })
+
 /** What one tile looks like and when it shows, as the display draws it. Everything but the entity and the label has a default. */
 export const tileSchema = z.strictObject({
   /** Unique among the tiles. */
@@ -138,6 +152,7 @@ export const tileSchema = z.strictObject({
   countdown: z.strictObject({
     minutes: z.number().int().min(1).max(MAX_COUNTDOWN_MINUTES).optional(),
   }).optional(),
+  underline: tileUnderlineSchema.optional(),
   /** Every one must hold for the tile to show. None: it always shows. */
   conditions: z.array(tileConditionSchema).max(MAX_TILE_CONDITIONS, `must have at most ${MAX_TILE_CONDITIONS} conditions`).default([]),
 })
@@ -244,13 +259,9 @@ export const NO_TILES: WallTiles = Object.freeze({ tiles: [], readings: {} }) as
 /** The states Home Assistant uses for "no value". */
 const NO_VALUE_STATES = new Set(['unavailable', 'unknown', ''])
 
-/** Every entity a tile reads: its own, then the ones its conditions name, without repeats. */
-export function tileEntities(tile: Pick<Tile, 'entity_id' | 'conditions'>): string[] {
-  const ids = [tile.entity_id]
-  for (const condition of tile.conditions) {
-    if (condition.type !== 'time' && condition.entity_id !== undefined) ids.push(condition.entity_id)
-  }
-  return [...new Set(ids)]
+/** Every entity a tile reads: its own, then the ones its underline and its conditions name, without repeats. */
+export function tileEntities(tile: TileReads): string[] {
+  return [...new Set(tileReads(tile).map(([entityId]) => entityId))]
 }
 
 /**
@@ -264,20 +275,27 @@ export function countdownAttribute(tile: Pick<Tile, 'entity_id' | 'attribute'>):
   return tile.entity_id.startsWith('input_datetime.') ? 'timestamp' : undefined
 }
 
+/** The parts of a tile that say what it reads. */
+type TileReads = Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'underline' | 'conditions'>
+
+/** Everything a tile reads, as an entity id and its attribute (undefined for the state): its value, its underline, then its conditions. */
+function tileReads(tile: TileReads): [entityId: string, attribute: string | undefined][] {
+  const reads: [string, string | undefined][] = [[tile.entity_id, tile.attribute]]
+  if (tile.countdown) reads.push([tile.entity_id, countdownAttribute(tile)])
+  if (tile.underline) reads.push([tile.underline.entity_id ?? tile.entity_id, tile.underline.attribute])
+  for (const condition of tile.conditions) {
+    if (condition.type !== 'time') reads.push([condition.entity_id ?? tile.entity_id, condition.attribute])
+  }
+  return reads
+}
+
 /** The attributes of each entity that the tiles read, by entity id. */
-export function tileAttributes(tiles: readonly Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'conditions'>[]): Map<string, Set<string>> {
+export function tileAttributes(tiles: readonly TileReads[]): Map<string, Set<string>> {
   const wanted = new Map<string, Set<string>>()
-  const want = (entityId: string, attribute: string | undefined) => {
+  for (const [entityId, attribute] of tiles.flatMap(tileReads)) {
     const set = wanted.get(entityId) ?? new Set<string>()
     if (attribute !== undefined) set.add(attribute)
     wanted.set(entityId, set)
-  }
-  for (const tile of tiles) {
-    want(tile.entity_id, tile.attribute)
-    if (tile.countdown) want(tile.entity_id, countdownAttribute(tile))
-    for (const condition of tile.conditions) {
-      if (condition.type !== 'time') want(condition.entity_id ?? tile.entity_id, condition.attribute)
-    }
   }
   return wanted
 }
@@ -394,6 +412,21 @@ export function tileValue(tile: Pick<Tile, 'entity_id' | 'attribute' | 'decimals
 /** What a tile says at `now`: the time left for a countdown, otherwise its value. */
 export function tileValueAt(tile: Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'decimals' | 'unit' | 'states'>, readings: WallTiles['readings'], now: Date): TileValue {
   return tile.countdown ? countdownValue(tile, readings, now) : tileValue(tile, readings)
+}
+
+/** A tile's underline as it is drawn: how much of it is filled, from 0 to 1, and whether its reading is stale. */
+export interface TileUnderline {
+  fill: number
+  stale: boolean
+}
+
+/** How full a tile's underline is, or null for a tile without one, or with no number to draw (an entity not read yet, or `unavailable`). */
+export function tileUnderline(tile: Pick<Tile, 'entity_id' | 'underline'>, readings: WallTiles['readings']): TileUnderline | null {
+  if (!tile.underline) return null
+  const { entity_id: entityId = tile.entity_id, attribute, min, max } = tile.underline
+  const number = numberOf(rawValue(readings, entityId, attribute))
+  if (number === null) return null
+  return { fill: Math.min(1, Math.max(0, (number - min) / (max - min))), stale: readings[entityId]?.stale ?? false }
 }
 
 /** An ISO 8601 date and time with an offset. Without one it would be read in the browser's zone, which means nothing here. */

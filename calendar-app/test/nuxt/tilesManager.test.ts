@@ -211,6 +211,30 @@ describe('the editor', () => {
     expect(writes().at(-1)?.body).toEqual({ label: 'Washing', entity_id: 'sensor.washer', countdown: { minutes: 90 }, conditions: [], displays: null })
   })
 
+  it('adds an underline that follows another entity, and reads it for the preview', async () => {
+    response = { ...response, tiles: [] }
+    const wrapper = await mountManager()
+    await find(wrapper, 'new-tile').trigger('click')
+    await find(wrapper, 'tile-entity').setValue('sensor.solar_energy')
+    await find(wrapper, 'tile-label').setValue('Solar')
+    await find(wrapper, 'tile-underline-switch').trigger('click')
+    await find(wrapper, 'tile-underline-entity').setValue('sensor.washer')
+    await find(wrapper, 'tile-editor').trigger('submit')
+    expect(find(wrapper, 'tile-underline-error').text()).toBe('Maximum must be a number')
+
+    await find(wrapper, 'tile-underline-max').setValue('4000')
+    await find(wrapper, 'tile-underline-read').trigger('click')
+    await flushPromises()
+    expect(find(wrapper, 'tile-underline-read-result').text()).toContain('Washing machine')
+    // Its name is not the tile's, and "running" fills no bar.
+    expect((find(wrapper, 'tile-label').element as HTMLInputElement).value).toBe('Solar')
+    expect(find(wrapper, 'tile-underline').exists()).toBe(false)
+
+    await find(wrapper, 'tile-editor').trigger('submit')
+    await flushPromises()
+    expect(writes().at(-1)?.body).toEqual({ label: 'Solar', entity_id: 'sensor.solar_energy', underline: { entity_id: 'sensor.washer', min: 0, max: 4000 }, conditions: [], displays: null })
+  })
+
   it('changes a saved tile with a PUT to its id, keeping what it does not touch', async () => {
     const wrapper = await mountManager()
 

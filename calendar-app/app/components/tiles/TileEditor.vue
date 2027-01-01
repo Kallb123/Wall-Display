@@ -11,9 +11,11 @@ import {
   newConditionDraft,
   previewShowsNow,
   previewTile,
+  readingsOfChecks,
   tileDraftErrors,
   tileDraftOf,
   tileInputOf,
+  underlineEntityOf,
 } from '~/utils/tileEditor'
 import type { ConditionDraft, TileConditionType, TileDraft } from '~/utils/tileEditor'
 import { TILE_ICON_COMPONENTS } from '~/utils/tiles'
@@ -59,37 +61,48 @@ const visible = computed<Record<string, string>>(() => submitted.value ? errors.
 
 // Reading the entity
 
-const checked = ref<TileCheck | null>(null)
-const checkError = ref<string | null>(null)
-const checking = ref(false)
+/** The last reading of an entity the form names, and how to ask for another. */
+function useEntityCheck() {
+  const checked = ref<TileCheck | null>(null)
+  const error = ref<string | null>(null)
+  const checking = ref(false)
+
+  async function read(entityId: string, attribute: string) {
+    if (!entityId || checking.value) return
+    checking.value = true
+    error.value = null
+    try {
+      const answer = await props.check(entityId, attribute.trim() || undefined)
+      if (!answer) return
+      checked.value = 'check' in answer ? answer.check : null
+      error.value = 'error' in answer ? answer.error : null
+    } finally {
+      checking.value = false
+    }
+  }
+  return { checked, error, checking, read }
+}
+
+const { checked, error: checkError, checking, read: readEntity } = useEntityCheck()
+const { checked: underlineChecked, error: underlineError, checking: underlineChecking, read: readUnderlineEntity } = useEntityCheck()
 
 /** The reading is for the entity the form names now, so a reading of another doesn't show. */
 const reading = computed(() => checked.value && checked.value.entity_id === draft.value.entityId.trim() ? checked.value.reading : null)
 
 async function readNow() {
-  const entityId = draft.value.entityId.trim()
-  if (!entityId || checking.value) return
-  checking.value = true
-  checkError.value = null
-  try {
-    const answer = await props.check(entityId, draft.value.attribute.trim() || undefined)
-    if (!answer) return
-    if ('error' in answer) {
-      checked.value = null
-      checkError.value = answer.error
-    } else {
-      checked.value = answer.check
-      if (!draft.value.label.trim() && answer.check.name) draft.value.label = answer.check.name.slice(0, MAX_TILE_LABEL)
-    }
-  } finally {
-    checking.value = false
-  }
+  await readEntity(draft.value.entityId.trim(), draft.value.attribute)
+  if (reading.value && !draft.value.label.trim() && checked.value?.name) draft.value.label = checked.value.name.slice(0, MAX_TILE_LABEL)
 }
+
+const underlineEntity = computed(() => underlineEntityOf(draft.value))
+/** The underline's own reading, while it is for the entity the form names now. */
+const underlineReading = computed(() => underlineChecked.value?.entity_id === underlineEntity.value ? underlineChecked.value : null)
+const readUnderline = () => readUnderlineEntity(underlineEntity.value, draft.value.underlineAttribute)
 
 // The preview
 
 const now = useNow(30_000)
-const preview = computed(() => previewTile(draft.value, reading.value, now.value))
+const preview = computed(() => previewTile(draft.value, readingsOfChecks([checked.value, underlineChecked.value]), now.value))
 const zone = computed(() => props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
 const showsNow = computed(() => previewShowsNow(draft.value, checked.value, now.value, zone.value))
 
@@ -425,10 +438,102 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
                   <input v-if="draft.tinted" v-model="draft.colour" class="swatch" type="color" aria-label="Tint" data-testid="tile-colour">
                 </div>
                 <p class="sd-hint">
-                  Tints the icon and the value.
+                  Tints the icon, the value and the underline.
                 </p>
               </div>
             </div>
+
+            <div class="sd-field">
+              <span class="sd-label">Underline</span>
+              <button type="button" class="sd-switch" role="switch" :aria-checked="draft.underline" data-testid="tile-underline-switch" @click="draft.underline = !draft.underline">
+                <span class="track"><span class="knob" /></span>
+                Draw a bar that fills up
+              </button>
+              <p class="sd-hint">
+                A thin bar along the bottom of the tile for a second number, such as the solar power now under the energy made today.
+              </p>
+            </div>
+            <template v-if="draft.underline">
+              <div class="row two">
+                <div class="sd-field">
+                  <label :for="`${id}-underline-entity`" class="sd-label">Entity it follows <span class="optional">optional</span></label>
+                  <input
+                    :id="`${id}-underline-entity`"
+                    v-model="draft.underlineEntityId"
+                    class="sd-input"
+                    type="text"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    :placeholder="draft.entityId.trim() || 'The tile\'s own'"
+                    :aria-invalid="visible['underline.entity_id'] ? 'true' : undefined"
+                    data-testid="tile-underline-entity"
+                  >
+                  <p v-if="visible['underline.entity_id']" class="sd-error" data-testid="tile-underline-error">
+                    Entity {{ visible['underline.entity_id'] }}
+                  </p>
+                </div>
+                <div class="sd-field">
+                  <label :for="`${id}-underline-attribute`" class="sd-label">Attribute <span class="optional">optional</span></label>
+                  <input
+                    :id="`${id}-underline-attribute`"
+                    v-model="draft.underlineAttribute"
+                    class="sd-input"
+                    type="text"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    placeholder="The state"
+                    :list="`${id}-underline-attributes`"
+                    :aria-invalid="visible['underline.attribute'] ? 'true' : undefined"
+                    data-testid="tile-underline-attribute"
+                  >
+                  <p v-if="visible['underline.attribute']" class="sd-error" data-testid="tile-underline-error">
+                    Attribute {{ visible['underline.attribute'] }}
+                  </p>
+                </div>
+                <div class="sd-field">
+                  <label :for="`${id}-underline-min`" class="sd-label">Minimum</label>
+                  <input :id="`${id}-underline-min`" v-model="draft.underlineMin" class="sd-input" type="number" inputmode="decimal" step="any" placeholder="0" :aria-invalid="visible['underline.min'] ? 'true' : undefined" data-testid="tile-underline-min">
+                  <p v-if="visible['underline.min']" class="sd-error" data-testid="tile-underline-error">
+                    Minimum {{ visible['underline.min'] }}
+                  </p>
+                </div>
+                <div class="sd-field">
+                  <label :for="`${id}-underline-max`" class="sd-label">Maximum</label>
+                  <input :id="`${id}-underline-max`" v-model="draft.underlineMax" class="sd-input" type="number" inputmode="decimal" step="any" placeholder="4000" :aria-invalid="visible['underline.max'] ? 'true' : undefined" data-testid="tile-underline-max">
+                  <p v-if="visible['underline.max']" class="sd-error" data-testid="tile-underline-error">
+                    Maximum {{ visible['underline.max'] }}
+                  </p>
+                </div>
+                <p class="sd-hint wide">
+                  The bar is empty at the minimum and full at the maximum, both in the entity's own unit.
+                </p>
+              </div>
+              <datalist :id="`${id}-underline-attributes`">
+                <option v-for="name in underlineReading?.attributes ?? []" :key="name" :value="name" />
+              </datalist>
+              <div class="read">
+                <SettingsPillButton :disabled="!homeassistant || !underlineEntity || underlineChecking" data-testid="tile-underline-read" @click="readUnderline">
+                  <AppIcon :icon="RefreshCw" :size="20" />
+                  {{ underlineChecking ? 'Reading…' : 'Read now' }}
+                </SettingsPillButton>
+                <p v-if="underlineError" class="sd-error" data-testid="tile-underline-read-error">
+                  {{ underlineError }}
+                </p>
+                <p v-else-if="underlineReading" class="sd-hint" data-testid="tile-underline-read-result">
+                  <template v-if="underlineReading.name">
+                    {{ underlineReading.name }}:
+                  </template>
+                  <code>{{ draft.underlineAttribute.trim() ? underlineReading.reading.attributes[draft.underlineAttribute.trim()] ?? 'not read' : underlineReading.reading.state }}</code><template v-if="underlineReading.reading.unit && !draft.underlineAttribute.trim()">
+                    {{ underlineReading.reading.unit }}
+                  </template>
+                </p>
+                <p v-else class="sd-hint">
+                  Read its value now, to see the bar on the card and to check the unit.
+                </p>
+              </div>
+            </template>
           </section>
 
           <section class="group" :aria-labelledby="`${id}-when`" data-testid="tile-conditions">

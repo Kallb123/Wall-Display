@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.25.0
+
+### Minor Changes
+
+- Home Assistant tiles can have an underline: a thin bar that fills with a second number, such as the solar power now
+
 ## 0.24.0
 
 ### Minor Changes

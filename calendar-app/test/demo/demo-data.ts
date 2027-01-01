@@ -139,12 +139,13 @@ export const demoTiles: WallTiles = {
     tile({ id: 'outside', label: 'Garden', entity_id: 'sensor.garden_temperature', icon: 'thermometer', colour: '#5F94C4', decimals: 1 }),
     tile({ id: 'washing', label: 'Washing', entity_id: 'sensor.washing_machine', icon: 'washing-machine', colour: '#7A8A5E' }),
     tile({ id: 'bins', label: 'Bins', entity_id: 'sensor.bins', icon: '♻️' }),
-    tile({ id: 'solar', label: 'Solar', entity_id: 'sensor.solar_power', icon: 'sun', colour: '#C67139', decimals: 1 }),
+    tile({ id: 'solar', label: 'Solar', entity_id: 'sensor.solar_energy_today', icon: 'sun', colour: '#C67139', decimals: 1, underline: { entity_id: 'sensor.solar_power', min: 0, max: 4 } }),
   ],
   readings: {
     'sensor.garden_temperature': reading('16.8', '°C'),
     'sensor.washing_machine': reading('Running'),
     'sensor.bins': reading('Tomorrow'),
+    'sensor.solar_energy_today': reading('8.6', 'kWh'),
     'sensor.solar_power': reading('2.4', 'kW'),
   },
 }

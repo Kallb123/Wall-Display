@@ -116,12 +116,14 @@ calendars:
 # matches is drawn as a bin in its colour beside the day's number, not as an
 # event. From remind_from ("18:00" by default, null for never) until midnight the
 # evening before, the wall says which bins go out. match and match_in are as in
-# event_styles, and an event that matches several bins shows them all.
+# event_styles, and an event that matches several bins shows them all. initial puts
+# a letter on the bin, to tell apart two of the same colour.
 # bins:
 #   remind_from: "18:00"
 #   types:
 #     - { name: Recycling, match: "recycling", colour: "#2F6FBF" }
 #     - { name: General waste, match: "general waste|rubbish", colour: "#3B3B3B" }
+#     - { name: Garden, match: "garden waste", colour: "#7A4E2D", initial: G }
 
 # Needed if a calendar uses a homeassistant source, or you set up weather, alarm, timers, tiles or triggers below.
 # After the first start it is changed on the settings page (Home Assistant tab),

@@ -15,7 +15,7 @@ export const binsBodySchema = z.strictObject({ remind_from: binRemindFrom, types
 export function binSettings(config: Pick<AppConfig, 'bins'>): BinSettings {
   return {
     remind_from: config.bins.remind_from,
-    types: config.bins.types.map(({ name, match, match_in, colour }) => ({ name, match, match_in: [...match_in], colour })),
+    types: config.bins.types.map(({ name, match, match_in, colour, initial }) => ({ name, match, match_in: [...match_in], colour, ...(initial !== undefined && { initial }) })),
   }
 }
 

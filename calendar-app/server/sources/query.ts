@@ -123,7 +123,7 @@ export function listEvents(db: Db, { from, to, calendars, people, styles = [], b
   const binsOf = createTextMatcher(bins?.types ?? [])
   return rows.filter(row => !isHiddenEvent(row.description)).map((row) => {
     const style = styleOf(row)
-    const types = binsOf(row).map(({ name, colour }) => ({ name, colour }))
+    const types = binsOf(row).map(({ name, colour, initial }) => ({ name, colour, ...(initial !== undefined && { initial }) }))
     // A style's colour, else the calendar's. Left out, the event has its people's.
     const colour = style.colour ?? colourOf.get(row.calendarId)
     return {

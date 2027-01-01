@@ -249,6 +249,8 @@ export const binType = z.strictObject({
   match: rulePattern,
   match_in: calendarFields.detect_in.default(['title']),
   colour,
+  /** A letter on the bin, to tell apart two of one colour. Left out, none. */
+  initial: personFields.initial.optional(),
 })
 
 /** When the wall starts to say that tomorrow's bins go out tonight; null for never. */

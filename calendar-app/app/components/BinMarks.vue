@@ -16,7 +16,7 @@ const iconSize = computed(() => bins.value.length > 2 ? props.size * 0.8 : props
 
 <template>
   <span v-if="bins.length" class="bins" role="img" :aria-label="bins.map(bin => bin.name).join(', ')" :style="{ fontSize: `${iconSize}px` }" data-testid="bins">
-    <BinIcon v-for="bin in bins" :key="bin.name" :colour="bin.colour" :title="bin.name" :data-bin="bin.name" />
+    <BinIcon v-for="bin in bins" :key="bin.name" :colour="bin.colour" :initial="bin.initial" :title="bin.name" :data-bin="bin.name" />
   </span>
 </template>
 

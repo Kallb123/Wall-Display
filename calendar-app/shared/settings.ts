@@ -525,6 +525,8 @@ export interface BinType {
   match_in: ('title' | 'description')[]
   /** `#RRGGBB`. */
   colour: string
+  /** One character on the bin, to tell apart two of one colour. Left out, none. */
+  initial?: string
 }
 
 /** `GET /api/settings/bins`, the body of its `PUT` (the whole list; `match_in` left out is the title) and that write's answer. */

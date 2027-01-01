@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import BinsForm from '~/components/settings/BinsForm.vue'
+import { binLook } from '~/utils/bins'
 import type { BinSettings } from '../../shared/settings'
 import { SERVER_UNREACHABLE } from '~/utils/settings'
 
@@ -48,7 +49,7 @@ describe('the bin days form', () => {
     // A bin always has a colour, so there is nothing to clear it with.
     expect(wrapper.find('[data-testid="colour-none"], [data-testid="colour-transparent"]').exists()).toBe(false)
     await wrapper.find('[data-colour="#2F6FBF"]').trigger('click')
-    expect(get('bin-preview').attributes('fill')).toBe('#2F6FBF')
+    expect(get('bin-preview').attributes('fill')).toBe(binLook('#2F6FBF').face)
     await save()
 
     expect(sent).toEqual([{ remind_from: '18:00', types: [recycling] }])
@@ -60,6 +61,24 @@ describe('the bin days form', () => {
     await get('add-bin').trigger('click')
     await get('add-bin').trigger('click')
     expect(get('bin-preview', 0).attributes('fill')).not.toBe(get('bin-preview', 1).attributes('fill'))
+  })
+
+  it('puts a letter on a bin, and takes it off again', async () => {
+    const { get, save } = await mount([recycling])
+    expect(get('bin-preview').find('text').exists()).toBe(false)
+    await get('bin-initial').setValue('R')
+    expect(get('bin-preview').find('text').text()).toBe('R')
+    await save()
+    expect(sent.at(-1)!.types).toEqual([{ ...recycling, initial: 'R' }])
+
+    await get('bin-initial').setValue('Re')
+    await save()
+    expect(get('bin-error').text()).toBe('Letter must be a single character')
+    expect(sent).toHaveLength(1)
+
+    await get('bin-initial').setValue(' ')
+    await save()
+    expect(sent.at(-1)!.types).toEqual([recycling])
   })
 
   it('changes the reminder\'s time and turns it off', async () => {

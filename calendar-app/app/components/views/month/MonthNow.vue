@@ -67,7 +67,13 @@ defineProps<{
 .bin-reminder {
   margin-top: 14px;
   font-family: var(--font-body);
-  font-size: 26px;
+  font-size: 24px;
+}
+
+/* A third line, as two long names don't fit on two beside the date. */
+.bin-reminder :deep(.words) {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 
 .weather-now svg {

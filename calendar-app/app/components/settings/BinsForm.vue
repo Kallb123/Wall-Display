@@ -76,7 +76,7 @@ function discard() {
     <ol v-else class="bins">
       <li v-for="(bin, index) in draft.bins" :key="bin.key" class="bin" data-testid="bin">
         <div class="head">
-          <BinIcon class="sample" :colour="bin.colour" data-testid="bin-preview" />
+          <BinIcon class="sample" :colour="bin.colour" :initial="[...bin.initial.trim()][0]" data-testid="bin-preview" />
           <div class="sd-field text">
             <label :for="`${id}-${bin.key}-name`" class="sd-label">Name</label>
             <input
@@ -105,6 +105,19 @@ function discard() {
               data-testid="bin-match"
             >
           </div>
+          <div class="sd-field letter">
+            <label :for="`${id}-${bin.key}-initial`" class="sd-label">Letter</label>
+            <input
+              :id="`${id}-${bin.key}-initial`"
+              v-model="bin.initial"
+              class="sd-input"
+              type="text"
+              autocomplete="off"
+              maxlength="2"
+              :aria-invalid="errorOf(index, 'initial') ? 'true' : undefined"
+              data-testid="bin-initial"
+            >
+          </div>
           <button type="button" class="se-icon-button" :disabled="write.saving.value" :aria-label="`Remove bin ${index + 1}`" data-testid="bin-remove" @click="remove(index)">
             <AppIcon :icon="Trash2" :size="20" />
           </button>
@@ -114,6 +127,10 @@ function discard() {
         </p>
         <p v-if="errorOf(index, 'match')" class="sd-error" data-testid="bin-error">
           Text {{ errorOf(index, 'match') }}
+        </p>
+
+        <p v-if="errorOf(index, 'initial')" class="sd-error" data-testid="bin-error">
+          Letter {{ errorOf(index, 'initial') }}
         </p>
 
         <div class="sd-field">
@@ -139,7 +156,7 @@ function discard() {
       </li>
     </ol>
     <p v-if="draft.bins.length > 0" class="sd-hint">
-      Capitals don't matter. Use | between words to match any of them, such as garden|food waste (it is a regular expression). An event that matches several bins shows them all.
+      Capitals don't matter. Use | between words to match any of them, such as garden|food waste (it is a regular expression). An event that matches several bins shows them all. A letter is optional, and tells apart two bins of the same colour.
     </p>
     <div>
       <SettingsPillButton :disabled="write.saving.value" data-testid="add-bin" @click="add">
@@ -218,6 +235,10 @@ function discard() {
 .text {
   flex: 1;
   min-width: 180px;
+}
+
+.letter {
+  width: 80px;
 }
 
 .remind {

@@ -5,6 +5,8 @@ import { WALL_FONTS } from './fonts'
 import type { WallFont } from './fonts'
 import { photoFeedIdSchema } from './photos'
 import { isStyledComponent, PANE_STYLES } from './styles'
+import { OVERLAY_SIZES } from './sizes'
+import type { OverlaySize } from './sizes'
 import { MAX_TILES } from './tiles'
 import type { PaneStyle } from './styles'
 
@@ -190,13 +192,8 @@ export type OverlayCorner = (typeof OVERLAY_CORNERS)[number]
 export const PANE_CORNER_KEYS = ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'] as const
 export type PaneCornerKey = (typeof PANE_CORNER_KEYS)[number]
 
-/**
- * How big an overlay of the photo frame is drawn (issue 185), smallest to
- * largest. `m` is the size it has always had; the others scale it up or down
- * (`OVERLAY_SIZE_SCALES`, in `app/utils/photoOverlay.ts`).
- */
-export const OVERLAY_SIZES = ['xxs', 'xs', 's', 'm', 'l', 'xl', 'xxl'] as const
-export type OverlaySize = (typeof OVERLAY_SIZES)[number]
+export { OVERLAY_SIZES } from './sizes'
+export type { OverlaySize } from './sizes'
 
 /** The pane options that are a size: how big the photo frame's time, weather, date, forecast, photo date and next event are each drawn. */
 export const PANE_SIZE_KEYS = ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size', 'next_event_size'] as const

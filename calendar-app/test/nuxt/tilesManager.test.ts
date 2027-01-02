@@ -232,6 +232,22 @@ describe('the editor', () => {
     expect(writes().at(-1)?.body).toEqual({ label: 'Kitchen', entity_id: 'media_player.kitchen', detail: { entity_id: 'sensor.washer' }, conditions: [], displays: null })
   })
 
+  it('styles each part of the text, in the preview too', async () => {
+    response = { ...response, tiles: [] }
+    const wrapper = await mountManager()
+    await find(wrapper, 'new-tile').trigger('click')
+    await find(wrapper, 'tile-entity').setValue('sensor.washer')
+    await find(wrapper, 'tile-label').setValue('Washer')
+    await find(wrapper, 'tile-text-label-size').setValue('xs')
+    await find(wrapper, 'tile-text-value-weight').setValue('bold')
+    await find(wrapper, 'tile-text-unit-dimmed').trigger('click')
+    expect(wrapper.find('[data-testid="tile-editor-preview"] .value').classes()).toContain('bold')
+
+    await find(wrapper, 'tile-editor').trigger('submit')
+    await flushPromises()
+    expect(writes().at(-1)?.body).toEqual({ label: 'Washer', entity_id: 'sensor.washer', text_styles: { label: { size: 'xs' }, value: { weight: 'bold' }, unit: { dimmed: true } }, conditions: [], displays: null })
+  })
+
   it('adds an underline that follows another entity, and reads it for the preview', async () => {
     response = { ...response, tiles: [] }
     const wrapper = await mountManager()

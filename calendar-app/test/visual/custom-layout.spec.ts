@@ -313,6 +313,22 @@ const underlinedTiles: WallTiles = {
   },
 }
 
+// Tiles whose text is styled part by part: a small, regular label with a bold
+// value and a dimmed unit; a big value with a small unit; and a dimmed value
+// over a big, bold second line.
+const styledTextTiles: WallTiles = {
+  tiles: [
+    tile({ id: 'power', label: 'Power', entity_id: 'sensor.power', icon: 'zap', text_styles: { label: { size: 'xs', weight: 'regular' }, value: { weight: 'bold' }, unit: { dimmed: true } } }),
+    tile({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', colour: '#5F94C4', text_styles: { label: { dimmed: true }, value: { size: 'xl' }, unit: { size: 'xs', weight: 'bold' } } }),
+    tile({ id: 'kitchen', label: 'Kitchen', entity_id: 'media_player.kitchen', icon: 'music', colour: '#C67139', attribute: 'media_title', detail: { attribute: 'media_artist' }, text_styles: { value: { size: 's', dimmed: true }, detail: { size: 'l', weight: 'bold' } } }),
+  ],
+  readings: {
+    'sensor.power': { state: '412', unit: 'W', attributes: {}, stale: false },
+    'sensor.outside': { state: '11.4', unit: '°C', attributes: {}, stale: false },
+    'media_player.kitchen': { state: 'playing', unit: null, attributes: { media_title: 'Here Comes the Sun', media_artist: 'The Beatles' }, stale: false },
+  },
+}
+
 // What two speakers are playing, the song over its artist, one song too long
 // for its tile, beside a tile with one line.
 const song = (id: string, label: string) => tile({ id, label, entity_id: `media_player.${id}`, icon: 'music', colour: '#C67139', attribute: 'media_title', detail: { attribute: 'media_artist' }, conditions: [{ type: 'state', is: ['playing'] }] })
@@ -563,6 +579,14 @@ test.describe('landscape tiles', () => {
     await open(page, 'kitchen', tilesStrip, undefined, detailedTiles)
     await expect(page.getByTestId('tile-detail')).toHaveCount(2)
     await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-detail-dark.png')
+  })
+
+  test('each part of a tile\'s text in its own size and weight, light and dark', async ({ page }) => {
+    await open(page, 'hallway', tilesStrip, undefined, styledTextTiles)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-text-light.png')
+
+    await open(page, 'kitchen', tilesStrip, undefined, styledTextTiles)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-text-dark.png')
   })
 
   test('underlines along the bottom of the tiles, light and dark', async ({ page }) => {

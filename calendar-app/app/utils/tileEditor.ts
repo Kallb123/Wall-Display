@@ -1,8 +1,9 @@
 import { TILE_ICON_COMPONENTS, shownTile } from './tiles'
 import type { ShownTile } from './tiles'
+import type { OverlaySize } from '../../shared/sizes'
 import { WEEKDAYS } from '../../shared/schedule-windows'
-import { conditionHolds, tileBodySchema, tileVisible } from '../../shared/tiles'
-import type { EntityReading, SavedTile, Tile, TileBodyInput, TileCheck, TileCondition, TileIcon, WallTiles } from '../../shared/tiles'
+import { TILE_TEXT_PARTS, conditionHolds, tileBodySchema, tileVisible } from '../../shared/tiles'
+import type { EntityReading, SavedTile, Tile, TileBodyInput, TileCheck, TileCondition, TileIcon, TileTextPart, TileTextStyle, TileTextStyles, TileTextWeight, WallTiles } from '../../shared/tiles'
 
 // The tile editor on Settings › Tiles (issue 73): a form's worth of a tile,
 // what it sends, what is wrong with it, and the preview card. Every field of
@@ -39,6 +40,13 @@ export interface StateWordDraft {
   to: string
 }
 
+/** How one part of the text is drawn, as the form holds it. An empty weight is the tile's design. */
+export interface TextStyleDraft {
+  size: OverlaySize
+  weight: TileTextWeight | ''
+  dimmed: boolean
+}
+
 export interface TileDraft {
   label: string
   entityId: string
@@ -51,6 +59,8 @@ export interface TileDraft {
   /** Whether the icon and the value are tinted with `colour`. */
   tinted: boolean
   colour: string
+  /** How each part of the text is drawn. */
+  textStyles: Record<TileTextPart, TextStyleDraft>
   /** Whether it has a bar along its bottom, filled by a number between the two bounds. */
   underline: boolean
   /** The entity the bar follows, or empty for the tile's own. */
@@ -114,6 +124,7 @@ export function emptyTileDraft(): TileDraft {
     icon: '',
     tinted: false,
     colour: DEFAULT_TILE_COLOUR,
+    textStyles: textStyleDraftsOf(undefined),
     ...underlineDraftOf(undefined),
     countdown: false,
     countdownMinutes: '',
@@ -131,6 +142,27 @@ const text = (value: number | undefined) => value === undefined ? '' : String(va
 
 /** The form's fields for a tile's second line. */
 const detailDraftOf = (detail: Tile['detail']) => ({ detailEntityId: detail?.entity_id ?? '', detailAttribute: detail?.attribute ?? '' })
+
+/** The words the editor uses for each part of a tile's text. */
+export const TEXT_PART_LABELS: Record<TileTextPart, string> = {
+  label: 'Label',
+  value: 'Value',
+  unit: 'Unit',
+  detail: 'Second line',
+}
+
+/** The words the editor uses for each weight, the design's own first. */
+export const TEXT_WEIGHT_LABELS: Record<TileTextWeight | '', string> = {
+  '': 'Standard',
+  'regular': 'Regular',
+  'bold': 'Bold',
+}
+
+const textStyleDraftOf = (style: TileTextStyle = {}): TextStyleDraft => ({ size: style.size ?? 'm', weight: style.weight ?? '', dimmed: style.dimmed ?? false })
+
+/** The form's fields for how a tile's text is drawn. */
+const textStyleDraftsOf = (styles: TileTextStyles = {}): Record<TileTextPart, TextStyleDraft> =>
+  Object.fromEntries(TILE_TEXT_PARTS.map(part => [part, textStyleDraftOf(styles[part])])) as Record<TileTextPart, TextStyleDraft>
 
 /** The form's fields for a tile's underline. A new one starts at a minimum of 0, as most things measured do. */
 function underlineDraftOf(underline: Tile['underline']) {
@@ -164,6 +196,7 @@ export function tileDraftOf(tile: SavedTile): TileDraft {
     icon: tile.icon ?? '',
     tinted: tile.colour !== undefined,
     colour: tile.colour ?? DEFAULT_TILE_COLOUR,
+    textStyles: textStyleDraftsOf(tile.text_styles),
     ...underlineDraftOf(tile.underline),
     countdown: tile.countdown !== undefined,
     countdownMinutes: text(tile.countdown?.minutes),
@@ -206,6 +239,16 @@ function compact<T extends Record<string, unknown>>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T
 }
 
+/** The text styles to send: only what differs from the design, or undefined when nothing does. */
+function textStylesInputOf(draft: TileDraft): TileTextStyles | undefined {
+  const styles = TILE_TEXT_PARTS.flatMap((part) => {
+    const { size, weight, dimmed } = draft.textStyles[part]
+    const style = compact({ size: size === 'm' ? undefined : size, weight: weight || undefined, dimmed: dimmed || undefined })
+    return Object.keys(style).length > 0 ? [[part, style] as const] : []
+  })
+  return styles.length > 0 ? Object.fromEntries(styles) : undefined
+}
+
 /** The second line to send, or undefined when neither of its boxes is filled in. */
 function detailInputOf(draft: TileDraft): Record<string, unknown> | undefined {
   const detail = compact({ entity_id: optional(draft.detailEntityId), attribute: optional(draft.detailAttribute) })
@@ -231,6 +274,7 @@ export function tileInputOf(draft: TileDraft): TileBodyInput {
     detail: detailInputOf(draft),
     icon: optional(draft.icon),
     colour: draft.tinted ? draft.colour : undefined,
+    text_styles: textStylesInputOf(draft),
     underline: draft.underline ? underlineInputOf(draft) : undefined,
     countdown: draft.countdown ? compact({ minutes: numberOf(draft.countdownMinutes) }) : undefined,
     // A countdown uses none of the three, and the form hides them.
@@ -277,6 +321,7 @@ function previewTileOf(draft: TileDraft): Tile {
     unit: input.unit,
     states: input.states,
     detail: tileBodySchema.shape.detail.safeParse(input.detail).data,
+    text_styles: input.text_styles,
     underline: tileBodySchema.shape.underline.safeParse(input.underline).data,
     conditions: [],
   }

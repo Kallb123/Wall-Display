@@ -17,14 +17,26 @@ import type { PaneStyle } from './styles'
 export { LAYOUT_ID_PATTERN, layoutIdSchema } from './display'
 
 /**
+ * The Tiles panes a layout can place (Home Assistant entity tiles, issue 73):
+ * up to four, so some tiles can sit in one corner and others elsewhere. Each is
+ * a component of its own, with its own place, its own choice of tiles and its
+ * own look. All four are drawn the same way.
+ */
+export const TILES_COMPONENTS = ['tiles', 'tiles_2', 'tiles_3', 'tiles_4'] as const
+export type TilesComponent = (typeof TILES_COMPONENTS)[number]
+
+/** Whether `component` is one of the Tiles panes. */
+export const isTilesComponent = (component: string): component is TilesComponent => (TILES_COMPONENTS as readonly string[]).includes(component)
+
+/**
  * The components a layout can place. Each at most once per layout. Most are
  * also a `View` of their own, but `days` (the day grid), `today` (the month's
  * today panel on its own), `stars` (the star
- * chart, PR 5.20) and `tiles` (Home Assistant entity tiles, issue 73) are layout
+ * chart, PR 5.20) and the `TILES_COMPONENTS` are layout
  * components only: they have no view to choose, and exist only inside a custom
  * layout.
  */
-export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars', 'tiles', 'photo', 'night'] as const
+export const LAYOUT_COMPONENTS = ['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars', ...TILES_COMPONENTS, 'photo', 'night'] as const
 export type LayoutComponent = (typeof LAYOUT_COMPONENTS)[number]
 
 /**
@@ -199,8 +211,9 @@ export type PaneStyleOption = { style: PaneStyle }
 
 /**
  * The pane option that chooses tiles: which of the Home Assistant tiles made on
- * Settings > Layouts the `tiles` pane draws, by id. Left out (null once
- * resolved), the pane draws every tile of its display. A chosen tile is still
+ * Settings > Layouts a Tiles pane draws, by id. Left out (null once
+ * resolved), the pane draws every tile of its display that no other Tiles pane
+ * of the layout chose (`tilesChosenElsewhere`). A chosen tile is still
  * drawn only on the displays it is set for, and only while its conditions
  * hold, in the tile list's order.
  */
@@ -329,6 +342,9 @@ export const DEFAULT_PANE_OPTIONS: ResolvedPaneOptions = {
 /** What the photo frame view (not a layout's photo pane) draws by: the defaults, and the next event, in the time's pill. */
 export const PHOTO_FRAME_OPTIONS: ResolvedPaneOptions = { ...DEFAULT_PANE_OPTIONS, show_next_event: true }
 
+/** None, for each of the Tiles panes: their options are not on-or-off, corners or overlay sizes. */
+const NO_TILES_PANE_OPTIONS = { tiles: [], tiles_2: [], tiles_3: [], tiles_4: [] } as const satisfies Record<TilesComponent, readonly never[]>
+
 /** Which on-or-off options apply to which component. The editor offers these and the schema refuses any other. */
 export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   month: ['show_title', 'show_sidebar', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
@@ -338,7 +354,7 @@ export const PANE_OPTIONS: Record<LayoutComponent, readonly PaneOptionKey[]> = {
   days: ['show_dates_title', 'weekdays_on_top', 'fill_events', 'show_initials', 'wrap_titles', 'weather_on_dates', 'show_locations'],
   today: ['fill_events', 'show_initials', 'wrap_titles', 'show_weather', 'show_locations'],
   stars: ['show_title'],
-  tiles: [],
+  ...NO_TILES_PANE_OPTIONS,
   photo: ['show_time', 'show_date', 'show_weather', 'show_forecast', 'show_photo_date', 'show_next_event', 'show_next_location', 'blink_colon', 'rounded_corners'],
   night: [],
 }
@@ -352,7 +368,7 @@ export const PANE_CORNERS: Record<LayoutComponent, readonly PaneCornerKey[]> = {
   days: [],
   today: [],
   stars: [],
-  tiles: [],
+  ...NO_TILES_PANE_OPTIONS,
   photo: ['time_corner', 'date_corner', 'forecast_corner', 'photo_date_corner', 'next_event_corner'],
   night: [],
 }
@@ -366,7 +382,7 @@ export const PANE_SIZES: Record<LayoutComponent, readonly PaneSizeKey[]> = {
   days: [],
   today: [],
   stars: [],
-  tiles: [],
+  ...NO_TILES_PANE_OPTIONS,
   photo: ['time_size', 'weather_size', 'date_size', 'forecast_size', 'photo_date_size', 'next_event_size'],
   night: [],
 }
@@ -572,6 +588,9 @@ const optionsSchema = z.strictObject({
   today: paneOptionsSchema.optional(),
   stars: paneOptionsSchema.optional(),
   tiles: paneOptionsSchema.optional(),
+  tiles_2: paneOptionsSchema.optional(),
+  tiles_3: paneOptionsSchema.optional(),
+  tiles_4: paneOptionsSchema.optional(),
   photo: paneOptionsSchema.optional(),
   night: paneOptionsSchema.optional(),
 })
@@ -643,7 +662,7 @@ function checkArrangement(arrangement: LayoutArrangement, which: 'landscape' | '
   return seen
 }
 
-/** The options that apply to one component alone, and which. */
+/** The options that apply to one component alone, and which (`tiles` for every Tiles pane). */
 const OPTION_OWNERS = {
   tile_ids: 'tiles',
   tile_size: 'tiles',
@@ -658,12 +677,13 @@ const OPTION_OWNERS = {
 
 /** The options that mean nothing on a `component` pane, so may not be set on one. */
 function foreignOptions(component: LayoutComponent): (keyof PaneOptions)[] {
+  const owner = isTilesComponent(component) ? 'tiles' : component
   return [
     ...PANE_OPTION_KEYS.filter(key => !PANE_OPTIONS[component].includes(key)),
     ...PANE_CORNER_KEYS.filter(key => !PANE_CORNERS[component].includes(key)),
     ...PANE_SIZE_KEYS.filter(key => !PANE_SIZES[component].includes(key)),
     ...(isStyledComponent(component) ? [] : ['style' as const]),
-    ...(Object.keys(OPTION_OWNERS) as (keyof typeof OPTION_OWNERS)[]).filter(key => OPTION_OWNERS[key] !== component),
+    ...(Object.keys(OPTION_OWNERS) as (keyof typeof OPTION_OWNERS)[]).filter(key => OPTION_OWNERS[key] !== owner),
   ]
 }
 
@@ -710,6 +730,11 @@ export function paneOptions(layout: Pick<CustomLayoutInput, 'options'> | null | 
   return { ...DEFAULT_PANE_OPTIONS, ...layout?.options?.[component] }
 }
 
+/** The ids of the tiles that the layout's Tiles panes other than `component` chose, which a pane that chose none leaves to them. */
+export function tilesChosenElsewhere(layout: Pick<CustomLayoutInput, 'options'> | null | undefined, component: TilesComponent): string[] {
+  return TILES_COMPONENTS.filter(other => other !== component).flatMap(other => layout?.options?.[other]?.tile_ids ?? [])
+}
+
 /** The components in a layout or an arrangement, in `LAYOUT_COMPONENTS` order and without repeats. */
 export function layoutComponents(layout: CustomLayoutInput | LayoutArrangement): LayoutComponent[] {
   const panes = 'rows' in layout ? panesOf(layout) : [...panesOf(layout.landscape), ...panesOf(layout.portrait)]
@@ -748,7 +773,7 @@ export const layoutShowsWeek = (layout: HasComponents): boolean => layoutHas(lay
 export const layoutShowsMonth = (layout: HasComponents): boolean => layoutHas(layout, 'month')
 export const layoutShowsPhotos = (layout: HasComponents): boolean => layoutHas(layout, 'photo')
 /** The components that are not calendars: the photo frame, the star chart, the tiles and the night clock. */
-const NOT_CALENDARS: readonly LayoutComponent[] = ['photo', 'stars', 'tiles', 'night']
+const NOT_CALENDARS: readonly LayoutComponent[] = ['photo', 'stars', ...TILES_COMPONENTS, 'night']
 /** Whether the layout shows any calendar component, which is what a special day's takeover changes. The photo frame, the star chart, the tiles and the night clock are not calendars. */
 export const layoutShowsCalendar = (layout: HasComponents): boolean => LAYOUT_COMPONENTS.some(component => !NOT_CALENDARS.includes(component) && layoutHas(layout, component))
 /** Whether the layout shows the star chart. */

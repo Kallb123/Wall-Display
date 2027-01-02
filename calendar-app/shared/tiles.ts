@@ -123,6 +123,16 @@ const tileUnderlineSchema = z.strictObject({
   max: z.number({ error: 'must be a number' }).finite(),
 }).refine(value => value.min < value.max, { message: 'must be more than the minimum', path: ['max'] })
 
+/**
+ * A second, smaller line under the value, such as the artist under the song a
+ * speaker is playing: the state (or `attribute`) of `entity_id`, or an
+ * `attribute` of the tile's own entity when that is left out.
+ */
+const tileDetailSchema = z.strictObject({
+  entity_id: entityIdSchema.optional(),
+  attribute: attributeSchema.optional(),
+}).refine(value => value.entity_id !== undefined || value.attribute !== undefined, { message: 'must have "attribute" or "entity_id" (or both)' })
+
 /** What one tile looks like and when it shows, as the display draws it. Everything but the entity and the label has a default. */
 export const tileSchema = z.strictObject({
   /** Unique among the tiles. */
@@ -152,6 +162,7 @@ export const tileSchema = z.strictObject({
   countdown: z.strictObject({
     minutes: z.number().int().min(1).max(MAX_COUNTDOWN_MINUTES).optional(),
   }).optional(),
+  detail: tileDetailSchema.optional(),
   underline: tileUnderlineSchema.optional(),
   /** Every one must hold for the tile to show. None: it always shows. */
   conditions: z.array(tileConditionSchema).max(MAX_TILE_CONDITIONS, `must have at most ${MAX_TILE_CONDITIONS} conditions`).default([]),
@@ -259,7 +270,7 @@ export const NO_TILES: WallTiles = Object.freeze({ tiles: [], readings: {} }) as
 /** The states Home Assistant uses for "no value". */
 const NO_VALUE_STATES = new Set(['unavailable', 'unknown', ''])
 
-/** Every entity a tile reads: its own, then the ones its underline and its conditions name, without repeats. */
+/** Every entity a tile reads: its own, then the ones its second line, its underline and its conditions name, without repeats. */
 export function tileEntities(tile: TileReads): string[] {
   return [...new Set(tileReads(tile).map(([entityId]) => entityId))]
 }
@@ -276,12 +287,13 @@ export function countdownAttribute(tile: Pick<Tile, 'entity_id' | 'attribute'>):
 }
 
 /** The parts of a tile that say what it reads. */
-type TileReads = Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'underline' | 'conditions'>
+type TileReads = Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'detail' | 'underline' | 'conditions'>
 
-/** Everything a tile reads, as an entity id and its attribute (undefined for the state): its value, its underline, then its conditions. */
+/** Everything a tile reads, as an entity id and its attribute (undefined for the state): its value, its second line, its underline, then its conditions. */
 function tileReads(tile: TileReads): [entityId: string, attribute: string | undefined][] {
   const reads: [string, string | undefined][] = [[tile.entity_id, tile.attribute]]
   if (tile.countdown) reads.push([tile.entity_id, countdownAttribute(tile)])
+  if (tile.detail) reads.push([tile.detail.entity_id ?? tile.entity_id, tile.detail.attribute])
   if (tile.underline) reads.push([tile.underline.entity_id ?? tile.entity_id, tile.underline.attribute])
   for (const condition of tile.conditions) {
     if (condition.type !== 'time') reads.push([condition.entity_id ?? tile.entity_id, condition.attribute])
@@ -412,6 +424,23 @@ export function tileValue(tile: Pick<Tile, 'entity_id' | 'attribute' | 'decimals
 /** What a tile says at `now`: the time left for a countdown, otherwise its value. */
 export function tileValueAt(tile: Pick<Tile, 'entity_id' | 'attribute' | 'countdown' | 'decimals' | 'unit' | 'states'>, readings: WallTiles['readings'], now: Date): TileValue {
   return tile.countdown ? countdownValue(tile, readings, now) : tileValue(tile, readings)
+}
+
+/** A tile's second line as it is drawn, and whether its reading is stale. */
+export interface TileDetail {
+  text: string
+  stale: boolean
+}
+
+/** What a tile's second line says, or null for a tile without one, or with nothing to say (an entity not read yet, a missing attribute, or `unavailable`). */
+export function tileDetail(tile: Pick<Tile, 'entity_id' | 'detail'>, readings: WallTiles['readings']): TileDetail | null {
+  if (!tile.detail) return null
+  const { entity_id: entityId = tile.entity_id, attribute } = tile.detail
+  const value = rawValue(readings, entityId, attribute)?.trim() ?? ''
+  if (NO_VALUE_STATES.has(value)) return null
+  const reading = readings[entityId]
+  const unit = attribute === undefined ? reading?.unit : null
+  return { text: unit ? `${value} ${unit}` : value, stale: reading?.stale ?? false }
 }
 
 /** A tile's underline as it is drawn: how much of it is filled, from 0 to 1, and whether its reading is stale. */

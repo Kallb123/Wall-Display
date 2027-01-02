@@ -37,6 +37,9 @@ const ICONS: Record<LayoutComponent, Component> = {
   today: Sun,
   stars: Star,
   tiles: Gauge,
+  tiles_2: Gauge,
+  tiles_3: Gauge,
+  tiles_4: Gauge,
   photo: Images,
   night: Moon,
 }

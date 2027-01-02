@@ -211,6 +211,27 @@ describe('the editor', () => {
     expect(writes().at(-1)?.body).toEqual({ label: 'Washing', entity_id: 'sensor.washer', countdown: { minutes: 90 }, conditions: [], displays: null })
   })
 
+  it('adds a second line, read with the tile\'s own entity', async () => {
+    response = { ...response, tiles: [] }
+    const wrapper = await mountManager()
+    await find(wrapper, 'new-tile').trigger('click')
+    await find(wrapper, 'tile-entity').setValue('media_player.kitchen')
+    await find(wrapper, 'tile-label').setValue('Kitchen')
+    await find(wrapper, 'tile-detail-attribute').setValue('media artist')
+    await find(wrapper, 'tile-editor').trigger('submit')
+    expect(find(wrapper, 'tile-detail-error').text()).toContain('Second line must be an attribute name')
+
+    await find(wrapper, 'tile-detail-attribute').setValue('')
+    await find(wrapper, 'tile-detail-entity').setValue('sensor.washer')
+    await find(wrapper, 'tile-read').trigger('click')
+    await flushPromises()
+    expect(find(wrapper, 'tile-detail').text()).toBe('running')
+
+    await find(wrapper, 'tile-editor').trigger('submit')
+    await flushPromises()
+    expect(writes().at(-1)?.body).toEqual({ label: 'Kitchen', entity_id: 'media_player.kitchen', detail: { entity_id: 'sensor.washer' }, conditions: [], displays: null })
+  })
+
   it('adds an underline that follows another entity, and reads it for the preview', async () => {
     response = { ...response, tiles: [] }
     const wrapper = await mountManager()

@@ -1,5 +1,5 @@
-import { LAYER_COLUMNS, LAYER_ROWS, MAX_WEEK_DAYS } from '../../shared/layouts'
-import type { DayGrid, LayoutArrangement, LayoutComponent, ResolvedPaneOptions, StarGrid } from '../../shared/layouts'
+import { LAYER_COLUMNS, LAYER_ROWS, MAX_WEEK_DAYS, isTilesComponent } from '../../shared/layouts'
+import type { DayGrid, LayoutArrangement, LayoutComponent, ResolvedPaneOptions, StarGrid, TilesComponent } from '../../shared/layouts'
 import { dayGridTopHeight } from './dayGrid'
 import type { DayGridTop } from './dayGrid'
 import { todayIsWide } from './todayPanel'
@@ -149,7 +149,7 @@ interface Minimum {
  * photo frame and the tiles have none: they draw to any box, and the day grid's depends on its
  * grid instead (`MIN_DAY_TILE`), and so does the star chart's (`MIN_STAR_TILE`).
  */
-export const COMPONENT_MINIMUMS: Record<Exclude<LayoutComponent, 'photo' | 'days' | 'today' | 'stars' | 'tiles'>, Record<'landscape' | 'portrait', Minimum>> = {
+export const COMPONENT_MINIMUMS: Record<Exclude<LayoutComponent, 'photo' | 'days' | 'today' | 'stars' | TilesComponent>, Record<'landscape' | 'portrait', Minimum>> = {
   month: { landscape: { width: 2200, height: 1300 }, portrait: { width: 1300, height: 2300 } },
   week: { landscape: { width: 1800, height: 1000 }, portrait: { width: 1000, height: 1200 } },
   week_parts: { landscape: { width: 1700, height: 1000 }, portrait: { width: 1100, height: 1400 } },
@@ -254,6 +254,9 @@ export function paneFit(component: LayoutComponent, box: { width: number, height
     // The photo frame draws to any box, and so do the tiles, which wrap to fit and leave out what does not.
     case 'photo':
     case 'tiles':
+    case 'tiles_2':
+    case 'tiles_3':
+    case 'tiles_4':
       return { stage: { width: box.width, height: box.height, orientation }, scale: 1 }
     case 'days':
       return fitAtLeast(box, orientation, daysMinimum(grid, options))
@@ -297,7 +300,7 @@ export function tilesAnchor(box: Pick<PaneBox, 'x' | 'y' | 'width' | 'height'>, 
 /** Whether a Tiles pane keeps its cards in the stage's top right corner. The offline badge sits there too, and moves aside. */
 export function tilesAtTopRight(panes: readonly PaneBox[], stage: { width: number, height: number }): boolean {
   return panes.some((pane) => {
-    if (pane.component !== 'tiles') return false
+    if (!isTilesComponent(pane.component)) return false
     const { x, y } = tilesAnchor(pane, stage)
     return x === 'right' && y === 'top'
   })

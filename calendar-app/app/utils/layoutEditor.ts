@@ -1,9 +1,9 @@
-import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_PANEL_DAYS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_PANEL_DAYS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, PANE_CARD_STYLE_KEYS, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, customLayoutInputSchema, tilesOverlap, transposeArrangement } from '../../shared/layouts'
+import { DEFAULT_DAY_GRID, DEFAULT_PANE_OPTIONS, DEFAULT_STAR_GRID, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_LAYOUT_PANES_PER_ROW, MAX_LAYOUT_ROWS, MAX_LAYOUT_SIZE, MAX_PANEL_DAYS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_LAYOUT_SIZE, MIN_PANEL_DAYS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_WEEK_DAYS, PANE_CARD_STYLE_KEYS, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TILES_COMPONENTS, customLayoutInputSchema, isTilesComponent, tilesOverlap, transposeArrangement } from '../../shared/layouts'
 import { PHOTO_SOURCE_NAMES } from '../../shared/photos'
 import { isStyledComponent } from '../../shared/styles'
 import type { PaneStyle } from '../../shared/styles'
 import type { PhotoFeedChoice } from '../../shared/settings'
-import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutRow, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, PaneOptions, ResolvedPaneOptions, TimeAnimation } from '../../shared/layouts'
+import type { CardStyle, CustomLayout, CustomLayoutInput, DayGrid, DayGridStart, LayoutArrangement, LayoutComponent, LayoutLayer, LayoutPane, LayoutRow, LayoutTile, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, StarGrid, TilesComponent, PaneOptions, ResolvedPaneOptions, TimeAnimation } from '../../shared/layouts'
 import { sameJson } from '../../shared/same-json'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
@@ -64,6 +64,9 @@ export const COMPONENT_LABELS: Record<LayoutComponent, string> = {
   today: 'Today',
   stars: 'Stars',
   tiles: 'Tiles',
+  tiles_2: 'Tiles 2',
+  tiles_3: 'Tiles 3',
+  tiles_4: 'Tiles 4',
   photo: 'Photo',
   night: 'Night clock',
 }
@@ -170,6 +173,19 @@ export function paneSizeDisabled(key: PaneSizeKey, options: ResolvedPaneOptions)
     case 'photo_date_size': return !options.show_photo_date
     case 'next_event_size': return !options.show_next_event
   }
+}
+
+/**
+ * The components the editor offers to switch on or off. The Tiles panes after
+ * the first are offered one at a time, each once the one before it is on, so
+ * the list stays short.
+ */
+export function offeredComponents(input: CustomLayoutInput): LayoutComponent[] {
+  const present = componentsOf(input)
+  return LAYOUT_COMPONENTS.filter((component) => {
+    if (!isTilesComponent(component) || component === 'tiles' || present.includes(component)) return true
+    return present.includes(TILES_COMPONENTS[TILES_COMPONENTS.indexOf(component) - 1]!)
+  })
 }
 
 /** A copy that shares nothing with the original, so an edit can't reach back into it. */
@@ -473,12 +489,12 @@ export function setPaneStyle(input: CustomLayoutInput, component: LayoutComponen
  * and is not kept. An empty list is kept, so the editor can say a choice needs
  * at least one tile. A layout with no Tiles pane changes nothing.
  */
-export function setPaneTiles(input: CustomLayoutInput, tileIds: readonly string[] | null): CustomLayoutInput {
-  if (!componentsOf(input).includes('tiles')) return input
-  const current = input.options.tiles ?? {}
+export function setPaneTiles(input: CustomLayoutInput, tileIds: readonly string[] | null, pane: TilesComponent = 'tiles'): CustomLayoutInput {
+  if (!componentsOf(input).includes(pane)) return input
+  const current = input.options[pane] ?? {}
   if (JSON.stringify(current.tile_ids ?? null) === JSON.stringify(tileIds)) return input
   const set: PaneOptions = tileIds === null ? withoutKey(current, 'tile_ids') : { ...current, tile_ids: [...tileIds] }
-  const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
+  const options = Object.keys(set).length > 0 ? { ...input.options, [pane]: set } : withoutKey(input.options, pane)
   return { ...input, options }
 }
 
@@ -489,8 +505,8 @@ export function setPaneTiles(input: CustomLayoutInput, tileIds: readonly string[
  * for another component, or a component the input does not show, changes
  * nothing.
  */
-export function setPaneCardStyle(input: CustomLayoutInput, key: PaneCardStyleKey, value: CardStyle): CustomLayoutInput {
-  const component = PANE_CARD_STYLE_KEYS[key]
+export function setPaneCardStyle(input: CustomLayoutInput, key: PaneCardStyleKey, value: CardStyle, tilesPane: TilesComponent = 'tiles'): CustomLayoutInput {
+  const component = key === 'card_style' ? tilesPane : PANE_CARD_STYLE_KEYS[key]
   if (!componentsOf(input).includes(component)) return input
   const current = input.options[component] ?? {}
   if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
@@ -553,12 +569,12 @@ export type PaneTilesLookKey = 'tile_size' | 'background_opacity' | 'foreground_
  * background or everything on it is (percent). Only a value that differs from
  * the default is kept; a layout with no Tiles pane changes nothing.
  */
-export function setPaneTilesLook<K extends PaneTilesLookKey>(input: CustomLayoutInput, key: K, value: ResolvedPaneOptions[K]): CustomLayoutInput {
-  if (!componentsOf(input).includes('tiles')) return input
-  const current = input.options.tiles ?? {}
+export function setPaneTilesLook<K extends PaneTilesLookKey>(input: CustomLayoutInput, key: K, value: ResolvedPaneOptions[K], pane: TilesComponent = 'tiles'): CustomLayoutInput {
+  if (!componentsOf(input).includes(pane)) return input
+  const current = input.options[pane] ?? {}
   if ((current[key] ?? DEFAULT_PANE_OPTIONS[key]) === value) return input
   const set: PaneOptions = value === DEFAULT_PANE_OPTIONS[key] ? withoutKey(current, key) : { ...current, [key]: value }
-  const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
+  const options = Object.keys(set).length > 0 ? { ...input.options, [pane]: set } : withoutKey(input.options, pane)
   return { ...input, options }
 }
 
@@ -569,9 +585,9 @@ export function setPaneTilesLook<K extends PaneTilesLookKey>(input: CustomLayout
  * its own is dropped, and so are the styles when none is left. A layout with no
  * Tiles pane changes nothing.
  */
-export function setPaneTileStyle<K extends keyof PaneTileStyle>(input: CustomLayoutInput, tileId: string, key: K, value: PaneTileStyle[K] | null): CustomLayoutInput {
-  if (!componentsOf(input).includes('tiles')) return input
-  const current = input.options.tiles ?? {}
+export function setPaneTileStyle<K extends keyof PaneTileStyle>(input: CustomLayoutInput, tileId: string, key: K, value: PaneTileStyle[K] | null, pane: TilesComponent = 'tiles'): CustomLayoutInput {
+  if (!componentsOf(input).includes(pane)) return input
+  const current = input.options[pane] ?? {}
   const styles = current.tile_styles ?? {}
   const own = styles[tileId] ?? {}
   const kept = value === null || (key !== 'size' && value === 100) ? undefined : value
@@ -579,7 +595,7 @@ export function setPaneTileStyle<K extends keyof PaneTileStyle>(input: CustomLay
   const nextOwn: PaneTileStyle = kept === undefined ? withoutKey(own, key) : { ...own, [key]: kept }
   const nextStyles = Object.keys(nextOwn).length > 0 ? { ...styles, [tileId]: nextOwn } : withoutKey(styles, tileId)
   const set: PaneOptions = Object.keys(nextStyles).length > 0 ? { ...current, tile_styles: nextStyles } : withoutKey(current, 'tile_styles')
-  const options = Object.keys(set).length > 0 ? { ...input.options, tiles: set } : withoutKey(input.options, 'tiles')
+  const options = Object.keys(set).length > 0 ? { ...input.options, [pane]: set } : withoutKey(input.options, pane)
   return { ...input, options }
 }
 
@@ -591,11 +607,11 @@ export function tileSizeNote(size: OverlaySize): string {
 }
 
 /** Ticks a tile in the Tiles pane's choice, or unticks it, keeping the choice in the order of `order` (the tile list's). */
-export function togglePaneTile(input: CustomLayoutInput, tileId: string, order: readonly string[]): CustomLayoutInput {
-  const current = input.options.tiles?.tile_ids ?? []
+export function togglePaneTile(input: CustomLayoutInput, tileId: string, order: readonly string[], pane: TilesComponent = 'tiles'): CustomLayoutInput {
+  const current = input.options[pane]?.tile_ids ?? []
   const next = current.includes(tileId) ? current.filter(id => id !== tileId) : [...current, tileId]
   const ranked = [...next].sort((a, b) => rank(order, a) - rank(order, b))
-  return setPaneTiles(input, ranked)
+  return setPaneTiles(input, ranked, pane)
 }
 
 /** Where an id comes in `order`, with one that isn't there last. */

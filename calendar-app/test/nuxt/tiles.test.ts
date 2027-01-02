@@ -63,6 +63,18 @@ describe('TilesView', () => {
     expect(ids(wrapper)).toEqual([])
   })
 
+  it('shows a speaker\'s song over its artist only while it plays', async () => {
+    const tiles = [tile({ id: 'song', label: 'Kitchen', entity_id: 'media_player.kitchen', attribute: 'media_title', detail: { attribute: 'media_artist' }, conditions: [{ type: 'state', is: ['playing'] }] })]
+    const wall = (state: string, attributes: EntityReading['attributes']): WallTiles => ({ tiles, readings: { 'media_player.kitchen': reading(state, { attributes }) } })
+    const wrapper = await open({ tiles: wall('playing', { media_title: 'Here Comes the Sun', media_artist: 'The Beatles' }) })
+    expect(wrapper.get('[data-testid="tile-value"]').text()).toBe('Here Comes the Sun')
+    expect(wrapper.get('[data-testid="tile-detail"]').text()).toBe('The Beatles')
+    await wrapper.setProps({ tiles: wall('playing', { media_title: 'The news' }) })
+    expect(wrapper.find('[data-testid="tile-detail"]').exists()).toBe(false)
+    await wrapper.setProps({ tiles: wall('off', {}) })
+    expect(ids(wrapper)).toEqual([])
+  })
+
   it('fills a tile\'s underline from its other entity, and draws none without a number', async () => {
     const tiles = [tile({ id: 'solar', label: 'Solar', entity_id: 'sensor.solar_energy', underline: { entity_id: 'sensor.solar_power', min: 0, max: 4000 } })]
     const wall = (power: string): WallTiles => ({ tiles, readings: { 'sensor.solar_energy': reading('12.4', { unit: 'kWh' }), 'sensor.solar_power': reading(power) } })

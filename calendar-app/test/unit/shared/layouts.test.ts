@@ -285,7 +285,7 @@ describe('the day grid pane', () => {
   const grid = { rows: 2, columns: 4, start: 'today' }
 
   it('comes between the agenda and the photo, and is not a view', () => {
-    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars', 'tiles', 'photo', 'night'])
+    expect(LAYOUT_COMPONENTS).toEqual(['month', 'week', 'week_parts', 'agenda', 'days', 'today', 'stars', 'tiles', 'tiles_2', 'tiles_3', 'tiles_4', 'photo', 'night'])
     expect(layoutShowsCalendar({ components: ['days'] })).toBe(true)
   })
 

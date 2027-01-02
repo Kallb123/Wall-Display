@@ -313,6 +313,22 @@ const underlinedTiles: WallTiles = {
   },
 }
 
+// What two speakers are playing, the song over its artist, one song too long
+// for its tile, beside a tile with one line.
+const song = (id: string, label: string) => tile({ id, label, entity_id: `media_player.${id}`, icon: 'music', colour: '#C67139', attribute: 'media_title', detail: { attribute: 'media_artist' }, conditions: [{ type: 'state', is: ['playing'] }] })
+const detailedTiles: WallTiles = {
+  tiles: [
+    song('kitchen', 'Kitchen'),
+    tile({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#5F94C4', decimals: 1 }),
+    song('lounge', 'Lounge'),
+  ],
+  readings: {
+    'media_player.kitchen': { state: 'playing', unit: null, attributes: { media_title: 'Here Comes the Sun', media_artist: 'The Beatles' }, stale: false },
+    'sensor.outside': { state: '11.36', unit: '°C', attributes: {}, stale: false },
+    'media_player.lounge': { state: 'playing', unit: null, attributes: { media_title: 'Supercalifragilisticexpialidocious (From Mary Poppins)', media_artist: 'Julie Andrews & Dick Van Dyke' }, stale: true },
+  },
+}
+
 // A strip of tiles under the week, and in portrait a block of them under the
 // week. The layout draws the bins at XL and the power at S.
 const tilesStrip = layout(
@@ -354,6 +370,24 @@ const tilesOnGlass = layout(
   { rows: [row(1, ['photo', 1])], layers: [{ tiles: [{ component: 'tiles', x: 0, y: 4, width: 6, height: 2 }] }] },
   { rows: [row(1, ['photo', 1])], layers: [{ tiles: [{ component: 'tiles', x: 0, y: 4, width: 6, height: 2 }] }] },
   { tiles: { card_style: 'glass', background_opacity: 0, tile_size: 's' } },
+)
+
+// Three Tiles panes over a photo: the song in the bottom left corner, the power
+// in the top right, and every tile that neither picked along the bottom right.
+const cornerTiles = [
+  { component: 'tiles_2' as const, x: 0, y: 4, width: 3, height: 2 },
+  { component: 'tiles_3' as const, x: 4, y: 0, width: 2, height: 2 },
+  { component: 'tiles' as const, x: 3, y: 4, width: 3, height: 2 },
+]
+const tilesInCorners = layout(
+  'tiles-corners',
+  { rows: [row(1, ['photo', 1])], layers: [{ tiles: cornerTiles }] },
+  { rows: [row(1, ['photo', 1])], layers: [{ tiles: cornerTiles }] },
+  {
+    tiles: { card_style: 'glass', background_opacity: 0, tile_size: 's' },
+    tiles_2: { tile_ids: ['kitchen'], card_style: 'glass', background_opacity: 0 },
+    tiles_3: { tile_ids: ['lounge'], card_style: 'glass', background_opacity: 0, tile_size: 's' },
+  },
 )
 
 // The photo's pills on the theme's tile colour, as the tiles are drawn: the time and the weather top left and the date bottom left, beside the agenda.
@@ -519,6 +553,16 @@ test.describe('landscape tiles', () => {
     await expect(page.locator('[data-testid^="tile-"]:is(article)')).toHaveCount(5)
     await expect(page.getByTestId('tile-door')).toHaveCount(0)
     await expect(page).toHaveScreenshot('custom-tiles-strip-light.png')
+  })
+
+  test('a second line under the value, a long one cut off, light and dark', async ({ page }) => {
+    await open(page, 'hallway', tilesStrip, undefined, detailedTiles)
+    await expect(page.getByTestId('tile-detail')).toHaveCount(2)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-detail-light.png')
+
+    await open(page, 'kitchen', tilesStrip, undefined, detailedTiles)
+    await expect(page.getByTestId('tile-detail')).toHaveCount(2)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-detail-dark.png')
   })
 
   test('underlines along the bottom of the tiles, light and dark', async ({ page }) => {
@@ -835,6 +879,16 @@ test.describe('the photo frame\'s overlays', () => {
     await expect(page.getByTestId('layout-pane-agenda').getByTestId('clock-time')).toHaveCSS('font-family', /Numbers Orbitron/)
     await expect(page.getByTestId('layout-pane-days').getByTestId('today-number')).toHaveCSS('font-family', /Numbers Righteous/)
     await expect(page).toHaveScreenshot('custom-own-fonts-light.png')
+  })
+
+  test('three Tiles panes over a photo, each with its own tiles', async ({ page, request }) => {
+    await openWithPhoto(page, 'hallway', tilesInCorners, await photoNamed(request, 'local:sunset-landscape.jpg'), detailedTiles)
+    const shown = (pane: string) => page.getByTestId(`layout-pane-${pane}`).locator('article')
+    await expect(shown('tiles')).toHaveCount(1)
+    await expect(shown('tiles').first()).toContainText('Outside')
+    await expect(shown('tiles_2').first()).toContainText('The Beatles')
+    await expect(shown('tiles_3').first()).toContainText('Lounge')
+    await expect(page).toHaveScreenshot('custom-tiles-corners.png')
   })
 
   test('tiles on glass floating over the photo, as its pills are drawn', async ({ page, request }) => {

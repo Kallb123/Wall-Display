@@ -289,6 +289,8 @@ Make them on the settings page, under **Settings > Layouts**, in **Your tiles**,
 
 By default the pane draws every tile set up for its display. To show only some, select the Tiles pane in the layout editor, switch off **Every tile** under **Tiles to show**, and tick the ones you want. So a kitchen layout can show the appliances and the hallway's layout the weather and the bins, on the same display. The choice is the layout's, for both orientations. A chosen tile still shows only on the displays it is set for and while its conditions hold, and in the order of your tiles, not the order you ticked them. The list says which layouts picked each tile. Deleting a tile takes it out of the layouts that picked it. If it is the only tile a layout picked, the delete is refused and names the layout, so choose other tiles for that layout first. The tiles need the Home Assistant connection (Settings > Home Assistant); without it they are kept, but nothing reads them and the list says so.
 
+To put some tiles in one place and some in another, such as the song in one corner and the weather in the opposite one, give the layout more than one Tiles pane. Once **Tiles** is on under **Shows**, **Tiles 2** is offered, then **Tiles 3** and **Tiles 4**. Each is a pane of its own: it is moved and sized like any other, picks its own tiles, and has its own cards, size and opacities. A pane left on **Every tile** draws the ones that no other Tiles pane of the layout picked, so a tile isn't shown twice unless you pick it twice. To keep tiles in a corner, raise the pane onto a layer (**Raise**) and move it there: its cards keep to the edges of the wall it touches. As code the panes are the components `tiles`, `tiles_2`, `tiles_3` and `tiles_4`, each with its own entry under `options`.
+
 Each layout also sets how its Tiles pane draws the tiles, under **How the tiles look** in the layout editor, for both orientations:
 
 - **Cards** is what every card is drawn on. **Theme** is the theme's tile colour with its text colours. **Glass** is the dark, blurred glass of the photo frame's overlays, with white text, so tiles over a photo match its pills. The photo pane has the same choice under **Overlays**, so the two can match either way.
@@ -302,6 +304,7 @@ A tile's own size and opacities belong to the layout, so the same tile can be la
 Each tile has a form with a preview of the card beside it. **Read now** asks HA for the entity's value, so the preview shows what the wall would, the label can be filled from the entity's name, and the attribute box offers the entity's attributes. The tab lists the tiles with the last value the app read for each, and the arrows put them in order. Saving, deleting and reading an entity ask for the remote's PIN when there is one.
 
 - **What it shows.** An entity, such as `sensor.outside_temperature`, and a label. An attribute shows that attribute of the entity in place of its state, such as a media player's `media_title`. **Words for states** maps raw states to friendly words, such as `on` → Running; a state that isn't listed is shown as it is. **Decimal places** rounds a number. The unit after the value is the entity's `unit_of_measurement`, unless the tile gives its own (left empty, it shows none); a tile showing an attribute has no unit unless it gives one. A tile with no value yet, or whose entity is `unavailable` or `unknown`, shows a dash.
+- **Second line.** A smaller line under the value, such as the artist under a song. Fill in **Second line** with an attribute of the tile's entity, or name another entity beside it to show that one's state (or an attribute of it). While there is nothing to show, the line isn't drawn. On a tile with a second line, a very long value is cut off. As code it is `detail: { attribute: media_artist }`.
 - **Time left.** Switch on **Count down to when it finishes** and the tile shows the time left, such as `42 min` or `1 h 5 min`, in place of the value. It counts down on the wall itself and shows only while there is time left, so it needs no conditions. It works from any of these:
   - A [timer helper](https://www.home-assistant.io/integrations/timer/), such as `timer.washing_machine`, which an automation starts when the machine does. A paused timer says Paused. Switch on the helper's **Restore** option in HA, or a restart of HA clears it.
   - An entity whose state is the time it finishes, as many appliances' own integrations have, or an attribute that is. The time needs a time zone, as HA's timestamp sensors have.
@@ -317,10 +320,35 @@ Each tile has a form with a preview of the card beside it. **Read now** asks HA 
 
   A state or number condition reads the tile's own entity unless it names another, and can read an attribute. So a "Door open" tile can show only at night, or a "Bins" tile only the evening before collection, or an umbrella only when the rain sensor says so. The time is checked on the wall itself, so a tile comes and goes on time even while the app is out of reach. The preview says when a condition doesn't hold right now.
 - **Where it shows.** Every display (and any added later), or only the ones ticked.
-- **How the values get to the wall.** As for [kitchen timers](#kitchen-timers): a WebSocket subscription to the entities' state changes when the token is an administrator's (otherwise the log says `[tiles] Home Assistant refused trigger "tiles": Unauthorized`), and a poll of each entity every minute either way. An edit there reaches the walls at once, and a new entity is read straight away. A failing HA is retried after a growing wait, and problems are logged once with a `[tiles]` prefix, never with the URL or the token. Only the state, the unit and the attributes a tile, its underline or a condition names (and the time a countdown goes by) are sent to the displays and the settings page.
+- **How the values get to the wall.** As for [kitchen timers](#kitchen-timers): a WebSocket subscription to the entities' state changes when the token is an administrator's (otherwise the log says `[tiles] Home Assistant refused trigger "tiles": Unauthorized`), and a poll of each entity every minute either way. An edit there reaches the walls at once, and a new entity is read straight away. A failing HA is retried after a growing wait, and problems are logged once with a `[tiles]` prefix, never with the URL or the token. Only the state, the unit and the attributes a tile, its second line, its underline or a condition names (and the time a countdown goes by) are sent to the displays and the settings page.
 - **When HA is down.** The wall keeps the last known value. Once the app hasn't been able to read an entity for a quarter of an hour its tiles fade and show a small clock by the label, until a fresh value comes. The wall also keeps the last values it had through a reload while the app is out of reach.
 
 There can be up to 48 tiles, each with up to 8 conditions.
+
+### What a speaker is playing
+
+A tile can show the song and the artist playing on one speaker, and disappear when that speaker is quiet. It reads the speaker's own `media_player` entity, so music playing on a phone, in the car or in another room never shows.
+
+1. In HA, the speaker needs a `media_player` entity. For a Google Home or Nest speaker that comes from the [Google Cast](https://www.home-assistant.io/integrations/cast/) integration, which HA usually discovers by itself (**Settings > Devices & services**). It is not the same as the Google Home integration that the kitchen timers use, so a speaker whose timers work may still need it.
+2. Play something on the speaker and look at its entity under **Developer tools > States**. Its state should be `playing`, with a `media_title` and usually a `media_artist`.
+3. Make a tile with that entity, such as `media_player.kitchen_speaker`, the attribute `media_title`, the second line `media_artist` and the music icon.
+4. Under **When it shows**, add a **State** condition and put `playing, buffering` in "Is one of". The entity is briefly `buffering` while something loads. To keep the song up while it is paused, add `paused`.
+
+As code:
+
+```yaml
+label: Kitchen
+entity_id: media_player.kitchen_speaker
+attribute: media_title
+detail:
+  attribute: media_artist
+icon: music
+conditions:
+  - type: state
+    is: [playing, buffering]
+```
+
+What the tile says is whatever the app playing tells the speaker, so radio, podcasts and news may give a title with no artist. When the speaker plays as part of a Google speaker group, the Cast integration gives its entity what the group is playing. Music sent to the speaker over Bluetooth may not be reported at all.
 
 ## Doorbell camera
 

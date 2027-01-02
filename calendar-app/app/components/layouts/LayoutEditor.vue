@@ -2,12 +2,12 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BringToFront, ChevronDown, Copy, Minus, Monitor, Play, Plus, RotateCcw, SendToBack, Trash2 } from 'lucide-vue-next'
 import { isStyledComponent, PANE_STYLE_LABELS, PANE_STYLES } from '../../../shared/styles'
 import type { PaneStyle } from '../../../shared/styles'
-import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, LAYOUT_COMPONENTS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_PANEL_DAYS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_PANEL_DAYS, MIN_WEEK_DAYS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, layoutDayGrids, paneOptions } from '../../../shared/layouts'
+import { CARD_STYLES, customLayoutInputSchema, DAY_GRID_STARTS, LAYER_COLUMNS, LAYER_ROWS, MAX_LAYOUT_LAYERS, MAX_DAY_GRID_COLUMNS, MAX_DAY_GRID_ROWS, MAX_STAR_GRID_COLUMNS, MAX_STAR_GRID_ROWS, MAX_PANEL_DAYS, MAX_WEEK_DAYS, MIN_DAY_GRID_COLUMNS, MIN_DAY_GRID_ROWS, MIN_STAR_GRID_COLUMNS, MIN_STAR_GRID_ROWS, MIN_PANEL_DAYS, MIN_WEEK_DAYS, OVERLAY_CORNERS, OVERLAY_SIZES, PANE_CORNERS, PANE_OPTIONS, PANE_SIZES, TIME_ANIMATIONS, isTilesComponent, layoutDayGrids, paneOptions, tilesChosenElsewhere } from '../../../shared/layouts'
 import type { PhotoFeedChoice } from '../../../shared/settings'
-import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions, TimeAnimation } from '../../../shared/layouts'
+import type { CardStyle, CustomLayout, CustomLayoutInput, DayGridStart, LayoutComponent, OverlayCorner, OverlaySize, PaneCardStyleKey, PaneCornerKey, PaneOptionKey, PaneSizeKey, PaneTileStyle, ResolvedPaneOptions, TilesComponent, TimeAnimation } from '../../../shared/layouts'
 import LayoutFontPicker from './LayoutFontPicker.vue'
 import LayoutPreview from './LayoutPreview.vue'
-import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, resizePanelDays, resizeWeekDays, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
+import { CARD_STYLE_LABELS, COMPONENT_LABELS, OVERLAY_CORNER_LABELS, OVERLAY_SIZE_LABELS, PANE_CORNER_LABELS, PANE_SIZE_LABELS, TIME_ANIMATION_LABELS, componentsOf, editorErrors, findPane, findTile, inputOf, layerOf, movePane, moveRow, moveTile, moveToLayer, newLayoutInput, offeredComponents, paneCornerDisabled, paneGrid, paneOptionDisabled, paneOptionLabel, paneSizeDisabled, paneStarGrid, photoFeedOptions, resetPortrait, resizeGridColumns, resizeGridRows, resizePane, resizeRow, resizeStarGridColumns, resizeTile, resizeStarGridRows, resizePanelDays, resizeWeekDays, sameInput, setGridStart, setPaneCardStyle, setPaneCorner, setPaneOption, setPaneSize, setPaneStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, setPaneTimeAnimation, setPhotoFeed, tileSizeNote, toggleComponent, togglePaneTile } from '~/utils/layoutEditor'
 import { fontKeysFor, layoutFontStyle, setLayoutFont } from '~/utils/layoutFonts'
 import type { MoveDirection, Orientation, PaneAt, PaneTilesLookKey, Place, TileAt } from '~/utils/layoutEditor'
 import '~/assets/special-days-form.css'
@@ -104,7 +104,7 @@ const pickStyle = (value: PaneStyle) => {
 }
 /** What the photo frame's overlay pills or the Tiles pane's cards are drawn on: the theme's tile colour, or glass. */
 const pickCardStyle = (key: PaneCardStyleKey, value: CardStyle) => {
-  draft.value = setPaneCardStyle(draft.value, key, value)
+  draft.value = setPaneCardStyle(draft.value, key, value, tilesPane.value)
 }
 /** How many days the selected pane shows, in both arrangements: the week's columns, or the Today panel's list. Null for any other pane. */
 const dayCount = computed(() => {
@@ -145,31 +145,35 @@ const pickFeed = (index: string) => {
   draft.value = setPhotoFeed(draft.value, feedOptions.value[Number(index)]?.value ?? null)
 }
 
-/** Which tiles the Tiles pane draws: null for every tile, else the ids ticked. */
-const chosenTiles = computed(() => draft.value.options.tiles?.tile_ids ?? null)
+/** The Tiles pane the tile controls act on: the selected one (they show for no other pane). */
+const tilesPane = computed<TilesComponent>(() => isTilesComponent(selected.value) ? selected.value : 'tiles')
+/** Whether the layout has more than one Tiles pane, when "every tile" is every one the others did not pick. */
+const severalTilesPanes = computed(() => components.value.filter(isTilesComponent).length > 1)
+/** Which tiles that pane draws: null for every tile, else the ids ticked. */
+const chosenTiles = computed(() => draft.value.options[tilesPane.value]?.tile_ids ?? null)
 const tileOrder = computed(() => (props.tiles ?? []).map(tile => tile.id))
 function toggleEveryTile() {
   // Switching "Every tile" off starts from nothing ticked, so the choice is made rather than assumed.
-  draft.value = setPaneTiles(draft.value, chosenTiles.value === null ? [] : null)
+  draft.value = setPaneTiles(draft.value, chosenTiles.value === null ? [] : null, tilesPane.value)
 }
 const toggleTile = (tileId: string) => {
-  draft.value = togglePaneTile(draft.value, tileId, tileOrder.value)
+  draft.value = togglePaneTile(draft.value, tileId, tileOrder.value, tilesPane.value)
 }
 /** Chosen tiles that are no longer in the tile list (deleted since), so they can be taken out. */
 const missingTiles = computed(() => (chosenTiles.value ?? []).filter(id => !tileOrder.value.includes(id)))
 // How the Tiles pane draws its tiles: one size for all, how opaque its own ground (only seen when it floats on a layer) and everything on it are, and each tile's own size and opacities.
-const tilesLook = computed(() => paneOptions(draft.value, 'tiles'))
-const tilesFloat = computed(() => (layerOf(draft.value.landscape, 'tiles') ?? 0) > 0 || (layerOf(draft.value.portrait, 'tiles') ?? 0) > 0)
+const tilesLook = computed(() => paneOptions(draft.value, tilesPane.value))
+const tilesFloat = computed(() => (layerOf(draft.value.landscape, tilesPane.value) ?? 0) > 0 || (layerOf(draft.value.portrait, tilesPane.value) ?? 0) > 0)
 const pickTilesLook = <K extends PaneTilesLookKey>(key: K, value: ResolvedPaneOptions[K]) => {
-  draft.value = setPaneTilesLook(draft.value, key, value)
+  draft.value = setPaneTilesLook(draft.value, key, value, tilesPane.value)
 }
 /** The tiles the pane draws, to style one by one: the chosen ones, or every one. */
-const styledTiles = computed(() => (props.tiles ?? []).filter(choice => chosenTiles.value === null || chosenTiles.value.includes(choice.id)))
+const styledTiles = computed(() => (props.tiles ?? []).filter(choice => chosenTiles.value === null ? !tilesChosenElsewhere(draft.value, tilesPane.value).includes(choice.id) : chosenTiles.value.includes(choice.id)))
 const pickTileStyle = <K extends keyof PaneTileStyle>(tileId: string, key: K, value: PaneTileStyle[K] | null) => {
-  draft.value = setPaneTileStyle(draft.value, tileId, key, value)
+  draft.value = setPaneTileStyle(draft.value, tileId, key, value, tilesPane.value)
 }
 const percent = (event: Event): number => Number((event.target as HTMLInputElement).value)
-const tilesError = computed(() => errors.value.find(error => error.path === 'options.tiles.tile_ids')?.message ?? null)
+const tilesError = computed(() => errors.value.find(error => error.path === `options.${tilesPane.value}.tile_ids`)?.message ?? null)
 
 const errors = computed(() => editorErrors(draft.value))
 const nameError = computed(() => draft.value.name !== '' ? errors.value.find(error => error.path === 'name')?.message ?? null : null)
@@ -184,7 +188,12 @@ function toggleDisabled(component: LayoutComponent): boolean {
 }
 
 function toggle(component: LayoutComponent) {
-  draft.value = toggleComponent(draft.value, component, !components.value.includes(component))
+  const on = !components.value.includes(component)
+  draft.value = toggleComponent(draft.value, component, on)
+  if (!on || !isTilesComponent(component) || component === 'tiles' || !components.value.includes(component)) return
+  // Another Tiles pane is for tiles of its own, so it is selected with nothing ticked yet, for them to be picked.
+  picked.value = component
+  if (props.tiles) draft.value = setPaneTiles(draft.value, [], component)
 }
 
 /** The draft with the selected pane or tile moved one step, or the same draft when it cannot go that way. */
@@ -328,7 +337,7 @@ function confirmDelete() {
           <span :id="`${id}-shows`" class="sd-label">Shows</span>
           <div class="chips" role="group" :aria-labelledby="`${id}-shows`">
             <button
-              v-for="component in LAYOUT_COMPONENTS"
+              v-for="component in offeredComponents(draft)"
               :key="component"
               type="button"
               class="chip"
@@ -653,14 +662,14 @@ function confirmDelete() {
           </p>
         </div>
 
-        <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="Tiles to show" data-testid="tile-choice">
+        <div v-if="isTilesComponent(selected) && tiles" class="controls option-controls" role="group" aria-label="Tiles to show" data-testid="tile-choice">
           <p class="selection">
             <strong>Tiles to show</strong>
             <span>Both orientations</span>
           </p>
           <button type="button" class="sd-switch" role="switch" :aria-checked="chosenTiles === null" data-testid="tiles-every" @click="toggleEveryTile">
             <span class="track"><span class="knob" /></span>
-            Every tile
+            {{ severalTilesPanes ? 'Every tile not picked in another Tiles pane' : 'Every tile' }}
           </button>
           <div v-if="chosenTiles !== null" class="chips" data-testid="tile-chips">
             <button
@@ -688,17 +697,17 @@ function confirmDelete() {
             </button>
           </div>
           <p v-if="chosenTiles !== null && tilesError" class="sd-error option-hint" data-testid="tile-choice-error">
-            Choose at least one tile, or switch on Every tile.
+            Choose at least one tile, or switch on {{ severalTilesPanes ? 'the switch above' : 'Every tile' }}.
           </p>
           <p v-else-if="tiles.length === 0" class="sd-hint option-hint" data-testid="tile-choice-none">
             There are no tiles yet. Make them on Settings › Tiles.
           </p>
           <p v-else class="sd-hint option-hint">
-            {{ chosenTiles === null ? 'The pane draws every tile set up for the display.' : 'The pane draws only the tiles picked here.' }} Each tile still shows only on the displays it is set for and while its conditions hold, in the order of your tiles below.
+            {{ chosenTiles === null ? severalTilesPanes ? 'The pane draws the tiles that no other Tiles pane of this layout picked.' : 'The pane draws every tile set up for the display.' : 'The pane draws only the tiles picked here.' }} Each tile still shows only on the displays it is set for and while its conditions hold, in the order of your tiles below. To put some tiles in another place, switch on {{ severalTilesPanes ? 'another Tiles pane' : 'Tiles 2' }} under Shows.
           </p>
         </div>
 
-        <div v-if="selected === 'tiles' && tiles" class="controls option-controls" role="group" aria-label="How the tiles look" data-testid="tile-look">
+        <div v-if="isTilesComponent(selected) && tiles" class="controls option-controls" role="group" aria-label="How the tiles look" data-testid="tile-look">
           <p class="selection">
             <strong>How the tiles look</strong>
             <span>Both orientations</span>

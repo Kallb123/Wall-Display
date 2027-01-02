@@ -6,6 +6,7 @@ import type { ShownTile, TileLook } from '../../utils/tiles'
 // One Home Assistant tile (issue 73), as the `tiles` pane draws it and the
 // settings page's tile editor previews it. The tile's icon (a named icon or an
 // emoji) is on the left, and on the right its label over its value and unit.
+// A tile can have a second, smaller line under the value, such as a song's artist.
 // The tile's colour tints the icon and the value; without one they are the
 // theme's text colour. A tile with an underline has a thin bar along its bottom,
 // in the same tint, filled by how far its number is from its minimum to its
@@ -32,7 +33,7 @@ const style = computed(() => ({
 <template>
   <article
     class="tile"
-    :class="{ 'stale': tile.value.stale, 'unknown': !tile.value.known, 'see-through': look.background !== 1, 'glass': look.card === 'glass' }"
+    :class="{ 'detailed': tile.detail !== null, 'stale': tile.value.stale, 'unknown': !tile.value.known, 'see-through': look.background !== 1, 'glass': look.card === 'glass' }"
     :style="style"
     :data-testid="`tile-${tile.id}`"
   >
@@ -46,6 +47,7 @@ const style = computed(() => ({
         <History v-if="tile.value.stale" class="old" :size="34" :stroke-width="2.5" aria-label="Last known value" data-testid="tile-stale" />
       </span>
       <span class="value" data-testid="tile-value">{{ tile.value.text }}<span v-if="tile.value.unit" class="unit">{{ tile.value.unit }}</span></span>
+      <span v-if="tile.detail" class="detail" :class="{ stale: tile.detail.stale }" data-testid="tile-detail">{{ tile.detail.text }}</span>
     </div>
     <span v-if="tile.underline" class="underline" :class="{ stale: tile.underline.stale }" aria-hidden="true" data-testid="tile-underline">
       <span class="fill" :style="{ width: `${Math.round(tile.underline.fill * 1000) / 10}%` }" />
@@ -139,6 +141,21 @@ const style = computed(() => ({
   text-overflow: ellipsis;
 }
 
+.detail {
+  overflow: hidden;
+  color: var(--quiet);
+  font-size: 44px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Two lines are mostly words of any length, such as songs, so a long one is cut off rather than pushing the other tiles about. */
+.tile.detailed .text {
+  max-width: 1100px;
+}
+
 .unit {
   margin-left: 0.15em;
   font-size: 0.55em;
@@ -174,7 +191,8 @@ const style = computed(() => ({
 }
 
 /* The last known value, not refreshed for a while: faded, with a clock by the label. */
-.tile.stale .value {
+.tile.stale .value,
+.detail.stale {
   opacity: 0.5;
 }
 

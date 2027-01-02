@@ -43,6 +43,9 @@ export interface TileDraft {
   label: string
   entityId: string
   attribute: string
+  /** What the second line shows: an entity (empty for the tile's own) and an attribute of it. Both empty for no second line. */
+  detailEntityId: string
+  detailAttribute: string
   /** A name from `TILE_ICONS`, an emoji, or empty for none. */
   icon: string
   /** Whether the icon and the value are tinted with `colour`. */
@@ -106,6 +109,8 @@ export function emptyTileDraft(): TileDraft {
     label: '',
     entityId: '',
     attribute: '',
+    detailEntityId: '',
+    detailAttribute: '',
     icon: '',
     tinted: false,
     colour: DEFAULT_TILE_COLOUR,
@@ -123,6 +128,9 @@ export function emptyTileDraft(): TileDraft {
 }
 
 const text = (value: number | undefined) => value === undefined ? '' : String(value)
+
+/** The form's fields for a tile's second line. */
+const detailDraftOf = (detail: Tile['detail']) => ({ detailEntityId: detail?.entity_id ?? '', detailAttribute: detail?.attribute ?? '' })
 
 /** The form's fields for a tile's underline. A new one starts at a minimum of 0, as most things measured do. */
 function underlineDraftOf(underline: Tile['underline']) {
@@ -152,6 +160,7 @@ export function tileDraftOf(tile: SavedTile): TileDraft {
     label: tile.label,
     entityId: tile.entity_id,
     attribute: tile.attribute ?? '',
+    ...detailDraftOf(tile.detail),
     icon: tile.icon ?? '',
     tinted: tile.colour !== undefined,
     colour: tile.colour ?? DEFAULT_TILE_COLOUR,
@@ -197,6 +206,12 @@ function compact<T extends Record<string, unknown>>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T
 }
 
+/** The second line to send, or undefined when neither of its boxes is filled in. */
+function detailInputOf(draft: TileDraft): Record<string, unknown> | undefined {
+  const detail = compact({ entity_id: optional(draft.detailEntityId), attribute: optional(draft.detailAttribute) })
+  return Object.keys(detail).length > 0 ? detail : undefined
+}
+
 function underlineInputOf(draft: TileDraft): Record<string, unknown> {
   return compact({
     entity_id: optional(draft.underlineEntityId),
@@ -213,6 +228,7 @@ export function tileInputOf(draft: TileDraft): TileBodyInput {
     label: draft.label.trim(),
     entity_id: draft.entityId.trim(),
     attribute: optional(draft.attribute),
+    detail: detailInputOf(draft),
     icon: optional(draft.icon),
     colour: draft.tinted ? draft.colour : undefined,
     underline: draft.underline ? underlineInputOf(draft) : undefined,
@@ -260,6 +276,7 @@ function previewTileOf(draft: TileDraft): Tile {
     decimals,
     unit: input.unit,
     states: input.states,
+    detail: tileBodySchema.shape.detail.safeParse(input.detail).data,
     underline: tileBodySchema.shape.underline.safeParse(input.underline).data,
     conditions: [],
   }
@@ -268,6 +285,12 @@ function previewTileOf(draft: TileDraft): Tile {
 /** The preview card: the tile as the wall would draw it, at the middle size, with what has been read of its entities, at `now`. */
 export function previewTile(draft: TileDraft, readings: WallTiles['readings'], now: Date): ShownTile {
   return shownTile(previewTileOf(draft), readings, now)
+}
+
+/** What a form's second line reads, or null when it has none. */
+export function detailReadOf(draft: TileDraft): { entityId: string, attribute: string } | null {
+  if (!detailInputOf(draft)) return null
+  return { entityId: draft.detailEntityId.trim() || draft.entityId.trim(), attribute: draft.detailAttribute }
 }
 
 /** The entity a form's underline follows: the one it names, or the tile's own. */
@@ -308,6 +331,7 @@ export function previewShowsNow(draft: TileDraft, check: TileCheck | null, now: 
 export function tileSummary(tile: SavedTile, displayNames: ReadonlyMap<string, string>): string[] {
   const parts = [tile.attribute ? `${tile.entity_id} · ${tile.attribute}` : tile.entity_id]
   if (tile.countdown) parts.push('Time left')
+  if (tile.detail) parts.push(`Second line: ${[tile.detail.entity_id ?? tile.entity_id, tile.detail.attribute].filter(Boolean).join(' · ')}`)
   if (tile.underline) parts.push(`Underline: ${[tile.underline.entity_id ?? tile.entity_id, tile.underline.attribute].filter(Boolean).join(' · ')}`)
   parts.push(tile.conditions.length === 0 ? (tile.countdown ? 'Shows while it runs' : 'Always shows') : `${tile.conditions.length} ${tile.conditions.length === 1 ? 'condition' : 'conditions'}`)
   parts.push(tile.displays === null ? 'Every display' : tile.displays.map(id => displayNames.get(id) ?? id).join(', '))

@@ -608,6 +608,25 @@ describe('the layouts editor', () => {
     expect((writes[1]!.body as { options: unknown }).options).toEqual({})
   })
 
+  it('adds another Tiles pane with tiles of its own, and leaves the rest to the first', async () => {
+    const tiles = [{ id: 'outside', label: 'Outside' }, { id: 'song', label: 'Kitchen' }]
+    const wrapper = await mountManager({ tiles })
+    expect(wrapper.find('[data-testid="toggle-tiles_2"]').exists()).toBe(false)
+    await click(wrapper, 'toggle-tiles')
+    await click(wrapper, 'toggle-tiles_2')
+
+    // Selected, with nothing ticked until its tiles are picked.
+    expect(wrapper.find('[data-testid="tile-choice-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="layout-save"]').attributes('disabled')).toBeDefined()
+    await click(wrapper, 'tile-choice-song')
+
+    await wrapper.find('[data-testid="layout-editor"] [data-component="tiles"]').trigger('click')
+    expect(wrapper.find('[data-testid="tiles-every"]').text()).toBe('Every tile not picked in another Tiles pane')
+    expect(wrapper.findAll('[data-testid^="tile-style-"]:is(li)').map(row => row.attributes('data-testid'))).toEqual(['tile-style-outside'])
+    await submit(wrapper)
+    expect((writes[0]!.body as { options: unknown }).options).toEqual({ tiles_2: { tile_ids: ['song'] } })
+  })
+
   it('shows a chosen tile that has since been deleted, so it can be taken out', async () => {
     library[0] = { ...library[0]!, landscape: arrangement([1, ['tiles', 1]]), portrait: arrangement([1, ['tiles', 1]]), options: { tiles: { tile_ids: ['outside', 'gone'] } } }
     const wrapper = await mountManager({ tiles: [{ id: 'outside', label: 'Outside' }] })

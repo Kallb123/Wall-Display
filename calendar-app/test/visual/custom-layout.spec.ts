@@ -313,6 +313,22 @@ const underlinedTiles: WallTiles = {
   },
 }
 
+// What two speakers are playing, the song over its artist, one song too long
+// for its tile, beside a tile with one line.
+const song = (id: string, label: string) => tile({ id, label, entity_id: `media_player.${id}`, icon: 'music', colour: '#C67139', attribute: 'media_title', detail: { attribute: 'media_artist' }, conditions: [{ type: 'state', is: ['playing'] }] })
+const detailedTiles: WallTiles = {
+  tiles: [
+    song('kitchen', 'Kitchen'),
+    tile({ id: 'outside', label: 'Outside', entity_id: 'sensor.outside', icon: 'thermometer', colour: '#5F94C4', decimals: 1 }),
+    song('lounge', 'Lounge'),
+  ],
+  readings: {
+    'media_player.kitchen': { state: 'playing', unit: null, attributes: { media_title: 'Here Comes the Sun', media_artist: 'The Beatles' }, stale: false },
+    'sensor.outside': { state: '11.36', unit: '°C', attributes: {}, stale: false },
+    'media_player.lounge': { state: 'playing', unit: null, attributes: { media_title: 'Supercalifragilisticexpialidocious (From Mary Poppins)', media_artist: 'Julie Andrews & Dick Van Dyke' }, stale: true },
+  },
+}
+
 // A strip of tiles under the week, and in portrait a block of them under the
 // week. The layout draws the bins at XL and the power at S.
 const tilesStrip = layout(
@@ -519,6 +535,16 @@ test.describe('landscape tiles', () => {
     await expect(page.locator('[data-testid^="tile-"]:is(article)')).toHaveCount(5)
     await expect(page.getByTestId('tile-door')).toHaveCount(0)
     await expect(page).toHaveScreenshot('custom-tiles-strip-light.png')
+  })
+
+  test('a second line under the value, a long one cut off, light and dark', async ({ page }) => {
+    await open(page, 'hallway', tilesStrip, undefined, detailedTiles)
+    await expect(page.getByTestId('tile-detail')).toHaveCount(2)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-detail-light.png')
+
+    await open(page, 'kitchen', tilesStrip, undefined, detailedTiles)
+    await expect(page.getByTestId('tile-detail')).toHaveCount(2)
+    await expect(page.getByTestId('tiles-view')).toHaveScreenshot('custom-tiles-detail-dark.png')
   })
 
   test('underlines along the bottom of the tiles, light and dark', async ({ page }) => {

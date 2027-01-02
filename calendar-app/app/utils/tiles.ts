@@ -4,8 +4,8 @@ import {
   Mail, Moon, Music, Package, Plug, Power, Recycle, Shirt, ShoppingCart, Snowflake, Sun, Thermometer, Trash2, Tv, Umbrella,
   WashingMachine, Wifi, Wind, Zap,
 } from 'lucide-vue-next'
-import { isTileIcon, tileUnderline, tileValueAt, tileVisible } from '../../shared/tiles'
-import type { Tile, TileIcon, TileUnderline, TileValue, WallTiles } from '../../shared/tiles'
+import { isTileIcon, tileDetail, tileUnderline, tileValueAt, tileVisible } from '../../shared/tiles'
+import type { Tile, TileDetail, TileIcon, TileUnderline, TileValue, WallTiles } from '../../shared/tiles'
 import type { CardStyle, ResolvedPaneOptions } from '../../shared/layouts'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
@@ -63,6 +63,8 @@ export interface ShownTile {
   /** The tint of the icon and the value, or null for the theme's text colour. */
   colour: string | null
   value: TileValue
+  /** The smaller line under the value, or null for none. */
+  detail: TileDetail | null
   /** The bar along its bottom, or null for none. */
   underline: TileUnderline | null
 }
@@ -111,6 +113,7 @@ export function shownTile(tile: Tile, readings: WallTiles['readings'], now: Date
     icon: iconOf(tile),
     colour: tile.colour ?? null,
     value: tileValueAt(tile, readings, now),
+    detail: tileDetail(tile, readings),
     underline: tileUnderline(tile, readings),
   }
 }

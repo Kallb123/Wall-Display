@@ -3,6 +3,7 @@ import { tileBodySchema } from '../../../shared/tiles'
 import type { SavedTile } from '../../../shared/tiles'
 import {
   conditionSummary,
+  detailReadOf,
   emptyTileDraft,
   newConditionDraft,
   previewShowsNow,
@@ -37,6 +38,7 @@ describe('the form', () => {
       decimals: 0,
       unit: '',
       states: { on: 'Running', off: 'Stopped' },
+      detail: { entity_id: 'sensor.garden', attribute: 'humidity' },
       underline: { entity_id: 'sensor.solar_power', attribute: 'now', min: -5, max: 4000 },
       conditions: [
         { type: 'state', entity_id: 'binary_sensor.door', is: ['on'], not: ['unavailable'] },
@@ -117,6 +119,15 @@ describe('the preview', () => {
   it('draws what it can of a form that is not valid yet', () => {
     const card = previewTile({ ...emptyTileDraft(), colour: 'nope', tinted: true }, {}, NOW)
     expect(card).toMatchObject({ label: 'Label', icon: null, colour: null })
+  })
+
+  it('draws the second line, and reads the tile\'s own entity for it unless it names another', () => {
+    const draft = { ...tileDraftOf(saved()), detailAttribute: 'humidity' }
+    const readings = { 'sensor.outside': { state: '12', unit: null, attributes: { humidity: 80 }, stale: false } }
+    expect(previewTile(draft, readings, NOW).detail).toEqual({ text: '80', stale: false })
+    expect(detailReadOf(draft)).toEqual({ entityId: 'sensor.outside', attribute: 'humidity' })
+    expect(detailReadOf({ ...draft, detailEntityId: 'sensor.b', detailAttribute: '' })).toEqual({ entityId: 'sensor.b', attribute: '' })
+    expect(detailReadOf(tileDraftOf(saved()))).toBeNull()
   })
 
   it('fills the underline from its own reading, once its bounds are valid', () => {

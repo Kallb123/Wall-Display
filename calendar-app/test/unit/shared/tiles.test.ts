@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  NO_VALUE, TILE_ICONS, conditionHolds, formatNumber, formatTimeLeft, isTileIcon, readingOf, tileAttributes, tileConditionSchema, tileEntities, tileSchema, tileUnderline, tileValue, tileValueAt, tileVisible,
+  NO_VALUE, TILE_ICONS, conditionHolds, formatNumber, formatTimeLeft, isTileIcon, readingOf, tileAttributes, tileConditionSchema, tileDetail, tileEntities, tileSchema, tileUnderline, tileValue, tileValueAt, tileVisible,
   timeConditionHolds, wallTilesSchema,
 } from '../../../shared/tiles'
 import type { EntityReading, TileInput, WallTiles } from '../../../shared/tiles'
@@ -270,6 +270,31 @@ describe('wallTilesSchema', () => {
 
   it('turns away a tile with a field the display does not know, such as displays', () => {
     expect(wallTilesSchema.safeParse({ tiles: [{ ...tile(), displays: ['kitchen'] }], readings: {} }).success).toBe(false)
+  })
+})
+
+describe('a second line', () => {
+  const song = (input: Partial<TileInput> = {}) => tile({ entity_id: 'media_player.kitchen', attribute: 'media_title', detail: { attribute: 'media_artist' }, ...input })
+
+  it('shows an attribute of the tile\'s own entity, or another entity\'s state with its unit', () => {
+    const readings = { 'media_player.kitchen': reading('playing', { attributes: { media_title: 'Here Comes the Sun', media_artist: 'The Beatles' } }), 'sensor.outside': reading('5', { unit: '°C', stale: true }) }
+    expect(tileDetail(song(), readings)).toEqual({ text: 'The Beatles', stale: false })
+    expect(tileDetail(song({ detail: { entity_id: 'sensor.outside' } }), readings)).toEqual({ text: '5 °C', stale: true })
+  })
+
+  it('is not drawn with nothing to say, or on a tile that has none', () => {
+    for (const attributes of [{}, { media_artist: null }, { media_artist: ' ' }]) expect(tileDetail(song(), { 'media_player.kitchen': reading('playing', { attributes }) })).toBeNull()
+    expect(tileDetail(song(), {})).toBeNull()
+    expect(tileDetail(tile(), { 'sensor.outside': reading('5') })).toBeNull()
+  })
+
+  it('has the server read its entity and attribute', () => {
+    expect([...tileAttributes([song()])].map(([id, set]) => [id, [...set]])).toEqual([['media_player.kitchen', ['media_title', 'media_artist']]])
+    expect(tileEntities(song({ detail: { entity_id: 'sensor.outside' } }))).toEqual(['media_player.kitchen', 'sensor.outside'])
+  })
+
+  it('needs something to show', () => {
+    expect(problem({ detail: {} })).toBe('detail: must have "attribute" or "entity_id" (or both)')
   })
 })
 

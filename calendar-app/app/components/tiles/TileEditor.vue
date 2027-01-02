@@ -7,6 +7,7 @@ import {
   CONDITION_TYPE_LABELS,
   TILE_ICON_LABELS,
   WEEKDAY_LABELS,
+  detailReadOf,
   emptyTileDraft,
   newConditionDraft,
   previewShowsNow,
@@ -84,13 +85,19 @@ function useEntityCheck() {
 }
 
 const { checked, error: checkError, checking, read: readEntity } = useEntityCheck()
+const { checked: detailChecked, error: detailError, read: readDetailEntity } = useEntityCheck()
 const { checked: underlineChecked, error: underlineError, checking: underlineChecking, read: readUnderlineEntity } = useEntityCheck()
 
 /** The reading is for the entity the form names now, so a reading of another doesn't show. */
 const reading = computed(() => checked.value && checked.value.entity_id === draft.value.entityId.trim() ? checked.value.reading : null)
 
+/** Reads the tile's entity and, when it has one, its second line. */
 async function readNow() {
-  await readEntity(draft.value.entityId.trim(), draft.value.attribute)
+  const detail = detailReadOf(draft.value)
+  await Promise.all([
+    readEntity(draft.value.entityId.trim(), draft.value.attribute),
+    detail && readDetailEntity(detail.entityId, detail.attribute),
+  ])
   if (reading.value && !draft.value.label.trim() && checked.value?.name) draft.value.label = checked.value.name.slice(0, MAX_TILE_LABEL)
 }
 
@@ -102,7 +109,7 @@ const readUnderline = () => readUnderlineEntity(underlineEntity.value, draft.val
 // The preview
 
 const now = useNow(30_000)
-const preview = computed(() => previewTile(draft.value, readingsOfChecks([checked.value, underlineChecked.value]), now.value))
+const preview = computed(() => previewTile(draft.value, readingsOfChecks([checked.value, detailChecked.value, underlineChecked.value]), now.value))
 const zone = computed(() => props.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
 const showsNow = computed(() => previewShowsNow(draft.value, checked.value, now.value, zone.value))
 
@@ -240,6 +247,52 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
             <datalist :id="`${id}-attributes`">
               <option v-for="name in attributeChoices" :key="name" :value="name" />
             </datalist>
+
+            <div class="row two">
+              <div class="sd-field">
+                <label :for="`${id}-detail-attribute`" class="sd-label">Second line <span class="optional">optional</span></label>
+                <input
+                  :id="`${id}-detail-attribute`"
+                  v-model="draft.detailAttribute"
+                  class="sd-input"
+                  type="text"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  :placeholder="draft.detailEntityId.trim() ? 'The state' : 'None'"
+                  :list="draft.detailEntityId.trim() ? undefined : `${id}-attributes`"
+                  :aria-invalid="visible['detail.attribute'] ? 'true' : undefined"
+                  data-testid="tile-detail-attribute"
+                >
+                <p v-if="visible['detail.attribute']" class="sd-error" data-testid="tile-detail-error">
+                  Second line {{ visible['detail.attribute'] }}
+                </p>
+                <p v-else class="sd-hint">
+                  An attribute to show smaller under the value, such as <code>media_artist</code> under a song.
+                </p>
+              </div>
+              <div class="sd-field">
+                <label :for="`${id}-detail-entity`" class="sd-label">Second line's entity <span class="optional">optional</span></label>
+                <input
+                  :id="`${id}-detail-entity`"
+                  v-model="draft.detailEntityId"
+                  class="sd-input"
+                  type="text"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  :placeholder="draft.entityId.trim() || 'The tile\'s own'"
+                  :aria-invalid="visible['detail.entity_id'] ? 'true' : undefined"
+                  data-testid="tile-detail-entity"
+                >
+                <p v-if="visible['detail.entity_id']" class="sd-error" data-testid="tile-detail-error">
+                  Entity {{ visible['detail.entity_id'] }}
+                </p>
+                <p v-else-if="detailError" class="sd-error" data-testid="tile-detail-read-error">
+                  {{ detailError }}
+                </p>
+              </div>
+            </div>
 
             <div class="read">
               <SettingsPillButton :disabled="!homeassistant || !draft.entityId.trim() || checking" data-testid="tile-read" @click="readNow">

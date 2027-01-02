@@ -4,8 +4,8 @@ import {
   Mail, Moon, Music, Package, Plug, Power, Recycle, Shirt, ShoppingCart, Snowflake, Sun, Thermometer, Trash2, Tv, Umbrella,
   WashingMachine, Wifi, Wind, Zap,
 } from 'lucide-vue-next'
-import { isTileIcon, tileDetail, tileUnderline, tileValueAt, tileVisible } from '../../shared/tiles'
-import type { Tile, TileDetail, TileIcon, TileUnderline, TileValue, WallTiles } from '../../shared/tiles'
+import { TILE_TEXT_PARTS, isTileIcon, tileDetail, tileUnderline, tileValueAt, tileVisible } from '../../shared/tiles'
+import type { Tile, TileDetail, TileIcon, TileTextPart, TileTextStyles, TileUnderline, TileValue, WallTiles } from '../../shared/tiles'
 import type { CardStyle, ResolvedPaneOptions } from '../../shared/layouts'
 import { OVERLAY_SIZE_SCALES } from './photoOverlay'
 
@@ -67,6 +67,8 @@ export interface ShownTile {
   detail: TileDetail | null
   /** The bar along its bottom, or null for none. */
   underline: TileUnderline | null
+  /** How each part of its text is drawn, where that is not as designed. */
+  textStyles: TileTextStyles
 }
 
 /** How a pane draws one of its tiles: the factor it is drawn at (1 for `m`), how opaque its card's background and its icon and text are, from 0 to 1, and what the card is (the theme's tile colour, or glass). */
@@ -122,7 +124,22 @@ export function shownTile(tile: Tile, readings: WallTiles['readings'], now: Date
     value: tileValueAt(tile, readings, now),
     detail: tileDetail(tile, readings),
     underline: tileUnderline(tile, readings),
+    textStyles: tile.text_styles ?? {},
   }
+}
+
+/** The classes of one part of a tile's text: its weight, when it has its own, and whether it is dimmed. */
+export function tileTextClasses(styles: TileTextStyles, part: TileTextPart): string[] {
+  const { weight, dimmed } = styles[part] ?? {}
+  return [...(weight ? [weight] : []), ...(dimmed ? ['dimmed'] : [])]
+}
+
+/** The CSS variables that size the parts of a tile's text (`--label-scale` and so on), for the parts that are not their usual size. */
+export function tileTextScales(styles: TileTextStyles): Record<string, number> {
+  return Object.fromEntries(TILE_TEXT_PARTS.flatMap((part) => {
+    const size = styles[part]?.size ?? 'm'
+    return size === 'm' ? [] : [[`--${part}-scale`, OVERLAY_SIZE_SCALES[size]]]
+  }))
 }
 
 function iconOf(tile: Pick<Tile, 'icon'>): Component | string | null {

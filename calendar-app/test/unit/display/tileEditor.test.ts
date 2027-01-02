@@ -38,6 +38,7 @@ describe('the form', () => {
       decimals: 0,
       unit: '',
       states: { on: 'Running', off: 'Stopped' },
+      text_styles: { label: { size: 's', dimmed: true }, unit: { weight: 'bold' } },
       detail: { entity_id: 'sensor.garden', attribute: 'humidity' },
       underline: { entity_id: 'sensor.solar_power', attribute: 'now', min: -5, max: 4000 },
       conditions: [
@@ -83,6 +84,15 @@ describe('the form', () => {
     expect(tileInputOf(draft).underline).toBeUndefined()
     expect(tileInputOf({ ...draft, underline: true }).underline).toEqual({ min: 0, max: 4000 })
     expect(tileDraftErrors({ ...draft, underline: true, underlineMax: '' })['underline.max']).toBe('must be a number')
+  })
+
+  it('sends only the text styles that differ from the design', () => {
+    const draft = tileDraftOf(saved())
+    expect(tileInputOf(draft).text_styles).toBeUndefined()
+    draft.textStyles.value = { size: 'xl', weight: '', dimmed: false }
+    draft.textStyles.detail = { size: 'm', weight: 'regular', dimmed: true }
+    expect(tileInputOf(draft).text_styles).toEqual({ value: { size: 'xl' }, detail: { weight: 'regular', dimmed: true } })
+    expect(previewTile(draft, {}, NOW).textStyles).toEqual(tileInputOf(draft).text_styles)
   })
 
   it('finds what is wrong, by field, in the server\'s words', () => {

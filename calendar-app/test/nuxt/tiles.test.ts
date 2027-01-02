@@ -75,6 +75,19 @@ describe('TilesView', () => {
     expect(ids(wrapper)).toEqual([])
   })
 
+  it('draws each part of the text in its own size, weight and strength', async () => {
+    const tiles = [tile({ id: 'a', label: 'Solar', entity_id: 'sensor.a', detail: { attribute: 'b' }, text_styles: { label: { size: 's', weight: 'regular' }, value: { size: 'xl', weight: 'bold' }, unit: { dimmed: true } } })]
+    const wrapper = await open({ tiles: { tiles, readings: { 'sensor.a': reading('12', { unit: 'kWh', attributes: { b: 'more' } }) } } })
+    const style = wrapper.get('article').attributes('style')
+    expect(style).toContain('--label-scale: 0.8')
+    expect(style).toContain('--value-scale: 1.5')
+    expect(style).not.toContain('--detail-scale')
+    expect(wrapper.get('.label').classes()).toContain('regular')
+    expect(wrapper.get('.value').classes()).toContain('bold')
+    expect(wrapper.get('.unit').classes()).toEqual(['unit', 'dimmed'])
+    expect(wrapper.get('.detail').classes()).toEqual(['detail'])
+  })
+
   it('fills a tile\'s underline from its other entity, and draws none without a number', async () => {
     const tiles = [tile({ id: 'solar', label: 'Solar', entity_id: 'sensor.solar_energy', underline: { entity_id: 'sensor.solar_power', min: 0, max: 4000 } })]
     const wall = (power: string): WallTiles => ({ tiles, readings: { 'sensor.solar_energy': reading('12.4', { unit: 'kWh' }), 'sensor.solar_power': reading(power) } })

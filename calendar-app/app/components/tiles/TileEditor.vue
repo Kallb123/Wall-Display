@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ChevronDown, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { OVERLAY_SIZES } from '../../../shared/sizes'
 import { WEEKDAYS } from '../../../shared/schedule-windows'
-import { MAX_COUNTDOWN_MINUTES, MAX_TILE_CONDITIONS, MAX_TILE_LABEL, TILE_ICONS, tileBodySchema } from '../../../shared/tiles'
+import { MAX_COUNTDOWN_MINUTES, MAX_TILE_CONDITIONS, MAX_TILE_LABEL, TILE_ICONS, TILE_TEXT_PARTS, tileBodySchema } from '../../../shared/tiles'
 import type { SavedTile, TileBody, TileBodyInput, TileCheck } from '../../../shared/tiles'
 import {
   CONDITION_TYPE_LABELS,
+  TEXT_PART_LABELS,
+  TEXT_WEIGHT_LABELS,
   TILE_ICON_LABELS,
   WEEKDAY_LABELS,
   detailReadOf,
@@ -19,6 +22,7 @@ import {
   underlineEntityOf,
 } from '~/utils/tileEditor'
 import type { ConditionDraft, TileConditionType, TileDraft } from '~/utils/tileEditor'
+import { OVERLAY_SIZE_LABELS } from '~/utils/layoutEditor'
 import { TILE_ICON_COMPONENTS } from '~/utils/tiles'
 import TileCard from '../views/TileCard.vue'
 import '~/assets/special-days-form.css'
@@ -497,6 +501,38 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
             </div>
 
             <div class="sd-field">
+              <span class="sd-label">Text</span>
+              <ul class="text-styles" data-testid="tile-text-styles">
+                <li v-for="part in TILE_TEXT_PARTS" :key="part" class="text-style">
+                  <span class="part">{{ TEXT_PART_LABELS[part] }}</span>
+                  <span class="sd-select">
+                    <select v-model="draft.textStyles[part].size" class="sd-input" :aria-label="`${TEXT_PART_LABELS[part]} size`" :data-testid="`tile-text-${part}-size`">
+                      <option v-for="size in OVERLAY_SIZES" :key="size" :value="size">
+                        {{ OVERLAY_SIZE_LABELS[size] }}
+                      </option>
+                    </select>
+                    <AppIcon :icon="ChevronDown" :size="22" />
+                  </span>
+                  <span class="sd-select">
+                    <select v-model="draft.textStyles[part].weight" class="sd-input" :aria-label="`${TEXT_PART_LABELS[part]} weight`" :data-testid="`tile-text-${part}-weight`">
+                      <option v-for="(label, weight) in TEXT_WEIGHT_LABELS" :key="weight" :value="weight">
+                        {{ label }}
+                      </option>
+                    </select>
+                    <AppIcon :icon="ChevronDown" :size="22" />
+                  </span>
+                  <button type="button" class="sd-switch" role="switch" :aria-checked="draft.textStyles[part].dimmed" :aria-label="`Dim the ${TEXT_PART_LABELS[part].toLowerCase()}`" :data-testid="`tile-text-${part}-dimmed`" @click="draft.textStyles[part].dimmed = !draft.textStyles[part].dimmed">
+                    <span class="track"><span class="knob" /></span>
+                    Dimmed
+                  </button>
+                </li>
+              </ul>
+              <p class="sd-hint">
+                M is each part's usual size, and the unit grows and shrinks with the value. This goes with the tile into every layout, where the size of the whole tile is set.
+              </p>
+            </div>
+
+            <div class="sd-field">
               <span class="sd-label">Underline</span>
               <button type="button" class="sd-switch" role="switch" :aria-checked="draft.underline" data-testid="tile-underline-switch" @click="draft.underline = !draft.underline">
                 <span class="track"><span class="knob" /></span>
@@ -801,6 +837,45 @@ const attributeChoices = computed(() => checked.value?.attributes ?? [])
 </template>
 
 <style scoped>
+/* One line for each part of the text: its name, its size, its weight and the switch that dims it. */
+.text-styles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.text-style {
+  display: grid;
+  grid-template-columns: 6.5em 6em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.text-style .part {
+  font-weight: 600;
+}
+
+/* On a phone the name and the switch share a line over the two choices. */
+@media (max-width: 640px) {
+  .text-style {
+    grid-template-columns: 5.5em minmax(0, 1fr);
+  }
+
+  .text-style .part {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+
+  .text-style .sd-switch {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+  }
+}
+
 .editor {
   min-width: 0;
 }

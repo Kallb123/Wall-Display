@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { isSingleEmoji } from './emoji'
 import { WEEKDAYS, weekdayOf } from './schedule-windows'
 import type { Weekday } from './schedule-windows'
+import { OVERLAY_SIZES } from './sizes'
 import { wallTimeOf } from './zoned-time'
 
 // Home Assistant entity tiles (issue 73): small cards on the wall, each showing
@@ -133,6 +134,34 @@ const tileDetailSchema = z.strictObject({
   attribute: attributeSchema.optional(),
 }).refine(value => value.entity_id !== undefined || value.attribute !== undefined, { message: 'must have "attribute" or "entity_id" (or both)' })
 
+/** The parts of a tile's text that can be styled one by one: its label, its value, the unit after the value, and its second line. */
+export const TILE_TEXT_PARTS = ['label', 'value', 'unit', 'detail'] as const
+export type TileTextPart = (typeof TILE_TEXT_PARTS)[number]
+
+/** How heavy a part of a tile's text can be made. */
+export const TILE_TEXT_WEIGHTS = ['regular', 'bold'] as const
+export type TileTextWeight = (typeof TILE_TEXT_WEIGHTS)[number]
+
+/**
+ * How one part of a tile's text is drawn: its size against its usual one (`m`),
+ * its weight (the tile's design when left out), and whether it is dimmed. The
+ * unit's size goes with the value's, so its own is on top of that.
+ */
+const tileTextStyleSchema = z.strictObject({
+  size: z.enum(OVERLAY_SIZES, { error: `must be one of ${OVERLAY_SIZES.join(', ')}` }).optional(),
+  weight: z.enum(TILE_TEXT_WEIGHTS, { error: `must be ${TILE_TEXT_WEIGHTS.join(' or ')}` }).optional(),
+  dimmed: z.boolean({ error: 'must be true or false' }).optional(),
+})
+export type TileTextStyle = z.output<typeof tileTextStyleSchema>
+
+const tileTextStylesSchema = z.strictObject({
+  label: tileTextStyleSchema.optional(),
+  value: tileTextStyleSchema.optional(),
+  unit: tileTextStyleSchema.optional(),
+  detail: tileTextStyleSchema.optional(),
+} satisfies Record<TileTextPart, unknown>)
+export type TileTextStyles = z.output<typeof tileTextStylesSchema>
+
 /** What one tile looks like and when it shows, as the display draws it. Everything but the entity and the label has a default. */
 export const tileSchema = z.strictObject({
   /** Unique among the tiles. */
@@ -164,6 +193,8 @@ export const tileSchema = z.strictObject({
   }).optional(),
   detail: tileDetailSchema.optional(),
   underline: tileUnderlineSchema.optional(),
+  /** How each part of the text is drawn, in every layout. A part that is left out is drawn as designed. */
+  text_styles: tileTextStylesSchema.optional(),
   /** Every one must hold for the tile to show. None: it always shows. */
   conditions: z.array(tileConditionSchema).max(MAX_TILE_CONDITIONS, `must have at most ${MAX_TILE_CONDITIONS} conditions`).default([]),
 })

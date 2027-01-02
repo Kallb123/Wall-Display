@@ -298,6 +298,15 @@ describe('a second line', () => {
   })
 })
 
+describe('text styles', () => {
+  it('take a size, a weight and dimming for each part', () => {
+    expect(problem({ text_styles: { label: { size: 'xxs', dimmed: true }, value: { weight: 'bold' }, unit: { weight: 'regular' }, detail: { size: 'xxl' } } })).toBeUndefined()
+    expect(problem({ text_styles: { label: { size: 'huge' } } })).toBe('text_styles.label.size: must be one of xxs, xs, s, m, l, xl, xxl')
+    expect(problem({ text_styles: { value: { weight: 'black' } } })).toBe('text_styles.value.weight: must be regular or bold')
+    expect(problem({ text_styles: { icon: {} } })).toBeDefined()
+  })
+})
+
 describe('an underline', () => {
   const solar = (input: Partial<NonNullable<TileInput['underline']>> = {}) => tile({ entity_id: 'sensor.solar_energy', underline: { entity_id: 'sensor.solar_power', min: 0, max: 4000, ...input } })
   const fill = (state: string, t = solar()) => tileUnderline(t, { 'sensor.solar_power': reading(state) })?.fill

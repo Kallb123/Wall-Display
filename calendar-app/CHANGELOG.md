@@ -1,5 +1,11 @@
 # calendar-app
 
+## 0.27.0
+
+### Minor Changes
+
+- Each part of a Home Assistant tile's text (its label, value, unit and second line) can have its own size and weight, or be dimmed
+
 ## 0.26.0
 
 ### Minor Changes

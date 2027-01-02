@@ -3,7 +3,7 @@ import type { Component } from 'vue'
 import { todayIn } from '../../../shared/dates'
 import { dayGridShape } from '../../../shared/day-grid-layout'
 import type { View } from '../../../shared/display'
-import { paneOptions } from '../../../shared/layouts'
+import { isTilesComponent, paneOptions, tilesChosenElsewhere } from '../../../shared/layouts'
 import type { LayoutComponent, ResolvedPaneOptions } from '../../../shared/layouts'
 import { bleeds, edgeBleed, NO_BLEED, PANE_RADIUS, paneClipPath } from '../../utils/bleed'
 import type { Bleed } from '../../utils/bleed'
@@ -71,6 +71,9 @@ const components: Record<LayoutComponent, Component> = {
   today: TodayView,
   stars: StarChartView,
   tiles: TilesView,
+  tiles_2: TilesView,
+  tiles_3: TilesView,
+  tiles_4: TilesView,
   night: NightView,
 }
 
@@ -106,12 +109,16 @@ const anyBleed = computed(() => panes.value.some(({ bleed }) => bleeds(bleed)))
 const single = computed(() => panes.value.length === 1)
 
 /** The view a pane tells its component it is: its own, or `custom` for a component that is not a view (the day grid, the Today panel, the star chart and the tiles). */
-const viewOf = (component: LayoutComponent): View => (component === 'days' || component === 'today' || component === 'stars' || component === 'tiles' ? 'custom' : component)
+const viewOf = (component: LayoutComponent): View => (component === 'days' || component === 'today' || component === 'stars' || isTilesComponent(component) ? 'custom' : component)
+
+/** What only a Tiles pane is told: where its cards keep to, and which tiles the other Tiles panes chose. */
+const tilesPropsOf = (box: PaneBox): Pick<ViewProps, 'anchor' | 'tilesElsewhere'> =>
+  isTilesComponent(box.component) ? { anchor: tilesAnchor(box, props.stage), tilesElsewhere: tilesChosenElsewhere(props.layout, box.component) } : {}
 
 const SQUARE: RoundedCorners = { topLeft: false, topRight: false, bottomRight: false, bottomLeft: false }
 
 /** How opaque a pane on a layer draws its ground, from 0 to 1: only a Tiles pane's can be faded. */
-const groundOf = (box: PaneBox, options: ResolvedPaneOptions): number => box.layer > 0 && box.component === 'tiles' ? options.background_opacity / 100 : 1
+const groundOf = (box: PaneBox, options: ResolvedPaneOptions): number => box.layer > 0 && isTilesComponent(box.component) ? options.background_opacity / 100 : 1
 
 const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean, ground: number) => {
   const rounded = roundedCorners ? box.rounded : SQUARE
@@ -145,7 +152,7 @@ const boxStyle = (box: PaneBox, bleed: Bleed, roundedCorners: boolean, ground: n
         :style="{ width: `${fit.stage.width}px`, height: `${fit.stage.height}px`, transform: fit.scale === 1 ? undefined : `scale(${fit.scale})` }"
         :data-scale="fit.scale"
       >
-        <component :is="view" v-bind="props" :styles="styles" :view="viewOf(box.component)" :stage="fit.stage" :pane="!single" :day-grid="box.grid" :star-grid="box.starGrid" :pane-options="options" :bleed="bleeds(bleed) ? bleed : undefined" :anchor="box.component === 'tiles' ? tilesAnchor(box, stage) : undefined" />
+        <component :is="view" v-bind="{ ...props, ...tilesPropsOf(box) }" :styles="styles" :view="viewOf(box.component)" :stage="fit.stage" :pane="!single" :day-grid="box.grid" :star-grid="box.starGrid" :pane-options="options" :bleed="bleeds(bleed) ? bleed : undefined" />
       </div>
     </div>
   </section>

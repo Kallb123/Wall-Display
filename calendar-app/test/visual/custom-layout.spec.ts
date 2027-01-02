@@ -372,6 +372,24 @@ const tilesOnGlass = layout(
   { tiles: { card_style: 'glass', background_opacity: 0, tile_size: 's' } },
 )
 
+// Three Tiles panes over a photo: the song in the bottom left corner, the power
+// in the top right, and every tile that neither picked along the bottom right.
+const cornerTiles = [
+  { component: 'tiles_2' as const, x: 0, y: 4, width: 3, height: 2 },
+  { component: 'tiles_3' as const, x: 4, y: 0, width: 2, height: 2 },
+  { component: 'tiles' as const, x: 3, y: 4, width: 3, height: 2 },
+]
+const tilesInCorners = layout(
+  'tiles-corners',
+  { rows: [row(1, ['photo', 1])], layers: [{ tiles: cornerTiles }] },
+  { rows: [row(1, ['photo', 1])], layers: [{ tiles: cornerTiles }] },
+  {
+    tiles: { card_style: 'glass', background_opacity: 0, tile_size: 's' },
+    tiles_2: { tile_ids: ['kitchen'], card_style: 'glass', background_opacity: 0 },
+    tiles_3: { tile_ids: ['lounge'], card_style: 'glass', background_opacity: 0, tile_size: 's' },
+  },
+)
+
 // The photo's pills on the theme's tile colour, as the tiles are drawn: the time and the weather top left and the date bottom left, beside the agenda.
 const photoThemeOverlays = layout(
   'photo-theme-overlays',
@@ -861,6 +879,16 @@ test.describe('the photo frame\'s overlays', () => {
     await expect(page.getByTestId('layout-pane-agenda').getByTestId('clock-time')).toHaveCSS('font-family', /Numbers Orbitron/)
     await expect(page.getByTestId('layout-pane-days').getByTestId('today-number')).toHaveCSS('font-family', /Numbers Righteous/)
     await expect(page).toHaveScreenshot('custom-own-fonts-light.png')
+  })
+
+  test('three Tiles panes over a photo, each with its own tiles', async ({ page, request }) => {
+    await openWithPhoto(page, 'hallway', tilesInCorners, await photoNamed(request, 'local:sunset-landscape.jpg'), detailedTiles)
+    const shown = (pane: string) => page.getByTestId(`layout-pane-${pane}`).locator('article')
+    await expect(shown('tiles')).toHaveCount(1)
+    await expect(shown('tiles').first()).toContainText('Outside')
+    await expect(shown('tiles_2').first()).toContainText('The Beatles')
+    await expect(shown('tiles_3').first()).toContainText('Lounge')
+    await expect(page).toHaveScreenshot('custom-tiles-corners.png')
   })
 
   test('tiles on glass floating over the photo, as its pills are drawn', async ({ page, request }) => {

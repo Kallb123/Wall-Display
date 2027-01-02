@@ -125,6 +125,8 @@ export interface ViewProps {
   bleed?: Bleed
   /** The tiles only, as a pane: which side of the pane the cards keep to (utils/layouts.ts). Centred when left out. */
   anchor?: PaneAnchor
+  /** For a Tiles pane: the tiles that the layout's other Tiles panes chose, which it leaves to them unless it chose its own. */
+  tilesElsewhere?: readonly string[]
 }
 
 /** For a view with nothing special on it: no decorated tiles and no takeover. */

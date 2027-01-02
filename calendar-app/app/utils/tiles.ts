@@ -91,9 +91,16 @@ export function tileLookOf(options: Pick<ResolvedPaneOptions, 'tile_size' | 'bac
   }
 }
 
-/** The tiles a pane draws: the ones it chose (`tile_ids`, a pane option), in their own order, or every one when it chose none (null). An id no tile has any more is ignored. */
-export function chosenTiles(tiles: WallTiles, tileIds: readonly string[] | null): WallTiles {
-  if (tileIds === null) return tiles
+/**
+ * The tiles a pane draws: the ones it chose (`tile_ids`, a pane option), in
+ * their own order, or, when it chose none (null), every one but those that the
+ * layout's other Tiles panes chose (`elsewhere`). An id no tile has any more is
+ * ignored.
+ */
+export function chosenTiles(tiles: WallTiles, tileIds: readonly string[] | null, elsewhere: readonly string[] = []): WallTiles {
+  if (tileIds === null) {
+    return elsewhere.length === 0 ? tiles : { tiles: tiles.tiles.filter(tile => !elsewhere.includes(tile.id)), readings: tiles.readings }
+  }
   const chosen = new Set(tileIds)
   return { tiles: tiles.tiles.filter(tile => chosen.has(tile.id)), readings: tiles.readings }
 }

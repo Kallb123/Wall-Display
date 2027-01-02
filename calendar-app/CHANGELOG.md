@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- Home Assistant tiles can have a second, smaller line, such as the artist under the song a speaker is playing
+- Home Assistant tiles can have a second, smaller line, such as the artist under the song a speaker is playing, and a layout can have up to four Tiles panes, each with its own tiles and its own place
 
 ## 0.25.0
 

@@ -31,8 +31,10 @@ import TileCard from './TileCard.vue'
 // Nothing moves or blinks: a wall that is left on must not burn in or flicker.
 const props = defineProps<ViewProps>()
 
-// The pane may have chosen some of the tiles (its `tile_ids` option); a full-screen view draws them all.
-const wall = computed(() => chosenTiles(props.tiles ?? NO_TILES, props.paneOptions?.tile_ids ?? null))
+// The pane may have chosen some of the tiles (its `tile_ids` option), or leave out those that the layout's other Tiles panes chose; a full-screen view draws them all.
+const wall = computed(() => chosenTiles(props.tiles ?? NO_TILES, props.paneOptions?.tile_ids ?? null, props.tilesElsewhere))
+/** Nothing to draw, now or later, and worth saying so. A pane whose tiles were all chosen by the layout's other Tiles panes is just empty. */
+const noTiles = computed(() => wall.value.tiles.length === 0 && (!props.tilesElsewhere?.length || !props.tiles?.tiles.length))
 const options = computed(() => props.paneOptions ?? DEFAULT_PANE_OPTIONS)
 /** How opaque everything the pane draws is, from 0 to 1. */
 const foreground = computed(() => options.value.foreground_opacity / 100)
@@ -104,7 +106,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section ref="root" class="view" :class="[`x-${anchor?.x ?? 'center'}`, `y-${anchor?.y ?? 'center'}`]" data-testid="tiles-view" :data-orientation="stage.orientation">
-    <p v-if="wall.tiles.length === 0" class="none" data-testid="tiles-none">
+    <p v-if="noTiles" class="none" data-testid="tiles-none">
       No tiles set up
     </p>
     <div

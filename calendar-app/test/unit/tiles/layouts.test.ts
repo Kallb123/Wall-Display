@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { customLayoutInputSchema, MAX_PANE_TILE_IDS } from '../../../shared/layouts'
+import { customLayoutInputSchema, layoutShowsCalendar, layoutSummary, MAX_PANE_TILE_IDS, tilesChosenElsewhere } from '../../../shared/layouts'
 import type { CustomLayout, CustomLayoutInput, LayoutOptions } from '../../../shared/layouts'
 import { MAX_TILES } from '../../../shared/tiles'
 import { layoutsByTile, layoutsChoosingTile, layoutWithoutTile, unknownChosenTile } from '../../../server/tiles/layouts'
 import { chosenTiles } from '../../../app/utils/tiles'
-import { setPaneTiles, setPaneTileStyle, setPaneTilesLook, tileSizeNote, togglePaneTile } from '../../../app/utils/layoutEditor'
+import { offeredComponents, setPaneCardStyle, setPaneTiles, setPaneTileStyle, setPaneTilesLook, tileSizeNote, togglePaneTile } from '../../../app/utils/layoutEditor'
 
 // A layout's Tiles pane choosing which tiles it draws, and how it draws them:
 // the `tile_ids` and style pane options in the schema, the server's ties
@@ -58,8 +58,8 @@ describe('layouts and tiles on the server', () => {
   const layouts = [saved('kitchen', 'Kitchen', ['outside', 'bins']), saved('hall', 'Hall', ['outside']), saved('all', 'All')]
 
   it('finds a chosen or styled tile there is not', () => {
-    expect(unknownChosenTile(body({ tiles: { tile_ids: ['outside', 'garage'] } }), ['outside', 'bins'])).toEqual({ id: 'garage', key: 'tile_ids' })
-    expect(unknownChosenTile(body({ tiles: { tile_styles: { bins: { size: 'l' }, shed: { size: 's' } } } }), ['outside', 'bins'])).toEqual({ id: 'shed', key: 'tile_styles' })
+    expect(unknownChosenTile(body({ tiles: { tile_ids: ['outside', 'garage'] } }), ['outside', 'bins'])).toEqual({ id: 'garage', pane: 'tiles', key: 'tile_ids' })
+    expect(unknownChosenTile(body({ tiles: { tile_styles: { bins: { size: 'l' }, shed: { size: 's' } } } }), ['outside', 'bins'])).toEqual({ id: 'shed', pane: 'tiles', key: 'tile_styles' })
     expect(unknownChosenTile(body(), [])).toBeUndefined()
   })
 
@@ -154,5 +154,55 @@ describe('the wall\'s filter', () => {
     expect(chosenTiles(wall, null)).toBe(wall)
     expect(chosenTiles(wall, ['bins', 'outside', 'gone']).tiles.map(tile => tile.id)).toEqual(['outside', 'bins'])
     expect(chosenTiles(wall, ['bins']).readings).toBe(wall.readings)
+  })
+})
+
+describe('several Tiles panes', () => {
+  /** A layout with two Tiles panes side by side. */
+  const two = (options: LayoutOptions = {}): CustomLayoutInput => {
+    const both = { rows: [{ size: 1, panes: [{ component: 'tiles' as const, size: 1 }, { component: 'tiles_2' as const, size: 1 }] }] }
+    return { name: 'Two', landscape: both, portrait: both, options, photo_feed: null }
+  }
+  const stored = (options: LayoutOptions, extra: Partial<CustomLayout> = {}): CustomLayout => ({ ...two(options), photo_feed: null, id: 'two', created_at: STAMP, updated_at: STAMP, ...extra })
+
+  it('each take the tile options, each pane once', () => {
+    expect(problem(two({ tiles: { tile_ids: ['bins'] }, tiles_2: { tile_ids: ['song'], tile_size: 'l', card_style: 'glass' } }))).toBeNull()
+    expect(problem(two({ tiles_2: { show_title: true } }))).toBe('options.tiles_2.show_title: must not be set on a tiles_2 pane')
+    expect(problem(body({ tiles_2: { tile_ids: ['song'] } }))).toBe('options.tiles_2: must not be set when the layout does not show a tiles_2 pane')
+    const twice = { rows: [{ size: 1, panes: [{ component: 'tiles_2' as const, size: 1 }, { component: 'tiles_2' as const, size: 1 }] }] }
+    expect(problem({ ...two(), landscape: twice, portrait: twice })).toMatch(/must not be used twice/)
+    expect(layoutShowsCalendar(layoutSummary(stored({})))).toBe(false)
+  })
+
+  it('leave what another pane chose to it, unless they chose their own', () => {
+    const layout = two({ tiles_2: { tile_ids: ['song'] } })
+    expect(tilesChosenElsewhere(layout, 'tiles')).toEqual(['song'])
+    expect(tilesChosenElsewhere(layout, 'tiles_2')).toEqual([])
+    const wall = { tiles: ['outside', 'song'].map(id => ({ id, label: id, entity_id: 'sensor.a', conditions: [] })), readings: {} }
+    expect(chosenTiles(wall, null, ['song']).tiles.map(tile => tile.id)).toEqual(['outside'])
+    expect(chosenTiles(wall, ['song'], ['song']).tiles.map(tile => tile.id)).toEqual(['song'])
+  })
+
+  it('are all looked at when a tile is checked, listed or deleted', () => {
+    const layout = stored({ tiles: { tile_ids: ['bins', 'song'] }, tiles_2: { tile_ids: ['song'], tile_styles: { shed: { size: 's' } } } }, { fonts: { clock: 'system' as never } })
+    expect(unknownChosenTile(layout, ['bins', 'song'])).toEqual({ id: 'shed', pane: 'tiles_2', key: 'tile_styles' })
+    expect(layoutsByTile([layout])).toEqual({ bins: ['Two'], song: ['Two'] })
+    expect(layoutsChoosingTile([layout], 'song')[0]!.only).toBe(true)
+    expect(layoutsChoosingTile([layout], 'bins')[0]!.only).toBe(false)
+    const without = layoutWithoutTile(layout, 'shed')
+    expect(without.options.tiles_2).toEqual({ tile_ids: ['song'] })
+    expect(without.fonts).toEqual(layout.fonts)
+  })
+
+  it('are set one by one, and offered one at a time', () => {
+    let input = setPaneTiles(two(), ['song'], 'tiles_2')
+    input = setPaneTilesLook(input, 'tile_size', 'l', 'tiles_2')
+    input = setPaneCardStyle(input, 'card_style', 'glass', 'tiles_2')
+    input = setPaneTileStyle(input, 'song', 'size', 'xl', 'tiles_2')
+    expect(input.options).toEqual({ tiles_2: { tile_ids: ['song'], tile_size: 'l', card_style: 'glass', tile_styles: { song: { size: 'xl' } } } })
+    const offered = (of: CustomLayoutInput) => offeredComponents(of).filter(component => component.startsWith('tiles'))
+    expect(offered(body({}, 'week'))).toEqual(['tiles'])
+    expect(offered(body())).toEqual(['tiles', 'tiles_2'])
+    expect(offered(two())).toEqual(['tiles', 'tiles_2', 'tiles_3'])
   })
 })
